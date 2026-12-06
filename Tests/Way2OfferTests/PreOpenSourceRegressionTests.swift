@@ -1,0 +1,209 @@
+import Foundation
+import Testing
+@testable import Way2Offer
+
+struct PreOpenSourceRegressionTests {
+    private func tempDir(_ name: String) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Way2Offer-\(name)-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test func docRendererBlocksTraversalAbsoluteAndNonImageAndEmitsCSP() throws {
+        let root = try tempDir("DocSec")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let docs = root.appendingPathComponent("docs", isDirectory: true)
+        try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+        try "TOP_SECRET".write(to: root.appendingPathComponent("secret.png"), atomically: true, encoding: .utf8)
+        try "NOT_AN_IMAGE".write(to: docs.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        try "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".write(to: docs.appendingPathComponent("ok.svg"), atomically: true, encoding: .utf8)
+
+        let md = """
+        ![escape](../secret.png)
+        ![abs](/etc/hosts)
+        ![txt](./notes.txt)
+        ![ok](./ok.svg)
+        """
+        let processed = InterviewProjectDocRenderer.preprocessMarkdown(md, sourceDirectory: docs, questionDisplayIDs: [])
+        #expect(!processed.contains("VE9QX1NFQ1JFVA==")) // base64("TOP_SECRET")
+        #expect(!processed.contains("Tk9UX0FOX0lNQUdF")) // base64("NOT_AN_IMAGE")
+        #expect(!processed.contains("application/octet-stream"))
+        #expect(processed.contains("data:image/svg+xml;base64,"))
+
+        let html = InterviewProjectDocRenderer.buildHTML(preprocessedMarkdown: processed, isDark: false)
+        #expect(html.contains("Content-Security-Policy"))
+        #expect(html.contains("connect-src 'none'"))
+        #expect(html.contains("securityLevel: 'strict'"))
+        #expect(html.contains("sanitizeInto(root, renderedHTML)"))
+    }
+
+    @Test func localWorkspaceRepositoryReadsLegacyDailyQuotaAndCommitDayBackups() throws {
+        let dir = try tempDir("LegacyMagic")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var ws = WorkspaceData()
+        ws.tasks = [LearningTask(title: "LegacyTask", unit: .count, target: 3)]
+        let json = try JSONEncoder().encode(ws)
+        let compressed = try (json as NSData).compressed(using: .lzfse) as Data
+
+        for (ext, magic) in [("dqdata", "DailyQuota-LZFSE-1\n"), ("cddata", "CommitDay-LZFSE-1\n")] {
+            var payload = Data(magic.utf8)
+            payload.append(compressed)
+            let url = dir.appendingPathComponent("backup.\(ext)")
+            try payload.write(to: url)
+            let loaded = try LocalWorkspaceRepository().load(from: url)
+            #expect(loaded?.tasks.first?.title == "LegacyTask")
+        }
+    }
+
+    @Test func unifiedBackupRoundtripSanitizationAndTamperDetection() throws {
+        let dir = try tempDir("UnifiedBackup")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lib = dir.appendingPathComponent("InterviewLibrary", isDirectory: true)
+        try FileManager.default.createDirectory(at: lib.appendingPathComponent("data"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: lib.appendingPathComponent("个人简历"), withIntermediateDirectories: true)
+        try "PDFDATA".write(to: lib.appendingPathComponent("个人简历/my.pdf"), atomically: true, encoding: .utf8)
+
+        let bank: InterviewRecord = [
+            "schema_version": .number(1),
+            "projects": .array([.object(["id": .string("of"), "name": .string("OrderFlow"), "prefix": .string("OF"), "source_root": .string("/nonexistent/repo")])]),
+            "experiences": .array([.object(["id": .string("exp1"), "name": .string("核心实习"), "kind": .string("internship"), "prefix": .string("SX1"), "company": .string("SecretCorp"), "team": .string("CoreTeam"), "confidentiality": .string("strict")])]),
+            "questions": .array([.object(["id": .string("OF-001"), "title": .string("核心链路"), "section": .string("项目"), "project_id": .string("of"), "topic": .string("架构"), "answer": .string("核心答案")])])
+        ]
+        try JSONEncoder().encode(bank).write(to: lib.appendingPathComponent("data/bank.json"))
+        try "{\"resumes\":[]}".write(to: lib.appendingPathComponent("data/resumes.json"), atomically: true, encoding: .utf8)
+
+        var ws = WorkspaceData()
+        ws.tasks = [LearningTask(title: "刷题", unit: .count, target: 5)]
+        let notesBytes = Data("{\"version\":1,\"notes\":[]}".utf8)
+        let prefs = UnifiedBackupPreferences(appearance: "dark", aiProfiles: nil, activeAIProfileID: nil)
+
+        let sanitizedZip = dir.appendingPathComponent("sanitized.w2obackup")
+        var opts = UnifiedBackupOptions.full
+        opts.excludeSensitive = true
+        let manifest = try UnifiedBackupArchive.exportBundle(
+            to: sanitizedZip, workspace: ws, quickNotesData: notesBytes,
+            interviewRoot: lib, preferences: prefs, options: opts
+        )
+        #expect(manifest.sanitizedExport == true)
+        #expect(manifest.checksums["interview/个人简历/my.pdf"] == nil)
+        #expect(manifest.checksums["interview/data/resumes.json"] == nil)
+
+        let targetLib = dir.appendingPathComponent("RestoredLib", isDirectory: true)
+        var restoredWS: WorkspaceData?
+        let result = try UnifiedBackupArchive.importBundle(
+            from: sanitizedZip,
+            workspaceHandler: { restoredWS = $0 },
+            quickNotesHandler: { _ in },
+            interviewRoot: targetLib,
+            preferencesHandler: { _ in }
+        )
+        #expect(restoredWS?.tasks.first?.title == "刷题")
+        #expect(result.missingLocalPaths.contains { $0.contains("/nonexistent/repo") })
+        let importedBank = try InterviewRepository(root: targetLib).read("data/bank.json")
+        #expect(importedBank.records("experiences").first?.text("company") == "")
+        #expect(importedBank.records("experiences").first?.text("team") == "")
+    }
+
+    @Test func engineExcludesDeprecatedRecyclesPracticedPoolAndHonorsZeroRatio() {
+        let now = Date()
+        let qActive = InterviewQuestion(raw: ["id": .string("OF-001"), "title": .string("现行架构"), "section": .string("项目"), "project_id": .string("of"), "topic": .string("架构"), "answer": .string("答案")])
+        let qDeprecated = InterviewQuestion(raw: ["id": .string("OF-002"), "title": .string("已删除旧模块"), "section": .string("项目"), "project_id": .string("of"), "topic": .string("架构"), "answer": .string("旧答案"), "status": .string("deprecated")])
+        let qBG = InterviewQuestion(raw: ["id": .string("BG-001"), "title": .string("Redis 持久化"), "section": .string("八股"), "topic": .string("Redis"), "answer": .string("RDB 和 AOF")])
+
+        let session = InterviewSession(raw: [
+            "session_id": .string("s1"),
+            "status": .string("finished"),
+            "events": .array([
+                .object(["event_id": .string("E1"), "question_id": .string("OF-001"), "disposition": .string("answered"), "score": .number(90), "assessed_at": .string(InterviewClock.timestamp(now))]),
+                .object(["event_id": .string("E2"), "question_id": .string("OF-002"), "disposition": .string("answered"), "score": .number(40), "assessed_at": .string(InterviewClock.timestamp(now.addingTimeInterval(-86400 * 5)))]),
+                .object(["event_id": .string("E3"), "question_id": .string("BG-001"), "disposition": .string("answered"), "score": .number(95), "assessed_at": .string(InterviewClock.timestamp(now))])
+            ])
+        ])
+        let engine = InterviewEngine(questions: [qActive, qDeprecated, qBG], sessions: [session], config: [:])
+        // Deprecated question must not appear in due reviews or eligible pool.
+        #expect(!engine.due(on: now).contains { $0.id == "OF-002" })
+        let eligible = engine.eligible(projects: ["of"], sections: ["项目", "八股"])
+        #expect(eligible.map(\.id) == ["OF-001", "BG-001"])
+
+        // Direct memorization (allowRecycle: true) recycles practiced questions instead of returning an empty plan.
+        let plan = engine.makePlan(role: "后端", projects: ["of"], sections: ["项目", "八股"], date: now, total: 2, reviews: 0, newCount: 2, ratio: 0.0, allowRecycle: true)
+        #expect(!plan.items.isEmpty)
+        #expect(plan.items.contains("BG-001"))
+    }
+
+    @Test func personalInterviewExportHandlesDuplicateQuestionIDsWithoutCrashing() {
+        let q = InterviewQuestion(raw: ["id": .string("BG-001"), "title": .string("Redis 持久化"), "section": .string("八股"), "topic": .string("Redis"), "answer": .string("RDB/AOF")])
+        let pi = PersonalInterview(raw: [
+            "id": .string("PI-1"),
+            "company": .string("示例公司"),
+            "round": .string("一面"),
+            "date": .string("2026-12-01"),
+            "items": .array([
+                .object(["raw_question": .string("RDB 和 AOF 区别？"), "question_id": .string("BG-001")]),
+                .object(["raw_question": .string("AOF 重写机制？"), "question_id": .string("BG-001")])
+            ])
+        ])
+        let files = InterviewBankExport.documents(
+            questions: [q], projects: [], experiences: [], selected: [],
+            tag: "重点高频", personalInterviews: [pi]
+        )
+        let exported = files.first { $0.key.hasPrefix(InterviewBankExport.personalInterviewsDirectory + "/") }?.value
+        #expect(exported != nil)
+        #expect(exported?.contains("RDB 和 AOF 区别？") == true)
+        #expect(exported?.contains("AOF 重写机制？") == true)
+    }
+
+    @MainActor
+    @Test func corruptQuickNotesPreservesOriginalFileOnWrite() throws {
+        let dir = try tempDir("CorruptNotes")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("quick-notes.json")
+        let corrupt = Data("{ not valid json".utf8)
+        try corrupt.write(to: file)
+
+        let store = QuickNoteStore(storageURL: file)
+        #expect(store.canSave == false)
+        _ = store.createNote(title: "New", content: "Should not overwrite")
+        store.flushPendingSave()
+        #expect(try Data(contentsOf: file) == corrupt)
+    }
+
+    @MainActor
+    @Test func widgetCompletionsFromYesterdaySurviveMidnightRollover() throws {
+        let dir = try tempDir("WidgetMidnight")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cal = Calendar.current
+        let day1 = cal.startOfDay(for: Date().addingTimeInterval(-86400))
+        let day2 = cal.date(byAdding: .day, value: 1, to: day1)!
+        let task = LearningTask(title: "背八股", unit: .count, target: 2, daily: true, createdAt: day1, activeTarget: 2)
+        var ws = WorkspaceData(tasks: [task], currentDay: day1)
+        _ = ws.adoptLegacyGoal(now: day1)
+        let goalID = try #require(ws.selectedGoalID)
+        let storeURL = dir.appendingPathComponent("Way2Offer.w2odata")
+        try LocalWorkspaceRepository().write(ws, to: storeURL)
+
+        let widgetDir = dir.appendingPathComponent("Widgets", isDirectory: true)
+        let catalog = WidgetGoalCatalog(workspace: ws, now: day1)
+        try catalog.write(to: widgetDir)
+        let enqueued = try WidgetActionQueue.enqueue(.setCompletion(true), goalID: goalID, taskID: task.id, day: WorkspaceData.dayKey(day1), in: widgetDir)
+        #expect(enqueued)
+
+        // Widget timeline rollover projection preserves Day 1 completion (no fake carryover on Day 2).
+        let actions = try WidgetActionQueue.pending(in: widgetDir)
+        let snapshot = try #require(catalog.goal(id: goalID))
+        let projectedDay2 = WidgetActionQueue.projectWithRollover(actions, onto: snapshot, at: day2)
+        #expect(projectedDay2.tasks.first?.carryOver == 0)
+        #expect(projectedDay2.history[WorkspaceData.dayKey(day1)] == .complete)
+
+        // Main app import before advanceDay also preserves Day 1 completion.
+        let store = QuotaStore(storageURL: storeURL, preferences: nil, now: day1, widgetPublisher: NoopWidgetPublisher())
+        #expect(store.importPendingWidgetActions(from: widgetDir, now: day2))
+        store.advanceDay(to: day2)
+        #expect(store.data.history[WorkspaceData.dayKey(day1)] == .complete)
+        #expect(store.tasks.first?.carryOver == 0)
+    }
+}
+
+private struct NoopWidgetPublisher: WidgetPublishing {
+    func publish(_ workspace: WorkspaceData) throws {}
+}

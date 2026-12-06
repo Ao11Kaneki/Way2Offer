@@ -1,0 +1,5 @@
+interface:
+  display_name: "Way2Offer 面经导入"
+  short_description: "自动执行面经导入、逐题去重、源码核验、背诵版单答案与入库验收"
+policy:
+  allow_implicit_invocation: true

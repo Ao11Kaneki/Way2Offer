@@ -1,0 +1,321 @@
+import Foundation
+
+struct InterviewGeneratedAnswer: Decodable, Sendable {
+    var answer: String
+    var aliases: [String]?
+    var followup1: String?
+    var followupAnswer1: String?
+    var followup2: String?
+    var followupAnswer2: String?
+}
+
+enum InterviewQuestionAnswerGenerator {
+    static func generate(
+        draft: InterviewQuestionDraft,
+        settings: InterviewAISettings,
+        apiKey: String,
+        libraryRoot: URL?,
+        projects: [InterviewRecord],
+        projectDocs: [InterviewProjectDoc],
+        experiences: [InterviewRecord] = [],
+        experienceDocs: [InterviewExperienceDoc] = []
+    ) async throws -> InterviewGeneratedAnswer {
+        let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else {
+            throw InterviewError.message("请先填写题目标题，再让 AI 生成答案。")
+        }
+        guard draft.section != "算法" else {
+            throw InterviewError.message("算法题请在详情页「解题笔记」中记录代码解法。")
+        }
+
+        let skillText = loadBuiltInSkill(libraryRoot: libraryRoot)
+        let projectContext: String
+        if draft.section == "项目" {
+            projectContext = loadProjectContext(projectID: draft.project, title: title, libraryRoot: libraryRoot, projects: projects, projectDocs: projectDocs)
+        } else if draft.section == "实习/正职" {
+            projectContext = loadExperienceContext(experienceID: draft.experience, title: title, libraryRoot: libraryRoot, experiences: experiences, experienceDocs: experienceDocs)
+        } else {
+            projectContext = loadRegisteredProjectsLinkageContext(title: title, topic: draft.topic, libraryRoot: libraryRoot, projects: projects, projectDocs: projectDocs)
+        }
+
+        let system = buildSystemPrompt(section: draft.section, hasProjectContext: !projectContext.isEmpty, skillExcerpt: skillText)
+        var payloadObj: [String: String] = [
+            "title": title,
+            "section": draft.section,
+            "topic": draft.topic.trimmingCharacters(in: .whitespacesAndNewlines)
+        ]
+        if !draft.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payloadObj["existing_draft"] = draft.answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if !projectContext.isEmpty {
+            payloadObj["project_context"] = projectContext
+        }
+        let payloadData = try JSONSerialization.data(withJSONObject: payloadObj, options: [.sortedKeys])
+        let payload = String(decoding: payloadData, as: UTF8.self)
+
+        let client = InterviewAIClient(settings: settings, key: apiKey)
+        let raw = try await client.request(system: system, payload: payload)
+        return decodeResponse(raw)
+    }
+
+    static func decodeResponse(_ content: String) -> InterviewGeneratedAnswer {
+        var text = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("```") {
+            var lines = text.components(separatedBy: "\n")
+            lines.removeFirst()
+            if lines.last?.trimmingCharacters(in: .whitespacesAndNewlines) == "```" {
+                lines.removeLast()
+            }
+            text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}") {
+            let slice = String(text[start...end])
+            if let decoded = try? JSONDecoder().decode(InterviewGeneratedAnswer.self, from: Data(slice.utf8)),
+               !decoded.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return decoded
+            }
+        }
+        return InterviewGeneratedAnswer(answer: text)
+    }
+
+    static func externalSkillPrompt(
+        draft: InterviewQuestionDraft,
+        libraryRoot: URL?,
+        projects: [InterviewRecord]
+    ) -> String {
+        let rootPath = libraryRoot?.path ?? "~/Library/Application Support/Way2Offer/InterviewLibrary"
+        let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let projectName = projects.first(where: { $0.text("id") == draft.project })?.text("name") ?? draft.project
+        let targetDesc = draft.section == "项目"
+            ? "项目题（所属项目：\(projectName)，主题：\(draft.topic)）"
+            : "\(draft.section)题（主题：\(draft.topic)）"
+        let projectLinkageLine = (draft.section != "项目" && !projects.isEmpty)
+            ? "\n- 项目联动：若该八股考点命中已登记项目（\(projects.map { $0.text("name") }.joined(separator: "、"))）的真实源码或文档落点，请在答案末尾按 AGENT.md 追加 2–4 句「**项目实战联动（<项目名>）**」，未命中则不强行添加。"
+            : ""
+        return """
+        在 Way2Offer 资料库目录「\(rootPath)」内，自动使用内置 way2offer-import Skill 为以下新建题目编写高质量单答案并入库（或输出 Markdown 答案供我粘贴）：
+
+        先读取 .agents/skills/way2offer-import/SKILL.md 与 AGENT.md 的单答案写作规范（第一段直给核心结论，分点用 1./2./3. 或 - 列表，代码符号用反引号，末尾加「避坑/边界」；项目题附两条有源码依据的追问与回答）。
+
+        - 题干：\(title.isEmpty ? "（请补充题干）" : title)
+        - 分类：\(targetDesc)\(projectLinkageLine)
+        """
+    }
+}
+
+extension InterviewQuestionAnswerGenerator {
+    private static func buildSystemPrompt(section: String, hasProjectContext: Bool, skillExcerpt: String) -> String {
+        let projectExtra: String
+        if section == "项目" || section == "实习/正职" {
+            projectExtra = """
+              这是\(section)题：必须严格基于提供的 project_context（项目/经历信息与复盘文档）作答，严禁编造没有出现的指标、组件或实现；同时生成两条高质量面试深挖追问与回答（followup1/followupAnswer1、followup2/followupAnswer2）。
+              """
+        } else if hasProjectContext {
+            projectExtra = """
+              这是八股/场景题：聚焦高频面试必答主线、核心机制与工程取舍，不需要追问字段。如果提供的 project_context 中某个已登记项目确实真实落地了该考点，请在末尾追加 2–4 句「**项目实战联动（<项目名>）**：...」（写清场景、真实配置/选型与兜底）；若 project_context 中没有该技术点的真实依据，严禁硬凑或编造，直接输出干净通用答案即可。
+              """
+        } else {
+            projectExtra = "这是八股/场景题：聚焦高频面试必答主线、核心机制与工程取舍，不需要追问字段。"
+        }
+
+        return """
+        你是 Way2Offer 题库内置编写专家，必须严格遵循下方 Way2Offer 内置 Skill（way2offer-import）的「单答案背诵版」规范生成答案：
+        1. 第一段（1-2 句）直接给出核心定义/主结论，适合 30-45 秒面试口述开场；
+        2. 主体用清晰 Markdown 结构（`1.` `2.` `3.` 编号或 `- ` 列表，关键术语加粗 `**...**`，代码/类/命令用反引号 `` `...` ``，避免中文全角引号与 `**` 相邻导致 CommonMark 解析泄露）；
+        3. 结尾用一段「**避坑**：...」或「**边界与取舍**：...」收口，总字数控制在 220-650 字，信息密度高、好背诵；
+        4. \(projectExtra)
+
+        只返回严格 JSON（不要附加解释文字）：
+        {"answer":"Markdown单答案","aliases":["常见等价问法1","常见等价问法2"],"followup1":"","followupAnswer1":"","followup2":"","followupAnswer2":""}
+
+        --- 以下为 Way2Offer 内置 way2offer-import Skill 规范参考 ---
+        \(skillExcerpt)
+        """
+    }
+
+    static func loadBuiltInSkill(libraryRoot: URL?) -> String {
+        let candidates: [URL] = [
+            libraryRoot?.appendingPathComponent(".agents/skills/way2offer-import/SKILL.md"),
+            InterviewLibrary.templatesURL?.appendingPathComponent(".agents/skills/way2offer-import/SKILL.md")
+        ].compactMap { $0 }
+
+        var parts: [String] = []
+        if let skillURL = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }),
+           let content = try? String(contentsOf: skillURL, encoding: .utf8) {
+            parts.append(String(content.prefix(3500)))
+        }
+        let agentCandidates: [URL] = [
+            libraryRoot?.appendingPathComponent("AGENT.md"),
+            InterviewLibrary.templatesURL?.appendingPathComponent("AGENT.md")
+        ].compactMap { $0 }
+        if let agentURL = agentCandidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }),
+           let content = try? String(contentsOf: agentURL, encoding: .utf8) {
+            let excerpt = extractAgentAnswerRules(from: content)
+            if !excerpt.isEmpty { parts.append(excerpt) }
+        }
+        return parts.joined(separator: "\n\n")
+    }
+
+    static func extractAgentAnswerRules(from content: String) -> String {
+        let markers = ["## 单答案规范", "## 初次建库"]
+        var sections: [String] = []
+        for marker in markers {
+            guard let start = content.range(of: marker) else { continue }
+            let tail = content[start.lowerBound...]
+            let nextHeader = tail.dropFirst(marker.count).range(of: "\n## ")
+            let slice = nextHeader.map { String(tail[..<$0.lowerBound]) } ?? String(tail)
+            sections.append(slice.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        if sections.isEmpty {
+            return String(content.prefix(2500))
+        }
+        return String(sections.joined(separator: "\n\n").prefix(3200))
+    }
+
+    static func extractKeywords(from text: String) -> [String] {
+        var result: [String] = []
+        var seen = Set<String>()
+        func add(_ raw: String) {
+            let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard token.count >= 2 else { return }
+            let key = token.lowercased()
+            if seen.insert(key).inserted { result.append(token) }
+        }
+
+        // 1. Extract ASCII technical identifiers (e.g. Redis, Kafka, MVCC, ThreadLocal, Outbox).
+        if let asciiRegex = try? NSRegularExpression(pattern: #"[A-Za-z][A-Za-z0-9_+#.-]{1,30}"#) {
+            let ns = text as NSString
+            for match in asciiRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                add(ns.substring(with: match.range))
+            }
+        }
+
+        // 2. Split Chinese runs on stop-words/punctuation and emit 2-4 char chunks for matching.
+        let stopSet = CharacterSet(charactersIn: "的是在了和与及或如何怎么为什么哪些有什么的区别对比原理实现机制场景下中？?！!，,。.:：、（）()[]【】/\\ \t\n\r")
+        let runs = text.components(separatedBy: stopSet).filter { !$0.isEmpty }
+        for run in runs {
+            let scalars = Array(run)
+            let isCJK = scalars.contains { $0 >= "\u{4E00}" && $0 <= "\u{9FFF}" }
+            guard isCJK else { continue }
+            if scalars.count <= 6 {
+                add(run)
+            }
+            if scalars.count > 2 {
+                let limit = min(scalars.count - 1, 16)
+                for i in 0..<limit {
+                    add(String(scalars[i..<(i + 2)]))
+                }
+            }
+        }
+        return Array(result.prefix(24))
+    }
+
+    private static func loadProjectContext(
+        projectID: String,
+        title: String,
+        libraryRoot: URL?,
+        projects: [InterviewRecord],
+        projectDocs: [InterviewProjectDoc]
+    ) -> String {
+        var chunks: [String] = []
+        if let project = projects.first(where: { $0.text("id") == projectID }) {
+            let name = project.text("name")
+            let summary = project.text("summary")
+            let stack = project.strings("tech_stack").joined(separator: "、")
+            var meta = ["项目名称：\(name)"]
+            if !stack.isEmpty { meta.append("技术栈：\(stack)") }
+            if !summary.isEmpty { meta.append("简介：\(summary)") }
+            chunks.append(meta.joined(separator: "\n"))
+        }
+        guard let root = libraryRoot else { return chunks.joined(separator: "\n\n") }
+        let keywords = extractKeywords(from: title)
+        let docs = projectDocs.filter { $0.projectID == projectID }
+        for doc in docs.prefix(2) {
+            guard let url = InterviewProjectDocs.resolvedSourceURL(for: doc, libraryRoot: root),
+                  let content = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            let paragraphs = content.components(separatedBy: "\n\n")
+            let scored: [(score: Int, text: String)] = paragraphs.compactMap { p in
+                let hits = keywords.reduce(0) { $0 + (p.localizedCaseInsensitiveContains($1) ? 1 : 0) }
+                return hits > 0 ? (hits, p) : nil
+            }.sorted { $0.score > $1.score }
+            let snippet = scored.isEmpty
+                ? String(content.prefix(4500))
+                : String(scored.prefix(8).map(\.text).joined(separator: "\n\n").prefix(5000))
+            chunks.append("【项目文档：\(doc.title)】\n\(snippet)")
+        }
+        return chunks.joined(separator: "\n\n")
+    }
+
+    private static func loadExperienceContext(
+        experienceID: String,
+        title: String,
+        libraryRoot: URL?,
+        experiences: [InterviewRecord],
+        experienceDocs: [InterviewExperienceDoc]
+    ) -> String {
+        var chunks: [String] = []
+        if let exp = experiences.first(where: { $0.text("id") == experienceID }) {
+            let kind = (InterviewExperienceKind(rawValue: exp.text("kind")) ?? .internship).title
+            var meta = ["[\(kind)] \(exp.text("name"))"]
+            let role = [exp.text("company"), exp.text("team"), exp.text("role"), exp.text("period")].filter { !$0.isEmpty }.joined(separator: " · ")
+            if !role.isEmpty { meta.append("背景：\(role)") }
+            let stack = exp.strings("tech_stack").joined(separator: "、")
+            if !stack.isEmpty { meta.append("技术栈：\(stack)") }
+            if !exp.text("ownership").isEmpty { meta.append("职责边界：\(exp.text("ownership"))") }
+            chunks.append(meta.joined(separator: "\n"))
+        }
+        guard let root = libraryRoot else { return chunks.joined(separator: "\n\n") }
+        let keywords = extractKeywords(from: title)
+        for doc in experienceDocs.filter({ $0.experienceID == experienceID }).prefix(2) {
+            guard let url = InterviewExperienceDocs.resolvedSourceURL(for: doc, libraryRoot: root),
+                  let content = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            let paragraphs = content.components(separatedBy: "\n\n")
+            let scored: [(score: Int, text: String)] = paragraphs.compactMap { p in
+                let hits = keywords.reduce(0) { $0 + (p.localizedCaseInsensitiveContains($1) ? 1 : 0) }
+                return hits > 0 ? (hits, p) : nil
+            }.sorted { $0.score > $1.score }
+            let snippet = scored.isEmpty ? String(content.prefix(4500)) : String(scored.prefix(8).map(\.text).joined(separator: "\n\n").prefix(5000))
+            chunks.append("【实习/正职文档：\(doc.title)】\n\(snippet)")
+        }
+        return chunks.joined(separator: "\n\n")
+    }
+
+    static func loadRegisteredProjectsLinkageContext(
+        title: String,
+        topic: String,
+        libraryRoot: URL?,
+        projects: [InterviewRecord],
+        projectDocs: [InterviewProjectDoc]
+    ) -> String {
+        guard !projects.isEmpty else { return "" }
+        let keywords = extractKeywords(from: "\(title) \(topic)")
+        var chunks: [String] = []
+        for project in projects.prefix(4) {
+            let pid = project.text("id")
+            let name = project.text("name")
+            let stack = project.strings("tech_stack").joined(separator: "、")
+            let summary = project.text("summary")
+            var lines = ["项目：\(name)"]
+            if !stack.isEmpty { lines.append("技术栈：\(stack)") }
+            if !summary.isEmpty { lines.append("简介：\(summary)") }
+            if let root = libraryRoot, !keywords.isEmpty {
+                for doc in projectDocs.filter({ $0.projectID == pid }).prefix(2) {
+                    guard let url = InterviewProjectDocs.resolvedSourceURL(for: doc, libraryRoot: root),
+                          let content = try? String(contentsOf: url, encoding: .utf8) else { continue }
+                    let scored: [(score: Int, text: String)] = content
+                        .components(separatedBy: "\n\n")
+                        .compactMap { p in
+                            let hits = keywords.reduce(0) { $0 + (p.localizedCaseInsensitiveContains($1) ? 1 : 0) }
+                            return hits > 0 ? (hits, p) : nil
+                        }
+                        .sorted { $0.score > $1.score }
+                    if !scored.isEmpty {
+                        lines.append("【命中文档片段（\(doc.title)）】\n" + String(scored.prefix(3).map(\.text).joined(separator: "\n\n").prefix(1800)))
+                    }
+                }
+            }
+            chunks.append(lines.joined(separator: "\n"))
+        }
+        return String(chunks.joined(separator: "\n\n").prefix(4500))
+    }
+}

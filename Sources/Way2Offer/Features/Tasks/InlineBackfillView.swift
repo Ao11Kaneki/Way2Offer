@@ -1,0 +1,461 @@
+import SwiftUI
+
+/// Holds editable backfill state for a past day directly inside the main TaskListView.
+struct InlineBackfillDraft {
+    struct OptionInputs {
+        let options: [TaskOption]
+        var amounts: [UUID: String]
+        var unassigned: String?
+        var edited = false
+
+        var values: [UUID: Int] { amounts.compactMapValues(InlineBackfillDraft.amount(from:)) }
+
+        var total: Int? {
+            let values = values
+            guard values.count == amounts.count,
+                  let remainder = InlineBackfillDraft.amount(from: unassigned ?? "") else { return nil }
+            return values.values.reduce(remainder, +)
+        }
+    }
+
+    let date: Date
+    let record: DayLearningRecord
+    var inputs: [UUID: String] = [:]
+    var optionInputs: [UUID: OptionInputs] = [:]
+    var selectedOptions: [UUID: UUID] = [:]
+    var notes: [UUID: String] = [:]
+    var creditLegacyCarry = false
+    var dirty = false
+
+    static func amount(from text: String) -> Int? {
+        if text.isEmpty { return 0 }
+        guard let amount = Int(text), (0...1_000_000).contains(amount) else { return nil }
+        return amount
+    }
+
+    var valid: Bool {
+        !record.tasks.isEmpty &&
+        notes.values.allSatisfy { $0.count <= 10_000 } &&
+        inputs.values.allSatisfy { Self.amount(from: $0) != nil } &&
+        optionInputs.values.allSatisfy {
+            guard $0.edited else { return true }
+            return $0.total.map { $0 <= 1_000_000 } ?? false
+        }
+    }
+
+    @MainActor
+    static func load(on date: Date, from store: QuotaStore) -> InlineBackfillDraft {
+        store.advanceDay(to: Date())
+        let record = store.learningRecord(on: date)
+        var draft = InlineBackfillDraft(date: date, record: record)
+        for row in record.tasks {
+            let options = store.data.backfillOptions(for: row)
+            if options.isEmpty {
+                draft.inputs[row.id] = record.hasProgress(for: row) ? String(row.completed) : ""
+            } else {
+                let progress = row.optionProgress(upTo: row.completed)
+                let amounts = Dictionary(uniqueKeysWithValues: progress.map { ($0.id, String($0.completed)) })
+                let unassigned = row.completed - progress.reduce(0) { $0 + $1.completed }
+                draft.optionInputs[row.id] = OptionInputs(
+                    options: options,
+                    amounts: amounts,
+                    unassigned: unassigned > 0 ? String(unassigned) : nil
+                )
+                draft.selectedOptions[row.id] = options.first?.id
+            }
+            draft.notes[row.id] = store.note(for: row.id, on: date)?.content ?? ""
+        }
+        return draft
+    }
+
+    func currentCompleted(for row: DayTaskRecord) -> Int {
+        if let opt = optionInputs[row.id] {
+            return opt.total ?? row.completed
+        }
+        return Self.amount(from: inputs[row.id] ?? "") ?? 0
+    }
+
+    func activeOptionID(for row: DayTaskRecord) -> UUID? {
+        guard let opt = optionInputs[row.id] else { return nil }
+        if let chosen = selectedOptions[row.id], opt.options.contains(where: { $0.id == chosen }) {
+            return chosen
+        }
+        return opt.options.first?.id
+    }
+
+    mutating func stepTask(_ row: DayTaskRecord, delta: Int) {
+        if let optID = activeOptionID(for: row) {
+            stepOption(taskID: row.id, optionID: optID, delta: delta)
+            return
+        }
+        let current = Self.amount(from: inputs[row.id] ?? "") ?? 0
+        let next = min(1_000_000, max(0, current + delta))
+        inputs[row.id] = String(next)
+        dirty = true
+    }
+
+    mutating func toggleComplete(_ row: DayTaskRecord) {
+        let completed = currentCompleted(for: row)
+        let isDone = completed >= row.totalTarget && (row.baseline > 0 || row.totalTarget > 0)
+        if let opt = optionInputs[row.id], let optID = activeOptionID(for: row) {
+            if isDone {
+                for option in opt.options {
+                    optionInputs[row.id]?.amounts[option.id] = "0"
+                }
+                if optionInputs[row.id]?.unassigned != nil {
+                    optionInputs[row.id]?.unassigned = "0"
+                }
+            } else {
+                let needed = max(0, row.totalTarget - completed)
+                let cur = Self.amount(from: opt.amounts[optID] ?? "") ?? 0
+                optionInputs[row.id]?.amounts[optID] = String(min(1_000_000, cur + needed))
+            }
+            optionInputs[row.id]?.edited = true
+            dirty = true
+            return
+        }
+        inputs[row.id] = isDone ? "0" : String(row.totalTarget)
+        dirty = true
+    }
+
+    mutating func setTask(_ row: DayTaskRecord, value: String) {
+        inputs[row.id] = value
+        dirty = true
+    }
+
+    mutating func stepOption(taskID: UUID, optionID: UUID, delta: Int) {
+        let current = Self.amount(from: optionInputs[taskID]?.amounts[optionID] ?? "") ?? 0
+        let next = min(1_000_000, max(0, current + delta))
+        optionInputs[taskID]?.amounts[optionID] = String(next)
+        optionInputs[taskID]?.edited = true
+        dirty = true
+    }
+
+    mutating func setOption(taskID: UUID, optionID: UUID, value: String) {
+        optionInputs[taskID]?.amounts[optionID] = value
+        optionInputs[taskID]?.edited = true
+        dirty = true
+    }
+
+    @MainActor
+    func save(to store: QuotaStore) -> Bool {
+        var amounts: [UUID: Int] = [:]
+        for (id, rawText) in inputs {
+            if let val = Int(rawText) {
+                amounts[id] = val
+            } else if rawText.isEmpty,
+                      let row = record.tasks.first(where: { $0.id == id }),
+                      record.hasProgress(for: row) {
+                amounts[id] = 0
+            }
+        }
+        var optionAmounts: [UUID: [UUID: Int]] = [:]
+        for (id, options) in optionInputs where options.edited {
+            amounts[id] = options.total
+            optionAmounts[id] = options.values
+        }
+        return store.supplementProgress(
+            on: date,
+            amounts: amounts,
+            optionAmounts: optionAmounts,
+            notes: notes,
+            creditLegacyCarry: creditLegacyCarry
+        )
+    }
+}
+
+/// Interactive task row for inline backfill, matching normal TaskRow controls 1-to-1.
+struct InlineBackfillTaskRow: View {
+    @EnvironmentObject private var store: QuotaStore
+    let row: DayTaskRecord
+    @Binding var draft: InlineBackfillDraft
+    @State private var hovering = false
+    @State private var editingProgress = false
+    @State private var editingNote = false
+
+    private var completed: Int { draft.currentCompleted(for: row) }
+    private var isDone: Bool { completed >= row.totalTarget && (row.baseline > 0 || row.totalTarget > 0) }
+    private var goalMet: Bool { row.totalGoal.map { completed >= $0 } ?? false }
+    private var progress: Double {
+        if row.totalTarget == 0 { return completed > 0 ? 1 : 0 }
+        return min(1, Double(completed) / Double(row.totalTarget))
+    }
+    private var barTint: Color { goalMet ? DQStyle.success : DQStyle.accent }
+    private var unit: String { store.unitLabel(row.unit, countUnit: row.countUnit) }
+    private var step: Int { row.unit.incrementStep }
+    private var liveTask: LearningTask? { store.tasks.first { $0.id == row.id } }
+    private var hasNote: Bool { !(draft.notes[row.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            checkbox
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Text(row.title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(isDone ? DQStyle.secondary : DQStyle.ink)
+                        .strikethrough(isDone, color: DQStyle.secondary.opacity(0.5))
+                        .lineLimit(1)
+                    if goalMet {
+                        Image(systemName: "star.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(DayStatus.excellent.color)
+                            .help(store.text("已达成目标量", "Goal reached"))
+                    }
+                }
+                metadataLine
+            }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+            if let optDraft = draft.optionInputs[row.id], !optDraft.options.isEmpty {
+                optionPickerBar(optDraft)
+                    .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in
+                        min(148, max(88, width * 0.17))
+                    }
+            }
+
+            progressColumn
+                .frame(width: 110, alignment: .trailing)
+
+            QuickAddButton(title: row.unit == .count ? "+1" : store.text("+5 分钟", "+5 min")) {
+                withAnimation(DQStyle.spring) { draft.stepTask(row, delta: step) }
+            }
+            .help(store.text("快速增加完成量", "Quickly add progress"))
+
+            HStack(spacing: 0) {
+                Button { editingNote = true } label: {
+                    Image(systemName: hasNote ? "note.text" : "square.and.pencil")
+                        .font(.system(size: 12))
+                        .frame(width: 16, height: 22)
+                }
+                .buttonStyle(DQIconButtonStyle(active: hasNote))
+                .help(hasNote ? store.text("编辑当天备注", "Edit day note") : store.text("添加当天备注", "Add day note"))
+                .popover(isPresented: $editingNote, arrowEdge: .bottom) { notePopover }
+
+                Menu {
+                    Button {
+                        withAnimation(DQStyle.spring) { draft.stepTask(row, delta: -step) }
+                    } label: {
+                        Label(store.text("撤回 \(step) \(unit)", "Undo \(step) \(unit)"), systemImage: "minus.circle")
+                    }
+                    .disabled(completed == 0)
+                    Button { editingProgress = true } label: {
+                        Label(store.text("输入具体完成量…", "Enter exact amount…"), systemImage: "number")
+                    }
+                    Button { editingNote = true } label: {
+                        Label(store.text("学习备注…", "Learning note…"), systemImage: "note.text")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(width: 26, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .foregroundStyle(hovering ? DQStyle.ink : DQStyle.secondary)
+                .help(store.text("更多操作", "More actions"))
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 62)
+        .background(
+            RoundedRectangle(cornerRadius: 12).fill(DQStyle.surface)
+                .shadow(color: Color.black.opacity(hovering ? 0.06 : 0.03), radius: hovering ? 5 : 2, y: hovering ? 2 : 1)
+        )
+        .overlay(alignment: .leading) {
+            if isDone {
+                Capsule().fill(barTint).frame(width: 3).padding(.vertical, 14).padding(.leading, 1)
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(hovering ? DQStyle.accent.opacity(0.32) : DQStyle.accent.opacity(0.18))
+                .allowsHitTesting(false)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovering)
+    }
+
+    private var checkbox: some View {
+        Button {
+            withAnimation(DQStyle.spring) { draft.toggleComplete(row) }
+        } label: {
+            ZStack {
+                Circle().stroke(isDone ? barTint : DQStyle.secondary.opacity(0.45), lineWidth: 1.5)
+                if isDone {
+                    Circle().fill(barTint)
+                    Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                } else if progress > 0 {
+                    Circle().trim(from: 0, to: progress).stroke(DQStyle.accent.opacity(0.7), lineWidth: 2)
+                        .rotationEffect(.degrees(-90)).padding(3)
+                }
+            }
+            .frame(width: 20, height: 20)
+            .frame(width: 28, height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(isDone ? store.text("取消完成", "Mark incomplete") : store.text("一键完成基本量", "Complete baseline"))
+    }
+
+    private var metadataLine: some View {
+        HStack(spacing: 6) {
+            if let liveTask {
+                Label(store.categoryName(liveTask.categoryID), systemImage: "folder").lineLimit(1)
+            }
+            if !row.isRequired {
+                Text(store.text("按需完成", "Optional"))
+                    .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(DQStyle.canvas))
+            }
+            if row.carryOver > 0 {
+                Text(store.text("结转 +\(row.carryOver) \(unit)", "+\(row.carryOver) \(unit) carried"))
+                    .foregroundStyle(DQStyle.accent)
+                    .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(DQStyle.soft))
+            }
+            if let optDraft = draft.optionInputs[row.id] {
+                let nonZero = optDraft.options.compactMap { opt -> String? in
+                    let v = optDraft.values[opt.id, default: 0]
+                    return v > 0 ? "\(opt.title) \(v)" : nil
+                }
+                if !nonZero.isEmpty {
+                    Text(nonZero.joined(separator: " · "))
+                        .foregroundStyle(DQStyle.accent)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(Capsule().fill(DQStyle.soft))
+                }
+            }
+        }
+        .font(.system(size: 11)).foregroundStyle(DQStyle.secondary).lineLimit(1).labelStyle(CompactLabelStyle())
+    }
+
+    private func optionPickerBar(_ optDraft: InlineBackfillDraft.OptionInputs) -> some View {
+        let activeID = draft.activeOptionID(for: row)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(optDraft.options) { option in
+                    let isSelected = option.id == activeID
+                    Button {
+                        draft.selectedOptions[row.id] = option.id
+                    } label: {
+                        Text(option.title)
+                            .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 7).padding(.vertical, 3)
+                            .foregroundStyle(isSelected ? DQStyle.accent : DQStyle.secondary)
+                            .background(Capsule().fill(isSelected ? DQStyle.soft : DQStyle.canvas))
+                            .overlay(Capsule().strokeBorder(isSelected ? DQStyle.accent.opacity(0.35) : DQStyle.line, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var progressColumn: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            Button { editingProgress = true } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text("\(completed)").font(.system(size: 13, weight: .semibold)).contentTransition(.numericText())
+                    Text("/ \(row.totalTarget) \(unit)").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .buttonStyle(DQIconButtonStyle()).padding(.trailing, -7)
+            .help(store.text("点击输入完成量", "Click to enter progress"))
+            .popover(isPresented: $editingProgress, arrowEdge: .bottom) { progressPopover }
+
+            ProgressBar(value: progress, tint: barTint).frame(width: 110)
+
+            if let goal = row.totalGoal {
+                Label(store.text("目标 \(goal) \(unit)", "Goal \(goal) \(unit)"), systemImage: "scope")
+                    .labelStyle(CompactLabelStyle())
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(goalMet ? DayStatus.excellent.color : DQStyle.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
+        }
+    }
+
+    private var progressPopover: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(store.text("完成量", "Progress")).font(.headline)
+                Spacer()
+                Text(store.text("基本 \(row.totalTarget) \(unit)", "Baseline \(row.totalTarget) \(unit)"))
+                    .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+            }
+            if let optDraft = draft.optionInputs[row.id] {
+                VStack(spacing: 8) {
+                    ForEach(optDraft.options) { option in
+                        HStack(spacing: 8) {
+                            Text(option.title)
+                                .font(.system(size: 12, weight: option.id == draft.activeOptionID(for: row) ? .semibold : .regular))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button { draft.stepOption(taskID: row.id, optionID: option.id, delta: -step) } label: {
+                                Image(systemName: "minus").frame(width: 22, height: 22)
+                            }.buttonStyle(DQIconButtonStyle())
+                            TextField("0", text: Binding(
+                                get: { draft.optionInputs[row.id]?.amounts[option.id] ?? "" },
+                                set: { draft.setOption(taskID: row.id, optionID: option.id, value: $0) }
+                            ))
+                            .textFieldStyle(.roundedBorder).multilineTextAlignment(.center)
+                            .frame(width: 56).monospacedDigit()
+                            Button { draft.stepOption(taskID: row.id, optionID: option.id, delta: step) } label: {
+                                Image(systemName: "plus").frame(width: 22, height: 22)
+                            }.buttonStyle(DQIconButtonStyle())
+                        }
+                    }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Button { draft.stepTask(row, delta: -step) } label: {
+                        Image(systemName: "minus").frame(width: 24, height: 24)
+                    }.buttonStyle(DQIconButtonStyle())
+                    TextField("0", text: Binding(
+                        get: { draft.inputs[row.id] ?? "" },
+                        set: { draft.setTask(row, value: $0) }
+                    ))
+                    .textFieldStyle(.roundedBorder).multilineTextAlignment(.center)
+                    .frame(width: 72).monospacedDigit()
+                    Button { draft.stepTask(row, delta: step) } label: {
+                        Image(systemName: "plus").frame(width: 24, height: 24)
+                    }.buttonStyle(DQIconButtonStyle())
+                    Spacer()
+                    Button(store.text("补齐", "Fill")) { draft.setTask(row, value: String(row.totalTarget)) }
+                        .buttonStyle(DQButtonStyle())
+                }
+            }
+            HStack {
+                Spacer()
+                Button(store.text("完成", "Done")) { editingProgress = false }
+                    .buttonStyle(DQButtonStyle(prominent: true))
+            }
+        }
+        .padding(14)
+        .frame(width: 280)
+    }
+
+    private var notePopover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(store.text("当天备注", "Day note")).font(.headline)
+            TextEditor(text: Binding(
+                get: { draft.notes[row.id] ?? "" },
+                set: { draft.notes[row.id] = $0; draft.dirty = true }
+            ))
+            .font(.system(size: 12.5))
+            .frame(height: 90)
+            .padding(6)
+            .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line))
+            HStack {
+                Spacer()
+                Button(store.text("完成", "Done")) { editingNote = false }
+                    .buttonStyle(DQButtonStyle(prominent: true))
+            }
+        }
+        .padding(14)
+        .frame(width: 280)
+    }
+}

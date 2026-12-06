@@ -1,0 +1,8 @@
+---
+description: Way2Offer 资料库建库、面经导入与题库维护
+globs: "**/*"
+alwaysApply: true
+---
+收到从项目源码生成文档/题库或项目增量同步请求时，自动使用 `way2offer-project-bootstrap` Skill（先读 `.agents/skills/way2offer-project-bootstrap/SKILL.md` 及对应领域 `profiles/<domain>.md`）；收到实习/正职素材建库或更新请求时，自动使用 `way2offer-experience-bootstrap` Skill（先读 `.agents/skills/way2offer-experience-bootstrap/SKILL.md`）；收到面经导入请求时自动使用 `way2offer-import` Skill（先读 `.agents/skills/way2offer-import/SKILL.md`）；不支持原生 Skill 时直接读取，无需用户点名。
+
+先完整阅读资料库根目录 `AGENT.md` 和 `资料格式.md`。这里只是运行时数据，更新 `data/bank.json` / `data/project-docs.json` / `data/experience-docs.json` 后在软件刷新即可，不修改或构建 Way2Offer。使用 `tools/library.py` 完成检索、导入、校验和收尾；保留来源、题号与用户历史。

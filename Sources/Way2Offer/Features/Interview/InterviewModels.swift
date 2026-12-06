@@ -1,0 +1,401 @@
+import Foundation
+
+// Retain unknown JSON fields so Agent-created records survive an app round trip.
+indirect enum InterviewValue: Codable, Equatable, Sendable {
+    case string(String), number(Double), bool(Bool), array([InterviewValue]), object([String: InterviewValue]), null
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let v = try? c.decode(Bool.self) { self = .bool(v) }
+        else if let v = try? c.decode(String.self) { self = .string(v) }
+        else if let v = try? c.decode(Double.self) { self = .number(v) }
+        else if let v = try? c.decode([InterviewValue].self) { self = .array(v) }
+        else { self = .object(try c.decode([String: InterviewValue].self)) }
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .string(let v): try c.encode(v)
+        case .number(let v): try c.encode(v)
+        case .bool(let v): try c.encode(v)
+        case .array(let v): try c.encode(v)
+        case .object(let v): try c.encode(v)
+        case .null: try c.encodeNil()
+        }
+    }
+    var text: String { if case .string(let s) = self { return s }; return "" }
+    var number: Double? { if case .number(let n) = self { return n }; return nil }
+    var boolValue: Bool? { if case .bool(let b) = self { return b }; return nil }
+    var list: [InterviewValue] { if case .array(let a) = self { return a }; return [] }
+    var object: InterviewRecord { if case .object(let o) = self { return o }; return [:] }
+    static func strings(_ values: [String]) -> Self { .array(values.map(Self.string)) }
+}
+typealias InterviewRecord = [String: InterviewValue]
+extension Dictionary where Key == String, Value == InterviewValue {
+    func text(_ key: String, _ fallback: String = "") -> String { self[key]?.text.isEmpty == false ? self[key]!.text : fallback }
+    func strings(_ key: String) -> [String] { self[key]?.list.map(\.text) ?? [] }
+    func records(_ key: String) -> [InterviewRecord] { self[key]?.list.map(\.object) ?? [] }
+    func integer(_ key: String, _ fallback: Int = 0) -> Int {
+        guard let n = self[key]?.number, n.isFinite,
+              n >= Double(Int.min), n < Double(Int.max) else { return fallback }
+        return Int(n)
+    }
+}
+struct InterviewAlgorithmSolution: Identifiable, Equatable, Sendable {
+    var id: String
+    var name: String
+    var note: String
+    var code: String
+
+    init(id: String = UUID().uuidString, name: String, note: String = "", code: String = "") {
+        self.id = id
+        self.name = name
+        self.note = note
+        self.code = code
+    }
+
+    init?(raw: InterviewRecord) {
+        let name = raw.text("name").importTrimmed
+        guard !name.isEmpty else { return nil }
+        self.id = raw.text("id").isEmpty ? UUID().uuidString : raw.text("id")
+        self.name = name
+        self.note = raw.text("note")
+        self.code = raw.text("code")
+    }
+
+    var record: InterviewRecord {
+        var out: InterviewRecord = [
+            "id": .string(id),
+            "name": .string(name.importTrimmed),
+            "code": .string(code)
+        ]
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedNote.isEmpty { out["note"] = .string(trimmedNote) }
+        return out
+    }
+}
+
+struct InterviewQuestion: Identifiable, Sendable {
+    let raw: InterviewRecord
+    var id: String { raw.text("id") }
+    var title: String { raw.text("title") }
+    var section: String { raw.text("section") }
+    var project: String { raw.text("project_id") }
+    var experience: String { raw.text("experience_id") }
+    var isExperience: Bool { section == "实习/正职" }
+    var isScopedEntity: Bool { section == "项目" || section == "实习/正职" }
+    var entityID: String { isExperience ? experience : project }
+    var topic: String { raw.text("topic", "未分类") }
+    var isAlgorithm: Bool { section == "算法" }
+    var algorithmSet: String { raw.text("algorithm_set").importTrimmed }
+    var codetopRank: Int? {
+        guard isAlgorithm, let value = raw["codetop_rank"]?.number,
+              value.isFinite, value > 0, value <= Double(Int32.max), value.rounded(.towardZero) == value else { return nil }
+        return Int(value)
+    }
+    var codetopLabel: String { codetopRank.map { "CodeTop #\($0)" } ?? "" }
+    var leetcodeID: String { raw.text("leetcode_id").importTrimmed }
+    var difficulty: String { raw.text("difficulty").importTrimmed }
+    var leetcodeURL: String {
+        let external = raw.text("external_url").importTrimmed
+        if !external.isEmpty { return external }
+        let slug = raw.text("slug").importTrimmed
+        return slug.isEmpty ? "" : "https://leetcode.cn/problems/\(slug)/"
+    }
+    var algorithmMetaLabel: String {
+        [codetopLabel, leetcodeID.isEmpty ? "" : "LC \(leetcodeID)", difficulty]
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
+    var solutions: [InterviewAlgorithmSolution] {
+        guard isAlgorithm else { return [] }
+        return raw.records("solutions").compactMap(InterviewAlgorithmSolution.init(raw:))
+    }
+    var answer: String { isAlgorithm ? "" : raw.text("answer") }
+    var answerOptimizedAt: String { raw.text("answer_optimized_at").trimmingCharacters(in: .whitespacesAndNewlines) }
+    var isAnswerOptimized: Bool { !isAlgorithm && (raw["answer_optimized"]?.boolValue == true || !answerOptimizedAt.isEmpty) }
+    var memorizationAnswer: String { raw.text("memorization_answer").trimmingCharacters(in: .whitespacesAndNewlines) }
+    var points: [String] { raw.strings("key_points") }
+    var boundaries: [String] { raw.strings("boundaries") }
+    var hasLegacySections: Bool { !memorizationAnswer.isEmpty || !boundaries.isEmpty }
+    var seen: Int { isAlgorithm ? 0 : Set(raw.strings("seen_in")).count }
+    var personalSeenSources: [String] { isAlgorithm ? [] : raw.strings("personal_seen_in") }
+    var personalSeen: Int { isAlgorithm ? 0 : Set(personalSeenSources).count }
+    var frequencyLabel: String {
+        if isAlgorithm { return "" }
+        if seen == 0 { return personalSeen > 0 ? "个人面经 \(personalSeen) 次" : "待累计面经" }
+        if personalSeen > 0 { return "面经 \(seen) 次（含个人 \(personalSeen) 次）" }
+        return "面经 \(seen) 次"
+    }
+    // Display numbering may change without changing plan, bookmark or history identities.
+    var displayNumber: Int? { projectNumber("display_number") }
+    var displayID: String {
+        guard let number = displayNumber, let separator = id.lastIndex(of: "-") else { return id }
+        return String(id[...separator]) + String(format: "%03d", number)
+    }
+    var priority: Bool { !raw.text("priority").isEmpty }
+    var interviewRank: Int? { projectNumber("interview_rank") }
+    private func projectNumber(_ key: String) -> Int? {
+        guard isScopedEntity, let value = raw[key]?.number,
+              value.isFinite, value > 0, value <= Double(Int32.max), value.rounded(.towardZero) == value else { return nil }
+        return Int(value)
+    }
+    var isDeprecated: Bool { raw.text("status").lowercased() == "deprecated" }
+    var linkedProjectIDs: [String] { raw.strings("linked_project_ids") }
+    var prepared: Bool {
+        !isDeprecated && (isAlgorithm ? !solutions.isEmpty : !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+    var followups: [(question: String, answer: String)] {
+        guard isScopedEntity else { return [] }
+        return (raw["followups"]?.list ?? []).compactMap { value in
+            let q = value.text.isEmpty ? value.object.text("q") : value.text
+            return q.isEmpty ? nil : (q, value.object.text("a"))
+        }
+    }
+}
+
+enum InterviewExperienceKind: String, CaseIterable, Identifiable, Codable, Sendable {
+    case internship
+    case fullTime = "full_time"
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .internship: "实习"
+        case .fullTime: "正职"
+        }
+    }
+}
+
+enum InterviewExperienceConfidentiality: String, CaseIterable, Identifiable, Codable, Sendable {
+    case strict
+    case sanitized
+    case open
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .strict: "严格脱敏"
+        case .sanitized: "常规脱敏"
+        case .open: "公开可展示"
+        }
+    }
+    var guidance: String {
+        switch self {
+        case .strict: "严禁出现真实公司/业务名、表名、内部域名、敏感代码与绝对营收，统一抽象代称并仅保留百分比/数量级。"
+        case .sanitized: "隐藏内网地址、真实表名与敏感业务代码，保留技术本质、数量级与百分比提升。"
+        case .open: "素材已公开或完成脱敏，可直接引用代码符号与指标。"
+        }
+    }
+}
+
+enum InterviewExperienceFocusMix: String, CaseIterable, Identifiable, Sendable {
+    case balanced
+    case technical
+    case business
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .balanced: "实战均衡"
+        case .technical: "技术深挖"
+        case .business: "业务与推进"
+        }
+    }
+    var guidance: String {
+        switch self {
+        case .balanced: "全局与边界 1–2 题 + 核心产出与技术取舍 50% + 性能/排障复盘 25% + 复盘迁移 1–2 题。"
+        case .technical: "聚焦系统架构、高并发/稳定性、底层实现与方案权衡，覆盖脱敏核心代码与性能瓶颈。"
+        case .business: "聚焦业务痛点归因、指标口径、跨团队推进、优先级取舍与 STAR 行为深挖。"
+        }
+    }
+}
+
+enum InterviewSyncSection: String, CaseIterable, Identifiable, Codable, Sendable {
+    case allBank = "all_bank"
+    case projectDocs = "project_docs"
+    case projectBank = "project_bank"
+    case knowledgeBank = "knowledge_bank"
+    case memorizationBank = "memorization_bank"
+    case dailyLists = "daily_lists"
+    case personalInterviews = "personal_interviews"
+    case experienceBank = "experience_bank"
+    case experienceDocs = "experience_docs"
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .allBank: "总题库"
+        case .projectDocs: "项目文档"
+        case .projectBank: "项目题库"
+        case .knowledgeBank: "八股题库"
+        case .memorizationBank: "背诵题库"
+        case .dailyLists: "背诵清单"
+        case .personalInterviews: "个人面经"
+        case .experienceBank: "实习/正职题库"
+        case .experienceDocs: "实习/正职文档"
+        }
+    }
+    static let coreDefaults: Set<InterviewSyncSection> = [
+        .allBank, .projectDocs, .projectBank, .knowledgeBank, .memorizationBank, .dailyLists, .personalInterviews
+    ]
+    static func defaultSelection(hasExperienceQuestions: Bool, hasExperienceDocs: Bool) -> Set<InterviewSyncSection> {
+        var result = coreDefaults
+        if hasExperienceQuestions { result.insert(.experienceBank) }
+        if hasExperienceDocs { result.insert(.experienceDocs) }
+        return result
+    }
+    static func resolve(from config: InterviewRecord, hasExperienceQuestions: Bool, hasExperienceDocs: Bool) -> Set<InterviewSyncSection> {
+        guard case .array(let items) = config["sync_sections"] else {
+            return defaultSelection(hasExperienceQuestions: hasExperienceQuestions, hasExperienceDocs: hasExperienceDocs)
+        }
+        return Set(items.compactMap { InterviewSyncSection(rawValue: $0.text) })
+    }
+}
+struct InterviewPlan: Identifiable, Sendable {
+    var id: String
+    var raw: InterviewRecord
+    var title: String { raw.text("title", id) }
+    var items: [String] { (raw["items"]?.list ?? []).map { $0.text.isEmpty ? $0.object.text("id") : $0.text } }
+    var reviews: Set<String> { Set(raw.strings("reviews")) }
+}
+struct InterviewEvent: Identifiable, Sendable {
+    var raw: InterviewRecord
+    var id: String { raw.text("event_id") }
+    var questionID: String { raw.text("question_id") }
+    var title: String { raw.text("title") }
+    var disposition: String { raw.text("disposition") }
+    var answer: String { raw.text("answer_text") }
+    var score: Int? {
+        guard let n = raw["score"]?.number, n.isFinite,
+              n >= Double(Int.min), n < Double(Int.max) else { return nil }
+        return Int(n)
+    }
+    var countsTowardScore: Bool { disposition == "answered" || disposition == "unknown" }
+    // Self-reported familiarity affects scheduling without inventing an exam score.
+    var reviewScore: Int? { disposition == "known" ? 80 : score }
+    var statusText: String {
+        switch disposition {
+        case "answered": "已回答"
+        case "known": "熟练（自评）"
+        case "unknown": "不会（自评）"
+        case "skipped": "已跳过"
+        default: "待回答"
+        }
+    }
+    var responseText: String { answer.isEmpty ? statusText : answer }
+    var isFollowup: Bool { raw.text("section") == "追问" }
+}
+enum InterviewSelfAssessment: String {
+    case known, unknown
+}
+struct InterviewSession: Identifiable, Sendable {
+    var raw: InterviewRecord
+    var id: String { raw.text("session_id") }
+    var role: String { raw.text("role", "后端工程师") }
+    var active: Bool { raw.text("status") == "active" }
+    var events: [InterviewEvent] {
+        get { raw.records("events").map { InterviewEvent(raw: $0) } }
+        set { raw["events"] = .array(newValue.map { .object($0.raw) }) }
+    }
+    var pending: InterviewEvent? { events.first { $0.disposition.isEmpty } }
+    var plan: InterviewPlan? {
+        guard case .object(let p) = raw["plan"] else { return nil }
+        return InterviewPlan(id: id, raw: p)
+    }
+    var average: Double? {
+        let scores = events.filter(\.countsTowardScore).compactMap(\.score)
+        return scores.isEmpty ? nil : Double(scores.reduce(0, +)) / Double(scores.count)
+    }
+}
+struct InterviewPractice: Sendable {
+    var asked = 0
+    var records: [(date: Date, score: Int?, reviewScore: Int?)] = []
+    var scores: [Int] { records.compactMap(\.score) }
+    var average: Double? { scores.isEmpty ? nil : Double(scores.reduce(0, +)) / Double(scores.count) }
+}
+enum InterviewError: LocalizedError {
+    case message(String)
+    var errorDescription: String? { if case .message(let s) = self { return s }; return nil }
+}
+enum InterviewClock {
+    static var calendar: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone.current
+        return c
+    }
+    static func timestamp(_ date: Date = Date()) -> String {
+        let f = ISO8601DateFormatter(); f.timeZone = calendar.timeZone; f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f.string(from: date)
+    }
+    static func parse(_ text: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+    }
+    static func day(_ date: Date = Date()) -> String {
+        let f = DateFormatter(); f.calendar = calendar; f.timeZone = calendar.timeZone; f.dateFormat = "yyyy-MM-dd"; return f.string(from: date)
+    }
+    static func identifier() -> String {
+        let f = DateFormatter(); f.timeZone = calendar.timeZone; f.dateFormat = "yyyy-MM-dd-HHmmss"
+        return f.string(from: Date()) + "-" + UUID().uuidString.prefix(6).lowercased()
+    }
+}
+
+struct PersonalInterviewItem: Equatable, Hashable, Sendable {
+    var rawQuestion: String
+    var questionID: String
+    var note: String
+
+    init(rawQuestion: String, questionID: String, note: String = "") {
+        self.rawQuestion = rawQuestion
+        self.questionID = questionID
+        self.note = note
+    }
+
+    init(raw: InterviewRecord) {
+        rawQuestion = raw.text("raw_question")
+        questionID = raw.text("question_id")
+        note = raw.text("note")
+    }
+
+    var record: InterviewRecord {
+        var out: InterviewRecord = [
+            "raw_question": .string(rawQuestion),
+            "question_id": .string(questionID)
+        ]
+        if !note.isEmpty { out["note"] = .string(note) }
+        return out
+    }
+}
+
+struct PersonalInterview: Identifiable, Equatable, Sendable {
+    var raw: InterviewRecord
+    var id: String { raw.text("id").isEmpty ? sourceName : raw.text("id") }
+    var sourceName: String { raw.text("source_name").isEmpty ? raw.text("name") : raw.text("source_name") }
+    var company: String { raw.text("company") }
+    var role: String { raw.text("role") }
+    var round: String { raw.text("round") }
+    var date: String { raw.text("date").isEmpty ? raw.text("interview_date") : raw.text("date") }
+    var result: String { raw.text("result") }
+    var projectIDs: [String] { raw.strings("project_ids") }
+    var notes: String { raw.text("notes") }
+    var rawText: String { raw.text("raw_text") }
+    var createdAt: String { raw.text("created_at") }
+    var items: [PersonalInterviewItem] { raw.records("items").map(PersonalInterviewItem.init(raw:)) }
+
+    var displayTitle: String {
+        let parts = [company, round].filter { !$0.isEmpty }
+        return parts.isEmpty ? (sourceName.isEmpty ? "个人面经" : sourceName) : parts.joined(separator: " · ")
+    }
+
+    var subtitle: String {
+        [role, date.isEmpty ? "日期未知" : date].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    var sortKey: String {
+        let d = date.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil ? date : "0000-00-00"
+        return d + "|" + createdAt + "|" + id
+    }
+
+    static let resultOptions = ["待结果", "通过", "未通过"]
+}

@@ -1,0 +1,243 @@
+import SwiftUI
+import AppKit
+import WebKit
+import UniformTypeIdentifiers
+
+enum InterviewDetailTab: Hashable, Identifiable {
+    case question(String)
+    case projectDoc(String)
+    case experienceDoc(String)
+
+    var id: Self { self }
+    var dragIdentifier: String {
+        switch self {
+        case .question(let id): "q:\(id)"
+        case .projectDoc(let id): "d:\(id)"
+        case .experienceDoc(let id): "e:\(id)"
+        }
+    }
+}
+
+struct InterviewDetailTabBar: View {
+    let tabs: [InterviewDetailTab]
+    let activeTab: InterviewDetailTab?
+    let isVisible: Bool
+    let questionsByID: [String: InterviewQuestion]
+    let docsByID: [String: InterviewProjectDoc]
+    var experienceDocsByID: [String: InterviewExperienceDoc] = [:]
+    var onSelect: (InterviewDetailTab) -> Void
+    var onClose: (InterviewDetailTab) -> Void
+    var onCloseOthers: (InterviewDetailTab) -> Void
+    var onCloseRight: (InterviewDetailTab) -> Void
+    var onCloseAll: () -> Void
+    var onMove: (Int, Int) -> Void
+
+    @State private var hoveredTab: InterviewDetailTab?
+    @State private var draggingTab: InterviewDetailTab?
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(tabs) { tab in
+                        tabChip(tab)
+                            .id(tab)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+            }
+            .onChange(of: isVisible ? activeTab : nil, initial: true) { _, target in
+                if let target {
+                    proxy.scrollTo(target, anchor: .center)
+                }
+            }
+        }
+        .frame(height: 36)
+        .background(DQStyle.surface.opacity(0.55))
+        .overlay(alignment: .bottom) { Rectangle().fill(DQStyle.line).frame(height: 1) }
+    }
+
+    private func tabChip(_ tab: InterviewDetailTab) -> some View {
+        let isActive = activeTab == tab
+        let isHovered = hoveredTab == tab
+        let meta = metadata(for: tab)
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+
+        return HStack(spacing: 5) {
+            Image(systemName: meta.icon)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(isActive ? DQStyle.accent : DQStyle.secondary)
+            Text(meta.title)
+                .font(.system(size: 11.5, weight: isActive ? .semibold : .regular))
+                .foregroundStyle(isActive ? Color.primary : DQStyle.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: 165, alignment: .leading)
+            Button {
+                onClose(tab)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(DQStyle.secondary)
+                    .frame(width: 15, height: 15)
+                    .background(Circle().fill(isHovered ? DQStyle.track : .clear))
+            }
+            .buttonStyle(.plain)
+            .opacity(isActive || isHovered ? 1 : 0.35)
+            .help("关闭标签页")
+        }
+        .padding(.leading, 9)
+        .padding(.trailing, 5)
+        .padding(.vertical, 5)
+        .background(
+            shape.fill(isActive ? Color(nsColor: .controlBackgroundColor) : (isHovered ? DQStyle.track.opacity(0.6) : .clear))
+        )
+        .overlay(
+            shape.strokeBorder(isActive ? DQStyle.accent.opacity(0.35) : (isHovered ? DQStyle.line : .clear), lineWidth: 1)
+        )
+        .contentShape(shape)
+        .onTapGesture { onSelect(tab) }
+        .onHover { inside in
+            hoveredTab = inside ? tab : (hoveredTab == tab ? nil : hoveredTab)
+        }
+        .contextMenu {
+            Button("关闭当前标签页") { onClose(tab) }
+            if tabs.count > 1 {
+                Button("关闭其他标签页") { onCloseOthers(tab) }
+                if let idx = tabs.firstIndex(of: tab), idx < tabs.count - 1 {
+                    Button("关闭右侧标签页") { onCloseRight(tab) }
+                }
+                Divider()
+                Button("关闭全部标签页") { onCloseAll() }
+            }
+        }
+        .help(meta.tooltip)
+        .onDrag {
+            draggingTab = tab
+            return NSItemProvider(object: tab.dragIdentifier as NSString)
+        }
+        .onDrop(
+            of: [.text],
+            delegate: TabDropDelegate(target: tab, tabs: tabs, draggingTab: $draggingTab, onMove: onMove)
+        )
+    }
+
+    private struct TabDropDelegate: DropDelegate {
+        let target: InterviewDetailTab
+        let tabs: [InterviewDetailTab]
+        @Binding var draggingTab: InterviewDetailTab?
+        let onMove: (Int, Int) -> Void
+
+        func dropEntered(info: DropInfo) {
+            guard let source = draggingTab,
+                  source != target,
+                  let from = tabs.firstIndex(of: source),
+                  let to = tabs.firstIndex(of: target) else { return }
+            withAnimation(.easeInOut(duration: 0.16)) {
+                onMove(from, to > from ? to + 1 : to)
+            }
+        }
+
+        func dropUpdated(info: DropInfo) -> DropProposal? {
+            DropProposal(operation: .move)
+        }
+
+        func performDrop(info: DropInfo) -> Bool {
+            draggingTab = nil
+            return true
+        }
+    }
+
+    private func metadata(for tab: InterviewDetailTab) -> (icon: String, title: String, tooltip: String) {
+        switch tab {
+        case .projectDoc(let id):
+            let title = docsByID[id]?.title ?? "项目文档"
+            return ("doc.richtext", title, title)
+        case .experienceDoc(let id):
+            let title = experienceDocsByID[id]?.title ?? "实习/正职文档"
+            return ("briefcase", title, title)
+        case .question(let id):
+            guard let q = questionsByID[id] else {
+                return ("text.book.closed", "题目", "题目")
+            }
+            let icon = q.isAlgorithm ? "chevron.left.forwardslash.chevron.right" : "text.book.closed"
+            let label = q.displayID.isEmpty ? q.title : "\(q.displayID) \(q.title)"
+            return (icon, label, "\(q.displayID) · \(q.title)")
+        }
+    }
+}
+
+/// Captures Up/Down arrow keys while in full-width focus mode (`focusDetail == true`)
+/// so the user can step through questions even when the middle list is hidden.
+struct FocusModeKeyMonitor: NSViewRepresentable {
+    var enabled: Bool
+    var onMove: (Int) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(enabled: enabled, onMove: onMove) }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        context.coordinator.install()
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.enabled = enabled
+        context.coordinator.onMove = onMove
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.remove()
+    }
+
+    @MainActor
+    final class Coordinator {
+        var enabled: Bool
+        var onMove: (Int) -> Void
+        private var monitor: Any?
+
+        init(enabled: Bool, onMove: @escaping (Int) -> Void) {
+            self.enabled = enabled
+            self.onMove = onMove
+        }
+
+        func install() {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, self.enabled else { return event }
+                let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+                guard mods.isEmpty else { return event }
+                guard event.keyCode == 126 || event.keyCode == 125 else { return event }
+
+                // Never hijack arrow keys when editing text or interacting with a WebView.
+                if let responder = NSApp.keyWindow?.firstResponder {
+                    if responder is NSTextView || responder is NSTextField || responder is WKWebView {
+                        return event
+                    }
+                    if let view = responder as? NSView, Self.isInsideWebView(view) {
+                        return event
+                    }
+                }
+                self.onMove(event.keyCode == 126 ? -1 : 1)
+                return nil
+            }
+        }
+
+        func remove() {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+        }
+
+        private static func isInsideWebView(_ view: NSView) -> Bool {
+            var cursor: NSView? = view
+            while let current = cursor {
+                if current is WKWebView { return true }
+                cursor = current.superview
+            }
+            return false
+        }
+    }
+}

@@ -1,0 +1,5 @@
+interface:
+  display_name: "Way2Offer 项目源码建库"
+  short_description: "基于项目真实源码自动生成系统全景学习文档、项目面试题库与 Obsidian 双链登记"
+policy:
+  allow_implicit_invocation: true

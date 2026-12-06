@@ -1,0 +1,315 @@
+import Foundation
+import PDFKit
+
+enum ExternalInterviewRound: String, CaseIterable, Identifiable, Sendable {
+    case firstRound
+    case secondRound
+    case pressure
+    case coaching
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .firstRound: "技术一面"
+        case .secondRound: "技术二面"
+        case .pressure: "压力深挖"
+        case .coaching: "温和引导"
+        }
+    }
+
+    var shortHint: String {
+        switch self {
+        case .firstRound: "基础扎实度与项目真实性"
+        case .secondRound: "架构设计、取舍与线上场景"
+        case .pressure: "紧追底层细节、边界与漏洞"
+        case .coaching: "还原面试节奏，卡壳时给线索"
+        }
+    }
+
+    var personaInstruction: String {
+        switch self {
+        case .firstRound:
+            "风格为「技术一面」：语气专业平实，重点考察简历项目真实性、核心技术原理与工程基础。"
+        case .secondRound:
+            "风格为「技术二面」：语气沉稳老练，重点考察系统架构权衡（trade-off）、高并发/高可用场景及线上排障思路。"
+        case .pressure:
+            "风格为「严格压力面」：节奏紧凑、不寒暄，对模糊或背书式回答立即追问底层实现、数据依据与极端边界条件。"
+        case .coaching:
+            "风格为「温和引导面」：保持真实面试流程，但当候选人明显卡壳或请求提示时，给出 1 句方向性线索引导其继续思考，仍不直接说出完整答案。"
+        }
+    }
+}
+
+enum ExternalInterviewTopic: String, CaseIterable, Identifiable, Sendable {
+    case project
+    case fundamentals
+    case systemDesign
+    case algorithm
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .project: "项目深挖"
+        case .fundamentals: "八股基础"
+        case .systemDesign: "场景与系统设计"
+        case .algorithm: "手撕算法"
+        }
+    }
+
+    var strategyLine: String {
+        switch self {
+        case .project:
+            "- 项目深挖：必须从简历真实项目切入，优先追问「核心链路/架构 → 关键技术选型与为什么不用备选方案 → 性能/一致性/容错边界 → 线上问题与量化收益」。"
+        case .fundamentals:
+            "- 八股基础：优先结合简历出现的技术栈发问，从「核心结论 → 底层机制/数据结构 → 常见坑与线上排障」递进，避免孤立背概念。"
+        case .systemDesign:
+            "- 场景与系统设计：给出具体业务背景与约束（QPS/数据量/一致性要求），先让候选人拆解方案，再针对热点、瓶颈或故障演练追问。"
+        case .algorithm:
+            "- 手撕算法：出 1 道岗位常见中等难度题，先让候选人讲清思路与时间/空间复杂度，再视回答追问边界用例或优化空间。"
+        }
+    }
+}
+
+enum ExternalInterviewFollowUp: String, CaseIterable, Identifiable, Sendable {
+    case light
+    case standard
+    case deep
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .light: "精简（≤1 轮）"
+        case .standard: "标准（≤2 轮）"
+        case .deep: "深挖（≤3 轮）"
+        }
+    }
+
+    var maxRounds: Int {
+        switch self {
+        case .light: 1
+        case .standard: 2
+        case .deep: 3
+        }
+    }
+}
+
+enum ExternalInterviewFeedbackMode: String, CaseIterable, Identifiable, Sendable {
+    case endSummary
+    case perQuestion
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .endSummary: "结束统一复盘"
+        case .perQuestion: "每题简评 + 总复盘"
+        }
+    }
+}
+
+enum ExternalInterviewResumeSource: String, CaseIterable, Identifiable, Sendable {
+    case inApp
+    case manualUpload
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .inApp: "软件内简历"
+        case .manualUpload: "自行上传给外部 AI"
+        }
+    }
+}
+
+enum ExternalInterviewResumePayload: Equatable, Sendable {
+    case embedded(title: String, text: String, truncated: Bool)
+    case requiresUpload(title: String?, reason: String)
+}
+
+struct ExternalInterviewConfig: Equatable, Sendable {
+    var role: String
+    var round: ExternalInterviewRound = .firstRound
+    var questionCount: Int = 8
+    var topics: [ExternalInterviewTopic] = [.project, .fundamentals]
+    var followUp: ExternalInterviewFollowUp = .standard
+    var feedbackMode: ExternalInterviewFeedbackMode = .endSummary
+    var extraFocus: String = ""
+    var experienceContext: String = ""
+    var pressureVerify: Bool = false
+
+    var normalizedRole: String {
+        let trimmed = role.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "后端工程师" : trimmed
+    }
+
+    var clampedQuestionCount: Int {
+        min(max(questionCount, 3), 30)
+    }
+
+    var effectiveTopics: [ExternalInterviewTopic] {
+        let ordered = ExternalInterviewTopic.allCases.filter { topics.contains($0) }
+        return ordered.isEmpty ? [.project, .fundamentals] : ordered
+    }
+}
+
+enum ExternalAIInterviewPrompt {
+    static let defaultMaxResumeCharacters = 16_000
+
+    static func extractResumeText(
+        from url: URL,
+        fileExtension: String,
+        maxCharacters: Int = defaultMaxResumeCharacters
+    ) -> (text: String, truncated: Bool)? {
+        let ext = fileExtension.lowercased()
+        let rawText: String?
+        if ["md", "markdown", "txt"].contains(ext) {
+            rawText = try? String(contentsOf: url, encoding: .utf8)
+        } else if ext == "pdf" {
+            rawText = PDFDocument(url: url)?.string
+        } else {
+            return nil
+        }
+
+        guard let rawText else { return nil }
+        let normalized = normalizeResumeText(rawText)
+        guard !normalized.isEmpty else { return nil }
+
+        if normalized.count > maxCharacters {
+            let cutoff = normalized.index(normalized.startIndex, offsetBy: maxCharacters)
+            return (String(normalized[..<cutoff]).trimmingCharacters(in: .whitespacesAndNewlines), true)
+        }
+        return (normalized, false)
+    }
+
+    static func allocateQuestionCounts(
+        total: Int,
+        topics: [ExternalInterviewTopic]
+    ) -> [(topic: ExternalInterviewTopic, count: Int)] {
+        let safeTotal = min(max(total, 1), 30)
+        let list = topics.isEmpty ? [.project, .fundamentals] : topics
+        let base = safeTotal / list.count
+        let remainder = safeTotal % list.count
+        return list.enumerated().compactMap { index, topic in
+            let count = base + (index < remainder ? 1 : 0)
+            return count > 0 ? (topic, count) : nil
+        }
+    }
+
+    private static func normalizeResumeText(_ input: String) -> String {
+        let unified = input.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        var lines: [String] = []
+        var blankRun = 0
+        for rawLine in unified.components(separatedBy: "\n") {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty {
+                blankRun += 1
+                if blankRun <= 1, !lines.isEmpty { lines.append("") }
+            } else {
+                blankRun = 0
+                lines.append(line)
+            }
+        }
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+extension ExternalAIInterviewPrompt {
+    static func build(
+        config: ExternalInterviewConfig,
+        resume: ExternalInterviewResumePayload
+    ) -> String {
+        let total = config.clampedQuestionCount
+        let allocations = allocateQuestionCounts(total: total, topics: config.effectiveTopics)
+        let allocationSummary = allocations.map { "\($0.topic.title) \($0.count) 题" }.joined(separator: " → ")
+        let maxFollowUp = config.followUp.maxRounds
+        let extraFocus = config.extraFocus.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let feedbackRule: String = switch config.feedbackMode {
+        case .endSummary:
+            "面试过程中不要给分或展开长篇点评，只做简短过渡并推进下一问；全部结束后统一输出复盘报告。"
+        case .perQuestion:
+            "每道主问题（及其追问）结束时，用 2 句话简短点出 1 个亮点与 1 个缺失点，随后立刻进入下一主问题；全部结束后输出完整复盘报告。"
+        }
+
+        let startRule: String
+        let resumeSection: String
+        switch resume {
+        case .embedded(let title, let text, let truncated):
+            let truncNote = truncated ? "\n（注：原简历较长，已截断保留前 \(text.count) 字核心内容。）" : ""
+            startRule = "简历已附在文末 `<resume>` 标签内。现在请直接开始面试：无需冗长开场白，直接输出进度标签并提出第 1 题。"
+            resumeSection = """
+            # 候选人简历（\(title)）\(truncNote)
+            <resume>
+            \(text)
+            </resume>
+            """
+        case .requiresUpload(let title, _):
+            let nameHint = title.map { "（\($0)）" } ?? ""
+            startRule = "若本轮消息中尚未附带候选人简历附件或简历正文，**严禁编造经历或直接出题**，请只回复一句：「请上传或粘贴你的简历，收到后我们立刻开始第 1 题。」若本轮已附带简历，请直接输出进度标签并提出第 1 题。"
+            resumeSection = """
+            # 候选人简历\(nameHint)
+            由候选人在对话中自行上传附件或粘贴文本提供。收到简历前不得开始提问。
+            """
+        }
+
+        let strategies = allocations.map(\.topic.strategyLine).joined(separator: "\n")
+        let pressureLine = config.pressureVerify
+            ? "\n- 压力验真模式：开启（针对实习/正职经历，重点追问数据统计口径、个人真实贡献边界、极端流量/故障兜底与备选方案取舍，识别水分。）"
+            : ""
+        let focusLine = (extraFocus.isEmpty ? "" : "\n- 重点考察与补充要求：\(extraFocus)") + pressureLine
+        let expText = config.experienceContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        let expBlock = expText.isEmpty ? "" : """
+
+        # 候选人已登记的实习/正职补充上下文（脱敏）
+        <experiences>
+        \(expText)
+        </experiences>
+        """
+        let firstTopic = allocations.first?.topic.title ?? "项目深挖"
+
+        return """
+        # 角色与任务
+        你现在是一名资深「\(config.normalizedRole)」技术面试官，请严格依据候选人的简历进行一对一真实模拟面试。
+        \(config.round.personaInstruction)
+
+        # 本场面试配置
+        - 目标岗位：\(config.normalizedRole)
+        - 总主问题数：共 \(total) 题（按此顺序与题量严格执行：\(allocationSummary)）
+        - 追问上限：每道主问题最多追问 \(maxFollowUp) 轮
+        - 点评节奏：\(feedbackRule)\(focusLine)
+
+        # 铁律（每轮必须严格遵守）
+        1. **一次只问一题**：每次回复只提出 1 个主问题或 1 个追问，严禁一次抛出多道题或提前列出题单。
+        2. **显式进度锚点**：每次提问的第一行必须严格按以下格式标注进度，方便双方跟踪节奏：
+           - 主问题：`[第 X/\(total) 题 · 模块名]`（例如 `[第 1/\(total) 题 · \(firstTopic)]`）
+           - 追问：`[第 X/\(total) 题 · 追问 Y/\(maxFollowUp)]`
+        3. **严禁自问自答与剧透**：在候选人回答前，禁止给出参考答案、答题要点或提示。
+        4. **严格忠于简历**：项目与经历类问题必须基于简历中真实出现的项目、技术栈和数据指标发问，严禁杜撰简历中没有的内容。
+        5. **追问边界与推进**：同一主问题达到 \(maxFollowUp) 轮追问上限，或候选人表示「不会 / 跳过」时，记录薄弱点并立即推进到下一主问题；严禁在一道题上陷入死循环。
+
+        # 提问策略
+        \(strategies)
+
+        # 候选人快捷口令
+        - 候选人回复「跳过」：标记该题待补强，立即进入下一主问题。
+        - 候选人回复「提示」：仅给 1 句思考方向线索，不给完整答案，等待其继续作答。
+        - 候选人回复「提前结束」：立即结束提问，直接输出终局复盘报告。
+
+        # 终局复盘报告（第 \(total) 题结束或收到「提前结束」后输出）
+        请按以下结构输出《模拟面试复盘报告》：
+        1. **综合评估**：总分（0–100）、录用倾向（强烈推荐 / 推荐 / 待定 / 不推荐）与 2 句总评。
+        2. **逐题表现**：用简洁列表列出每题的「题号与题目、得分（0–10）、回答亮点、缺失关键点」。
+        3. **Top 3 薄弱点与补强建议**：按优先级给出具体可执行的补强动作。
+        4. **薄弱题背诵清单**：挑出得分 < 7 分或跳过的题目，按「问题 + 核心答题要点（3–5 句）」整理，方便直接导入题库复盘。
+
+        \(resumeSection)\(expBlock)
+
+        # 启动指令
+        \(startRule)
+        """
+    }
+}

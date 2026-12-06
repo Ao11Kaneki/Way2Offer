@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 320" width="760" height="320" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+  <style>
+    @keyframes raceMove { 0%,12% { transform: translateX(0); opacity: 1; } 45%,75% { transform: translateX(132px); opacity: 1; } 90%,100% { transform: translateX(132px); opacity: 0.25; } }
+    @keyframes badFlash { 0%,40% { opacity: 0.15; } 50%,80% { opacity: 1; } 92%,100% { opacity: 0.15; } }
+    @keyframes luaPass { 0%,10% { transform: translateX(0); opacity: 1; } 38%,78% { transform: translateX(132px); opacity: 1; } 92%,100% { transform: translateX(132px); opacity: 0.25; } }
+    @keyframes luaBlock { 0%,24% { transform: translateX(0); opacity: 1; } 50%,78% { transform: translateX(88px); opacity: 1; } 92%,100% { transform: translateX(88px); opacity: 0.25; } }
+    @keyframes delPulse { 0%,34% { fill: #dcfce7; stroke: #16a34a; } 45%,82% { fill: #fee2e2; stroke: #dc2626; } 95%,100% { fill: #dcfce7; stroke: #16a34a; } }
+    .race { animation: raceMove 5.5s ease-in-out infinite; }
+    .bad { animation: badFlash 5.5s ease-in-out infinite; }
+    .pass { animation: luaPass 5.5s ease-in-out infinite; }
+    .block { animation: luaBlock 5.5s ease-in-out infinite; }
+    .keybox { animation: delPulse 5.5s ease-in-out infinite; }
+  </style>
+  <rect x="2" y="2" width="756" height="316" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="2"/>
+  <text x="24" y="34" font-size="17" font-weight="700" fill="#0f172a">为什么验证码校验必须放进 Redis Lua 单线程原子执行？</text>
+  <text x="24" y="56" font-size="12.5" fill="#64748b">对比：Java 拆分 GET+DEL 在并发窗口出现双花 vs consume-code.lua 单线程原子抹除 Key</text>
+
+  <!-- 左侧：错误并发 -->
+  <rect x="24" y="74" width="346" height="222" rx="10" fill="#fff1f2" stroke="#fecdd3"/>
+  <text x="40" y="98" font-size="14" font-weight="700" fill="#be123c">❌ Java 拆分 GET 与 DEL（存在竞态窗口）</text>
+  <rect x="232" y="130" width="120" height="84" rx="8" fill="#ffffff" stroke="#fda4af" stroke-width="1.5"/>
+  <text x="292" y="154" text-anchor="middle" font-size="12" font-weight="700" fill="#334155">Redis</text>
+  <text x="292" y="176" text-anchor="middle" font-size="11.5" fill="#475569">code:139... = 834921</text>
+  <text x="292" y="198" text-anchor="middle" font-size="11" fill="#e11d48">A DEL 前 B 已 GET 到</text>
+  <g class="race">
+    <rect x="38" y="128" width="82" height="34" rx="6" fill="#e11d48"/>
+    <text x="79" y="149" text-anchor="middle" font-size="12" font-weight="600" fill="#ffffff">请求 A 834921</text>
+    <rect x="38" y="176" width="82" height="34" rx="6" fill="#f43f5e"/>
+    <text x="79" y="197" text-anchor="middle" font-size="12" font-weight="600" fill="#ffffff">请求 B 834921</text>
+  </g>
+  <g class="bad">
+    <rect x="44" y="232" width="306" height="44" rx="8" fill="#ffe4e6" stroke="#e11d48" stroke-dasharray="4 3"/>
+    <text x="197" y="251" text-anchor="middle" font-size="12.5" font-weight="700" fill="#9f1239">双双 GET == 834921 → 同一验证码登录 2 次</text>
+    <text x="197" y="268" text-anchor="middle" font-size="11" fill="#be123c">仅靠业务层延时 DEL 无法挡住并发重放</text>
+  </g>
+
+  <!-- 右侧：正确 Lua 原子 -->
+  <rect x="390" y="74" width="346" height="222" rx="10" fill="#f0fdf4" stroke="#bbf7d0"/>
+  <text x="406" y="98" font-size="14" font-weight="700" fill="#15803d">✅ consume-code.lua 单线程原子比对 + DEL</text>
+  <rect class="keybox" x="594" y="128" width="124" height="88" rx="8" stroke-width="1.8"/>
+  <text x="656" y="152" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">Redis 单线程队列</text>
+  <text x="656" y="174" text-anchor="middle" font-size="11.5" fill="#334155">GET + DEL 不可打断</text>
+  <text x="656" y="196" text-anchor="middle" font-size="11" fill="#15803d">A 执行完 Key 即消失</text>
+  <g class="pass">
+    <rect x="404" y="128" width="82" height="34" rx="6" fill="#16a34a"/>
+    <text x="445" y="149" text-anchor="middle" font-size="12" font-weight="600" fill="#ffffff">请求 A → 返回 1</text>
+  </g>
+  <g class="block">
+    <rect x="404" y="176" width="82" height="34" rx="6" fill="#64748b"/>
+    <text x="445" y="197" text-anchor="middle" font-size="12" font-weight="600" fill="#ffffff">请求 B → 返回 0</text>
+  </g>
+  <line x1="576" y1="170" x2="576" y2="216" stroke="#dc2626" stroke-width="3" stroke-linecap="round"/>
+  <rect x="410" y="232" width="306" height="44" rx="8" fill="#dcfce7" stroke="#22c55e"/>
+  <text x="563" y="251" text-anchor="middle" font-size="12.5" font-weight="700" fill="#166534">A 消费成功并立即 DEL；B 读空直接被拒</text>
+  <text x="563" y="268" text-anchor="middle" font-size="11" fill="#15803d">注：输错验证码时脚本返回 0 且保留正确码</text>
+</svg>

@@ -1,0 +1,117 @@
+import AppKit
+import Foundation
+import Testing
+@testable import Way2Offer
+
+@MainActor
+struct QuickNoteTests {
+    @Test func storeGroupsByDateSearchesAndPersistsAcrossReload() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("way2offer-notes-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("quick-notes.json")
+
+        let store = QuickNoteStore(storageURL: file)
+        let n1 = store.createNote(title: "Redis 缓存穿透", content: "布隆过滤器误判率怎么算？", dayKey: "2026-12-04")
+        let n2 = store.createNote(title: "MySQL MVCC", content: "ReadView 何时生成？", dayKey: "2026-12-06")
+        let n3 = store.createNote(title: "", content: "只写正文第一行作为标题", dayKey: "2026-12-06")
+
+        let groups = store.dayGroups()
+        #expect(groups.map(\.dayKey) == ["2026-12-06", "2026-12-04"])
+        #expect(groups[0].notes.count == 2)
+        #expect(n3.displayTitle == "只写正文第一行作为标题")
+
+        let filtered = store.dayGroups(matching: "MVCC")
+        #expect(filtered.count == 1)
+        #expect(filtered[0].notes.map(\.id) == [n2.id])
+
+        store.updateNote(id: n1.id, content: "布隆过滤器 + 空值缓存对比")
+        store.flushPendingSave()
+
+        let reloaded = QuickNoteStore(storageURL: file)
+        #expect(reloaded.notes.count == 3)
+        #expect(reloaded.note(id: n1.id)?.content == "布隆过滤器 + 空值缓存对比")
+
+        reloaded.deleteNotes(ids: [n2.id, n3.id])
+        #expect(reloaded.notes.map(\.id) == [n1.id])
+    }
+
+    @Test func agentPromptIncludesAllSelectedContextsAndParameters() {
+        let notes = [
+            QuickNote(title: "线程池拒绝策略", content: "CallerRunsPolicy 在高并发下会不会拖垮 Tomcat 线程？", dayKey: "2026-12-06"),
+            QuickNote(title: "Redisson 看门狗机制", content: "", dayKey: "2026-12-05")
+        ]
+        let config = QuickNoteAgentPromptConfig(
+            scopeLabel: "勾选便签",
+            targetRole: "Java 后端工程师",
+            style: .sourceCodeVerify,
+            projects: [
+                QuickNoteProjectContext(
+                    id: "seckill",
+                    name: "高并发秒杀系统",
+                    techStack: ["Java", "Redis", "Kafka"],
+                    sourceRoot: "/tmp/seckill",
+                    docRefs: [("全景架构", "/tmp/docs/seckill.md")]
+                )
+            ],
+            experiences: [
+                QuickNoteExperienceContext(
+                    id: "exp1",
+                    kindTitle: "实习",
+                    name: "交易链路优化",
+                    meta: "某大厂 · 交易组",
+                    techStack: ["Go", "MySQL"],
+                    workspaceRoot: "/tmp/work",
+                    docRefs: [("实习复盘", "/tmp/docs/exp.md")]
+                )
+            ],
+            knowledgeTopics: ["Java 并发", "Redis"],
+            includeAlgorithm: true,
+            libraryRootPath: "/tmp/InterviewLibrary",
+            numberByNote: true,
+            includeFollowUps: true,
+            includePitfalls: true,
+            suggestBankAdditions: true,
+            extraInstruction: "重点结合字节二面视角回答"
+        )
+
+        let prompt = QuickNoteAgentPrompt.build(notes: notes, config: config)
+        #expect(prompt.contains("Java 后端工程师"))
+        #expect(prompt.contains("高并发秒杀系统"))
+        #expect(prompt.contains("/tmp/seckill"))
+        #expect(prompt.contains("交易链路优化"))
+        #expect(prompt.contains("Java 并发、Redis"))
+        #expect(prompt.contains("关联算法视角"))
+        #expect(prompt.contains("/tmp/InterviewLibrary"))
+        #expect(prompt.contains("源码与工程核验"))
+        #expect(prompt.contains("面试高频追问"))
+        #expect(prompt.contains("题库沉淀建议"))
+        #expect(prompt.contains("重点结合字节二面视角回答"))
+        #expect(prompt.contains("[便签 1] 线程池拒绝策略（日期：2026-12-06）"))
+        #expect(prompt.contains("[便签 2] Redisson 看门狗机制（日期：2026-12-05）"))
+        #expect(prompt.contains("仅记录了标题"))
+    }
+
+    @Test func windowManagerSupportsMultipleMovableFloatingWindowsAndPinToggle() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("way2offer-notewin-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let noteStore = QuickNoteStore(storageURL: dir.appendingPathComponent("notes.json"))
+        let interview = InterviewStore(preferences: UserDefaults(suiteName: "QuickNoteTests-\(UUID().uuidString)")!)
+        let quota = QuotaStore(storageURL: dir.appendingPathComponent("ws.w2odata"), preferences: nil)
+        let manager = QuickNoteWindowManager()
+
+        let a = manager.createAndOpenWindow(noteStore: noteStore, interview: interview, quota: quota)
+        let b = manager.createAndOpenWindow(noteStore: noteStore, interview: interview, quota: quota)
+        #expect(manager.openNoteIDs == [a.id, b.id])
+        #expect(!manager.isPinned(a.id))
+
+        manager.togglePin(for: a.id)
+        #expect(manager.isPinned(a.id))
+        manager.togglePin(for: a.id)
+        #expect(!manager.isPinned(a.id))
+
+        manager.closeWindow(for: a.id)
+        manager.closeWindow(for: b.id)
+        #expect(manager.openNoteIDs.isEmpty)
+    }
+}

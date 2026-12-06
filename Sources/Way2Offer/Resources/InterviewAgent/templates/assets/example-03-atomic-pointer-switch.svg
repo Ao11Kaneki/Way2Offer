@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 320" width="760" height="320" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+  <style>
+    @keyframes buildBar { 0%,12% { width: 20px; } 45%,70% { width: 176px; } 90%,100% { width: 20px; } }
+    @keyframes ptrFlip { 0%,52% { transform: translateY(0); } 65%,92% { transform: translateY(84px); } 100% { transform: translateY(0); } }
+    @keyframes g1Ready { 0%,50% { fill: #fffbeb; stroke: #f59e0b; } 64%,92% { fill: #dcfce7; stroke: #16a34a; } 100% { fill: #fffbeb; stroke: #f59e0b; } }
+    .bbar { animation: buildBar 6s ease-in-out infinite; }
+    .ptr { animation: ptrFlip 6s ease-in-out infinite; }
+    .g1box { animation: g1Ready 6s ease-in-out infinite; }
+  </style>
+  <rect x="2" y="2" width="756" height="316" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="2"/>
+  <text x="24" y="34" font-size="17" font-weight="700" fill="#0f172a">PG + Chroma 无分布式事务：先建隐身新代 G1，再短事务原子切 active</text>
+  <text x="24" y="56" font-size="12.5" fill="#64748b">构建期全程对线上读隐身；核对 Chroma 向量数 == 分块数后，锁项目行一次性切换指针，零半成品暴露</text>
+
+  <!-- 左：active 指针翻牌器 -->
+  <rect x="24" y="82" width="182" height="150" rx="10" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="115" y="106" text-anchor="middle" font-size="13" font-weight="700" fill="#1d4ed8">nexus_active_index</text>
+  <g class="ptr">
+    <rect x="38" y="116" width="154" height="34" rx="8" fill="#2563eb"/>
+    <text x="115" y="137" text-anchor="middle" font-size="12" font-weight="700" fill="#ffffff">👉 active 指向</text>
+  </g>
+  <text x="115" y="216" text-anchor="middle" font-size="11" fill="#475569">线上查询无锁直读 active</text>
+
+  <!-- 右上：旧代 G0 -->
+  <rect x="234" y="82" width="502" height="68" rx="10" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="252" y="108" font-size="13" font-weight="700" fill="#334155">旧代 G0 (ready) ｜ Chroma: nexus-G0</text>
+  <text x="252" y="132" font-size="11.5" fill="#475569">构建 G1 期间稳稳承接全部线上查询；配置一致的未改段落，向量按内容 SHA-256 直接复用给 G1</text>
+
+  <!-- 右下：新代 G1 -->
+  <rect class="g1box" x="234" y="166" width="502" height="84" rx="10" stroke-width="2"/>
+  <text x="252" y="190" font-size="13" font-weight="700" fill="#0f172a">新代 G1 (building → ready) ｜ Chroma: nexus-G1</text>
+  <rect x="252" y="200" width="180" height="14" rx="4" fill="#e2e8f0"/>
+  <rect class="bbar" x="252" y="200" width="20" height="14" rx="4" fill="#16a34a"/>
+  <text x="444" y="211" font-size="11" font-weight="600" fill="#334155">E5 ONNX (384维) 写入新块并校验计数 == 分块数</text>
+  <text x="252" y="236" font-size="11" fill="#15803d">极短 PG 事务：FOR UPDATE 锁项目 → 复查连接未撤权 → 置 G1 ready + 切 active_index = G1</text>
+
+  <rect x="24" y="264" width="712" height="38" rx="8" fill="#fff1f2" stroke="#fecdd3"/>
+  <text x="380" y="288" text-anchor="middle" font-size="11.5" font-weight="600" fill="#be123c">失败安全：任一页失败立刻整体中止；只有确认状态能改 failed 时才清理 Chroma 集合，绝不误删已发布索引</text>
+</svg>

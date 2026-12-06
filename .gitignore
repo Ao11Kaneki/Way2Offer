@@ -1,0 +1,73 @@
+# macOS 文件系统元数据
+.DS_Store
+._*
+.AppleDouble/
+.LSOverride
+
+# SwiftPM / Xcode 构建产物与本机元数据
+.build/
+.swiftpm/
+DerivedData/
+/build/
+/Build/
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.xcscmblueprint
+
+# 应用、安装包和调试符号；发布到 GitHub Releases
+/dist/
+*.app/
+*.appex/
+*.xcarchive/
+*.dSYM/
+*.dSYM.zip
+*.dmg
+*.pkg
+*.ipa
+
+# Python 工程生成脚本的缓存与虚拟环境
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 本地环境配置及签名私钥 / 描述文件
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.p12
+*.pfx
+*.mobileprovision
+*.provisionprofile
+*.private-key.pem
+
+# 若将项目根目录选为数据目录，避免上传个人学习记录
+/Way2Offer.json
+/Way2Offer.w2odata
+/Way2Offer-v1-*.json
+/quick-notes.json
+/DailyQuota.json
+/DailyQuota.dqdata
+/DailyQuota-v1-*.json
+/WidgetWorkspace.json
+/Widgets/WidgetWorkspace.json
+
+# 应提交：Sources、Tests、Widgets、Packaging、scripts、README、Package.swift、
+# Xcode project.pbxproj 与 xcshareddata。Packaging/Way2Offer.icns 是构建资源。
+# Package.resolved（若将来产生）也应提交，固定应用依赖版本。
+
+# 根目录限定的编辑器与 AI 工具本机配置（用前导斜杠锚定，
+# 避免误伤 Sources/Way2Offer/Resources/InterviewAgent/ 下随 app 分发的 .agents/.cursor/.github 模板）
+/.agents/
+/.vscode/
+/.claude/
+/.zcode/
+/.cursor/
+/.windsurf/
+
+# 运行日志与工具缓存
+*.log
+.pytest_cache/
+.ruff_cache/

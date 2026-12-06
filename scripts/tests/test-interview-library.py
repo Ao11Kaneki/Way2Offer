@@ -1,0 +1,587 @@
+#!/usr/bin/env python3
+"""Exercise the shipped Agent tool in a disposable runtime library."""
+import json
+import hashlib
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TEMPLATES = Path(__file__).resolve().parents[2] / 'Sources/Way2Offer/Resources/InterviewAgent'
+
+class LibraryToolTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        shutil.copytree(TEMPLATES, self.root, dirs_exist_ok=True)
+        (self.root / 'data').mkdir()
+        self.source = self.root / 'src/Service.java'
+        self.source.parent.mkdir()
+        self.source.write_text('class Service { void cache() {} }')
+        self.write('data/bank.json', {'projects': [{'id':'p', 'name':'项目', 'prefix':'PJ', 'source_root':str(self.source.parent)}], 'questions': [], 'unknown':{'keep':True}})
+        self.write('data/coach-config.json', {'priority_tag':'重点高频'})
+    def tearDown(self):
+        self.temp.cleanup()
+    def write(self, name, value):
+        (self.root / name).write_text(json.dumps(value, ensure_ascii=False))
+    def read(self, name):
+        return json.loads((self.root / name).read_text())
+    def run_tool(self, *args, success=True, preview=True):
+        if args[0] == 'import' and '--dry-run' not in args and '--preview-token' not in args and preview:
+            result = self.run_tool(*args, '--dry-run', success=success)
+            if not success:
+                return result
+            token = result.stdout.split('preview_token: ')[1].strip()
+            args = (*args, '--preview-token', token)
+        result = subprocess.run([sys.executable, str(self.root / 'tools/library.py'), *args], capture_output=True, text=True)
+        self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+        return result
+    def packet(self, **question):
+        q = {'title':'缓存穿透', 'section':'八股', 'topic':'Redis', 'answer':'先区分问题，再选择空值缓存或布隆过滤器。', 'memorization_answer':'1. **穿透**：不存在的数据可缓存空值。\n2. **边界**：布隆过滤器可能误判。', 'key_points':['空值缓存'], 'boundaries':['误判边界']}
+        q.update(question)
+        self.write_packet([q])
+    def write_packet(self, questions):
+        bank = self.read('data/bank.json')
+        for q in questions:
+            matches = [old for old in bank['questions'] if old['id'] == q.get('id') or old['title'] == q.get('title')]
+            q.setdefault('review', {'search_keywords':['缓存穿透','布隆过滤器','不存在的数据'], 'candidate_ids':[old['id'] for old in matches], 'decision':'match' if matches else 'new', 'reason':'已比较候选题的考点与场景', 'topic_reason':'按主要技术机制选择主题', 'status':'verified', 'evidence':[]})
+            if q.get('section') == '项目':
+                q['review']['evidence'] = [{'path':str(self.source), 'symbol':'Service.cache', 'sha256':hashlib.sha256(self.source.read_bytes()).hexdigest(), 'note':'验证缓存入口的实际实现'}]
+        self.write('packet.json', {'workflow_version':2, 'source':{'name':'2026-11-02 公司 一面', 'raw_text':'面经原文'}, 'coverage':[{'text':'面经原文', 'question_indexes':list(range(len(questions))), 'reason':'按实际考点拆题'}], 'questions':questions})
+    def test_dry_run_then_idempotent_import_preserves_unknown_data(self):
+        self.packet()
+        before = (self.root / 'data/bank.json').read_bytes()
+        self.run_tool('import', str(self.root / 'packet.json'), '--dry-run')
+        self.assertEqual((self.root / 'data/bank.json').read_bytes(), before)
+        self.assertFalse((self.root / 'data/backups').exists())
+        self.run_tool('import', str(self.root / 'packet.json'))
+        self.run_tool('import', str(self.root / 'packet.json'))
+        bank = self.read('data/bank.json')
+        self.assertEqual(len(bank['questions']), 1)
+        self.assertEqual(len(bank['questions'][0]['seen_in']), 1)
+        self.assertEqual(bank['unknown'], {'keep':True})
+        self.assertNotIn('review', bank['questions'][0])
+        self.assertEqual(len(list((self.root / 'data/backups').glob('*.json'))), 2)
+        self.run_tool('validate'); self.run_tool('finalize')
+        self.assertFalse((self.root / 'data/.export-pending.json').exists())
+    def test_project_ranking_validation_and_same_rank_across_projects(self):
+        bank = self.read('data/bank.json')
+        bank['projects'].append({'id': 'other', 'name': '另一个项目'})
+        def question(qid, project='p', rank=1, section='项目'):
+            return {'id': qid, 'title': qid, 'section': section, 'project_id': project, 'answer': '当前答案', 'interview_rank': rank}
+        bank['questions'] = [question('A'), question('B', project='other')]
+        self.write('data/bank.json', bank); self.run_tool('validate')
+        for value in [None, True, '1', 0, -1, 1.5, 2147483648]:
+            bank['questions'] = [question('A', rank=value)]
+            self.write('data/bank.json', bank); self.run_tool('validate', success=False)
+        bank['questions'] = [question('A'), question('B')]
+        self.write('data/bank.json', bank); self.run_tool('validate', success=False)
+        bank['questions'] = [question('A', section='八股')]
+        self.write('data/bank.json', bank); self.run_tool('validate', success=False)
+    def test_import_keeps_existing_rank_and_ranking_finalize_checks_expected_values(self):
+        self.packet(); self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
+        bank = self.read('data/bank.json'); q = bank['questions'][0]
+        q.update(section='项目', project_id='p', interview_rank=2, followups=[{'q':'一', 'a':'答一'}, {'q':'二', 'a':'答二'}])
+        self.write('data/bank.json', bank)
+        self.write_packet([{'id': q['id']}]); self.run_tool('import', str(self.root / 'packet.json'), '--project-interview', 'p'); self.run_tool('finalize')
+        self.assertEqual(self.read('data/bank.json')['questions'][0]['interview_rank'], 2)
+        self.write('data/.export-pending.json', {'question_ids': [], 'ranking_question_ids': [q['id']], 'ranking_expected': {q['id']: 1}})
+        self.run_tool('finalize', success=False)
+        self.assertTrue((self.root/'data/.export-pending.json').exists())
+        self.write('data/.export-pending.json', {'question_ids': [], 'ranking_question_ids': [q['id']], 'ranking_expected': {q['id']: 2}})
+        self.run_tool('finalize'); self.assertFalse((self.root/'data/.export-pending.json').exists())
+    def test_display_numbers_and_optional_frequency_validate(self):
+        bank = self.read('data/bank.json')
+        q = {'id': 'PJ-034', 'title': '项目介绍', 'section': '项目', 'project_id': 'p', 'answer': '答案',
+             'display_number': 1, 'archived_seen_in': ['旧面经'], 'frequency_reset_at': '2026-11-16'}
+        bank['questions'] = [q]
+        self.write('data/bank.json', bank); self.run_tool('validate')
+        for value in [None, True, '1', 0, -1, 1.5, 2147483648]:
+            q['display_number'] = value
+            self.write('data/bank.json', bank); self.run_tool('validate', success=False)
+        q['display_number'] = 1
+        bank['questions'].append({**q, 'id': 'PJ-045'})
+        self.write('data/bank.json', bank); self.run_tool('validate', success=False)
+        bank['questions'].pop(); q['archived_seen_in'] = 3
+        self.write('data/bank.json', bank); self.run_tool('validate', success=False)
+    def test_reset_sources_accumulate_once_and_keep_number_and_archive(self):
+        self.packet(); self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
+        bank = self.read('data/bank.json'); q = bank['questions'][0]
+        q.update(section='项目', project_id='p', id='PJ-034', display_number=1,
+                 archived_seen_in=q.pop('seen_in'), frequency_reset_at='2026-11-16')
+        self.write('data/bank.json', bank)
+        expected = {'archived_seen_in': q['archived_seen_in'], 'frequency_reset_at': q['frequency_reset_at']}
+        pending = {'question_ids': [], 'numbering_expected': {q['id']: 1}, 'frequency_reset_expected': {q['id']: expected}}
+        self.write('data/.export-pending.json', pending); self.run_tool('finalize')
+        self.write_packet([{'id': q['id']}])
+        # Disabled by default: project seen_in must not accumulate.
+        self.run_tool('import', str(self.root / 'packet.json'), '--project-interview', 'p'); self.run_tool('finalize')
+        self.assertEqual(len(self.read('data/bank.json')['questions'][0]['seen_in']), 0)
+        # Enabled via coach-config.json: accumulates once per unique source.
+        cfg = self.read('data/coach-config.json'); cfg['count_project_seen_in'] = True
+        self.write('data/coach-config.json', cfg)
+        for _ in range(2):
+            self.run_tool('import', str(self.root / 'packet.json'), '--project-interview', 'p'); self.run_tool('finalize')
+        saved = self.read('data/bank.json')['questions'][0]
+        self.assertEqual(len(saved['seen_in']), 1)
+        self.assertEqual(saved['display_number'], 1)
+        self.assertEqual(saved['archived_seen_in'], q['archived_seen_in'])
+        self.write('data/.export-pending.json', pending); self.run_tool('finalize', success=False)
+        pending.pop('frequency_reset_expected'); pending['numbering_expected'][q['id']] = 2
+        self.write('data/.export-pending.json', pending); self.run_tool('finalize', success=False)
+    def test_invalid_new_question_cannot_mutate_bank(self):
+        self.packet(section='项目', project_id='p', followups=[])
+        before = (self.root / 'data/bank.json').read_bytes()
+        self.run_tool('import', str(self.root / 'packet.json'), '--project-interview', 'p', success=False)
+        self.assertEqual((self.root / 'data/bank.json').read_bytes(), before)
+        self.assertFalse((self.root / 'data/backups').exists())
+        self.packet(section='项目', project_id='p', followups=[{'q':'空值缓存如何设置？','a':'按数据更新要求设置过期。'}, {'q':'布隆过滤器边界？','a':'可能误判。'}])
+        self.run_tool('import', str(self.root / 'packet.json'), '--project-interview', 'p'); self.run_tool('finalize')
+        self.assertEqual(self.read('data/bank.json')['questions'][0]['id'], 'PJ-001')
+        self.assertEqual(self.read('data/bank.json')['questions'][0]['display_number'], 1)
+    def test_project_requires_explicit_matching_scope(self):
+        followups = [{"q": "入口？", "a": "Service.cache。"}, {"q": "边界？", "a": "以源码为准。"}]
+        self.packet(section="项目", project_id="p", followups=followups)
+        path = str(self.root / "packet.json")
+        self.assertIn("明确指定", self.run_tool("import", path, success=False).stderr)
+        preview = self.run_tool("import", path, "--project-interview", "p", "--dry-run")
+        token = preview.stdout.split("preview_token: ")[1].strip()
+        self.run_tool("import", path, "--preview-token", token, success=False)
+        self.run_tool("import", path, "--project-interview", "p", "--preview-token", token)
+        self.run_tool("finalize")
+        bank = self.read("data/bank.json")
+        self.write_packet([{"id": bank["questions"][0]["id"]}])
+        self.run_tool("import", path, success=False)
+        self.assertEqual(self.read("data/bank.json"), bank)
+
+    def test_algorithm_import_never_accumulates_frequency_or_method_summary(self):
+        self.write_packet([{"title": "括号生成", "section": "算法", "topic": "回溯",
+                            "algorithm_set": "LeetCode Hot 100"}])
+        path = str(self.root / "packet.json")
+        self.run_tool("import", path)
+        self.run_tool("finalize")
+        card = self.read("data/bank.json")["questions"][0]
+        self.assertEqual(card["topic"], "回溯")
+        self.assertEqual(card["algorithm_set"], "LeetCode Hot 100")
+        self.assertNotIn("method_summary", card)
+        self.assertNotIn("answer", card)
+        self.assertNotIn("memorization_answer", card)
+        self.assertNotIn("seen_in", card)
+        self.assertNotIn("archived_seen_in", card)
+        self.assertNotIn("frequency_reset_at", card)
+        # Re-matching the same algorithm card must still never write seen_in.
+        self.write_packet([{"id": card["id"]}])
+        self.run_tool("import", path)
+        self.run_tool("finalize")
+        updated = self.read("data/bank.json")["questions"][0]
+        self.assertNotIn("seen_in", updated)
+
+    def test_removed_business_section_cannot_be_reintroduced_by_import(self):
+        self.packet(section='业务', topic='协作与复盘')
+        before = (self.root / 'data/bank.json').read_bytes()
+        self.run_tool('import', str(self.root / 'packet.json'), success=False)
+        self.assertEqual((self.root / 'data/bank.json').read_bytes(), before)
+        self.packet(section='八股', topic='协作与复盘')
+        self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
+        saved = self.read('data/bank.json')['questions'][0]
+        self.assertEqual(saved['section'], '八股')
+        self.assertEqual(saved['topic'], '协作与复盘')
+    def test_user_managed_catalog_is_authoritative_and_survives_import_and_finalize(self):
+        bank = self.read('data/bank.json')
+        bank['topic_catalog'] = {'存储引擎':['LSM Tree'], '空大类':[]}
+        bank['memorization_bank_ids'] = []
+        self.write('data/bank.json', bank)
+        self.packet(topic='LSM Tree/写放大')
+        self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
+        saved = self.read('data/bank.json')
+        self.assertEqual(saved['topic_catalog'], bank['topic_catalog'])
+        self.assertEqual(saved['memorization_bank_ids'], [])
+        self.assertEqual(saved['questions'][0]['topic'], 'LSM Tree/写放大')
+        saved['memorization_bank_ids'] = ['BG-001']
+        self.write('data/bank.json', saved)
+        self.packet(id='BG-001', title='同题的新问法', topic='LSM Tree/压缩')
+        self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
+        self.assertEqual(self.read('data/bank.json')['memorization_bank_ids'], ['BG-001'])
+        self.packet(title='旧默认目录不再生效', topic='Redis')
+        self.run_tool('import', str(self.root / 'packet.json'), success=False)
+    def test_invalid_catalog_and_selection_are_rejected_without_mutation(self):
+        for catalog in ({'重复':['Redis', 'redis']}, {'大类/章节':[]}, {'AI':['Java'], 'Java':[]}, {'错误':'主题'}, {'其他':[]}):
+            bank = self.read('data/bank.json'); bank['topic_catalog'] = catalog
+            self.write('data/bank.json', bank)
+            self.run_tool('validate', success=False)
+        bank.pop('topic_catalog')
+        bank['memorization_bank_ids'] = ['不存在的题号']
+        self.write('data/bank.json', bank)
+        self.run_tool('validate', success=False)
+    def test_project_chapter_cannot_be_imported_as_bagu_topic(self):
+        self.packet(title='ThreadLocal 的原理与内存泄漏风险是什么？', topic='诊断助手与工具边界')
+        before = (self.root / 'data/bank.json').read_bytes()
+        result = self.run_tool('import', str(self.root / 'packet.json'), '--dry-run', success=False)
+        self.assertIn('topics.json', result.stderr)
+        self.assertEqual((self.root / 'data/bank.json').read_bytes(), before)
+        self.packet(title='ThreadLocal 的原理与内存泄漏风险是什么？', topic='Java 并发/ThreadLocal')
+        self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
+        self.assertEqual(self.read('data/bank.json')['questions'][0]['topic'], 'Java 并发/ThreadLocal')
+    def test_topic_only_update_is_validated_without_changing_answers(self):
+        self.packet(); self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
+        original = self.read('data/bank.json')['questions'][0]
+        self.packet(id=original['id'], topic='目录多级缓存')
+        before = (self.root / 'data/bank.json').read_bytes()
+        self.run_tool('import', str(self.root / 'packet.json'), success=False)
+        self.assertEqual((self.root / 'data/bank.json').read_bytes(), before)
+        self.packet(id=original['id'], topic='缓存/一致性')
+        self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
+        updated = self.read('data/bank.json')['questions'][0]
+        self.assertEqual(updated['answer'], original['answer'])
+        self.assertEqual(updated['seen_in'], original['seen_in'])
+        self.assertEqual(updated['topic'], '缓存/一致性')
+    def test_topic_only_finalize_checks_ids_and_preserves_legacy_answers(self):
+        self.write('data/bank.json', {'projects':[], 'questions':[{'id':'BG-002','title':'ThreadLocal','section':'八股','topic':'Java 并发/ThreadLocal','answer':'历史答案'}]})
+        self.write('data/.export-pending.json', {'question_ids':[], 'topic_question_ids':['BG-missing']})
+        self.run_tool('finalize', success=False)
+        self.assertTrue((self.root / 'data/.export-pending.json').exists())
+        self.write('data/.export-pending.json', {'question_ids':[], 'topic_question_ids':['BG-002']})
+        self.run_tool('validate'); self.run_tool('finalize')
+        self.assertEqual(self.read('data/bank.json')['questions'][0]['answer'], '历史答案')
+        self.assertFalse((self.root / 'data/.export-pending.json').exists())
+    def test_pending_changes_survive_multiple_imports(self):
+        self.packet(); self.run_tool('import', str(self.root / 'packet.json'))
+        self.packet(title='线程池'); self.run_tool('import', str(self.root / 'packet.json'))
+        self.assertEqual(self.read('data/.export-pending.json')['question_ids'], ['BG-001','BG-002'])
+        bank = self.read('data/bank.json'); bank['questions'][0]['answer'] = ''
+        self.write('data/bank.json', bank)
+        self.run_tool('finalize', success=False)
+        self.assertTrue((self.root / 'data/.export-pending.json').exists())
+    def test_metadata_only_legacy_question_import_does_not_require_rewriting_answer(self):
+        self.write('data/bank.json', {'projects':[], 'questions':[{'id':'BG-001','title':'旧题','section':'八股','answer':'历史答案'}]})
+        self.write_packet([{'id':'BG-001'}])
+        self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
+        self.assertEqual(self.read('data/bank.json')['questions'][0]['answer'], '历史答案')
+    def test_single_answer_revision_clears_stale_legacy_summary_and_boundaries(self):
+        self.packet(memorization_answer='**空值缓存**挡穿透，TTL 控制陈旧时间。')
+        self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
+        q = self.read('data/bank.json')['questions'][0]
+        self.assertIn('**空值缓存**', q['memorization_answer'])
+        detailed = q['answer']
+        self.packet(id=q['id'], memorization_answer='**穿透**：查不存在的数据，缓存空值。')
+        self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
+        self.assertEqual(self.read('data/bank.json')['questions'][0]['answer'], detailed)
+        self.packet(id=q['id'], answer='改用单一背诵答案：\n\n- **新方案**：直接展示。')
+        packet = self.read('packet.json'); packet['questions'][0].pop('memorization_answer', None); packet['questions'][0].pop('boundaries', None)
+        self.write('packet.json', packet)
+        self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
+        updated = self.read('data/bank.json')['questions'][0]
+        self.assertIn('新方案', updated['answer'])
+        self.assertNotIn('memorization_answer', updated)
+        self.assertNotIn('boundaries', updated)
+    def test_invalid_summary_does_not_write_and_summary_only_review_supports_legacy(self):
+        self.packet(memorization_answer=['格式错误'])
+        before = (self.root / 'data/bank.json').read_bytes()
+        self.run_tool('import', str(self.root / 'packet.json'), success=False)
+        self.assertEqual((self.root / 'data/bank.json').read_bytes(), before)
+        self.write('data/bank.json', {'projects':[], 'questions':[{'id':'BG-001','title':'旧题','section':'八股','answer':'历史答案'}]})
+        self.write('data/.export-pending.json', {'question_ids':[], 'memorization_question_ids':['BG-001']})
+        self.run_tool('finalize', success=False)
+        self.assertTrue((self.root / 'data/.export-pending.json').exists())
+        bank = self.read('data/bank.json'); bank['questions'][0]['memorization_answer'] = '**旧题**的背诵要点。'
+        self.write('data/bank.json', bank)
+        self.run_tool('validate'); self.run_tool('finalize')
+
+    def test_new_question_allows_single_answer_and_rejects_missing_review(self):
+        self.packet()
+        packet = self.read('packet.json'); packet['questions'][0].pop('memorization_answer', None); packet['questions'][0].pop('boundaries', None)
+        self.write('packet.json', packet)
+        self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
+        self.assertNotIn('memorization_answer', self.read('data/bank.json')['questions'][0])
+        self.packet()
+        packet = self.read('packet.json'); packet['questions'][0].pop('review')
+        self.write('packet.json', packet)
+        before = (self.root / 'data/bank.json').read_bytes()
+        self.run_tool('import', str(self.root / 'packet.json'), success=False)
+        self.assertEqual((self.root / 'data/bank.json').read_bytes(), before)
+        self.assertFalse((self.root / 'data/.export-pending.json').exists())
+
+    def test_personal_interview_import_records_session_and_personal_seen_in(self):
+        self.packet()
+        packet = self.read('packet.json')
+        packet['source'].update({'company': '字节跳动', 'role': '后端开发', 'round': '一面', 'interview_date': '2026-12-01', 'result': '通过', 'notes': '整体顺畅', 'is_personal': True})
+        self.write('packet.json', packet)
+        self.run_tool('import', str(self.root / 'packet.json'), '--personal')
+        self.run_tool('finalize')
+        bank = self.read('data/bank.json')
+        q = bank['questions'][0]
+        self.assertEqual(q['seen_in'], [packet['source']['name']])
+        self.assertEqual(q['personal_seen_in'], [packet['source']['name']])
+        self.assertEqual(len(bank['personal_interviews']), 1)
+        iv = bank['personal_interviews'][0]
+        self.assertEqual(iv['company'], '字节跳动')
+        self.assertEqual(iv['role'], '后端开发')
+        self.assertEqual(iv['items'][0]['question_id'], q['id'])
+
+    def test_formal_import_requires_preview_of_exact_packet_and_bank(self):
+        self.packet()
+        path = str(self.root / 'packet.json')
+        self.run_tool('import', path, success=False, preview=False)
+        preview = self.run_tool('import', path, '--dry-run')
+        token = preview.stdout.split('preview_token: ')[1].strip()
+        packet = self.read('packet.json'); packet['questions'][0]['title'] = '修改过的题干'
+        self.write('packet.json', packet)
+        self.run_tool('import', path, '--preview-token', token, success=False)
+        preview = self.run_tool('import', path, '--dry-run')
+        token = preview.stdout.split('preview_token: ')[1].strip()
+        bank = self.read('data/bank.json'); bank['concurrent_edit'] = True
+        self.write('data/bank.json', bank)
+        self.run_tool('import', path, '--preview-token', token, success=False)
+        self.assertFalse((self.root / 'data/backups').exists())
+        self.run_tool('import', path)
+        self.assertTrue(self.read('data/bank.json')['concurrent_edit'])
+
+    def test_coverage_must_refer_to_raw_text_and_every_imported_question(self):
+        for coverage in [[], [{'text':'虚构的摘要', 'question_indexes':[0]}], [{'text':'面经原文', 'question_indexes':[1]}], [{'text':'面经原文', 'question_indexes':[], 'reason':'无法判断'}]]:
+            self.packet()
+            packet = self.read('packet.json'); packet['coverage'] = coverage
+            self.write('packet.json', packet)
+            self.run_tool('import', str(self.root / 'packet.json'), success=False)
+        self.assertEqual(self.read('data/bank.json')['questions'], [])
+
+    def test_unresolved_original_question_blocks_finalize_until_reimported(self):
+        self.packet()
+        packet = self.read('packet.json')
+        packet['coverage'].append({'text':'面经原文', 'question_indexes':[], 'reason':'这一问的重复关系仍待确认'})
+        self.write('packet.json', packet)
+        self.run_tool('import', str(self.root / 'packet.json'))
+        result = self.run_tool('finalize', success=False)
+        self.assertIn('待处理', result.stderr)
+        self.assertTrue((self.root / 'data/.export-pending.json').exists())
+        self.packet()
+        self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
+        self.assertEqual(len(self.read('data/bank.json')['questions']), 1)
+
+    def test_project_evidence_must_exist_match_content_and_remain_current(self):
+        followups = [{'q':'缓存入口？','a':'Service.cache。'}, {'q':'缓存边界？','a':'没有实现其他处理。'}]
+        self.packet(section='项目', project_id='p', followups=followups)
+        packet = self.read('packet.json'); packet['questions'][0]['review']['evidence'] = []
+        self.write('packet.json', packet)
+        self.run_tool('import', str(self.root / 'packet.json'), '--project-interview', 'p', success=False)
+        self.packet(section='项目', project_id='p', followups=followups)
+        packet = self.read('packet.json'); packet['questions'][0]['review']['evidence'][0]['sha256'] = '0' * 64
+        self.write('packet.json', packet)
+        self.run_tool('import', str(self.root / 'packet.json'), '--project-interview', 'p', success=False)
+        self.packet(section='项目', project_id='p', followups=followups)
+        self.run_tool('import', str(self.root / 'packet.json'), '--project-interview', 'p')
+        self.source.write_text('class Service { void changed() {} }')
+        self.run_tool('finalize', success=False)
+        self.assertTrue((self.root / 'data/.export-pending.json').exists())
+
+    def test_unverified_project_can_be_saved_but_cannot_be_finalized(self):
+        self.packet(section='项目', project_id='p', followups=[{'q':'入口？','a':'待核验。'}, {'q':'边界？','a':'待核验。'}], answer_status='待核验')
+        packet = self.read('packet.json')
+        packet['questions'][0]['review'].update(status='pending', evidence=[])
+        self.write('packet.json', packet)
+        self.run_tool('import', str(self.root / 'packet.json'), '--project-interview', 'p')
+        self.run_tool('finalize', success=False)
+        self.assertTrue((self.root / 'data/.export-pending.json').exists())
+        question_id = self.read('data/bank.json')['questions'][0]['id']
+        self.write_packet([{'id':question_id}])
+        self.run_tool('import', str(self.root / 'packet.json'), '--project-interview', 'p', success=False)
+        self.packet(id=question_id, section='项目', project_id='p', followups=[{'q':'缓存入口？','a':'Service.cache。'}, {'q':'实现边界？','a':'以源码为准。'}], answer_status='verified')
+        self.run_tool('import', str(self.root / 'packet.json'), '--project-interview', 'p'); self.run_tool('finalize')
+        self.assertFalse((self.root / 'data/.export-pending.json').exists())
+
+    def test_review_must_agree_with_match_and_record_distinct_searches(self):
+        self.packet(); self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
+        for update in [{'search_keywords':['Redis','Redis','redis']}, {'candidate_ids':['BG-missing']}, {'decision':'new'}]:
+            self.packet(id='BG-001')
+            packet = self.read('packet.json'); packet['questions'][0]['review'].update(update)
+            self.write('packet.json', packet)
+            self.run_tool('import', str(self.root / 'packet.json'), success=False)
+        self.assertFalse((self.root / 'data/.export-pending.json').exists())
+
+    def test_changed_or_deleted_imported_question_and_changed_record_cannot_finalize(self):
+        self.packet(); self.run_tool('import', str(self.root / 'packet.json'))
+        original = self.read('data/bank.json')
+        bank = self.read('data/bank.json'); bank['questions'][0]['answer'] = '未审查的不同答案'
+        self.write('data/bank.json', bank)
+        self.run_tool('finalize', success=False)
+        bank['questions'] = []; self.write('data/bank.json', bank)
+        self.run_tool('finalize', success=False)
+        self.write('data/bank.json', original)
+        record = next((self.root / '面经/导入记录').glob('*.json'))
+        record.write_text('{}')
+        self.run_tool('finalize', success=False)
+        self.assertTrue((self.root / 'data/.export-pending.json').exists())
+
+    def test_summary_only_import_preserves_incomplete_legacy_reference(self):
+        self.write('data/bank.json', {'projects':[], 'questions':[{'id':'BG-001','title':'旧题','section':'八股','answer':'历史答案'}]})
+        self.write_packet([{'id':'BG-001','memorization_answer':'1. **旧题**：只补背诵内容。'}])
+        self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
+        q = self.read('data/bank.json')['questions'][0]
+        self.assertEqual(q['answer'], '历史答案')
+        self.assertNotIn('key_points', q)
+
+    def test_shipped_demo_bank_passes_validate(self):
+        demo = json.loads((TEMPLATES / 'templates/demo-bank.json').read_text(encoding='utf-8'))
+        self.write('data/bank.json', demo)
+        self.run_tool('validate')
+
+    def test_project_docs_registry_validation(self):
+        doc_path = self.root / '项目文档/系统全景.md'
+        doc_path.parent.mkdir(parents=True, exist_ok=True)
+        doc_path.write_text('# 全景\n', encoding='utf-8')
+        valid = {
+            'schema_version': 1,
+            'link_questions': True,
+            'documents': [{
+                'id': 'doc-1', 'project_id': 'p', 'title': '系统全景',
+                'mode': 'copied', 'stored_file': '系统全景.md', 'added_at': '2026-12-04T23:30:00+08:00'
+            }]
+        }
+        self.write('data/project-docs.json', valid)
+        self.run_tool('validate')
+
+        # Missing required added_at must fail.
+        bad = json.loads(json.dumps(valid))
+        bad['documents'][0].pop('added_at')
+        self.write('data/project-docs.json', bad)
+        self.run_tool('validate', success=False)
+
+        # Redundant 项目文档/ prefix in stored_file must fail.
+        bad = json.loads(json.dumps(valid))
+        bad['documents'][0]['stored_file'] = '项目文档/系统全景.md'
+        self.write('data/project-docs.json', bad)
+        self.run_tool('validate', success=False)
+
+        # Unregistered project_id must fail.
+        bad = json.loads(json.dumps(valid))
+        bad['documents'][0]['project_id'] = 'unknown-project'
+        self.write('data/project-docs.json', bad)
+        self.run_tool('validate', success=False)
+
+
+class SkillInstallTests(unittest.TestCase):
+    def test_install_backs_up_workflow_preserves_personal_data_and_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / 'library'; (root / 'data').mkdir(parents=True)
+            (root / 'data/bank.json').write_text('{"personal": "题库原样保留"}')
+            (root / 'data/coach-config.json').write_text('{"memorize_dir":"自定义"}')
+            (root / '练习记录').mkdir(); (root / '练习记录/history.json').write_text('历史原样保留')
+            (root / 'AGENT.md').write_text('个人旧版规则')
+            before = {p.relative_to(root):p.read_bytes() for p in root.rglob('*') if p.is_file() and p.name != 'AGENT.md'}
+            skills = Path(temp) / 'skills'
+            cmd = [sys.executable, str(Path(__file__).resolve().parents[1] / 'install-interview-skill.py'), '--library', str(root), '--skills-dir', str(skills)]
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            link = skills / 'way2offer-import'
+            self.assertEqual(link.resolve(), (root / '.agents/skills/way2offer-import').resolve())
+            self.assertTrue((link / 'SKILL.md').is_file())
+            self.assertTrue((link / 'agents/openai.yaml').is_file())
+            bootstrap_link = skills / 'way2offer-project-bootstrap'
+            self.assertEqual(bootstrap_link.resolve(), (root / '.agents/skills/way2offer-project-bootstrap').resolve())
+            self.assertTrue((bootstrap_link / 'SKILL.md').is_file())
+            self.assertTrue((bootstrap_link / 'profiles/backend.md').is_file())
+            self.assertTrue((bootstrap_link / 'agents/openai.yaml').is_file())
+            self.assertTrue((root / 'schemas/project-docs.schema.json').is_file())
+            self.assertTrue((root / 'templates/项目学习文档模板.md').is_file())
+            cursor_rule = (root / '.cursor/rules/interview.mdc').read_text(encoding='utf-8')
+            self.assertIn('way2offer-import', cursor_rule)
+            self.assertIn('way2offer-project-bootstrap', cursor_rule)
+            self.assertNotIn('CommitDay', cursor_rule)
+            backups = list((root / '.workflow-backups').iterdir())
+            self.assertEqual(len(backups), 1)
+            self.assertEqual((backups[0] / 'AGENT.md').read_text(), '个人旧版规则')
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(len(list((root / '.workflow-backups').iterdir())), 1)
+            for relative, content in before.items():
+                self.assertEqual((root / relative).read_bytes(), content)
+
+    def test_install_does_not_replace_an_unrelated_skill(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / 'library'; (root / 'data').mkdir(parents=True)
+            (root / 'data/bank.json').write_text('{}')
+            (root / 'AGENT.md').write_text('原规则')
+            skills = Path(temp) / 'skills'; (skills / 'way2offer-import').mkdir(parents=True)
+            result = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / 'install-interview-skill.py'), '--library', str(root), '--skills-dir', str(skills)], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual((root / 'AGENT.md').read_text(), '原规则')
+            self.assertFalse((root / '.workflow-backups').exists())
+
+    def test_experience_bank_docs_and_import_attribution(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / 'lib'
+            shutil.copytree(TEMPLATES, root)
+            (root / 'data').mkdir(exist_ok=True)
+            (root / 'data/coach-config.json').write_text(json.dumps({"high_freq_min_seen": 3, "priority_tag": "重点高频", "count_project_seen_in": True}), encoding='utf-8')
+            bank = {
+                "schema_version": 1,
+                "projects": [{"id": "p1", "name": "示例项目", "prefix": "P1"}],
+                "experiences": [{"id": "exp-intern", "name": "XX实习", "kind": "internship", "prefix": "SX1"}],
+                "questions": [],
+                "interviews": []
+            }
+            (root / 'data/bank.json').write_text(json.dumps(bank, ensure_ascii=False), encoding='utf-8')
+            (root / '实习正职文档').mkdir(exist_ok=True)
+            (root / '实习正职文档/XX实习复盘.md').write_text('# XX实习复盘\n', encoding='utf-8')
+            exp_docs = {
+                "schema_version": 1,
+                "link_questions": True,
+                "documents": [{
+                    "id": "doc-sx1",
+                    "experience_id": "exp-intern",
+                    "title": "XX实习复盘",
+                    "mode": "copied",
+                    "stored_file": "XX实习复盘.md",
+                    "added_at": "2026-12-05T15:30:00+08:00"
+                }]
+            }
+            (root / 'data/experience-docs.json').write_text(json.dumps(exp_docs, ensure_ascii=False), encoding='utf-8')
+            val = subprocess.run([sys.executable, str(root / 'tools/library.py'), 'validate'], capture_output=True, text=True)
+            self.assertEqual(val.returncode, 0, val.stdout + val.stderr)
+            self.assertIn('1 实习/正职', val.stdout)
+            self.assertIn('1 份实习/正职文档', val.stdout)
+
+            packet = {
+                "workflow_version": 2,
+                "source": {"name": "2026-12-05 示例一面", "raw_text": "实习期间怎么降低召回延迟的？"},
+                "coverage": [{"text": "实习期间怎么降低召回延迟的？", "question_indexes": [0]}],
+                "questions": [{
+                    "title": "实习期间如何降低召回链路延迟？",
+                    "section": "实习/正职",
+                    "experience_id": "exp-intern",
+                    "topic": "性能优化",
+                    "answer": "结论先行：通过本地缓存与批处理将 P99 降低 40%。",
+                    "followups": [
+                        {"q": "如何保证缓存一致性？", "a": "短 TTL 加变更异步失效。"},
+                        {"q": "压测口径是什么？", "a": "峰值灰度 7 天监控均值。"}
+                    ],
+                    "review": {
+                        "search_keywords": ["召回", "延迟", "性能优化"],
+                        "candidate_ids": [],
+                        "decision": "new",
+                        "reason": "实习新题",
+                        "topic_reason": "属于性能优化",
+                        "status": "verified",
+                        "evidence": []
+                    }
+                }]
+            }
+            pkt_path = root / 'packet.json'
+            pkt_path.write_text(json.dumps(packet, ensure_ascii=False), encoding='utf-8')
+            # Without --experience-interview, must reject.
+            bad = subprocess.run([sys.executable, str(root / 'tools/library.py'), 'import', str(pkt_path), '--dry-run'], capture_output=True, text=True)
+            self.assertNotEqual(bad.returncode, 0)
+            # With --experience-interview, dry-run and real import succeed.
+            dry = subprocess.run([sys.executable, str(root / 'tools/library.py'), 'import', str(pkt_path), '--dry-run', '--experience-interview', 'exp-intern'], capture_output=True, text=True)
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            token = [line.split('preview_token:', 1)[1].strip() for line in dry.stdout.splitlines() if 'preview_token:' in line][0]
+            real = subprocess.run([sys.executable, str(root / 'tools/library.py'), 'import', str(pkt_path), '--preview-token', token, '--experience-interview', 'exp-intern'], capture_output=True, text=True)
+            self.assertEqual(real.returncode, 0, real.stdout + real.stderr)
+            updated = json.loads((root / 'data/bank.json').read_text(encoding='utf-8'))
+            self.assertEqual(updated['questions'][0]['id'], 'SX1-001')
+            self.assertEqual(updated['questions'][0]['section'], '实习/正职')
+            self.assertEqual(updated['questions'][0]['experience_id'], 'exp-intern')
+
+if __name__ == '__main__':
+    unittest.main()

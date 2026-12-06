@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://way2offer.local/schemas/experience-docs.schema.json",
+  "title": "Way2Offer Internship / Full-Time Experience Docs Registry (v1)",
+  "description": "Strict schema contract for data/experience-docs.json used by Way2Offer and external AI Agents.",
+  "type": "object",
+  "required": ["documents"],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "link_questions": {
+      "type": "boolean",
+      "default": true
+    },
+    "documents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "experience_id", "title", "mode", "added_at"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "experience_id": { "type": "string", "minLength": 1 },
+          "title": { "type": "string", "minLength": 1 },
+          "mode": { "type": "string", "enum": ["linked", "copied"] },
+          "source_path": {
+            "type": ["string", "null"],
+            "description": "Absolute path to source Markdown file when mode is linked."
+          },
+          "stored_file": {
+            "type": ["string", "null"],
+            "description": "Relative filename under 实习正职文档/ (NEVER prefixed with '实习正职文档/') when mode is copied."
+          },
+          "added_at": {
+            "type": "string",
+            "minLength": 1,
+            "description": "ISO-8601 timestamp string (e.g. 2026-12-05T15:30:00+08:00)."
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "Optional ISO-8601 timestamp when the document was last incrementally updated."
+          }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "mode": { "const": "linked" } } },
+            "then": { "required": ["source_path"] }
+          },
+          {
+            "if": { "properties": { "mode": { "const": "copied" } } },
+            "then": { "required": ["stored_file"] }
+          }
+        ]
+      }
+    }
+  }
+}
