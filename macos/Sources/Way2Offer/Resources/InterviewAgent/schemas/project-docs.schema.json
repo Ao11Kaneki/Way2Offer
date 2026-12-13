@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://way2offer.local/schemas/project-docs.schema.json",
+  "title": "Way2Offer Project Study Docs Registry (v1)",
+  "description": "Strict schema contract for data/project-docs.json used by Way2Offer and external AI Agents.",
+  "type": "object",
+  "required": ["documents"],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "link_questions": {
+      "type": "boolean",
+      "default": true
+    },
+    "documents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "project_id", "title", "mode", "added_at"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "project_id": { "type": "string", "minLength": 1 },
+          "title": { "type": "string", "minLength": 1 },
+          "mode": { "type": "string", "enum": ["linked", "copied"] },
+          "source_path": {
+            "type": ["string", "null"],
+            "description": "Absolute path to source Markdown file when mode is linked."
+          },
+          "stored_file": {
+            "type": ["string", "null"],
+            "description": "Relative filename under 项目文档/ (e.g. 'OrderFlow系统全景学习文档.md', NEVER prefixed with '项目文档/') when mode is copied."
+          },
+          "added_at": {
+            "type": "string",
+            "minLength": 1,
+            "description": "ISO-8601 timestamp string (e.g. 2026-12-04T23:30:00+08:00)."
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "Optional ISO-8601 timestamp when the document was last incrementally synced."
+          },
+          "source_commit": {
+            "type": "string",
+            "description": "Optional git commit SHA that the document was synced against."
+          }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "mode": { "const": "linked" } } },
+            "then": { "required": ["source_path"] }
+          },
+          {
+            "if": { "properties": { "mode": { "const": "copied" } } },
+            "then": { "required": ["stored_file"] }
+          }
+        ]
+      }
+    }
+  }
+}

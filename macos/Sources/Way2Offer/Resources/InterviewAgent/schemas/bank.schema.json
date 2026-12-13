@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://way2offer.local/schemas/bank.schema.json",
+  "title": "Way2Offer Interview Question Bank (v1)",
+  "description": "Strict schema contract for data/bank.json used by Way2Offer and external AI Agents.",
+  "type": "object",
+  "required": ["projects", "questions"],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "prefix"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "prefix": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*$" },
+          "source_root": { "type": "string" },
+          "docs_root": { "type": "string" },
+          "summary": { "type": "string" },
+          "tech_stack": { "type": "array", "items": { "type": "string" } },
+          "last_synced_commit": { "type": "string" },
+          "last_synced_at": { "type": "string" }
+        }
+      }
+    },
+    "experiences": {
+      "type": "array",
+      "description": "Optional list of registered internship or full-time work experiences.",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "kind", "prefix"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "kind": { "type": "string", "enum": ["internship", "full_time"] },
+          "prefix": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*$" },
+          "company": { "type": "string" },
+          "team": { "type": "string" },
+          "role": { "type": "string" },
+          "period": { "type": "string" },
+          "workspace_root": { "type": "string" },
+          "confidentiality": { "type": "string", "enum": ["strict", "sanitized", "open"] },
+          "tech_stack": { "type": "array", "items": { "type": "string" } },
+          "ownership": { "type": "string" },
+          "last_synced_at": { "type": "string" }
+        }
+      }
+    },
+    "topic_catalog": {
+      "type": "object",
+      "description": "Optional mapping from major technical family names to arrays of technical topics.",
+      "additionalProperties": {
+        "type": "array",
+        "items": { "type": "string", "minLength": 1 }
+      }
+    },
+    "memorization_bank_ids": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "codetop_top_n": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "codetop_seeded_version": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "group_order": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "question_order": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": { "type": "string", "minLength": 1 }
+      }
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "section", "topic"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "title": { "type": "string", "minLength": 1 },
+          "section": { "type": "string", "enum": ["实习/正职", "项目", "八股", "算法"] },
+          "project_id": { "type": ["string", "null"] },
+          "experience_id": { "type": ["string", "null"] },
+          "topic": { "type": "string", "minLength": 1 },
+          "answer": { "type": "string" },
+          "memorization_answer": { "type": "string" },
+          "answer_optimized": { "type": "boolean" },
+          "answer_optimized_at": { "type": "string" },
+          "answer_status": { "type": "string" },
+          "status": { "type": "string", "enum": ["active", "deprecated"] },
+          "deprecated_reason": { "type": "string" },
+          "linked_project_ids": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "linked_experience_ids": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "user_edited": { "type": "boolean" },
+          "algorithm_set": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "codetop_rank": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+          "leetcode_id": { "type": "string" },
+          "difficulty": { "type": "string" },
+          "slug": { "type": "string" },
+          "external_url": { "type": "string" },
+          "solutions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name"],
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string", "minLength": 1 },
+                "note": { "type": "string" },
+                "code": { "type": "string" }
+              }
+            }
+          },
+          "key_points": { "type": "array", "items": { "type": "string" } },
+          "boundaries": { "type": "array", "items": { "type": "string" } },
+          "aliases": { "type": "array", "items": { "type": "string" } },
+          "related_ids": { "type": "array", "items": { "type": "string" } },
+          "seen_in": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+          "personal_seen_in": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+          "archived_seen_in": { "type": "array", "items": { "type": "string" } },
+          "priority": { "type": "string" },
+          "display_number": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+          "interview_rank": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+          "frequency_reset_at": { "type": "string" },
+          "followups": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                { "type": "string" },
+                {
+                  "type": "object",
+                  "required": ["q", "a"],
+                  "properties": {
+                    "q": { "type": "string", "minLength": 1 },
+                    "a": { "type": "string", "minLength": 1 }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "interviews": {
+      "type": "array"
+    },
+    "personal_interviews": {
+      "type": "array"
+    }
+  }
+}

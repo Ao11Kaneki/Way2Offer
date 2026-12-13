@@ -1,0 +1,32 @@
+{
+  "workflow_version": 2,
+  "source": {
+    "name": "日期 公司 轮次",
+    "raw_text": "清理敏感信息后的完整面经原文"
+  },
+  "coverage": [
+    {
+      "text": "清理敏感信息后的完整面经原文",
+      "question_indexes": [0]
+    }
+  ],
+  "questions": [
+    {
+      "title": "问题",
+      "section": "八股",
+      "topic": "Redis",
+      "answer": "一句话核心结论：\n\n- **要点一**：简明机制说明（关键类名/命令用 `行内代码`）。\n- **要点二**：对比或适用场景与避坑点。",
+      "priority": "重点高频",
+      "review": {
+        "search_keywords": ["题干核心词", "技术名词", "考点表述"],
+        "candidate_ids": [],
+        "decision": "new",
+        "reason": "填写实际检索后决定新建或匹配的依据，不保留示例文字",
+        "topic_reason": "填写题干核心考点与主题归属的依据",
+        "status": "pending",
+        "evidence": []
+      },
+      "answer_status": "待核验"
+    }
+  ]
+}
