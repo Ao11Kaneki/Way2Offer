@@ -1,0 +1,470 @@
+import { useEffect, useState } from 'react'
+import {
+  Bookmark,
+  BookOpen,
+  Briefcase,
+  ChevronDown,
+  ChevronLeft,
+  ChevronUp,
+  Cuboid,
+  FileText,
+  Flame,
+  Folder,
+  ListOrdered,
+  Plus,
+  Settings2,
+  UserCheck,
+} from 'lucide-react'
+import { DQIconButton } from '@/components/dq'
+import { libraryApi } from '@/lib/libraryApi'
+import { groupIDOfQuestion, type BankGroup } from '@/lib/libraryTypes'
+import { detailTabKey, useLibraryStore, type LibraryScope } from '@/stores/useLibraryStore'
+
+interface LibrarySidebarPaneProps {
+  onCollapse: () => void
+}
+
+export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
+  const snapshot = useLibraryStore((s) => s.snapshot)
+  const scope = useLibraryStore((s) => s.scope)
+  const memorizationOnly = useLibraryStore((s) => s.memorizationOnly)
+  const editMode = useLibraryStore((s) => s.editMode)
+  const activeTabKey = useLibraryStore((s) => s.activeTabKey)
+  const activeCompanyId = useLibraryStore((s) => s.activeCodeTopCompanyId)
+  const setScope = useLibraryStore((s) => s.setScope)
+  const openTab = useLibraryStore((s) => s.openTab)
+  const setModal = useLibraryStore((s) => s.setModal)
+  const run = useLibraryStore((s) => s.run)
+
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; qIds: string[] } | null>(null)
+
+  useEffect(() => {
+    if (!ctxMenu) return
+    const close = () => setCtxMenu(null)
+    window.addEventListener('click', close)
+    return () => window.removeEventListener('click', close)
+  }, [ctxMenu])
+
+  if (!snapshot) return null
+  const { bank, groups, projectDocs, experienceDocs, resumes, codetopCompanies } = snapshot
+  const memoSet = new Set(bank.memorization_bank_ids ?? [])
+  const catalog = bank.topic_catalog ?? {}
+  const questions = bank.questions ?? []
+
+  const filteredQuestions = memorizationOnly ? questions.filter((q) => memoSet.has(q.id)) : questions
+  const countByGroup = new Map<string, number>()
+  const idsByGroup = new Map<string, string[]>()
+  for (const q of filteredQuestions) {
+    const gid = groupIDOfQuestion(q, catalog)
+    countByGroup.set(gid, (countByGroup.get(gid) ?? 0) + 1)
+    const list = idsByGroup.get(gid) ?? []
+    list.push(q.id)
+    idsByGroup.set(gid, list)
+  }
+
+  const expGroups = groups.filter((g) => g.section === '实习/正职')
+  const projGroups = groups.filter((g) => g.section === '项目')
+  const bgGroups = groups.filter((g) => g.section === '八股')
+
+  const codetopQs = filteredQuestions.filter(
+    (q) => q.section === '算法' && (q.codetop_rank != null || q.hot100_rank == null),
+  )
+  const hot100Qs = filteredQuestions.filter((q) => q.section === '算法' && q.hot100_rank != null)
+
+  const activeCompanyName =
+    activeCompanyId != null ? codetopCompanies.find((c) => c.id === activeCompanyId)?.name : null
+  const codetopLabel = activeCompanyName
+    ? `CodeTop · ${activeCompanyName}`
+    : bank.codetop_top_n && bank.codetop_top_n > 0
+      ? `CodeTop 前 ${bank.codetop_top_n} 名`
+      : 'CodeTop 算法'
+
+  const scopeMatches = (target: LibraryScope): boolean => {
+    if (scope.kind !== target.kind) return false
+    if (scope.kind === 'group' && target.kind === 'group') return scope.id === target.id
+    return true
+  }
+
+  const moveGroup = (list: BankGroup[], idx: number, delta: number) => {
+    const targetIdx = idx + delta
+    if (targetIdx < 0 || targetIdx >= list.length) return
+    const nextOrder = groups.map((g) => g.id)
+    const idA = list[idx].id
+    const idB = list[targetIdx].id
+    const posA = nextOrder.indexOf(idA)
+    const posB = nextOrder.indexOf(idB)
+    if (posA < 0 || posB < 0) return
+    nextOrder[posA] = idB
+    nextOrder[posB] = idA
+    void run(() => libraryApi.updateOrder({ groupOrder: nextOrder }))
+  }
+
+  const navBtnClass = (selected: boolean) =>
+    [
+      'group flex w-full items-center gap-2 rounded-[7px] px-2 py-[7px] text-left text-[12.5px] transition-colors cursor-pointer',
+      selected
+        ? 'bg-dq-soft text-dq-accent font-semibold'
+        : 'text-dq-ink hover:bg-dq-hover',
+    ].join(' ')
+
+  return (
+    <div className="flex h-full flex-col bg-dq-surface/45">
+      <div className="flex items-center justify-between border-b border-dq-line px-3 py-2">
+        <span className="text-[11.5px] font-semibold text-dq-secondary">分类导航</span>
+        <DQIconButton onClick={onCollapse} title="折叠分类栏">
+          <ChevronLeft className="h-3.5 w-3.5" />
+        </DQIconButton>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 space-y-1">
+        {/* 4 Pinned Top Items matching macOS InterviewLibraryViews.swift */}
+        <button type="button" onClick={() => setScope({ kind: 'all' })} className={navBtnClass(scopeMatches({ kind: 'all' }))}>
+          <BookOpen className="h-[13px] w-[13px] shrink-0 text-dq-accent" />
+          <span className="flex-1 truncate">全部题目</span>
+          <span className="dq-tabular text-[11px] text-dq-secondary">{questions.length}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setScope({ kind: 'memorization' })}
+          className={navBtnClass(scopeMatches({ kind: 'memorization' }))}
+        >
+          <Bookmark
+            className={`h-[13px] w-[13px] shrink-0 ${
+              memorizationOnly ? 'fill-dq-accent text-dq-accent' : 'text-dq-accent'
+            }`}
+          />
+          <span className="flex-1 truncate">背诵题库</span>
+          <span className="dq-tabular text-[11px] text-dq-secondary">{memoSet.size}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setScope({ kind: 'personalInterviews' })}
+          className={navBtnClass(scopeMatches({ kind: 'personalInterviews' }))}
+        >
+          <UserCheck className="h-[13px] w-[13px] shrink-0 text-dq-accent" />
+          <span className="flex-1 truncate">个人面经</span>
+          <span className="dq-tabular text-[11px] text-dq-secondary">
+            {(bank.personal_interviews ?? []).length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setScope({ kind: 'resumes' })}
+          className={navBtnClass(scopeMatches({ kind: 'resumes' }))}
+        >
+          <FileText className="h-[13px] w-[13px] shrink-0 text-dq-accent" />
+          <span className="flex-1 truncate">个人简历</span>
+          <span className="dq-tabular text-[11px] text-dq-secondary">{resumes.length}</span>
+        </button>
+
+        {/* 1. 实习/正职 */}
+        <SectionHeader
+          title={memorizationOnly ? '背诵 · 实习/正职' : '实习/正职'}
+          count={expGroups.length}
+          action={
+            <button
+              type="button"
+              onClick={() => setModal({ kind: 'newExperience' })}
+              title="新建实习/正职经历"
+              className="rounded p-0.5 text-dq-secondary hover:bg-dq-hover hover:text-dq-accent cursor-pointer"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+          }
+        />
+        {expGroups.map((g, idx) => (
+          <GroupNavRow
+            key={g.id}
+            icon={<Briefcase className="h-[12.5px] w-[12.5px] shrink-0 text-dq-secondary" />}
+            title={g.title}
+            count={countByGroup.get(g.id) ?? 0}
+            selected={scopeMatches({ kind: 'group', id: g.id })}
+            editMode={editMode}
+            canUp={idx > 0}
+            canDown={idx < expGroups.length - 1}
+            onUp={() => moveGroup(expGroups, idx, -1)}
+            onDown={() => moveGroup(expGroups, idx, 1)}
+            onClick={() => setScope({ kind: 'group', id: g.id })}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              setCtxMenu({ x: e.clientX, y: e.clientY, qIds: idsByGroup.get(g.id) ?? [] })
+            }}
+          />
+        ))}
+
+        {/* 2. 实习/正职文档 */}
+        {(experienceDocs.length > 0 || (bank.experiences ?? []).length > 0) && (
+          <>
+            <SectionHeader
+              title="实习/正职文档"
+              count={experienceDocs.length}
+              action={
+                <button
+                  type="button"
+                  onClick={() => setModal({ kind: 'newDoc', docKind: 'experience' })}
+                  title="新建或上传复盘文档"
+                  className="rounded p-0.5 text-dq-secondary hover:bg-dq-hover hover:text-dq-accent cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" />
+                </button>
+              }
+            />
+            {experienceDocs.map((doc) => {
+              const tabKey = detailTabKey({ kind: 'experienceDoc', id: doc.id })
+              return (
+                <button
+                  key={doc.id}
+                  type="button"
+                  onClick={() => openTab({ kind: 'experienceDoc', id: doc.id }, { newTab: true })}
+                  className={navBtnClass(activeTabKey === tabKey)}
+                >
+                  <Briefcase className="h-[12.5px] w-[12.5px] shrink-0 text-dq-accent" />
+                  <span className="flex-1 truncate">{doc.title}</span>
+                </button>
+              )
+            })}
+          </>
+        )}
+
+        {/* 3. 项目 */}
+        <SectionHeader
+          title={memorizationOnly ? '背诵 · 项目' : '项目'}
+          count={projGroups.length}
+          action={
+            <button
+              type="button"
+              onClick={() => setModal({ kind: 'newProject' })}
+              title="新建项目"
+              className="rounded p-0.5 text-dq-secondary hover:bg-dq-hover hover:text-dq-accent cursor-pointer"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+          }
+        />
+        {projGroups.map((g, idx) => (
+          <GroupNavRow
+            key={g.id}
+            icon={<Cuboid className="h-[12.5px] w-[12.5px] shrink-0 text-dq-secondary" />}
+            title={g.title}
+            count={countByGroup.get(g.id) ?? 0}
+            selected={scopeMatches({ kind: 'group', id: g.id })}
+            editMode={editMode}
+            canUp={idx > 0}
+            canDown={idx < projGroups.length - 1}
+            onUp={() => moveGroup(projGroups, idx, -1)}
+            onDown={() => moveGroup(projGroups, idx, 1)}
+            onClick={() => setScope({ kind: 'group', id: g.id })}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              setCtxMenu({ x: e.clientX, y: e.clientY, qIds: idsByGroup.get(g.id) ?? [] })
+            }}
+          />
+        ))}
+
+        {/* 4. 项目文档 */}
+        <SectionHeader
+          title="项目文档"
+          count={projectDocs.length}
+          action={
+            <button
+              type="button"
+              onClick={() => setModal({ kind: 'newDoc', docKind: 'project' })}
+              title="新建或上传项目全景文档"
+              className="rounded p-0.5 text-dq-secondary hover:bg-dq-hover hover:text-dq-accent cursor-pointer"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+          }
+        />
+        {projectDocs.map((doc) => {
+          const tabKey = detailTabKey({ kind: 'projectDoc', id: doc.id })
+          return (
+            <button
+              key={doc.id}
+              type="button"
+              onClick={() => openTab({ kind: 'projectDoc', id: doc.id }, { newTab: true })}
+              className={navBtnClass(activeTabKey === tabKey)}
+            >
+              <FileText className="h-[12.5px] w-[12.5px] shrink-0 text-dq-accent" />
+              <span className="flex-1 truncate">{doc.title}</span>
+            </button>
+          )
+        })}
+
+        {/* 5. 八股 */}
+        <SectionHeader
+          title={memorizationOnly ? '背诵 · 八股' : '八股'}
+          count={bgGroups.length}
+          action={
+            <button
+              type="button"
+              onClick={() => setModal({ kind: 'topicManager' })}
+              className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10.5px] text-dq-secondary hover:bg-dq-hover hover:text-dq-accent cursor-pointer"
+            >
+              <Settings2 className="h-2.5 w-2.5" />
+              管理
+            </button>
+          }
+        />
+        {bgGroups.map((g, idx) => (
+          <GroupNavRow
+            key={g.id}
+            icon={<Folder className="h-[12.5px] w-[12.5px] shrink-0 text-dq-secondary" />}
+            title={g.title}
+            count={countByGroup.get(g.id) ?? 0}
+            selected={scopeMatches({ kind: 'group', id: g.id })}
+            editMode={editMode}
+            canUp={idx > 0}
+            canDown={idx < bgGroups.length - 1}
+            onUp={() => moveGroup(bgGroups, idx, -1)}
+            onDown={() => moveGroup(bgGroups, idx, 1)}
+            onClick={() => setScope({ kind: 'group', id: g.id })}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              setCtxMenu({ x: e.clientX, y: e.clientY, qIds: idsByGroup.get(g.id) ?? [] })
+            }}
+          />
+        ))}
+
+        {/* 6. 算法 (CodeTop + Hot 100) */}
+        <SectionHeader title={memorizationOnly ? '背诵 · 算法' : '算法'} />
+        <button
+          type="button"
+          onClick={() => setScope({ kind: 'algorithms' })}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            setCtxMenu({ x: e.clientX, y: e.clientY, qIds: codetopQs.map((q) => q.id) })
+          }}
+          className={navBtnClass(scopeMatches({ kind: 'algorithms' }))}
+        >
+          <ListOrdered className="h-[12.5px] w-[12.5px] shrink-0 text-dq-secondary" />
+          <span className="flex-1 truncate">{codetopLabel}</span>
+          <span className="dq-tabular text-[11px] text-dq-secondary">{codetopQs.length}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setScope({ kind: 'hot100' })}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            setCtxMenu({ x: e.clientX, y: e.clientY, qIds: hot100Qs.map((q) => q.id) })
+          }}
+          className={navBtnClass(scopeMatches({ kind: 'hot100' }))}
+        >
+          <Flame className="h-[12.5px] w-[12.5px] shrink-0 text-dq-warning" />
+          <span className="flex-1 truncate">LeetCode Hot 100</span>
+          <span className="dq-tabular text-[11px] text-dq-secondary">{hot100Qs.length}</span>
+        </button>
+      </div>
+
+      {ctxMenu && ctxMenu.qIds.length > 0 && (
+        <div
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          className="fixed z-50 w-44 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] text-dq-ink shadow-xl"
+        >
+          <button
+            type="button"
+            onClick={() => void run(() => libraryApi.toggleMemorization(ctxMenu.qIds, true), '已加入背诵题库')}
+            className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
+          >
+            将本类全部加入背诵题库
+          </button>
+          <button
+            type="button"
+            onClick={() => void run(() => libraryApi.toggleMemorization(ctxMenu.qIds, false), '已移出背诵题库')}
+            className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left text-dq-danger hover:bg-dq-hover cursor-pointer"
+          >
+            移出本类所有背诵题目
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SectionHeader({
+  title,
+  count,
+  action,
+}: {
+  title: string
+  count?: number
+  action?: React.ReactNode
+}) {
+  return (
+    <div className="flex items-center justify-between px-2 pt-2.5 pb-0.5">
+      <div className="flex items-center gap-1.5">
+        <span className="text-[11px] font-semibold text-dq-secondary">{title}</span>
+        {count !== undefined && (
+          <span className="dq-tabular text-[10px] text-dq-secondary/75">{count}</span>
+        )}
+      </div>
+      {action}
+    </div>
+  )
+}
+
+function GroupNavRow({
+  icon,
+  title,
+  count,
+  selected,
+  editMode,
+  canUp,
+  canDown,
+  onUp,
+  onDown,
+  onClick,
+  onContextMenu,
+}: {
+  icon: React.ReactNode
+  title: string
+  count: number
+  selected: boolean
+  editMode: boolean
+  canUp: boolean
+  canDown: boolean
+  onUp: () => void
+  onDown: () => void
+  onClick: () => void
+  onContextMenu: (e: React.MouseEvent) => void
+}) {
+  return (
+    <div
+      onClick={onClick}
+      onContextMenu={onContextMenu}
+      className={[
+        'group flex w-full items-center gap-2 rounded-[7px] px-2 py-[7px] text-[12.5px] transition-colors cursor-pointer',
+        selected ? 'bg-dq-soft text-dq-accent font-semibold' : 'text-dq-ink hover:bg-dq-hover',
+      ].join(' ')}
+    >
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{title}</span>
+      {editMode ? (
+        <span className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            disabled={!canUp}
+            onClick={onUp}
+            className="flex h-4 w-4 items-center justify-center rounded hover:bg-dq-surface disabled:opacity-30 cursor-pointer"
+          >
+            <ChevronUp className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            disabled={!canDown}
+            onClick={onDown}
+            className="flex h-4 w-4 items-center justify-center rounded hover:bg-dq-surface disabled:opacity-30 cursor-pointer"
+          >
+            <ChevronDown className="h-3 w-3" />
+          </button>
+        </span>
+      ) : (
+        <span className="dq-tabular text-[11px] text-dq-secondary">{count}</span>
+      )}
+    </div>
+  )
+}

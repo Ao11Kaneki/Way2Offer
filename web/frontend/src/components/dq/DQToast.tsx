@@ -19,7 +19,7 @@ export function DQToastHost() {
   }, [toast, dismissToast])
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-2 z-50 flex justify-center px-4">
+    <div className="pointer-events-none fixed inset-x-0 bottom-4 z-[110] flex justify-center px-4">
       <AnimatePresence>
         {toast && (
           <motion.div

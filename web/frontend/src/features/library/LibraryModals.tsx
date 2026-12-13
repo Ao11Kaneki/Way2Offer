@@ -1,0 +1,905 @@
+import { useEffect, useRef, useState } from 'react'
+import { AlertTriangle, Plus, Trash2, Upload } from 'lucide-react'
+import { DQButton, DQDialog, DQIconButton, DQInput, DQTextarea, FieldError, FieldLabel } from '@/components/dq'
+import { libraryApi } from '@/lib/libraryApi'
+import {
+  questionDisplayID,
+  questionFollowups,
+  type BankQuestion,
+  type DuplicateMatch,
+  type PersonalInterviewItem,
+  type QuestionFollowup,
+} from '@/lib/libraryTypes'
+import { formatLocalDayKey } from '@/lib/quotaTypes'
+import { useLibraryStore } from '@/stores/useLibraryStore'
+
+export function LibraryModals() {
+  const modal = useLibraryStore((s) => s.modal)
+  const setModal = useLibraryStore((s) => s.setModal)
+  const snapshot = useLibraryStore((s) => s.snapshot)
+
+  if (!snapshot || !modal) return null
+
+  return (
+    <>
+      {(modal.kind === 'newQuestion' || modal.kind === 'editQuestion') && (
+        <QuestionEditorModal
+          editingQuestion={
+            modal.kind === 'editQuestion'
+              ? snapshot.bank.questions.find((q) => q.id === modal.questionId) ?? null
+              : null
+          }
+          defaultSection={modal.kind === 'newQuestion' ? modal.defaultSection : undefined}
+          defaultEntityId={modal.kind === 'newQuestion' ? modal.defaultEntityId : undefined}
+          onClose={() => setModal(null)}
+        />
+      )}
+      {modal.kind === 'topicManager' && <TopicManagerModal onClose={() => setModal(null)} />}
+      {modal.kind === 'newProject' && <NewProjectModal onClose={() => setModal(null)} />}
+      {modal.kind === 'newExperience' && <NewExperienceModal onClose={() => setModal(null)} />}
+      {modal.kind === 'newDoc' && (
+        <NewDocModal docKind={modal.docKind} defaultEntityId={modal.defaultEntityId} onClose={() => setModal(null)} />
+      )}
+      {modal.kind === 'newPersonalInterview' && <NewPersonalInterviewModal onClose={() => setModal(null)} />}
+    </>
+  )
+}
+
+function QuestionEditorModal({
+  editingQuestion,
+  defaultSection,
+  defaultEntityId,
+  onClose,
+}: {
+  editingQuestion: BankQuestion | null
+  defaultSection?: string
+  defaultEntityId?: string
+  onClose: () => void
+}) {
+  const snapshot = useLibraryStore((s) => s.snapshot)!
+  const run = useLibraryStore((s) => s.run)
+  const openTab = useLibraryStore((s) => s.openTab)
+  const setModal = useLibraryStore((s) => s.setModal)
+
+  const catalog = snapshot.bank.topic_catalog ?? {}
+  const families = Object.keys(catalog)
+  const projects = snapshot.bank.projects ?? []
+  const experiences = snapshot.bank.experiences ?? []
+
+  const [section, setSection] = useState(editingQuestion?.section || defaultSection || '八股')
+  const [title, setTitle] = useState(editingQuestion?.title || '')
+  const [projectId, setProjectId] = useState(
+    editingQuestion?.project_id || (section === '项目' ? defaultEntityId : '') || projects[0]?.id || '',
+  )
+  const [experienceId, setExperienceId] = useState(
+    editingQuestion?.experience_id || (section === '实习/正职' ? defaultEntityId : '') || experiences[0]?.id || '',
+  )
+  const [topic, setTopic] = useState(editingQuestion?.topic || (families[0] ? catalog[families[0]]?.[0] || families[0] : ''))
+  const [algorithmSet, setAlgorithmSet] = useState(editingQuestion?.algorithm_set || '')
+  const [leetcodeId, setLeetcodeId] = useState(editingQuestion?.leetcode_id || '')
+  const [difficulty, setDifficulty] = useState(editingQuestion?.difficulty || '中等')
+  const [slug, setSlug] = useState(editingQuestion?.slug || '')
+  const [answer, setAnswer] = useState(editingQuestion?.answer || '')
+  const [aliasesText, setAliasesText] = useState((editingQuestion?.aliases ?? []).join('\n'))
+  const [followups, setFollowups] = useState<QuestionFollowup[]>(() => {
+    const existing = editingQuestion ? questionFollowups(editingQuestion) : []
+    if (existing.length > 0) return existing
+    return [
+      { q: '', a: '' },
+      { q: '', a: '' },
+    ]
+  })
+  const [addToMemo, setAddToMemo] = useState(false)
+  const [dups, setDups] = useState<DuplicateMatch[]>([])
+  const [err, setErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    const trimmed = title.trim()
+    if (trimmed.length < 2) {
+      setDups([])
+      return
+    }
+    const timer = window.setTimeout(() => {
+      libraryApi
+        .checkDuplicates(trimmed, editingQuestion?.id ?? '')
+        .then((res) => setDups(res.matches ?? []))
+        .catch(() => {})
+    }, 260)
+    return () => window.clearTimeout(timer)
+  }, [title, editingQuestion?.id])
+
+  const isScoped = section === '项目' || section === '实习/正职'
+  const isAlgo = section === '算法'
+
+  const handleSubmit = async () => {
+    setErr(null)
+    if (!title.trim()) {
+      setErr('请填写题干')
+      return
+    }
+    if (section === '项目' && !projectId) {
+      setErr('请先新建并选择归属项目')
+      return
+    }
+    if (section === '实习/正职' && !experienceId) {
+      setErr('请先新建并选择归属实习/正职经历')
+      return
+    }
+    const cleanFollowups = followups
+      .map((f) => ({ q: f.q.trim(), a: f.a.trim() }))
+      .filter((f) => f.q && f.a)
+    if (isScoped && cleanFollowups.length < 2) {
+      setErr('项目与实习/正职题目须至少包含 2 组完整追问（问题 + 答案）')
+      return
+    }
+
+    const aliases = aliasesText
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+
+    const payload: Partial<BankQuestion> = {
+      section,
+      title: title.trim(),
+      topic: topic.trim() || '未分类',
+      project_id: section === '项目' ? projectId : null,
+      experience_id: section === '实习/正职' ? experienceId : null,
+      aliases,
+      ...(isAlgo
+        ? {
+            algorithm_set: algorithmSet.trim().slice(0, 80),
+            leetcode_id: leetcodeId.trim(),
+            difficulty,
+            slug: slug.trim(),
+          }
+        : {
+            answer,
+            followups: isScoped ? cleanFollowups : cleanFollowups.length > 0 ? cleanFollowups : [],
+          }),
+    }
+
+    const snap = editingQuestion
+      ? await run(() => libraryApi.updateQuestion(editingQuestion.id, payload), '已保存修改')
+      : await run(() => libraryApi.createQuestion(payload, addToMemo), '已创建题目')
+    if (snap) {
+      if (snap.createdId) openTab({ kind: 'question', id: snap.createdId }, { newTab: true })
+      onClose()
+    }
+  }
+
+  return (
+    <DQDialog
+      open
+      title={editingQuestion ? `编辑题目 · ${questionDisplayID(editingQuestion)}` : '新建题目'}
+      onClose={onClose}
+      width={680}
+      canvasBody
+      footer={
+        <>
+          {!editingQuestion && (
+            <label className="mr-auto flex items-center gap-1.5 text-[12px] text-dq-secondary cursor-pointer">
+              <input
+                type="checkbox"
+                checked={addToMemo}
+                onChange={(e) => setAddToMemo(e.target.checked)}
+                className="accent-dq-accent"
+              />
+              <span>同时加入背诵题库</span>
+            </label>
+          )}
+          <DQButton onClick={onClose}>取消</DQButton>
+          <DQButton prominent onClick={() => void handleSubmit()}>
+            {editingQuestion ? '保存修改' : '创建题目'}
+          </DQButton>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {/* Section + Entity / Topic Row */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <FieldLabel>题库板块</FieldLabel>
+            <select
+              value={section}
+              disabled={Boolean(editingQuestion)}
+              onChange={(e) => setSection(e.target.value)}
+              className="w-full rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2 text-[13px] text-dq-ink outline-none"
+            >
+              <option value="八股">八股</option>
+              <option value="项目">项目</option>
+              <option value="实习/正职">实习/正职</option>
+              <option value="算法">算法</option>
+            </select>
+          </div>
+
+          {section === '项目' && (
+            <div className="sm:col-span-2">
+              <FieldLabel>归属项目</FieldLabel>
+              <select
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+                className="w-full rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2 text-[13px] text-dq-ink outline-none"
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {section === '实习/正职' && (
+            <div className="sm:col-span-2">
+              <FieldLabel>归属经历</FieldLabel>
+              <select
+                value={experienceId}
+                onChange={(e) => setExperienceId(e.target.value)}
+                className="w-full rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2 text-[13px] text-dq-ink outline-none"
+              >
+                {experiences.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {section === '八股' && (
+            <div className="sm:col-span-2">
+              <div className="flex items-center justify-between">
+                <FieldLabel>技术主题（支持 大类/子类）</FieldLabel>
+                <button
+                  type="button"
+                  onClick={() => setModal({ kind: 'topicManager' })}
+                  className="text-[11px] text-dq-accent hover:underline cursor-pointer"
+                >
+                  管理八股分类…
+                </button>
+              </div>
+              <DQInput
+                list="w2o-topic-options"
+                value={topic}
+                onChange={(e) => setTopic(e.target.value)}
+                placeholder="如：Redis/缓存异常、MySQL/事务与锁"
+              />
+              <datalist id="w2o-topic-options">
+                {families.flatMap((fam) => catalog[fam] ?? []).map((t) => (
+                  <option key={t} value={t} />
+                ))}
+              </datalist>
+            </div>
+          )}
+
+          {section === '算法' && (
+            <div className="sm:col-span-2">
+              <FieldLabel>算法分类</FieldLabel>
+              <DQInput
+                value={topic}
+                onChange={(e) => setTopic(e.target.value)}
+                placeholder="如：动态规划、链表、双指针"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Title + Live Duplicate Alert */}
+        <div>
+          <FieldLabel>题干</FieldLabel>
+          <DQInput
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="输入核心面试问题…"
+            autoFocus
+          />
+          {dups.length > 0 && (
+            <div className="mt-2 space-y-1 rounded-[9px] border border-dq-warning/35 bg-dq-warning/10 p-2.5 text-[12px]">
+              <div className="flex items-center gap-1.5 font-semibold text-dq-warning">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                <span>{dups[0].exact ? '题库中已存在完全相同的题目' : '检测到相似题目，避免重复录入'}</span>
+              </div>
+              {dups.map((d) => (
+                <div key={d.id} className="flex items-center justify-between gap-2 text-dq-ink">
+                  <span className="truncate">
+                    <span className="font-mono text-dq-accent">{d.displayID}</span> · {d.title}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openTab({ kind: 'question', id: d.id }, { newTab: true })
+                      onClose()
+                    }}
+                    className="shrink-0 text-[11.5px] font-medium text-dq-accent hover:underline cursor-pointer"
+                  >
+                    查看原题
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {isScoped && (
+          <div>
+            <FieldLabel>所属主题 / 模块</FieldLabel>
+            <DQInput value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="如：并发扣减与幂等" />
+          </div>
+        )}
+
+        {isAlgo ? (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <FieldLabel>LeetCode 题号</FieldLabel>
+              <DQInput value={leetcodeId} onChange={(e) => setLeetcodeId(e.target.value)} placeholder="如：146" />
+            </div>
+            <div>
+              <FieldLabel>难度</FieldLabel>
+              <select
+                value={difficulty}
+                onChange={(e) => setDifficulty(e.target.value)}
+                className="w-full rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2 text-[13px] text-dq-ink outline-none"
+              >
+                <option value="简单">简单</option>
+                <option value="中等">中等</option>
+                <option value="困难">困难</option>
+              </select>
+            </div>
+            <div>
+              <FieldLabel>题单标签（选填）</FieldLabel>
+              <DQInput value={algorithmSet} onChange={(e) => setAlgorithmSet(e.target.value)} placeholder="自定义题单" />
+            </div>
+            <div className="sm:col-span-3">
+              <FieldLabel>LeetCode Slug（用于拉取题面与外链）</FieldLabel>
+              <DQInput value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="如：lru-cache" />
+            </div>
+          </div>
+        ) : (
+          <>
+            <div>
+              <FieldLabel>标准回答（支持 Markdown、公式与 [[题号]] 跳转）</FieldLabel>
+              <DQTextarea
+                rows={9}
+                value={answer}
+                onChange={(e) => setAnswer(e.target.value)}
+                placeholder="结论先行 + 分点原理解析 + 注意/边界…"
+              />
+            </div>
+
+            <div>
+              <FieldLabel>常见等价问法 / 别名（每行一条，选填）</FieldLabel>
+              <DQTextarea
+                rows={2}
+                value={aliasesText}
+                onChange={(e) => setAliasesText(e.target.value)}
+                placeholder="换个问法也能搜索命中…"
+              />
+            </div>
+
+            {isScoped && (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <FieldLabel>深度追问（项目/经历题至少 2 组）</FieldLabel>
+                  <DQIconButton onClick={() => setFollowups((list) => [...list, { q: '', a: '' }])}>
+                    <Plus className="h-3 w-3" />
+                    <span>添加追问</span>
+                  </DQIconButton>
+                </div>
+                {followups.map((f, idx) => (
+                  <div key={idx} className="space-y-1.5 rounded-[10px] border border-dq-line bg-dq-surface p-3">
+                    <div className="flex items-center gap-2">
+                      <DQInput
+                        value={f.q}
+                        onChange={(e) =>
+                          setFollowups((list) =>
+                            list.map((it, i) => (i === idx ? { ...it, q: e.target.value } : it)),
+                          )
+                        }
+                        placeholder={`追问 ${idx + 1} 问题`}
+                      />
+                      {followups.length > 2 && (
+                        <DQIconButton
+                          onClick={() => setFollowups((list) => list.filter((_, i) => i !== idx))}
+                        >
+                          <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
+                        </DQIconButton>
+                      )}
+                    </div>
+                    <DQTextarea
+                      rows={3}
+                      value={f.a}
+                      onChange={(e) =>
+                        setFollowups((list) =>
+                          list.map((it, i) => (i === idx ? { ...it, a: e.target.value } : it)),
+                        )
+                      }
+                      placeholder={`追问 ${idx + 1} 回答`}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {err && <FieldError message={err} />}
+      </div>
+    </DQDialog>
+  )
+}
+
+function TopicManagerModal({ onClose }: { onClose: () => void }) {
+  const snapshot = useLibraryStore((s) => s.snapshot)!
+  const run = useLibraryStore((s) => s.run)
+
+  const catalog = snapshot.bank.topic_catalog ?? {}
+  const families = Object.keys(catalog)
+  const [selectedFamily, setSelectedFamily] = useState(families[0] ?? '')
+  const [newFamily, setNewFamily] = useState('')
+  const [newTopic, setNewTopic] = useState('')
+
+  const activeFamily = families.includes(selectedFamily) ? selectedFamily : families[0] ?? ''
+  const topics = catalog[activeFamily] ?? []
+
+  const addFamily = async () => {
+    const name = newFamily.trim()
+    if (!name || catalog[name]) return
+    const next = { ...catalog, [name]: [] }
+    const ok = await run(() => libraryApi.updateTopics({ topicCatalog: next }), `已添加大类「${name}」`)
+    if (ok) {
+      setSelectedFamily(name)
+      setNewFamily('')
+    }
+  }
+
+  const removeFamily = async (fam: string) => {
+    const next = { ...catalog }
+    delete next[fam]
+    await run(() => libraryApi.updateTopics({ topicCatalog: next }), `已删除大类「${fam}」`)
+  }
+
+  const addTopic = async () => {
+    const name = newTopic.trim()
+    if (!name || !activeFamily || topics.includes(name)) return
+    const next = { ...catalog, [activeFamily]: [...topics, name] }
+    const ok = await run(() => libraryApi.updateTopics({ topicCatalog: next }), `已添加主题「${name}」`)
+    if (ok) setNewTopic('')
+  }
+
+  const removeTopic = async (tp: string) => {
+    const next = { ...catalog, [activeFamily]: topics.filter((x) => x !== tp) }
+    await run(() => libraryApi.updateTopics({ topicCatalog: next }), `已移除主题「${tp}」`)
+  }
+
+  return (
+    <DQDialog open title="管理八股分类目录" onClose={onClose} width={720}>
+      <div className="grid min-h-[380px] grid-cols-1 gap-4 sm:grid-cols-[210px_1fr]">
+        <div className="flex flex-col gap-2 border-r border-dq-line pr-3">
+          <div className="flex gap-1.5">
+            <DQInput
+              value={newFamily}
+              onChange={(e) => setNewFamily(e.target.value)}
+              placeholder="新增大类"
+              className="!py-1.5 text-[12px]"
+            />
+            <DQButton prominent disabled={!newFamily.trim()} onClick={() => void addFamily()}>
+              添加
+            </DQButton>
+          </div>
+          <div className="flex-1 space-y-1 overflow-y-auto">
+            {families.map((fam) => (
+              <div
+                key={fam}
+                onClick={() => setSelectedFamily(fam)}
+                className={`flex items-center justify-between rounded-[7px] px-2.5 py-1.5 text-[12.5px] cursor-pointer ${
+                  fam === activeFamily
+                    ? 'bg-dq-soft font-semibold text-dq-accent'
+                    : 'text-dq-ink hover:bg-dq-hover'
+                }`}
+              >
+                <span className="truncate">{fam}</span>
+                <span className="dq-tabular text-[11px] text-dq-secondary">
+                  {(catalog[fam] ?? []).length}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-3">
+          {activeFamily ? (
+            <>
+              <div className="flex items-center justify-between">
+                <div className="text-[14px] font-semibold text-dq-ink">{activeFamily}</div>
+                {topics.length === 0 && (
+                  <DQButton destructive onClick={() => void removeFamily(activeFamily)}>
+                    删除空大类
+                  </DQButton>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <DQInput
+                  value={newTopic}
+                  onChange={(e) => setNewTopic(e.target.value)}
+                  placeholder={`在「${activeFamily}」下新增技术主题…`}
+                />
+                <DQButton prominent disabled={!newTopic.trim()} onClick={() => void addTopic()}>
+                  添加主题
+                </DQButton>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {topics.map((tp) => (
+                  <span
+                    key={tp}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-dq-line bg-dq-canvas px-3 py-1 text-[12px] text-dq-ink"
+                  >
+                    <span>{tp}</span>
+                    <button
+                      type="button"
+                      onClick={() => void removeTopic(tp)}
+                      className="text-dq-secondary hover:text-dq-danger cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </>
+          ) : (
+            <p className="text-[13px] text-dq-secondary">请先新增一个八股大类。</p>
+          )}
+        </div>
+      </div>
+    </DQDialog>
+  )
+}
+
+function NewProjectModal({ onClose }: { onClose: () => void }) {
+  const run = useLibraryStore((s) => s.run)
+  const [name, setName] = useState('')
+  const [prefix, setPrefix] = useState('')
+  const [techStack, setTechStack] = useState('')
+
+  return (
+    <DQDialog
+      open
+      title="新建项目"
+      onClose={onClose}
+      width={420}
+      footer={
+        <>
+          <DQButton onClick={onClose}>取消</DQButton>
+          <DQButton
+            prominent
+            disabled={!name.trim()}
+            onClick={async () => {
+              const ok = await run(
+                () => libraryApi.createProject({ name, prefix, techStack }),
+                `已新建项目「${name.trim()}」`,
+              )
+              if (ok) onClose()
+            }}
+          >
+            创建项目
+          </DQButton>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <div>
+          <FieldLabel>项目名称</FieldLabel>
+          <DQInput value={name} onChange={(e) => setName(e.target.value)} placeholder="如：分布式 KV 引擎" autoFocus />
+        </div>
+        <div>
+          <FieldLabel>题号前缀（2–4 位英文大写，选填）</FieldLabel>
+          <DQInput value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="如：KV" />
+        </div>
+        <div>
+          <FieldLabel>核心技术栈（选填）</FieldLabel>
+          <DQInput value={techStack} onChange={(e) => setTechStack(e.target.value)} placeholder="如：Go / Raft / RocksDB" />
+        </div>
+      </div>
+    </DQDialog>
+  )
+}
+
+function NewExperienceModal({ onClose }: { onClose: () => void }) {
+  const run = useLibraryStore((s) => s.run)
+  const [name, setName] = useState('')
+  const [kind, setKind] = useState<'internship' | 'full_time'>('internship')
+  const [company, setCompany] = useState('')
+  const [role, setRole] = useState('')
+  const [period, setPeriod] = useState('')
+
+  return (
+    <DQDialog
+      open
+      title="新建实习 / 正职经历"
+      onClose={onClose}
+      width={440}
+      footer={
+        <>
+          <DQButton onClick={onClose}>取消</DQButton>
+          <DQButton
+            prominent
+            disabled={!name.trim()}
+            onClick={async () => {
+              const ok = await run(
+                () => libraryApi.createExperience({ name, kind, company, role, period }),
+                `已新建经历「${name.trim()}」`,
+              )
+              if (ok) onClose()
+            }}
+          >
+            创建经历
+          </DQButton>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <FieldLabel>经历名称</FieldLabel>
+            <DQInput value={name} onChange={(e) => setName(e.target.value)} placeholder="如：某大厂交易中台实习" autoFocus />
+          </div>
+          <div>
+            <FieldLabel>类型</FieldLabel>
+            <select
+              value={kind}
+              onChange={(e) => setKind(e.target.value as 'internship' | 'full_time')}
+              className="w-full rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2 text-[13px] text-dq-ink outline-none"
+            >
+              <option value="internship">实习</option>
+              <option value="full_time">正职</option>
+            </select>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <FieldLabel>公司（脱敏代称亦可）</FieldLabel>
+            <DQInput value={company} onChange={(e) => setCompany(e.target.value)} placeholder="如：某头部电商" />
+          </div>
+          <div>
+            <FieldLabel>岗位</FieldLabel>
+            <DQInput value={role} onChange={(e) => setRole(e.target.value)} placeholder="如：后端研发实习生" />
+          </div>
+        </div>
+        <div>
+          <FieldLabel>时间段（选填）</FieldLabel>
+          <DQInput value={period} onChange={(e) => setPeriod(e.target.value)} placeholder="如：2026.06 - 2026.09" />
+        </div>
+      </div>
+    </DQDialog>
+  )
+}
+
+function NewDocModal({
+  docKind,
+  defaultEntityId,
+  onClose,
+}: {
+  docKind: 'project' | 'experience'
+  defaultEntityId?: string
+  onClose: () => void
+}) {
+  const snapshot = useLibraryStore((s) => s.snapshot)!
+  const run = useLibraryStore((s) => s.run)
+  const openTab = useLibraryStore((s) => s.openTab)
+
+  const entities = docKind === 'project' ? snapshot.bank.projects ?? [] : snapshot.bank.experiences ?? []
+  const [entityId, setEntityId] = useState(defaultEntityId || entities[0]?.id || '')
+  const [title, setTitle] = useState('')
+  const [file, setFile] = useState<File | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  const handleSubmit = async () => {
+    if (!entityId) return
+    const snap = file
+      ? await run(
+          () => libraryApi.uploadDocFile(docKind, entityId, file, title.trim() || undefined),
+          '已上传全景文档',
+        )
+      : await run(
+          () =>
+            libraryApi.createDoc(
+              docKind,
+              entityId,
+              title.trim() || '全景学习文档',
+              `# ${title.trim() || '全景学习文档'}\n\n## 一、核心架构与链路\n\n`,
+            ),
+          '已创建全景文档',
+        )
+    if (snap?.createdDocId) {
+      openTab(
+        { kind: docKind === 'project' ? 'projectDoc' : 'experienceDoc', id: snap.createdDocId },
+        { newTab: true },
+      )
+      onClose()
+    }
+  }
+
+  return (
+    <DQDialog
+      open
+      title={docKind === 'project' ? '新建 / 上传项目文档' : '新建 / 上传实习正职文档'}
+      onClose={onClose}
+      width={440}
+      footer={
+        <>
+          <DQButton onClick={onClose}>取消</DQButton>
+          <DQButton prominent disabled={!entityId || (!title.trim() && !file)} onClick={() => void handleSubmit()}>
+            {file ? '上传并打开' : '创建并打开'}
+          </DQButton>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <div>
+          <FieldLabel>{docKind === 'project' ? '归属项目' : '归属经历'}</FieldLabel>
+          {entities.length === 0 ? (
+            <p className="text-[12.5px] text-dq-danger">请先在左侧分类栏创建一个项目或经历。</p>
+          ) : (
+            <select
+              value={entityId}
+              onChange={(e) => setEntityId(e.target.value)}
+              className="w-full rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2 text-[13px] text-dq-ink outline-none"
+            >
+              {entities.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+        <div>
+          <FieldLabel>文档标题</FieldLabel>
+          <DQInput value={title} onChange={(e) => setTitle(e.target.value)} placeholder="如：OrderFlow 全景架构与压测复盘" />
+        </div>
+        <div>
+          <FieldLabel>或直接上传本地 Markdown 文件（选填）</FieldLabel>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".md,.markdown,.txt"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0] ?? null
+              setFile(f)
+              if (f && !title.trim()) setTitle(f.name.replace(/\.[^.]+$/, ''))
+            }}
+          />
+          <DQButton icon={<Upload className="h-3.5 w-3.5" />} onClick={() => fileRef.current?.click()}>
+            {file ? `已选择：${file.name}` : '选择 .md 文件'}
+          </DQButton>
+        </div>
+      </div>
+    </DQDialog>
+  )
+}
+
+function NewPersonalInterviewModal({ onClose }: { onClose: () => void }) {
+  const snapshot = useLibraryStore((s) => s.snapshot)!
+  const run = useLibraryStore((s) => s.run)
+  const setSelectedPI = useLibraryStore((s) => s.setSelectedPersonalInterviewId)
+
+  const [company, setCompany] = useState('')
+  const [role, setRole] = useState('后端研发')
+  const [round, setRound] = useState('一面')
+  const [date, setDate] = useState(() => formatLocalDayKey(new Date()))
+  const [result, setResult] = useState('待结果')
+  const [notes, setNotes] = useState('')
+  const [rawText, setRawText] = useState('')
+  const [selectedQIds, setSelectedQIds] = useState<string[]>([])
+
+  const handleSave = async () => {
+    const qMap = new Map(snapshot.bank.questions.map((q) => [q.id, q]))
+    const items: PersonalInterviewItem[] = selectedQIds.map((id) => ({
+      question_id: id,
+      raw_question: qMap.get(id)?.title ?? id,
+    }))
+    const snap = await run(
+      () =>
+        libraryApi.createPersonalInterview({
+          company,
+          role,
+          round,
+          date,
+          result,
+          notes,
+          rawText,
+          items,
+        }),
+      '已保存个人面经复盘',
+    )
+    if (snap) {
+      if (snap.savedId) setSelectedPI(snap.savedId)
+      onClose()
+    }
+  }
+
+  return (
+    <DQDialog
+      open
+      title="记录一场个人面经"
+      onClose={onClose}
+      width={560}
+      canvasBody
+      footer={
+        <>
+          <DQButton onClick={onClose}>取消</DQButton>
+          <DQButton prominent disabled={!company.trim() && !round.trim()} onClick={() => void handleSave()}>
+            保存面经
+          </DQButton>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <div className="grid grid-cols-3 gap-2">
+          <div>
+            <FieldLabel>企业名称</FieldLabel>
+            <DQInput value={company} onChange={(e) => setCompany(e.target.value)} placeholder="如：字节跳动" autoFocus />
+          </div>
+          <div>
+            <FieldLabel>面试岗位</FieldLabel>
+            <DQInput value={role} onChange={(e) => setRole(e.target.value)} />
+          </div>
+          <div>
+            <FieldLabel>轮次</FieldLabel>
+            <DQInput value={round} onChange={(e) => setRound(e.target.value)} placeholder="一面/二面/HR" />
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <FieldLabel>面试日期</FieldLabel>
+            <DQInput type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </div>
+          <div>
+            <FieldLabel>面试结果</FieldLabel>
+            <select
+              value={result}
+              onChange={(e) => setResult(e.target.value)}
+              className="w-full rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2 text-[13px] text-dq-ink outline-none"
+            >
+              <option value="待结果">待结果</option>
+              <option value="通过">通过</option>
+              <option value="未通过">未通过</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <FieldLabel>整体复盘笔记</FieldLabel>
+          <DQTextarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="记录回答亮点与薄弱环节…" />
+        </div>
+        <div>
+          <FieldLabel>关联已有题库题目（可选，多选）</FieldLabel>
+          <div className="max-h-[140px] space-y-1 overflow-y-auto rounded-[9px] border border-dq-line bg-dq-surface p-2">
+            {snapshot.bank.questions.slice(0, 80).map((q) => {
+              const checked = selectedQIds.includes(q.id)
+              return (
+                <label key={q.id} className="flex items-center gap-2 rounded px-1.5 py-1 text-[12px] hover:bg-dq-hover cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() =>
+                      setSelectedQIds((ids) =>
+                        checked ? ids.filter((x) => x !== q.id) : [...ids, q.id],
+                      )
+                    }
+                    className="accent-dq-accent"
+                  />
+                  <span className="font-mono text-[11px] text-dq-accent">{questionDisplayID(q)}</span>
+                  <span className="truncate text-dq-ink">{q.title}</span>
+                </label>
+              )
+            })}
+          </div>
+        </div>
+        <div>
+          <FieldLabel>原始面经记录（选填）</FieldLabel>
+          <DQTextarea rows={3} value={rawText} onChange={(e) => setRawText(e.target.value)} placeholder="粘贴原始面试录音整理或速记…" />
+        </div>
+      </div>
+    </DQDialog>
+  )
+}

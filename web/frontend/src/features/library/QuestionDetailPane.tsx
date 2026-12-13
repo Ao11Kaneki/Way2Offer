@@ -1,0 +1,298 @@
+import { useMemo } from 'react'
+import {
+  Bookmark,
+  ChevronRight,
+  ExternalLink,
+  Maximize2,
+  Minimize2,
+  Pencil,
+  Trash2,
+} from 'lucide-react'
+import { DQButton, DQCard, DQIconButton } from '@/components/dq'
+import { libraryApi } from '@/lib/libraryApi'
+import {
+  questionDisplayID,
+  questionFollowups,
+  questionFrequencyLabel,
+  questionLeetCodeURL,
+  type BankQuestion,
+} from '@/lib/libraryTypes'
+import { useLibraryStore } from '@/stores/useLibraryStore'
+import { AlgorithmNotesSection } from './AlgorithmNotesSection'
+import { MarkdownRenderer } from './MarkdownRenderer'
+
+interface QuestionDetailPaneProps {
+  question: BankQuestion
+  position?: { index: number; total: number } | null
+  onCollapse: () => void
+}
+
+export function QuestionDetailPane({ question, position, onCollapse }: QuestionDetailPaneProps) {
+  const snapshot = useLibraryStore((s) => s.snapshot)
+  const editMode = useLibraryStore((s) => s.editMode)
+  const focusDetail = useLibraryStore((s) => s.focusDetail)
+  const setFocusDetail = useLibraryStore((s) => s.setFocusDetail)
+  const setModal = useLibraryStore((s) => s.setModal)
+  const openQuestionByDisplayID = useLibraryStore((s) => s.openQuestionByDisplayID)
+  const run = useLibraryStore((s) => s.run)
+
+  const knownIDs = useMemo(() => {
+    const s = new Set<string>()
+    for (const q of snapshot?.bank.questions ?? []) {
+      s.add(q.id.toUpperCase())
+      s.add(questionDisplayID(q).toUpperCase())
+    }
+    return s
+  }, [snapshot?.bank.questions])
+
+  if (!snapshot) return null
+  const memoSet = new Set(snapshot.bank.memorization_bank_ids ?? [])
+  const isBookmarked = memoSet.has(question.id)
+  const isAlgo = question.section === '算法'
+  const lcUrl = questionLeetCodeURL(question)
+  const did = questionDisplayID(question)
+  const isOptimized =
+    !isAlgo && (question.answer_optimized === true || Boolean(question.answer_optimized_at?.trim()))
+  const hasLegacy =
+    !isAlgo &&
+    (Boolean(question.memorization_answer?.trim()) || (question.boundaries ?? []).length > 0)
+  const followups = questionFollowups(question)
+  const personalSeen = question.personal_seen_in ?? []
+
+  const diffStyle = (diff?: string) => {
+    if (diff === '简单') return { color: 'var(--dq-success)', bg: 'color-mix(in srgb, var(--dq-success) 12%, transparent)' }
+    if (diff === '困难') return { color: 'var(--dq-danger)', bg: 'color-mix(in srgb, var(--dq-danger) 12%, transparent)' }
+    return { color: 'var(--dq-warning)', bg: 'color-mix(in srgb, var(--dq-warning) 12%, transparent)' }
+  }
+
+  return (
+    <div className="flex h-full flex-col bg-dq-surface">
+      {/* Detail Top Toolbar */}
+      <div className="flex items-center justify-between gap-2 border-b border-dq-line px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <DQButton
+            prominent={isBookmarked}
+            icon={<Bookmark className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-current' : ''}`} />}
+            onClick={() =>
+              void run(
+                () => libraryApi.toggleMemorization([question.id], !isBookmarked),
+                isBookmarked ? '已移出背诵题库' : '已加入背诵题库',
+              )
+            }
+          >
+            {isBookmarked ? '已在背诵库' : '加入背诵'}
+          </DQButton>
+
+          {isAlgo && lcUrl && (
+            <a
+              href={lcUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-[8px] border border-dq-line bg-dq-surface px-3 py-[6px] text-[12.5px] font-medium text-dq-ink hover:bg-dq-hover"
+            >
+              <span>力扣原题</span>
+              <ExternalLink className="h-3.5 w-3.5 text-dq-secondary" />
+            </a>
+          )}
+
+          {editMode && (
+            <>
+              <DQButton
+                icon={<Pencil className="h-3.5 w-3.5" />}
+                onClick={() => setModal({ kind: 'editQuestion', questionId: question.id })}
+              >
+                编辑此题
+              </DQButton>
+              <DQIconButton
+                onClick={() => void run(() => libraryApi.deleteQuestion(question.id), '已删除题目')}
+                title="删除题目"
+              >
+                <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
+              </DQIconButton>
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1">
+          <DQIconButton
+            active={focusDetail}
+            onClick={() => setFocusDetail(!focusDetail)}
+            title={focusDetail ? '退出专注阅读' : '全宽专注阅读（支持 ↑/↓ 切题）'}
+          >
+            {focusDetail ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          </DQIconButton>
+          {!focusDetail && (
+            <DQIconButton onClick={onCollapse} title="折叠详情栏">
+              <ChevronRight className="h-3.5 w-3.5" />
+            </DQIconButton>
+          )}
+        </div>
+      </div>
+
+      {/* Scrollable Body */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        <div className="mx-auto max-w-[820px] space-y-4">
+          {/* Badge Strip */}
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            {!isAlgo && position && (
+              <span className="dq-tabular rounded-full bg-dq-accent-fill px-2.5 py-[3px] font-semibold text-white">
+                第 {position.index} / {position.total} 题
+              </span>
+            )}
+            {isAlgo ? (
+              <>
+                {question.codetop_rank && (
+                  <span className="dq-tabular rounded-full bg-dq-soft px-2 py-[3px] font-semibold text-dq-accent">
+                    CodeTop #{question.codetop_rank}
+                  </span>
+                )}
+                {question.hot100_rank && (
+                  <span className="dq-tabular rounded-full bg-dq-warning/15 px-2 py-[3px] font-semibold text-dq-warning">
+                    Hot 100 #{question.hot100_rank}
+                  </span>
+                )}
+                <span className="dq-tabular rounded-full bg-dq-canvas px-2 py-[3px] font-mono text-dq-secondary">
+                  {question.leetcode_id ? `LC ${question.leetcode_id}` : did}
+                </span>
+                {question.difficulty && (
+                  <span
+                    className="rounded-full px-2 py-[3px] font-semibold"
+                    style={{
+                      color: diffStyle(question.difficulty).color,
+                      backgroundColor: diffStyle(question.difficulty).bg,
+                    }}
+                  >
+                    {question.difficulty}
+                  </span>
+                )}
+                {(question.hot100_group || question.topic) && (
+                  <span className="rounded-full bg-dq-canvas px-2 py-[3px] text-dq-secondary">
+                    {question.hot100_group || question.topic}
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                <span className="dq-tabular rounded-full bg-dq-soft px-2 py-[3px] font-mono font-semibold text-dq-accent">
+                  {did}
+                </span>
+                <span className="rounded-full bg-dq-canvas px-2 py-[3px] text-dq-secondary">
+                  {question.section}
+                </span>
+                {question.topic && (
+                  <span className="rounded-full bg-dq-canvas px-2 py-[3px] text-dq-secondary">
+                    {question.topic}
+                  </span>
+                )}
+                {isOptimized && (
+                  <span className="rounded-full bg-dq-success/15 px-2 py-[3px] font-medium text-dq-success">
+                    已优化
+                  </span>
+                )}
+                <span className="rounded-full bg-dq-canvas px-2 py-[3px] text-dq-secondary">
+                  {questionFrequencyLabel(question)}
+                </span>
+              </>
+            )}
+          </div>
+
+          {/* Question Title */}
+          <h1 className="text-[17px] font-semibold leading-[1.45] text-dq-ink">{question.title}</h1>
+
+          {personalSeen.length > 0 && (
+            <div className="text-[11.5px] font-medium text-dq-accent">
+              个人面经问过：{personalSeen.join('、')}
+            </div>
+          )}
+
+          <div className="h-px bg-dq-line" />
+
+          {/* Main Body */}
+          {isAlgo ? (
+            <AlgorithmNotesSection question={question} />
+          ) : (
+            <div className="space-y-4">
+              {hasLegacy && question.memorization_answer?.trim() && (
+                <div className="rounded-[11px] border border-dq-accent/20 bg-[color-mix(in_srgb,var(--dq-soft)_65%,transparent)] p-3.5 space-y-1.5">
+                  <div className="text-[12px] font-semibold text-dq-accent">总结 · 核心要点</div>
+                  <MarkdownRenderer
+                    markdown={question.memorization_answer}
+                    compact
+                    knownQuestionIDs={knownIDs}
+                    onOpenQuestion={openQuestionByDisplayID}
+                  />
+                </div>
+              )}
+
+              {question.answer?.trim() ? (
+                <MarkdownRenderer
+                  markdown={question.answer}
+                  knownQuestionIDs={knownIDs}
+                  onOpenQuestion={openQuestionByDisplayID}
+                />
+              ) : (
+                <p className="text-[13px] text-dq-secondary">暂无标准回答，点击「编辑题库 → 编辑此题」补充。</p>
+              )}
+
+              {(question.boundaries ?? []).length > 0 && (
+                <div className="space-y-1.5 rounded-[10px] border border-dq-line bg-dq-canvas/60 p-3.5">
+                  <div className="text-[12px] font-semibold text-dq-secondary">边界与取舍</div>
+                  <ul className="space-y-1 text-[13px] text-dq-ink">
+                    {(question.boundaries ?? []).map((b, i) => (
+                      <li key={i} className="flex gap-1.5">
+                        <span className="text-dq-accent">·</span>
+                        <span>{b}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Followups */}
+              {followups.length > 0 && (
+                <div className="space-y-2.5 pt-2">
+                  <div className="h-px bg-dq-line" />
+                  <div className="text-[13px] font-semibold text-dq-ink">
+                    深度追问（{followups.length}）
+                  </div>
+                  {followups.map((f, i) => (
+                    <DQCard key={i} radius={10} className="space-y-2 p-3.5">
+                      <div className="text-[13.5px] font-semibold text-dq-accent">
+                        追问 {i + 1} · {f.q}
+                      </div>
+                      {f.a && (
+                        <MarkdownRenderer
+                          markdown={f.a}
+                          compact
+                          knownQuestionIDs={knownIDs}
+                          onOpenQuestion={openQuestionByDisplayID}
+                        />
+                      )}
+                    </DQCard>
+                  ))}
+                </div>
+              )}
+
+              {/* Related Question Pills */}
+              {(question.related_ids ?? []).length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-2 text-[12px] text-dq-secondary">
+                  <span>关联题：</span>
+                  {(question.related_ids ?? []).map((rid) => (
+                    <button
+                      key={rid}
+                      type="button"
+                      onClick={() => openQuestionByDisplayID(rid)}
+                      className="rounded-full border border-dq-accent/25 bg-dq-soft px-2.5 py-0.5 font-mono text-[11.5px] font-semibold text-dq-accent hover:bg-dq-accent hover:text-white cursor-pointer transition-colors"
+                    >
+                      {rid}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

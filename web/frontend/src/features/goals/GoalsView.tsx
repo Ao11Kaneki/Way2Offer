@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react'
 import { DQButton, DQCard, DQDialog, DQIconButton, DQInput, DQSegmented, EmptyState, PageHeader } from '@/components/dq'
+import { QuickNoteEntryButton } from '@/features/notes/QuickNoteEntryButton'
 import { quotaApi } from '@/lib/quotaApi'
 import { appleTimeToDate, formatLocalDayKey, type GoalSummary } from '@/lib/quotaTypes'
 import { useAppStore, useT } from '@/stores/useAppStore'
@@ -60,6 +61,7 @@ export function GoalsView() {
                   { value: 'completed', title: t('已完成', 'Completed') },
                 ]}
               />
+              <QuickNoteEntryButton />
               <DQButton prominent icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setSheet({ kind: 'newGoal' })}>
                 {t('新建目标', 'New goal')}
               </DQButton>

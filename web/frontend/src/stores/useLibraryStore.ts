@@ -1,0 +1,300 @@
+import { create } from 'zustand'
+import { libraryApi } from '@/lib/libraryApi'
+import type { CodeTopCatalog, LibrarySnapshot } from '@/lib/libraryTypes'
+import { useAppStore } from './useAppStore'
+
+export type LibraryScope =
+  | { kind: 'all' }
+  | { kind: 'memorization' }
+  | { kind: 'personalInterviews' }
+  | { kind: 'resumes' }
+  | { kind: 'algorithms' }
+  | { kind: 'hot100' }
+  | { kind: 'group'; id: string }
+
+export type DetailTab =
+  | { kind: 'question'; id: string }
+  | { kind: 'projectDoc'; id: string }
+  | { kind: 'experienceDoc'; id: string }
+
+export function detailTabKey(tab: DetailTab): string {
+  return `${tab.kind}:${tab.id}`
+}
+
+export type LibraryModal =
+  | { kind: 'newQuestion'; defaultSection?: string; defaultEntityId?: string; defaultTopic?: string }
+  | { kind: 'editQuestion'; questionId: string }
+  | { kind: 'topicManager' }
+  | { kind: 'newProject' }
+  | { kind: 'newExperience' }
+  | { kind: 'newDoc'; docKind: 'project' | 'experience'; defaultEntityId?: string }
+  | { kind: 'newPersonalInterview' }
+  | null
+
+interface LibraryStoreState {
+  snapshot: LibrarySnapshot | null
+  loading: boolean
+  scope: LibraryScope
+  memorizationOnly: boolean
+  memoSectionFilter: string
+  search: string
+  editMode: boolean
+  focusDetail: boolean
+  tabs: DetailTab[]
+  activeTabKey: string | null
+  lastReplaced: { prevTab: DetailTab; replacedKey: string; index: number; at: number } | null
+  selectedResumeId: string | null
+  selectedPersonalInterviewId: string | null
+  activeCodeTopCompanyId: number | null
+  companyCatalogs: Record<number, CodeTopCatalog>
+  companyTopN: Record<number, number>
+  modal: LibraryModal
+
+  load: () => Promise<void>
+  applySnapshot: (snap: LibrarySnapshot) => void
+  run: (op: () => Promise<LibrarySnapshot>, toast?: string) => Promise<LibrarySnapshot | null>
+  setScope: (scope: LibraryScope) => void
+  setMemoSectionFilter: (sec: string) => void
+  setSearch: (q: string) => void
+  setEditMode: (v: boolean) => void
+  setFocusDetail: (v: boolean) => void
+  setModal: (m: LibraryModal) => void
+  setSelectedResumeId: (id: string | null) => void
+  setSelectedPersonalInterviewId: (id: string | null) => void
+  setActiveCodeTopCompany: (companyId: number | null) => Promise<void>
+  setCompanyTopN: (companyId: number, topN: number) => void
+
+  openTab: (tab: DetailTab, options?: { newTab?: boolean }) => void
+  selectTab: (key: string) => void
+  closeTab: (key: string) => void
+  closeOtherTabs: (key: string) => void
+  closeRightTabs: (key: string) => void
+  closeAllTabs: () => void
+  moveTab: (from: number, to: number) => void
+  openQuestionByDisplayID: (displayID: string) => void
+}
+
+export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
+  snapshot: null,
+  loading: false,
+  scope: { kind: 'all' },
+  memorizationOnly: false,
+  memoSectionFilter: '全部',
+  search: '',
+  editMode: false,
+  focusDetail: false,
+  tabs: [],
+  activeTabKey: null,
+  lastReplaced: null,
+  selectedResumeId: null,
+  selectedPersonalInterviewId: null,
+  activeCodeTopCompanyId: null,
+  companyCatalogs: {},
+  companyTopN: {},
+  modal: null,
+
+  applySnapshot: (snap) => {
+    const state = get()
+    const qIds = new Set(snap.bank.questions.map((q) => q.id))
+    const pDocIds = new Set(snap.projectDocs.map((d) => d.id))
+    const eDocIds = new Set(snap.experienceDocs.map((d) => d.id))
+    const validTabs = state.tabs.filter((t) => {
+      if (t.kind === 'question') return qIds.has(t.id)
+      if (t.kind === 'projectDoc') return pDocIds.has(t.id)
+      return eDocIds.has(t.id)
+    })
+    let nextActive = state.activeTabKey
+    if (nextActive && !validTabs.some((t) => detailTabKey(t) === nextActive)) {
+      nextActive = validTabs[validTabs.length - 1] ? detailTabKey(validTabs[validTabs.length - 1]) : null
+    }
+    // Auto-select first question on very first load if nothing open
+    if (!state.snapshot && validTabs.length === 0 && snap.bank.questions[0]) {
+      const first: DetailTab = { kind: 'question', id: snap.bank.questions[0].id }
+      validTabs.push(first)
+      nextActive = detailTabKey(first)
+    }
+    const nextResume =
+      state.selectedResumeId && snap.resumes.some((r) => r.id === state.selectedResumeId)
+        ? state.selectedResumeId
+        : snap.resumes[0]?.id ?? null
+    const pis = snap.bank.personal_interviews ?? []
+    const nextPI =
+      state.selectedPersonalInterviewId && pis.some((p) => p.id === state.selectedPersonalInterviewId)
+        ? state.selectedPersonalInterviewId
+        : pis[0]?.id ?? null
+
+    set({
+      snapshot: snap,
+      tabs: validTabs,
+      activeTabKey: nextActive,
+      selectedResumeId: nextResume,
+      selectedPersonalInterviewId: nextPI,
+    })
+  },
+
+  load: async () => {
+    set({ loading: true })
+    try {
+      const snap = await libraryApi.getSnapshot()
+      get().applySnapshot(snap)
+    } catch (err) {
+      useAppStore.getState().showToast(err instanceof Error ? err.message : '加载知识库失败', 'failure')
+    } finally {
+      set({ loading: false })
+    }
+  },
+
+  run: async (op, toast) => {
+    try {
+      const snap = await op()
+      get().applySnapshot(snap)
+      if (toast) useAppStore.getState().showToast(toast, 'success')
+      return snap
+    } catch (err) {
+      useAppStore.getState().showToast(err instanceof Error ? err.message : '操作失败', 'failure')
+      return null
+    }
+  },
+
+  setScope: (scope) => {
+    if (scope.kind === 'memorization') {
+      set({ scope, memorizationOnly: true, focusDetail: false })
+    } else if (scope.kind === 'all' || scope.kind === 'personalInterviews' || scope.kind === 'resumes') {
+      set({ scope, memorizationOnly: false, focusDetail: false })
+    } else {
+      set({ scope, focusDetail: false })
+    }
+  },
+
+  setMemoSectionFilter: (memoSectionFilter) => set({ memoSectionFilter }),
+  setSearch: (search) => set({ search }),
+  setEditMode: (editMode) => set({ editMode }),
+  setFocusDetail: (focusDetail) => set({ focusDetail }),
+  setModal: (modal) => set({ modal }),
+  setSelectedResumeId: (selectedResumeId) => set({ selectedResumeId }),
+  setSelectedPersonalInterviewId: (selectedPersonalInterviewId) => set({ selectedPersonalInterviewId }),
+
+  setActiveCodeTopCompany: async (companyId) => {
+    set({ activeCodeTopCompanyId: companyId })
+    if (companyId == null) return
+    if (get().companyCatalogs[companyId]) return
+    try {
+      const res = await libraryApi.getCodeTopCompany(companyId)
+      set((s) => ({
+        companyCatalogs: { ...s.companyCatalogs, [companyId]: res.catalog },
+      }))
+    } catch (err) {
+      useAppStore.getState().showToast(err instanceof Error ? err.message : '加载企业排名失败', 'failure')
+    }
+  },
+
+  setCompanyTopN: (companyId, topN) =>
+    set((s) => ({ companyTopN: { ...s.companyTopN, [companyId]: topN } })),
+
+  openTab: (tab, options) => {
+    const key = detailTabKey(tab)
+    const { tabs, activeTabKey, scope, lastReplaced } = get()
+    const nextScope =
+      scope.kind === 'resumes' || scope.kind === 'personalInterviews' ? ({ kind: 'all' } as LibraryScope) : scope
+
+    if (
+      options?.newTab &&
+      lastReplaced &&
+      lastReplaced.replacedKey === key &&
+      Date.now() - lastReplaced.at < 700
+    ) {
+      const prevKey = detailTabKey(lastReplaced.prevTab)
+      if (!tabs.some((t) => detailTabKey(t) === prevKey)) {
+        const restored = [...tabs]
+        const insertAt = Math.min(lastReplaced.index, restored.length)
+        restored.splice(insertAt, 0, lastReplaced.prevTab)
+        set({ tabs: restored, activeTabKey: key, scope: nextScope, lastReplaced: null })
+        return
+      }
+    }
+
+    if (tabs.some((t) => detailTabKey(t) === key)) {
+      set({ activeTabKey: key, scope: nextScope })
+      return
+    }
+    if (options?.newTab || tabs.length === 0 || !activeTabKey) {
+      set({ tabs: [...tabs, tab], activeTabKey: key, scope: nextScope, lastReplaced: null })
+      return
+    }
+    const idx = tabs.findIndex((t) => detailTabKey(t) === activeTabKey)
+    if (idx < 0) {
+      set({ tabs: [...tabs, tab], activeTabKey: key, scope: nextScope, lastReplaced: null })
+      return
+    }
+    const prevTab = tabs[idx]
+    const next = [...tabs]
+    next[idx] = tab
+    set({
+      tabs: next,
+      activeTabKey: key,
+      scope: nextScope,
+      lastReplaced: { prevTab, replacedKey: key, index: idx, at: Date.now() },
+    })
+  },
+
+  selectTab: (activeTabKey) => set({ activeTabKey }),
+
+  closeTab: (key) => {
+    const { tabs, activeTabKey } = get()
+    const idx = tabs.findIndex((t) => detailTabKey(t) === key)
+    if (idx < 0) return
+    const next = tabs.filter((t) => detailTabKey(t) !== key)
+    let nextActive = activeTabKey
+    if (activeTabKey === key) {
+      const neighbor = next[Math.min(idx, next.length - 1)]
+      nextActive = neighbor ? detailTabKey(neighbor) : null
+    }
+    set({ tabs: next, activeTabKey: nextActive })
+  },
+
+  closeOtherTabs: (key) => {
+    const kept = get().tabs.filter((t) => detailTabKey(t) === key)
+    set({ tabs: kept, activeTabKey: kept[0] ? key : null })
+  },
+
+  closeRightTabs: (key) => {
+    const { tabs, activeTabKey } = get()
+    const idx = tabs.findIndex((t) => detailTabKey(t) === key)
+    if (idx < 0) return
+    const next = tabs.slice(0, idx + 1)
+    const stillHas = next.some((t) => detailTabKey(t) === activeTabKey)
+    set({ tabs: next, activeTabKey: stillHas ? activeTabKey : key })
+  },
+
+  closeAllTabs: () => set({ tabs: [], activeTabKey: null }),
+
+  moveTab: (from, to) => {
+    const next = [...get().tabs]
+    if (from < 0 || from >= next.length || to < 0 || to >= next.length || from === to) return
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved)
+    set({ tabs: next })
+  },
+
+  openQuestionByDisplayID: (displayID) => {
+    const snap = get().snapshot
+    if (!snap) return
+    const needle = displayID.trim().toUpperCase()
+    const found = snap.bank.questions.find((q) => {
+      if (q.id.toUpperCase() === needle) return true
+      if ((q.section === '项目' || q.section === '实习/正职') && q.display_number) {
+        const idx = q.id.lastIndexOf('-')
+        if (idx >= 0) {
+          const did = (q.id.slice(0, idx + 1) + String(q.display_number).padStart(3, '0')).toUpperCase()
+          if (did === needle) return true
+        }
+      }
+      return false
+    })
+    if (found) {
+      get().openTab({ kind: 'question', id: found.id }, { newTab: true })
+    } else {
+      useAppStore.getState().showToast(`未在题库中找到题目 ${displayID}`, 'failure')
+    }
+  },
+}))

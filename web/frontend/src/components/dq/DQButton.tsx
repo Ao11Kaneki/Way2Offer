@@ -18,7 +18,7 @@ export function DQButton({
   ...rest
 }: DQButtonProps) {
   const base =
-    'inline-flex items-center justify-center gap-1.5 rounded-[8px] px-[12px] py-[7px] text-[13px] font-medium leading-none select-none cursor-pointer transition-all duration-120 ease-out active:scale-[0.97] active:opacity-85 disabled:opacity-45 disabled:cursor-not-allowed disabled:active:scale-100'
+    'inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-[12px] py-[7px] text-[13px] font-medium leading-none select-none cursor-pointer transition-all duration-120 ease-out active:scale-[0.97] active:opacity-85 disabled:opacity-45 disabled:cursor-not-allowed disabled:active:scale-100'
 
   const variant = prominent
     ? destructive
@@ -53,7 +53,7 @@ export function DQIconButton({
       type={type}
       disabled={disabled}
       className={[
-        'inline-flex items-center justify-center gap-1.5 rounded-[6px] px-[7px] py-[4px] text-[12px] font-medium select-none cursor-pointer transition-colors duration-120 ease-out active:opacity-70 disabled:opacity-40 disabled:cursor-not-allowed',
+        'inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[6px] px-[7px] py-[4px] text-[12px] font-medium select-none cursor-pointer transition-colors duration-120 ease-out active:opacity-70 disabled:opacity-40 disabled:cursor-not-allowed',
         active
           ? 'bg-dq-soft text-dq-accent'
           : 'bg-transparent text-dq-secondary hover:bg-dq-hover hover:text-dq-ink',

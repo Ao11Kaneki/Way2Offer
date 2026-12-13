@@ -10,7 +10,7 @@ import (
 	"way2offer-web/internal/storage"
 )
 
-const AppVersion = "0.3.0-step3"
+const AppVersion = "0.4.0-step4"
 
 // Server exposes REST endpoints and serves the embedded React SPA.
 type Server struct {
@@ -94,6 +94,49 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/history/summary", s.requireAuth(s.handleHistorySummary))
 	s.mux.HandleFunc("POST /api/history/backfill", s.requireAuth(s.handleBackfill))
 	s.mux.HandleFunc("POST /api/history/delete-record", s.requireAuth(s.handleDeleteHistoryRecord))
+
+	// Quick Notes
+	s.mux.HandleFunc("GET /api/quick-notes", s.requireAuth(s.handleGetQuickNotes))
+	s.mux.HandleFunc("POST /api/quick-notes", s.requireAuth(s.handleCreateQuickNote))
+	s.mux.HandleFunc("PATCH /api/quick-notes/{id}", s.requireAuth(s.handleUpdateQuickNote))
+	s.mux.HandleFunc("DELETE /api/quick-notes/{id}", s.requireAuth(s.handleDeleteQuickNote))
+	s.mux.HandleFunc("POST /api/quick-notes/batch-delete", s.requireAuth(s.handleBatchDeleteQuickNotes))
+
+	// Knowledge Library: Bank, Questions, Topics, Entities, Personal Interviews
+	s.mux.HandleFunc("GET /api/library", s.requireAuth(s.handleGetLibrary))
+	s.mux.HandleFunc("GET /api/library/duplicates", s.requireAuth(s.handleCheckDuplicates))
+	s.mux.HandleFunc("POST /api/library/questions", s.requireAuth(s.handleCreateQuestion))
+	s.mux.HandleFunc("PUT /api/library/questions/{id}", s.requireAuth(s.handleUpdateQuestion))
+	s.mux.HandleFunc("DELETE /api/library/questions/{id}", s.requireAuth(s.handleDeleteQuestion))
+	s.mux.HandleFunc("POST /api/library/memorization/toggle", s.requireAuth(s.handleToggleMemorization))
+	s.mux.HandleFunc("PUT /api/library/order", s.requireAuth(s.handleUpdateOrder))
+	s.mux.HandleFunc("PUT /api/library/topics", s.requireAuth(s.handleUpdateTopics))
+	s.mux.HandleFunc("POST /api/library/projects", s.requireAuth(s.handleCreateProject))
+	s.mux.HandleFunc("POST /api/library/experiences", s.requireAuth(s.handleCreateExperience))
+	s.mux.HandleFunc("POST /api/library/personal-interviews", s.requireAuth(s.handleUpsertPersonalInterview))
+	s.mux.HandleFunc("PUT /api/library/personal-interviews/{id}", s.requireAuth(s.handleUpsertPersonalInterview))
+	s.mux.HandleFunc("DELETE /api/library/personal-interviews/{id}", s.requireAuth(s.handleDeletePersonalInterview))
+
+	// Panoramic Docs & Assets + Personal Resumes
+	s.mux.HandleFunc("GET /api/library/docs/{kind}/{id}", s.requireAuth(s.handleGetDoc))
+	s.mux.HandleFunc("POST /api/library/docs/{kind}", s.requireAuth(s.handleCreateDoc))
+	s.mux.HandleFunc("PUT /api/library/docs/{kind}/{id}", s.requireAuth(s.handleUpdateDoc))
+	s.mux.HandleFunc("DELETE /api/library/docs/{kind}/{id}", s.requireAuth(s.handleDeleteDoc))
+	s.mux.HandleFunc("POST /api/library/docs/{kind}/{id}/assets", s.requireAuth(s.handleUploadDocAsset))
+	s.mux.HandleFunc("GET /api/library/doc-assets/{kind}/{filepath...}", s.requireAuth(s.handleServeDocAsset))
+	s.mux.HandleFunc("POST /api/library/resumes", s.requireAuth(s.handleUploadResume))
+	s.mux.HandleFunc("PATCH /api/library/resumes/{id}", s.requireAuth(s.handleRenameResume))
+	s.mux.HandleFunc("PUT /api/library/resumes/reorder", s.requireAuth(s.handleReorderResumes))
+	s.mux.HandleFunc("DELETE /api/library/resumes/{id}", s.requireAuth(s.handleDeleteResume))
+	s.mux.HandleFunc("GET /api/library/resumes/{id}/file", s.requireAuth(s.handleServeResumeFile))
+
+	// Algorithms (CodeTop / Hot 100 / LeetCode Descriptions)
+	s.mux.HandleFunc("POST /api/library/algorithms/codetop/apply", s.requireAuth(s.handleApplyCodeTop))
+	s.mux.HandleFunc("POST /api/library/algorithms/codetop/refresh", s.requireAuth(s.handleRefreshCodeTop))
+	s.mux.HandleFunc("GET /api/library/algorithms/codetop/company/{companyId}", s.requireAuth(s.handleGetCodeTopCompany))
+	s.mux.HandleFunc("POST /api/library/algorithms/hot100/toggle", s.requireAuth(s.handleToggleHot100))
+	s.mux.HandleFunc("POST /api/library/algorithms/hot100/refresh", s.requireAuth(s.handleRefreshHot100))
+	s.mux.HandleFunc("GET /api/library/algorithms/leetcode/{slug}", s.requireAuth(s.handleGetLeetCodeDescription))
 
 	s.mux.Handle("/", s.spaHandler())
 }

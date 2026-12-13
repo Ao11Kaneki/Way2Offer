@@ -1,0 +1,152 @@
+import type {
+  BankQuestion,
+  CodeTopCatalog,
+  DuplicateMatch,
+  LibrarySnapshot,
+  PersonalInterviewItem,
+} from './libraryTypes'
+
+async function req<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    credentials: 'same-origin',
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+  return data as T
+}
+
+export const libraryApi = {
+  getSnapshot: () => req<LibrarySnapshot>('/api/library'),
+  checkDuplicates: (title: string, excludeId = '') => {
+    const qs = new URLSearchParams({ title })
+    if (excludeId) qs.set('excludeId', excludeId)
+    return req<{ matches: DuplicateMatch[] }>(`/api/library/duplicates?${qs.toString()}`)
+  },
+  createQuestion: (question: Partial<BankQuestion>, addToMemorization: boolean) =>
+    req<LibrarySnapshot>('/api/library/questions', 'POST', { question, addToMemorization }),
+  updateQuestion: (id: string, question: Partial<BankQuestion>) =>
+    req<LibrarySnapshot>(`/api/library/questions/${encodeURIComponent(id)}`, 'PUT', { question }),
+  deleteQuestion: (id: string) =>
+    req<LibrarySnapshot>(`/api/library/questions/${encodeURIComponent(id)}`, 'DELETE'),
+  toggleMemorization: (ids: string[], add: boolean) =>
+    req<LibrarySnapshot>('/api/library/memorization/toggle', 'POST', { ids, add }),
+  updateOrder: (payload: {
+    groupOrder?: string[]
+    questionOrder?: Record<string, string[]>
+    resetGroup?: string
+  }) => req<LibrarySnapshot>('/api/library/order', 'PUT', payload),
+  updateTopics: (payload: {
+    topicCatalog?: Record<string, string[]>
+    renameTopic?: { from: string; to: string }
+  }) => req<LibrarySnapshot>('/api/library/topics', 'PUT', payload),
+  createProject: (payload: { name: string; prefix?: string; techStack?: string; sourceRoot?: string }) =>
+    req<LibrarySnapshot>('/api/library/projects', 'POST', payload),
+  createExperience: (payload: {
+    name: string
+    kind: string
+    company?: string
+    role?: string
+    period?: string
+    prefix?: string
+  }) => req<LibrarySnapshot>('/api/library/experiences', 'POST', payload),
+
+  // Panoramic Docs
+  getDoc: (kind: 'project' | 'experience', id: string) =>
+    req<{ doc: unknown; content: string; missing: boolean; assetBase: string }>(
+      `/api/library/docs/${kind}/${encodeURIComponent(id)}`,
+    ),
+  createDoc: (kind: 'project' | 'experience', entityId: string, title: string, content: string) =>
+    req<LibrarySnapshot>(`/api/library/docs/${kind}`, 'POST', { entityId, title, content }),
+  uploadDocFile: async (kind: 'project' | 'experience', entityId: string, file: File, title?: string) => {
+    const fd = new FormData()
+    fd.append('entityId', entityId)
+    if (title) fd.append('title', title)
+    fd.append('file', file)
+    const res = await fetch(`/api/library/docs/${kind}`, { method: 'POST', credentials: 'same-origin', body: fd })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+    return data as LibrarySnapshot
+  },
+  updateDoc: (kind: 'project' | 'experience', id: string, patch: { title?: string; content?: string }) =>
+    req<LibrarySnapshot>(`/api/library/docs/${kind}/${encodeURIComponent(id)}`, 'PUT', patch),
+  deleteDoc: (kind: 'project' | 'experience', id: string) =>
+    req<LibrarySnapshot>(`/api/library/docs/${kind}/${encodeURIComponent(id)}`, 'DELETE'),
+  uploadDocAsset: async (kind: 'project' | 'experience', id: string, file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    const res = await fetch(`/api/library/docs/${kind}/${encodeURIComponent(id)}/assets`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: fd,
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+    return data as { relativePath: string; url: string; filename: string }
+  },
+
+  // Resumes
+  uploadResume: async (file: File, title?: string) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    if (title) fd.append('title', title)
+    const res = await fetch('/api/library/resumes', { method: 'POST', credentials: 'same-origin', body: fd })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+    return data as LibrarySnapshot
+  },
+  renameResume: (id: string, title: string) =>
+    req<LibrarySnapshot>(`/api/library/resumes/${encodeURIComponent(id)}`, 'PATCH', { title }),
+  reorderResumes: (ids: string[]) => req<LibrarySnapshot>('/api/library/resumes/reorder', 'PUT', { ids }),
+  deleteResume: (id: string) =>
+    req<LibrarySnapshot>(`/api/library/resumes/${encodeURIComponent(id)}`, 'DELETE'),
+
+  // Personal Interviews
+  createPersonalInterview: (payload: {
+    company: string
+    role?: string
+    round?: string
+    date?: string
+    result?: string
+    notes?: string
+    rawText?: string
+    items?: PersonalInterviewItem[]
+  }) => req<LibrarySnapshot>('/api/library/personal-interviews', 'POST', payload),
+  updatePersonalInterview: (
+    id: string,
+    payload: {
+      company: string
+      role?: string
+      round?: string
+      date?: string
+      result?: string
+      notes?: string
+      rawText?: string
+      items?: PersonalInterviewItem[]
+    },
+  ) => req<LibrarySnapshot>(`/api/library/personal-interviews/${encodeURIComponent(id)}`, 'PUT', payload),
+  deletePersonalInterview: (id: string) =>
+    req<LibrarySnapshot>(`/api/library/personal-interviews/${encodeURIComponent(id)}`, 'DELETE'),
+
+  // Algorithms
+  applyCodeTop: (topN: number) =>
+    req<LibrarySnapshot>('/api/library/algorithms/codetop/apply', 'POST', { topN }),
+  refreshCodeTop: (companyId?: number, companyName?: string) =>
+    req<LibrarySnapshot & { catalog?: CodeTopCatalog }>('/api/library/algorithms/codetop/refresh', 'POST', {
+      companyId: companyId ?? 0,
+      companyName: companyName ?? '',
+    }),
+  getCodeTopCompany: (companyId: number, refresh = false) =>
+    req<{ catalog: CodeTopCatalog }>(
+      `/api/library/algorithms/codetop/company/${companyId}${refresh ? '?refresh=1' : ''}`,
+    ),
+  toggleHot100: (enabled: boolean) =>
+    req<LibrarySnapshot>('/api/library/algorithms/hot100/toggle', 'POST', { enabled }),
+  refreshHot100: () => req<LibrarySnapshot>('/api/library/algorithms/hot100/refresh', 'POST'),
+  getLeetCodeDescription: (slug: string, refresh = false) =>
+    req<{ slug: string; html: string; cached: boolean }>(
+      `/api/library/algorithms/leetcode/${encodeURIComponent(slug)}${refresh ? '?refresh=1' : ''}`,
+    ),
+}

@@ -7,6 +7,10 @@ import { GoalAndCategoryModals } from '@/features/goals/GoalModals'
 import { GoalsView } from '@/features/goals/GoalsView'
 import { LearningRecordsModal } from '@/features/history/LearningRecordsModal'
 import { LeaveModal } from '@/features/leave/LeaveModal'
+import { LibraryView } from '@/features/library/LibraryView'
+import { QuickNoteAgentPromptModal } from '@/features/notes/QuickNoteAgentPromptModal'
+import { QuickNoteFloatingHost } from '@/features/notes/QuickNoteFloatingHost'
+import { QuickNotesView } from '@/features/notes/QuickNotesView'
 import { SettingsPage } from '@/features/settings/SettingsPage'
 import { PlaceholderRoutePage } from '@/features/shell/ShellPages'
 import { TaskActionModals } from '@/features/tasks/TaskActionModals'
@@ -14,6 +18,7 @@ import { TaskEditorModal } from '@/features/tasks/TaskEditorModal'
 import { TaskListView } from '@/features/tasks/TaskListView'
 import { quotaApi } from '@/lib/quotaApi'
 import { useAppStore } from '@/stores/useAppStore'
+import { useQuickNotesStore } from '@/stores/useQuickNotesStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
 
 export function App() {
@@ -32,6 +37,8 @@ export function App() {
   const setQuotaSheet = useQuotaStore((s) => s.setSheet)
   const hasActiveGoal = useQuotaStore((s) => Boolean(s.workspace?.selectedGoalID))
 
+  const loadQuickNotes = useQuickNotesStore((s) => s.load)
+
   useEffect(() => {
     void init()
   }, [init])
@@ -39,7 +46,8 @@ export function App() {
   useEffect(() => {
     if (!ready || (authRequired && !authenticated)) return
     void loadWorkspace()
-  }, [ready, authRequired, authenticated, loadWorkspace])
+    void loadQuickNotes()
+  }, [ready, authRequired, authenticated, loadWorkspace, loadQuickNotes])
 
   // Zero-polling day boundary monitor: single timer to next local midnight + visibilitychange/focus check
   useEffect(() => {
@@ -187,13 +195,13 @@ export function App() {
 
           {(visited.library || route.kind === 'library') && (
             <KeepAlivePane visible={route.kind === 'library'}>
-              <PlaceholderRoutePage kind="library" />
+              <LibraryView />
             </KeepAlivePane>
           )}
 
           {(visited.notes || route.kind === 'notes') && (
             <KeepAlivePane visible={route.kind === 'notes'}>
-              <PlaceholderRoutePage kind="notes" />
+              <QuickNotesView />
             </KeepAlivePane>
           )}
         </div>
@@ -204,6 +212,8 @@ export function App() {
       <TaskActionModals />
       <LeaveModal />
       <LearningRecordsModal />
+      <QuickNoteAgentPromptModal />
+      <QuickNoteFloatingHost />
       <DQToastHost />
     </div>
   )

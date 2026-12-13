@@ -1,0 +1,89 @@
+package library
+
+import "testing"
+
+func TestCatalogGroupingRankingAndDuplicates(t *testing.T) {
+	bank := Record{
+		"projects": []any{
+			map[string]any{"id": "p1", "name": "OrderFlow", "prefix": "OF"},
+		},
+		"experiences": []any{
+			map[string]any{"id": "e1", "name": "字节实习", "prefix": "BD"},
+		},
+		"questions": []any{
+			map[string]any{"id": "BG-001", "section": "八股", "topic": "Redis/缓存", "title": "缓存穿透击穿雪崩的区别", "seen_in": []any{"a", "b"}},
+			map[string]any{"id": "OF-001", "section": "项目", "project_id": "p1", "display_number": float64(2), "title": "高并发防超卖"},
+			map[string]any{"id": "BD-001", "section": "实习/正职", "experience_id": "e1", "display_number": float64(1), "title": "服务降级复盘"},
+		},
+	}
+
+	groups := Groups(bank)
+	if len(groups) != 3 {
+		t.Fatalf("expected 3 groups, got %d: %+v", len(groups), groups)
+	}
+	if groups[0].Section != "实习/正职" || groups[1].Section != "项目" || groups[2].Section != "八股" {
+		t.Fatalf("unexpected section ordering: %+v", groups)
+	}
+	if groups[2].Title != "缓存与Redis" {
+		t.Fatalf("expected Redis/缓存 mapped to 缓存与Redis, got %s", groups[2].Title)
+	}
+	qs := bank.Records("questions")
+	if got := DisplayID(qs[1]); got != "OF-002" {
+		t.Fatalf("expected displayID OF-002, got %s", got)
+	}
+	dups := FindDuplicates("缓存穿透、击穿、雪崩的区别？", qs, "")
+	if len(dups) == 0 || !dups[0].Exact {
+		t.Fatalf("expected exact duplicate match, got %+v", dups)
+	}
+}
+
+func TestCodeTopAndHot100SeedingAndProtection(t *testing.T) {
+	ct := BundledCodeTop()
+	h100 := BundledHot100()
+	if len(ct.Questions) < 100 || len(h100.Questions) < 90 {
+		t.Fatalf("expected bundled catalogs loaded, got ct=%d h100=%d", len(ct.Questions), len(h100.Questions))
+	}
+	bank := Record{
+		"questions":             []any{},
+		"memorization_bank_ids": []any{},
+	}
+	ApplyCodeTopTopN(bank, 50, ct)
+	if got := len(bank.Records("questions")); got != 50 {
+		t.Fatalf("expected 50 codetop questions, got %d", got)
+	}
+
+	// Add user solution to #40, shrink to Top 10 -> #40 must be protected!
+	qs := bank.Records("questions")
+	qs[39]["solutions"] = []any{map[string]any{"id": "s1", "name": "双指针", "code": "func f() {}"}}
+	protectedID := qs[39].Str("id")
+	raw := make([]any, len(qs))
+	for i, q := range qs {
+		raw[i] = map[string]any(q)
+	}
+	bank["questions"] = raw
+
+	ApplyCodeTopTopN(bank, 10, ct)
+	after := bank.Records("questions")
+	if len(after) != 11 {
+		t.Fatalf("expected 10 + 1 protected question = 11, got %d", len(after))
+	}
+	found := false
+	for _, q := range after {
+		if q.Str("id") == protectedID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("protected question %s was deleted on shrink", protectedID)
+	}
+
+	// Enable Hot 100 -> merges duplicates by leetcode_id/slug
+	ToggleHot100(bank, true, h100)
+	if !bank.Bool("hot100_enabled") || len(bank.Records("questions")) < 100 {
+		t.Fatalf("expected hot100 enabled & >=100 questions, got %d", len(bank.Records("questions")))
+	}
+	ToggleHot100(bank, false, h100)
+	if bank.Bool("hot100_enabled") {
+		t.Fatalf("expected hot100 disabled")
+	}
+}

@@ -29,6 +29,7 @@ import { CalendarStrip } from '@/features/calendar/CalendarStrip'
 import { GoalContextPicker } from '@/features/goals/GoalContextPicker'
 import { GoalPhasesBar } from '@/features/goals/GoalPhasesBar'
 import { BackfillEditor } from '@/features/history/BackfillEditor'
+import { QuickNoteEntryButton } from '@/features/notes/QuickNoteEntryButton'
 import { quotaApi } from '@/lib/quotaApi'
 import {
   addDaysLocal,
@@ -292,6 +293,7 @@ export function TaskListView() {
           </div>
 
           <div className="flex items-center gap-[10px] shrink-0">
+            <QuickNoteEntryButton />
             {isViewingToday ? (
               <>
                 {workspace.todayLeave && (

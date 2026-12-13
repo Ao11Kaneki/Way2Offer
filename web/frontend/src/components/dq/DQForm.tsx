@@ -1,9 +1,9 @@
-import type { InputHTMLAttributes, ReactNode } from 'react'
+import type { InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react'
 import { AlertCircle, Plus } from 'lucide-react'
 import { DQButton } from './DQButton'
 
-export function FieldLabel({ title }: { title: string }) {
-  return <label className="block text-[12px] font-medium text-dq-secondary">{title}</label>
+export function FieldLabel({ title, children }: { title?: string; children?: ReactNode }) {
+  return <label className="mb-1 block text-[12px] font-medium text-dq-secondary">{title ?? children}</label>
 }
 
 export function FieldError({ message }: { message: string }) {
@@ -17,6 +17,10 @@ export function FieldError({ message }: { message: string }) {
 
 export function DQInput({ className = '', ...props }: InputHTMLAttributes<HTMLInputElement>) {
   return <input className={`dq-input ${className}`} {...props} />
+}
+
+export function DQTextarea({ className = '', ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  return <textarea className={`dq-input resize-y ${className}`} {...props} />
 }
 
 export function FormHeading({ title }: { title: string }) {
