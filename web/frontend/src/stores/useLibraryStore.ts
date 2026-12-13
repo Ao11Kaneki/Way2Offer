@@ -29,6 +29,7 @@ export type LibraryModal =
   | { kind: 'newExperience' }
   | { kind: 'newDoc'; docKind: 'project' | 'experience'; defaultEntityId?: string }
   | { kind: 'newPersonalInterview' }
+  | { kind: 'importWorkbench' }
   | null
 
 interface LibraryStoreState {

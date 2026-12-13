@@ -16,6 +16,7 @@ import { SettingsPage } from '@/features/settings/SettingsPage'
 import { TaskActionModals } from '@/features/tasks/TaskActionModals'
 import { TaskEditorModal } from '@/features/tasks/TaskEditorModal'
 import { TaskListView } from '@/features/tasks/TaskListView'
+import { WidgetView } from '@/features/widget/WidgetView'
 import { quotaApi } from '@/lib/quotaApi'
 import { useAppStore } from '@/stores/useAppStore'
 import { useQuickNotesStore } from '@/stores/useQuickNotesStore'
@@ -129,6 +130,15 @@ export function App() {
     return (
       <>
         <AuthGate />
+        <DQToastHost />
+      </>
+    )
+  }
+
+  if (typeof window !== 'undefined' && window.location.pathname === '/widget') {
+    return (
+      <>
+        <WidgetView />
         <DQToastHost />
       </>
     )

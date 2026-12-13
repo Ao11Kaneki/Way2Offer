@@ -84,6 +84,7 @@ interface ThreePaneSplitProps {
   onExpandMiddle: () => void
   onExpandRight: () => void
   fullRight?: boolean
+  detailKey?: string | null
   leftTitle: string
   middleTitle: string
   rightTitle: string
@@ -100,6 +101,7 @@ export function ThreePaneSplit({
   onExpandMiddle,
   onExpandRight,
   fullRight = false,
+  detailKey = null,
   leftTitle,
   middleTitle,
   rightTitle,
@@ -124,6 +126,16 @@ export function ThreePaneSplit({
     return () => ro.disconnect()
   }, [])
 
+  const [mobilePane, setMobilePane] = useState<'left' | 'middle' | 'right'>('middle')
+  const prevDetailKeyRef = useRef<string | null>(detailKey)
+
+  useEffect(() => {
+    if (detailKey && detailKey !== prevDetailKeyRef.current) {
+      setMobilePane('right')
+    }
+    prevDetailKeyRef.current = detailKey
+  }, [detailKey])
+
   const layout = computeThreePaneLayout(
     totalWidth,
     leftPref,
@@ -133,9 +145,42 @@ export function ThreePaneSplit({
     rightCollapsed,
   )
 
+  const isMobile = totalWidth < 680
+
   return (
-    <div ref={containerRef} className="flex min-h-0 flex-1 overflow-hidden">
-      {!fullRight && (
+    <div
+      ref={containerRef}
+      className={isMobile ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'flex min-h-0 flex-1 overflow-hidden'}
+    >
+      {isMobile ? (
+        <>
+          <div className="flex items-center gap-1 border-b border-dq-line bg-dq-surface/80 px-2.5 py-1.5">
+            {([
+              ['left', leftTitle],
+              ['middle', middleTitle],
+              ['right', rightTitle],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setMobilePane(key)}
+                className={`flex-1 rounded-[7px] py-1 text-[12px] font-medium cursor-pointer ${
+                  mobilePane === key
+                    ? 'bg-dq-accent-fill text-white'
+                    : 'text-dq-secondary hover:bg-dq-hover hover:text-dq-ink'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="min-h-0 flex-1 overflow-hidden">
+            {mobilePane === 'left' ? left : mobilePane === 'middle' ? middle : right}
+          </div>
+        </>
+      ) : (
+        <>
+          {!fullRight && (
         <>
           {leftCollapsed ? (
             <CollapsedPaneRail title={leftTitle} direction="right" onClick={onExpandLeft} />
@@ -199,6 +244,8 @@ export function ThreePaneSplit({
         >
           {right}
         </div>
+      )}
+        </>
       )}
     </div>
   )

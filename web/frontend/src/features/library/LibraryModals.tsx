@@ -12,6 +12,7 @@ import {
 } from '@/lib/libraryTypes'
 import { formatLocalDayKey } from '@/lib/quotaTypes'
 import { useLibraryStore } from '@/stores/useLibraryStore'
+import { ImportWorkbenchModal } from './ImportWorkbenchModal'
 
 export function LibraryModals() {
   const modal = useLibraryStore((s) => s.modal)
@@ -41,6 +42,7 @@ export function LibraryModals() {
         <NewDocModal docKind={modal.docKind} defaultEntityId={modal.defaultEntityId} onClose={() => setModal(null)} />
       )}
       {modal.kind === 'newPersonalInterview' && <NewPersonalInterviewModal onClose={() => setModal(null)} />}
+      {modal.kind === 'importWorkbench' && <ImportWorkbenchModal open onClose={() => setModal(null)} />}
     </>
   )
 }

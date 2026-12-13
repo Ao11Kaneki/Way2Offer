@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Search,
   Settings2,
+  Upload,
   X,
 } from 'lucide-react'
 import { DQButton, DQIconButton } from '@/components/dq'
@@ -262,6 +263,13 @@ export function LibraryView() {
 
         <div className="flex flex-wrap items-center gap-1.5">
           <DQButton
+            icon={<Upload className="h-3.5 w-3.5" />}
+            onClick={() => setModal({ kind: 'importWorkbench' })}
+            className="!px-2.5 !py-1.5 !text-[12.5px]"
+          >
+            导入
+          </DQButton>
+          <DQButton
             prominent
             icon={<Plus className="h-3.5 w-3.5" />}
             onClick={() => setModal({ kind: 'newQuestion' })}
@@ -389,6 +397,7 @@ export function LibraryView() {
         onExpandMiddle={() => setMiddleCollapsed(false)}
         onExpandRight={() => setRightCollapsed(false)}
         fullRight={focusDetail}
+        detailKey={activeTabKey}
         leftTitle="分类"
         middleTitle={middleTitle}
         rightTitle={rightTitle}

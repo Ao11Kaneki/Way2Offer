@@ -11,7 +11,7 @@ import (
 	"way2offer-web/internal/storage"
 )
 
-const AppVersion = "0.5.0-step5"
+const AppVersion = "1.0.0"
 
 // Server exposes REST endpoints and serves the embedded React SPA.
 type Server struct {
@@ -176,6 +176,16 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /api/interview/free/sessions/{id}", s.requireAuth(s.handleDeleteFreeSession))
 	s.mux.HandleFunc("POST /api/interview/external/preview-receipt", s.requireAuth(s.handlePreviewExternalReceipt))
 	s.mux.HandleFunc("POST /api/interview/external/import-receipt", s.requireAuth(s.handleImportExternalReceipt))
+
+	// Unified .w2obackup Backup/Restore, Obsidian Sync/ZIP, and Standalone Import Workbench
+	s.mux.HandleFunc("GET /api/backup/export", s.requireAuth(s.handleExportBackup))
+	s.mux.HandleFunc("POST /api/backup/inspect", s.requireAuth(s.handleInspectBackup))
+	s.mux.HandleFunc("POST /api/backup/import", s.requireAuth(s.handleImportBackup))
+	s.mux.HandleFunc("GET /api/backup/snapshots", s.requireAuth(s.handleListBackupSnapshots))
+	s.mux.HandleFunc("GET /api/obsidian/export-zip", s.requireAuth(s.handleExportObsidianZIP))
+	s.mux.HandleFunc("POST /api/obsidian/sync", s.requireAuth(s.handleSyncObsidian))
+	s.mux.HandleFunc("POST /api/library/import-bundle", s.requireAuth(s.handleImportBundle))
+	s.mux.HandleFunc("POST /api/library/import-markdown", s.requireAuth(s.handleImportMarkdownBundle))
 
 	s.mux.Handle("/", s.spaHandler())
 }

@@ -100,3 +100,26 @@ func (s *Store) SavePreferences(pref Preferences) error {
 	defer s.mu.Unlock()
 	return WriteJSONAtomic(s.PreferencesPath(), pref)
 }
+
+func (s *Store) BackupsDir() string {
+	return filepath.Join(s.DataDir, "backups")
+}
+
+// WithReadLock executes fn under the store's shared read lock (for consistent snapshots).
+func (s *Store) WithReadLock(fn func() error) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return fn()
+}
+
+// WithWriteLock executes fn under the store's exclusive write lock (for atomic backup restores).
+func (s *Store) WithWriteLock(fn func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return fn()
+}
+
+// EnsureLayout ensures all standard subdirectories exist (useful after backup restore).
+func (s *Store) EnsureLayout() error {
+	return s.initLayout()
+}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowUpRight,
   BookOpen,
@@ -15,6 +15,7 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { DQButton, DQCard, DQIconButton, DQSegmented, ProgressBar } from '@/components/dq'
+import { ImportWorkbenchModal } from '@/features/library/ImportWorkbenchModal'
 import { QuickNoteEntryButton } from '@/features/notes/QuickNoteEntryButton'
 import { bankSessionAverage } from '@/lib/interviewTypes'
 import { useAppStore } from '@/stores/useAppStore'
@@ -43,7 +44,7 @@ export function InterviewView() {
   const libSnapshot = useLibraryStore((s) => s.snapshot)
   const loadLib = useLibraryStore((s) => s.load)
   const setRoute = useAppStore((s) => s.setRoute)
-  const showToast = useAppStore((s) => s.showToast)
+  const [workbenchOpen, setWorkbenchOpen] = useState(false)
 
   useEffect(() => {
     if (!overview && !loading) void load()
@@ -303,11 +304,8 @@ export function InterviewView() {
               <SecondaryModeCard
                 icon={<Sparkles className="h-4 w-4" />}
                 title="建库与面经工作台"
-                subtitle="从项目源码、实习经历或面经批量核验入库（Step 6 增强）"
-                onClick={() => {
-                  setRoute({ kind: 'library' })
-                  showToast('已跳转至知识资料库，可在顶栏新建资料或题库', 'success')
-                }}
+                subtitle="导入 JSON 题库/面经、批量上传全景文档与配图，或生成 AI 建库指令"
+                onClick={() => setWorkbenchOpen(true)}
               />
             </div>
 
@@ -407,6 +405,7 @@ export function InterviewView() {
 
       {busyLabel && <BusyOverlay label={busyLabel} />}
       <InterviewModals />
+      <ImportWorkbenchModal open={workbenchOpen} onClose={() => setWorkbenchOpen(false)} />
     </div>
   )
 }

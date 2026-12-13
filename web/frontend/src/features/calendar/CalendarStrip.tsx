@@ -84,10 +84,11 @@ export function CalendarStrip({ selectedDayKey, onSelectDay }: CalendarStripProp
         </DQIconButton>
       </div>
 
-      <div
-        className="grid gap-[3px]"
-        style={{ gridTemplateColumns: `repeat(${daysInMonth}, minmax(0, 1fr))` }}
-      >
+      <div className="overflow-x-auto pb-0.5">
+        <div
+          className="grid min-w-[540px] gap-[3px]"
+          style={{ gridTemplateColumns: `repeat(${daysInMonth}, minmax(0, 1fr))` }}
+        >
         {Array.from({ length: daysInMonth }, (_, i) => {
           const dayNum = i + 1
           const d = new Date(year, monthIdx, dayNum)
@@ -133,6 +134,7 @@ export function CalendarStrip({ selectedDayKey, onSelectDay }: CalendarStripProp
             />
           )
         })}
+        </div>
       </div>
 
       <StatusLegend

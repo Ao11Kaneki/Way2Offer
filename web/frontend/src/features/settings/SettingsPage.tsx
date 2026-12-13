@@ -1,16 +1,15 @@
-import { Globe, HardDrive, Palette, ShieldCheck } from 'lucide-react'
-import { DQButton, DQCard, DQSegmented, PageHeader } from '@/components/dq'
+import { Globe, Palette, ShieldCheck } from 'lucide-react'
+import { DQCard, DQSegmented, PageHeader } from '@/components/dq'
 import { useAppStore, useT } from '@/stores/useAppStore'
 import type { AppearanceMode, AppLanguage } from '@/lib/api'
 import { AISettingsPanel } from './AISettingsPanel'
+import { BackupAndSyncPanel } from './BackupAndSyncPanel'
 
 export function SettingsPage() {
   const language = useAppStore((s) => s.language)
   const appearance = useAppStore((s) => s.appearance)
   const setLanguage = useAppStore((s) => s.setLanguage)
   const setAppearance = useAppStore((s) => s.setAppearance)
-  const dataDir = useAppStore((s) => s.dataDir)
-  const version = useAppStore((s) => s.version)
   const authRequired = useAppStore((s) => s.authRequired)
   const obsidianConfigured = useAppStore((s) => s.obsidianConfigured)
   const showToast = useAppStore((s) => s.showToast)
@@ -25,6 +24,8 @@ export function SettingsPage() {
         />
 
         <AISettingsPanel />
+
+        <BackupAndSyncPanel />
 
         <DQCard className="divide-y divide-dq-line text-[13px]">
           <div className="flex items-center justify-between gap-4 p-[18px]">
@@ -59,44 +60,6 @@ export function SettingsPage() {
                 { value: 'system', title: t('跟随系统', 'System') },
               ]}
             />
-          </div>
-
-          <div className="space-y-3 p-[18px]">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex items-center gap-2.5 text-dq-ink">
-                <HardDrive className="h-4 w-4 text-dq-secondary" />
-                <span>{t('独立数据卷与统一备份', 'Standalone Data Volume & Backup')}</span>
-              </div>
-              <span className="dq-tabular rounded-full bg-dq-soft px-2.5 py-0.5 text-[11px] font-medium text-dq-accent">
-                v{version || '0.1.0'}
-              </span>
-            </div>
-            <p className="text-[11px] text-dq-secondary">
-              {t(
-                'Web 端独立运行于挂载数据卷中，后续步骤将接入 .w2obackup 统一备份导入导出与 Obsidian 导出。',
-                'Web runs standalone on its mounted data volume. Unified .w2obackup import/export and Obsidian export arrive in upcoming steps.',
-              )}
-            </p>
-            <div className="rounded-[8px] border border-dq-line bg-dq-canvas px-3 py-2 font-mono text-[11px] text-dq-secondary break-all">
-              {dataDir || '/data'}
-            </div>
-            <div className="flex flex-wrap items-center gap-2 pt-0.5">
-              <DQButton
-                prominent
-                onClick={() =>
-                  showToast(t('Go 后端偏好持久化与 Toast 提示工作正常', 'Go backend persistence & Toast verified'))
-                }
-              >
-                {t('测试通知提示', 'Test Toast')}
-              </DQButton>
-              <DQButton
-                onClick={() =>
-                  showToast(t('示例错误提示样式验证', 'Sample error toast verification'), 'failure')
-                }
-              >
-                {t('测试错误提示', 'Test Error')}
-              </DQButton>
-            </div>
           </div>
 
           <div className="flex items-center justify-between gap-4 p-[18px]">

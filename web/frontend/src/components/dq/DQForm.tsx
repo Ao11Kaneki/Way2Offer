@@ -59,8 +59,8 @@ interface PageHeaderProps {
 
 export function PageHeader({ title, heading, subtitle, trailing }: PageHeaderProps) {
   return (
-    <div className="flex items-center gap-3">
-      <div className="min-w-0 flex-1 space-y-1">
+    <div className="flex flex-wrap items-center justify-between gap-2.5">
+      <div className="min-w-[120px] flex-1 space-y-1">
         {heading ? (
           <div className="truncate text-[22px] font-semibold leading-tight text-dq-ink">{heading}</div>
         ) : (
