@@ -1,0 +1,405 @@
+package httpapi
+
+import (
+	"net/http"
+	"time"
+
+	"way2offer-web/internal/domain/quota"
+)
+
+func (s *Server) handleAddPhase(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name     string  `json:"name"`
+		Note     *string `json:"note"`
+		Activate *bool   `json:"activate"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	activate := true
+	if req.Activate != nil {
+		activate = *req.Activate
+	}
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, now time.Time, loc *time.Location) error {
+		prevName := ""
+		if ap := ws.ActivePhase(); ap != nil {
+			prevName = ap.Name
+		}
+		id := ws.AddPhase(req.Name, req.Note, activate, now, loc)
+		if id == nil {
+			return errMsg("阶段名称为空、重复或超长")
+		}
+		if ws.ActivePhaseID != nil && *ws.ActivePhaseID == *id {
+			content := req.Name
+			if prevName != "" {
+				content = prevName + " → " + req.Name
+			}
+			ws.AppendPhaseRecord(quota.GoalRecordPhaseChanged, content, now)
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleUpdatePhase(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Name string  `json:"name"`
+		Note *string `json:"note"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, _ *time.Location) error {
+		if !ws.UpdatePhase(id, req.Name, req.Note) {
+			return errMsg("更新阶段失败")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleActivatePhase(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, now time.Time, loc *time.Location) error {
+		prevID, prevName := "", ""
+		if ap := ws.ActivePhase(); ap != nil {
+			prevID, prevName = ap.ID, ap.Name
+		}
+		if !ws.ActivatePhase(id, now, loc) {
+			return errMsg("切换阶段失败")
+		}
+		if prevID != id {
+			if ap := ws.ActivePhase(); ap != nil {
+				content := ap.Name
+				if prevName != "" {
+					content = prevName + " → " + ap.Name
+				}
+				ws.AppendPhaseRecord(quota.GoalRecordPhaseChanged, content, now)
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleEndPhase(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, now time.Time, loc *time.Location) error {
+		name := ""
+		for _, p := range ws.GoalPhases {
+			if p.ID == id {
+				name = p.Name
+				break
+			}
+		}
+		if !ws.EndPhase(id, now, loc) {
+			return errMsg("结束阶段失败")
+		}
+		ws.AppendPhaseRecord(quota.GoalRecordPhaseEnded, name, now)
+		return nil
+	})
+}
+
+func (s *Server) handleReopenPhase(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct{ Activate bool `json:"activate"` }
+	_ = decodeBody(w, r, &req)
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, now time.Time, loc *time.Location) error {
+		if !ws.ReopenPhase(id, req.Activate, now, loc) {
+			return errMsg("重启阶段失败")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleDeletePhase(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, now time.Time, loc *time.Location) error {
+		if !ws.DeletePhase(id, now, loc) {
+			return errMsg("删除阶段失败")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleAddCategory(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Name string `json:"name"` }
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, _ *time.Location) error {
+		if ws.AddCategory(req.Name) == nil {
+			return errMsg("集合名称为空或已存在")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleRenameCategory(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct{ Name string `json:"name"` }
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, _ *time.Location) error {
+		if !ws.RenameCategory(id, req.Name) {
+			return errMsg("重命名集合失败")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, _ *time.Location) error {
+		if !ws.DeleteCategory(id) {
+			return errMsg("删除集合失败")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleAddTask(w http.ResponseWriter, r *http.Request) {
+	var req quota.TaskDraft
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, now time.Time, loc *time.Location) error {
+		_, err := ws.AddTask(req, now, loc)
+		return err
+	})
+}
+
+func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Draft           quota.TaskDraft                 `json:"draft"`
+		WorkConversions []quota.TaskWorkConversionInput `json:"workConversions,omitempty"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, now time.Time, loc *time.Location) error {
+		return ws.UpdateTask(id, req.Draft, req.WorkConversions, now, loc)
+	})
+}
+
+func (s *Server) handleDeleteTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, loc *time.Location) error {
+		if !ws.DeleteTask(id, loc) {
+			return errMsg("删除待办失败")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleSetProgress(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Value    int     `json:"value"`
+		OptionID *string `json:"optionID,omitempty"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, loc *time.Location) error {
+		if !ws.SetProgress(id, req.Value, req.OptionID, loc) {
+			return errMsg("更新进度失败")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleSetOptionProgress(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		OptionValues map[string]int `json:"optionValues"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, loc *time.Location) error {
+		if !ws.SetOptionProgress(id, req.OptionValues, loc) {
+			return errMsg("更新选项进度失败")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleSelectTaskOption(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct{ OptionID string `json:"optionID"` }
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, _ *time.Location) error {
+		if !ws.SelectTaskOption(id, req.OptionID) {
+			return errMsg("切换选项失败")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleToggleComplete(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, loc *time.Location) error {
+		if !ws.ToggleComplete(id, loc) {
+			return errMsg("切换完成状态失败")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleIncrementTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, loc *time.Location) error {
+		if !ws.IncrementProgress(id, loc) {
+			return errMsg("增加进度失败")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleAdvanceTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct{ Amount int `json:"amount"` }
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, now time.Time, loc *time.Location) error {
+		if !ws.AdvanceToNextDay(id, req.Amount, now, loc) {
+			return errMsg("预付数量超过可用额度")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleStopTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct{ State quota.TaskLearningState `json:"state"` }
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, now time.Time, loc *time.Location) error {
+		if !ws.StopLearning(id, req.State, now, loc) {
+			return errMsg("结束重复待办失败")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleResumeTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, now time.Time, loc *time.Location) error {
+		if !ws.ResumeLearning(id, now, loc) {
+			return errMsg("恢复待办失败")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleTaskNote(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Title   string `json:"title"`
+		Content string `json:"content"`
+		DayKey  string `json:"dayKey,omitempty"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, now time.Time, loc *time.Location) error {
+		date := ws.CurrentDay.Time
+		if req.DayKey != "" {
+			if parsed, ok := quota.ParseDayKey(req.DayKey, loc); ok {
+				date = parsed
+			}
+		}
+		title := req.Title
+		if title == "" {
+			for _, t := range ws.Tasks {
+				if t.ID == id {
+					title = t.Title
+					break
+				}
+			}
+		}
+		ws.SetNote(id, title, req.Content, date, now, loc)
+		return nil
+	})
+}
+
+func (s *Server) handleTaskAllocations(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Unit      quota.TaskUnit `json:"unit"`
+		CountUnit *string        `json:"countUnit,omitempty"`
+		Values    map[string]int `json:"values"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, now time.Time, loc *time.Location) error {
+		ws.AdvanceDay(now, true, loc)
+		if !ws.SetOptionAllocations(id, req.Unit, req.CountUnit, req.Values, loc) {
+			return errMsg("分配数量无效或超过未归属累计")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleConvertWorkUnits(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Conversions []quota.TaskWorkConversionInput `json:"conversions"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, now time.Time, loc *time.Location) error {
+		return ws.ConvertWorkUnits(id, req.Conversions, now, loc)
+	})
+}
+
+func (s *Server) handleReorderTasks(w http.ResponseWriter, r *http.Request) {
+	var req struct{ OrderedIDs []string `json:"orderedIDs"` }
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, _ *time.Location) error {
+		if !ws.ReorderTasks(req.OrderedIDs) {
+			return errMsg("调整顺序失败")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleMergeTasks(w http.ResponseWriter, r *http.Request) {
+	var req quota.TaskMergePlan
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, now time.Time, loc *time.Location) error {
+		_, err := ws.MergeTasks(req, now, loc)
+		return err
+	})
+}
+
+func (s *Server) handleDeleteArchivedTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, loc *time.Location) error {
+		if !ws.DeleteArchivedTask(id, loc) {
+			return errMsg("删除归档待办失败")
+		}
+		return nil
+	})
+}
+
+func (s *Server) handleDeleteLifecycleRecord(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, _ *time.Location) error {
+		if !ws.DeleteLifecycleRecord(id) {
+			return errMsg("删除状态记录失败")
+		}
+		return nil
+	})
+}

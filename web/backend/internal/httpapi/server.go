@@ -10,7 +10,7 @@ import (
 	"way2offer-web/internal/storage"
 )
 
-const AppVersion = "0.1.0-step1"
+const AppVersion = "0.2.0-step2"
 
 // Server exposes REST endpoints and serves the embedded React SPA.
 type Server struct {
@@ -40,6 +40,48 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/auth/logout", s.handleAuthLogout)
 	s.mux.HandleFunc("GET /api/bootstrap", s.requireAuth(s.handleBootstrap))
 	s.mux.HandleFunc("PATCH /api/preferences", s.requireAuth(s.handleUpdatePreferences))
+
+	// Workspace, Goals, Phases, Categories, Tasks
+	s.mux.HandleFunc("GET /api/workspace", s.requireAuth(s.handleGetWorkspace))
+	s.mux.HandleFunc("POST /api/workspace/settle", s.requireAuth(s.handleGetWorkspace))
+	s.mux.HandleFunc("POST /api/goals", s.requireAuth(s.handleAddGoal))
+	s.mux.HandleFunc("PATCH /api/goals/{id}", s.requireAuth(s.handleRenameGoal))
+	s.mux.HandleFunc("POST /api/goals/{id}/select", s.requireAuth(s.handleSelectGoal))
+	s.mux.HandleFunc("POST /api/goals/{id}/complete", s.requireAuth(s.handleCompleteGoal))
+	s.mux.HandleFunc("DELETE /api/goals/{id}", s.requireAuth(s.handleDeleteGoal))
+	s.mux.HandleFunc("POST /api/goals/{id}/notes", s.requireAuth(s.handleAddGoalNote))
+	s.mux.HandleFunc("DELETE /api/goals/{id}/notes/{recordId}", s.requireAuth(s.handleDeleteGoalNote))
+
+	s.mux.HandleFunc("POST /api/phases", s.requireAuth(s.handleAddPhase))
+	s.mux.HandleFunc("PATCH /api/phases/{id}", s.requireAuth(s.handleUpdatePhase))
+	s.mux.HandleFunc("POST /api/phases/{id}/activate", s.requireAuth(s.handleActivatePhase))
+	s.mux.HandleFunc("POST /api/phases/{id}/end", s.requireAuth(s.handleEndPhase))
+	s.mux.HandleFunc("POST /api/phases/{id}/reopen", s.requireAuth(s.handleReopenPhase))
+	s.mux.HandleFunc("DELETE /api/phases/{id}", s.requireAuth(s.handleDeletePhase))
+
+	s.mux.HandleFunc("POST /api/categories", s.requireAuth(s.handleAddCategory))
+	s.mux.HandleFunc("PATCH /api/categories/{id}", s.requireAuth(s.handleRenameCategory))
+	s.mux.HandleFunc("DELETE /api/categories/{id}", s.requireAuth(s.handleDeleteCategory))
+
+	s.mux.HandleFunc("POST /api/tasks", s.requireAuth(s.handleAddTask))
+	s.mux.HandleFunc("PATCH /api/tasks/{id}", s.requireAuth(s.handleUpdateTask))
+	s.mux.HandleFunc("DELETE /api/tasks/{id}", s.requireAuth(s.handleDeleteTask))
+	s.mux.HandleFunc("POST /api/tasks/{id}/progress", s.requireAuth(s.handleSetProgress))
+	s.mux.HandleFunc("POST /api/tasks/{id}/option-progress", s.requireAuth(s.handleSetOptionProgress))
+	s.mux.HandleFunc("POST /api/tasks/{id}/select-option", s.requireAuth(s.handleSelectTaskOption))
+	s.mux.HandleFunc("POST /api/tasks/{id}/toggle", s.requireAuth(s.handleToggleComplete))
+	s.mux.HandleFunc("POST /api/tasks/{id}/increment", s.requireAuth(s.handleIncrementTask))
+	s.mux.HandleFunc("POST /api/tasks/{id}/advance", s.requireAuth(s.handleAdvanceTask))
+	s.mux.HandleFunc("POST /api/tasks/{id}/stop", s.requireAuth(s.handleStopTask))
+	s.mux.HandleFunc("POST /api/tasks/{id}/resume", s.requireAuth(s.handleResumeTask))
+	s.mux.HandleFunc("POST /api/tasks/{id}/note", s.requireAuth(s.handleTaskNote))
+	s.mux.HandleFunc("POST /api/tasks/{id}/allocations", s.requireAuth(s.handleTaskAllocations))
+	s.mux.HandleFunc("POST /api/tasks/{id}/convert-units", s.requireAuth(s.handleConvertWorkUnits))
+	s.mux.HandleFunc("POST /api/tasks/reorder", s.requireAuth(s.handleReorderTasks))
+	s.mux.HandleFunc("POST /api/tasks/merge", s.requireAuth(s.handleMergeTasks))
+	s.mux.HandleFunc("DELETE /api/archive/tasks/{id}", s.requireAuth(s.handleDeleteArchivedTask))
+	s.mux.HandleFunc("DELETE /api/archive/records/{id}", s.requireAuth(s.handleDeleteLifecycleRecord))
+
 	s.mux.Handle("/", s.spaHandler())
 }
 

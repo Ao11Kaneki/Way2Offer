@@ -1,0 +1,288 @@
+import { useEffect, useState } from 'react'
+import { CheckCircle2, Play, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { DQButton, DQDialog, DQIconButton, DQInput, FieldError, FieldLabel } from '@/components/dq'
+import { quotaApi } from '@/lib/quotaApi'
+import { formatAppleDate } from '@/lib/quotaTypes'
+import { useAppStore, useT } from '@/stores/useAppStore'
+import { useQuotaStore } from '@/stores/useQuotaStore'
+
+export function GoalAndCategoryModals() {
+  const sheet = useQuotaStore((s) => s.sheet)
+  const setSheet = useQuotaStore((s) => s.setSheet)
+  const workspace = useQuotaStore((s) => s.workspace)
+  const run = useQuotaStore((s) => s.run)
+  const language = useAppStore((s) => s.language)
+  const setRoute = useAppStore((s) => s.setRoute)
+  const t = useT()
+
+  const [title, setTitle] = useState('')
+  const [noteInput, setNoteInput] = useState('')
+  const [phaseName, setPhaseName] = useState('')
+  const [phaseNote, setPhaseNote] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    setErr(null)
+    setNoteInput('')
+    setPhaseName('')
+    setPhaseNote('')
+    if (!sheet) return
+    if (sheet.kind === 'newGoal' || sheet.kind === 'newCategory') {
+      setTitle('')
+    } else if (sheet.kind === 'editGoal') {
+      setTitle(workspace?.goals.find((g) => g.id === sheet.goalId)?.title ?? '')
+    } else if (sheet.kind === 'renameCategory') {
+      setTitle(workspace?.categories.find((c) => c.id === sheet.categoryId)?.name ?? '')
+    }
+  }, [sheet, workspace])
+
+  const goalForJournal =
+    sheet?.kind === 'goalJournal' ? workspace?.goals.find((g) => g.id === sheet.goalId) ?? null : null
+
+  return (
+    <>
+      <DQDialog
+        open={sheet?.kind === 'newGoal' || sheet?.kind === 'editGoal'}
+        title={sheet?.kind === 'editGoal' ? t('编辑目标', 'Edit goal') : t('新建目标', 'New goal')}
+        onClose={() => setSheet(null)}
+        width={380}
+        footer={
+          <>
+            <DQButton onClick={() => setSheet(null)}>{t('取消', 'Cancel')}</DQButton>
+            <DQButton
+              prominent
+              onClick={async () => {
+                if (!title.trim()) {
+                  setErr(t('请输入目标名称', 'Please enter a goal title'))
+                  return
+                }
+                const ok =
+                  sheet?.kind === 'editGoal'
+                    ? await run(() => quotaApi.renameGoal(sheet.goalId, title))
+                    : await run(() => quotaApi.addGoal(title), t('已创建并切换到新目标', 'Goal created'))
+                if (ok) {
+                  setSheet(null)
+                  if (sheet?.kind === 'newGoal') setRoute({ kind: 'workspace' })
+                }
+              }}
+            >
+              {sheet?.kind === 'editGoal' ? t('保存', 'Save') : t('创建', 'Create')}
+            </DQButton>
+          </>
+        }
+      >
+        <div className="space-y-2.5">
+          <FieldLabel title={t('目标名称', 'Goal title')} />
+          <DQInput
+            autoFocus
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder={t('例如：后端 / AI Agent 求职', 'e.g. Backend / AI Agent Prep')}
+          />
+          {err && <FieldError message={err} />}
+        </div>
+      </DQDialog>
+
+      <DQDialog
+        open={sheet?.kind === 'newCategory' || sheet?.kind === 'renameCategory'}
+        title={sheet?.kind === 'renameCategory' ? t('重命名集合', 'Rename collection') : t('新建集合', 'New collection')}
+        onClose={() => setSheet(null)}
+        width={340}
+        footer={
+          <>
+            <DQButton onClick={() => setSheet(null)}>{t('取消', 'Cancel')}</DQButton>
+            <DQButton
+              prominent
+              onClick={async () => {
+                if (!title.trim()) {
+                  setErr(t('请输入集合名称', 'Please enter a collection name'))
+                  return
+                }
+                const ok =
+                  sheet?.kind === 'renameCategory'
+                    ? await run(() => quotaApi.renameCategory(sheet.categoryId, title))
+                    : await run(() => quotaApi.addCategory(title))
+                if (ok) setSheet(null)
+              }}
+            >
+              {sheet?.kind === 'renameCategory' ? t('保存', 'Save') : t('创建', 'Create')}
+            </DQButton>
+          </>
+        }
+      >
+        <div className="space-y-2.5">
+          <FieldLabel title={t('集合名称', 'Collection name')} />
+          <DQInput
+            autoFocus
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder={t('例如：算法、八股、项目', 'e.g. Algorithms, Fundamentals')}
+          />
+          {err && <FieldError message={err} />}
+        </div>
+      </DQDialog>
+
+      <DQDialog
+        open={goalForJournal !== null}
+        title={t(`目标日志 · ${goalForJournal?.title ?? ''}`, `Goal Journal · ${goalForJournal?.title ?? ''}`)}
+        onClose={() => setSheet(null)}
+        width={480}
+      >
+        {goalForJournal && (
+          <div className="space-y-4">
+            <div className="flex gap-2">
+              <DQInput
+                value={noteInput}
+                onChange={(e) => setNoteInput(e.target.value)}
+                placeholder={t('记录阶段性进展或复盘…', 'Log milestone progress or reflection…')}
+                onKeyDown={async (e) => {
+                  if (e.key === 'Enter' && noteInput.trim()) {
+                    const ok = await run(() => quotaApi.addGoalNote(goalForJournal.id, noteInput))
+                    if (ok) setNoteInput('')
+                  }
+                }}
+              />
+              <DQButton
+                prominent
+                disabled={!noteInput.trim()}
+                onClick={async () => {
+                  const ok = await run(() => quotaApi.addGoalNote(goalForJournal.id, noteInput))
+                  if (ok) setNoteInput('')
+                }}
+              >
+                {t('记录', 'Add')}
+              </DQButton>
+            </div>
+            <div className="space-y-2">
+              {[...goalForJournal.records].reverse().map((rec) => {
+                const label =
+                  rec.kind === 'created'
+                    ? t('创建目标', 'Goal created')
+                    : rec.kind === 'finished'
+                      ? t('完成目标', 'Goal completed')
+                      : rec.kind === 'phaseChanged'
+                        ? t(`切换阶段：${rec.content}`, `Phase changed: ${rec.content}`)
+                        : rec.kind === 'phaseEnded'
+                          ? t(`结束阶段：${rec.content}`, `Phase ended: ${rec.content}`)
+                          : rec.content
+                return (
+                  <div
+                    key={rec.id}
+                    className="flex items-start justify-between gap-2 rounded-[9px] border border-dq-line bg-dq-canvas/60 px-3 py-2"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-[12.5px] text-dq-ink whitespace-pre-wrap">{label}</div>
+                      <div className="dq-tabular text-[10.5px] text-dq-secondary">
+                        {formatAppleDate(rec.date, language, true)}
+                      </div>
+                    </div>
+                    {rec.kind === 'note' && (
+                      <DQIconButton
+                        onClick={() => void run(() => quotaApi.deleteGoalNote(goalForJournal.id, rec.id))}
+                        title={t('删除记录', 'Delete note')}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
+                      </DQIconButton>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+      </DQDialog>
+
+      <DQDialog
+        open={sheet?.kind === 'managePhases'}
+        title={t('目标状态（阶段管理）', 'Goal Phases')}
+        onClose={() => setSheet(null)}
+        width={460}
+      >
+        <div className="space-y-4">
+          <div className="flex flex-col gap-2 rounded-[10px] border border-dq-line bg-dq-canvas/60 p-3 sm:flex-row sm:items-center">
+            <DQInput
+              value={phaseName}
+              onChange={(e) => setPhaseName(e.target.value)}
+              placeholder={t('新阶段名（如：秋招冲刺）', 'New phase name')}
+              className="flex-1"
+            />
+            <DQInput
+              value={phaseNote}
+              onChange={(e) => setPhaseNote(e.target.value)}
+              placeholder={t('简短备注（选填）', 'Short note (optional)')}
+              className="flex-1"
+            />
+            <DQButton
+              prominent
+              className="shrink-0 whitespace-nowrap"
+              disabled={!phaseName.trim()}
+              icon={<Plus className="h-3.5 w-3.5" />}
+              onClick={async () => {
+                const ok = await run(() => quotaApi.addPhase(phaseName, phaseNote || null, true))
+                if (ok) {
+                  setPhaseName('')
+                  setPhaseNote('')
+                }
+              }}
+            >
+              {t('添加', 'Add')}
+            </DQButton>
+          </div>
+
+          <div className="space-y-2">
+            {(workspace?.phases ?? []).map((p) => {
+              const isActive = p.id === workspace?.activePhaseID && !p.endedAt
+              const st = workspace?.phaseStats[p.id]
+              return (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between gap-2 rounded-[10px] border border-dq-line bg-dq-surface px-3 py-2.5"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      {isActive && <span className="h-2 w-2 rounded-full bg-dq-accent" />}
+                      <span className="truncate text-[13px] font-semibold text-dq-ink">{p.name}</span>
+                      {p.endedAt && (
+                        <span className="rounded-full bg-dq-line/70 px-1.5 py-0.5 text-[10px] text-dq-secondary">
+                          {t('已结束', 'Ended')}
+                        </span>
+                      )}
+                    </div>
+                    <div className="dq-tabular text-[11px] text-dq-secondary">
+                      {p.note ? `${p.note} · ` : ''}
+                      {t(`已学 ${st?.studiedDays ?? 0} 天 · 专属 ${st?.boundTaskCount ?? 0} 项`, `${st?.studiedDays ?? 0}d · ${st?.boundTaskCount ?? 0} tasks`)}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {!isActive && !p.endedAt && (
+                      <DQIconButton onClick={() => void run(() => quotaApi.activatePhase(p.id))} title={t('设为当前阶段', 'Activate')}>
+                        <Play className="h-3.5 w-3.5 text-dq-accent" />
+                      </DQIconButton>
+                    )}
+                    {!p.endedAt ? (
+                      <DQIconButton onClick={() => void run(() => quotaApi.endPhase(p.id))} title={t('结束阶段', 'End phase')}>
+                        <CheckCircle2 className="h-3.5 w-3.5 text-dq-secondary" />
+                      </DQIconButton>
+                    ) : (
+                      <DQIconButton onClick={() => void run(() => quotaApi.reopenPhase(p.id, true))} title={t('重新开启', 'Reopen')}>
+                        <RotateCcw className="h-3.5 w-3.5 text-dq-accent" />
+                      </DQIconButton>
+                    )}
+                    <DQIconButton onClick={() => void run(() => quotaApi.deletePhase(p.id))} title={t('删除阶段', 'Delete phase')}>
+                      <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
+                    </DQIconButton>
+                  </div>
+                </div>
+              )
+            })}
+            {(workspace?.phases ?? []).length === 0 && (
+              <p className="py-4 text-center text-[12px] text-dq-secondary">
+                {t('暂无阶段，添加第一个阶段来分组管理你的待办。', 'No phases yet. Add one above to organize tasks.')}
+              </p>
+            )}
+          </div>
+        </div>
+      </DQDialog>
+    </>
+  )
+}

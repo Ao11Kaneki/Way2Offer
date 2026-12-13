@@ -1,0 +1,93 @@
+import { ApiError } from '@/lib/api'
+import type {
+  TaskDraftInput,
+  TaskLearningState,
+  TaskMergeHistorySource,
+  TaskUnit,
+  TaskWorkConversionInput,
+  WorkspaceSnapshot,
+} from './quotaTypes'
+
+function clientTZ(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || ''
+  } catch {
+    return ''
+  }
+}
+
+async function reqWorkspace(path: string, method: string, body?: unknown): Promise<WorkspaceSnapshot> {
+  const tz = clientTZ()
+  const res = await fetch(path, {
+    method,
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(tz ? { 'X-Client-TZ': tz } : {}),
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  })
+  const text = await res.text()
+  const data = text ? JSON.parse(text) : {}
+  if (!res.ok) {
+    throw new ApiError(res.status, data.error || `HTTP ${res.status}`)
+  }
+  return data.workspace as WorkspaceSnapshot
+}
+
+export const quotaApi = {
+  getWorkspace: () => reqWorkspace('/api/workspace', 'GET'),
+  settleDay: () => reqWorkspace('/api/workspace/settle', 'POST'),
+
+  // Goals
+  addGoal: (title: string) => reqWorkspace('/api/goals', 'POST', { title }),
+  renameGoal: (id: string, title: string) => reqWorkspace(`/api/goals/${id}`, 'PATCH', { title }),
+  selectGoal: (id: string) => reqWorkspace(`/api/goals/${id}/select`, 'POST'),
+  completeGoal: (id: string) => reqWorkspace(`/api/goals/${id}/complete`, 'POST'),
+  deleteGoal: (id: string) => reqWorkspace(`/api/goals/${id}`, 'DELETE'),
+  addGoalNote: (id: string, content: string) => reqWorkspace(`/api/goals/${id}/notes`, 'POST', { content }),
+  deleteGoalNote: (id: string, recordId: string) => reqWorkspace(`/api/goals/${id}/notes/${recordId}`, 'DELETE'),
+
+  // Phases
+  addPhase: (name: string, note: string | null, activate: boolean) =>
+    reqWorkspace('/api/phases', 'POST', { name, note, activate }),
+  updatePhase: (id: string, name: string, note: string | null) =>
+    reqWorkspace(`/api/phases/${id}`, 'PATCH', { name, note }),
+  activatePhase: (id: string) => reqWorkspace(`/api/phases/${id}/activate`, 'POST'),
+  endPhase: (id: string) => reqWorkspace(`/api/phases/${id}/end`, 'POST'),
+  reopenPhase: (id: string, activate: boolean) => reqWorkspace(`/api/phases/${id}/reopen`, 'POST', { activate }),
+  deletePhase: (id: string) => reqWorkspace(`/api/phases/${id}`, 'DELETE'),
+
+  // Categories
+  addCategory: (name: string) => reqWorkspace('/api/categories', 'POST', { name }),
+  renameCategory: (id: string, name: string) => reqWorkspace(`/api/categories/${id}`, 'PATCH', { name }),
+  deleteCategory: (id: string) => reqWorkspace(`/api/categories/${id}`, 'DELETE'),
+
+  // Tasks
+  addTask: (draft: TaskDraftInput) => reqWorkspace('/api/tasks', 'POST', draft),
+  updateTask: (id: string, draft: TaskDraftInput, workConversions?: TaskWorkConversionInput[]) =>
+    reqWorkspace(`/api/tasks/${id}`, 'PATCH', { draft, workConversions }),
+  deleteTask: (id: string) => reqWorkspace(`/api/tasks/${id}`, 'DELETE'),
+  setProgress: (id: string, value: number, optionID?: string | null) =>
+    reqWorkspace(`/api/tasks/${id}/progress`, 'POST', { value, optionID }),
+  setOptionProgress: (id: string, optionValues: Record<string, number>) =>
+    reqWorkspace(`/api/tasks/${id}/option-progress`, 'POST', { optionValues }),
+  selectOption: (id: string, optionID: string) =>
+    reqWorkspace(`/api/tasks/${id}/select-option`, 'POST', { optionID }),
+  toggleComplete: (id: string) => reqWorkspace(`/api/tasks/${id}/toggle`, 'POST'),
+  incrementTask: (id: string) => reqWorkspace(`/api/tasks/${id}/increment`, 'POST'),
+  advanceTask: (id: string, amount: number) => reqWorkspace(`/api/tasks/${id}/advance`, 'POST', { amount }),
+  stopTask: (id: string, state: TaskLearningState) => reqWorkspace(`/api/tasks/${id}/stop`, 'POST', { state }),
+  resumeTask: (id: string) => reqWorkspace(`/api/tasks/${id}/resume`, 'POST'),
+  saveTaskNote: (id: string, content: string, title?: string, dayKey?: string) =>
+    reqWorkspace(`/api/tasks/${id}/note`, 'POST', { content, title, dayKey }),
+  setAllocations: (id: string, unit: TaskUnit, countUnit: string | null | undefined, values: Record<string, number>) =>
+    reqWorkspace(`/api/tasks/${id}/allocations`, 'POST', { unit, countUnit, values }),
+  convertWorkUnits: (id: string, conversions: TaskWorkConversionInput[]) =>
+    reqWorkspace(`/api/tasks/${id}/convert-units`, 'POST', { conversions }),
+  reorderTasks: (orderedIDs: string[]) => reqWorkspace('/api/tasks/reorder', 'POST', { orderedIDs }),
+  mergeTasks: (primaryID: string, secondaryID: string, draft: TaskDraftInput, historySource: TaskMergeHistorySource) =>
+    reqWorkspace('/api/tasks/merge', 'POST', { primaryID, secondaryID, draft, historySource }),
+  deleteArchivedTask: (id: string) => reqWorkspace(`/api/archive/tasks/${id}`, 'DELETE'),
+  deleteLifecycleRecord: (id: string) => reqWorkspace(`/api/archive/records/${id}`, 'DELETE'),
+}

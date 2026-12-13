@@ -7,13 +7,17 @@ import {
   LayoutGrid,
   MessageSquareMore,
   Moon,
+  Pencil,
   Plus,
   SlidersHorizontal,
   StickyNote,
   Sun,
+  Trash2,
 } from 'lucide-react'
 import { BrandIcon, DQIconButton, DQ_SPRING, ProgressBar } from '@/components/dq'
+import { quotaApi } from '@/lib/quotaApi'
 import { routeKey, useAppStore, useT, type Route } from '@/stores/useAppStore'
+import { useQuotaStore } from '@/stores/useQuotaStore'
 
 export function Sidebar() {
   const route = useAppStore((s) => s.route)
@@ -23,7 +27,9 @@ export function Sidebar() {
   const totalBaselineCount = useAppStore((s) => s.totalBaselineCount)
   const todayProgress = useAppStore((s) => s.todayProgress)
   const notesCount = useAppStore((s) => s.notesCount)
-  const showToast = useAppStore((s) => s.showToast)
+  const setSheet = useQuotaStore((s) => s.setSheet)
+  const runQuota = useQuotaStore((s) => s.run)
+  const hasActiveGoal = useQuotaStore((s) => Boolean(s.workspace?.selectedGoalID))
   const t = useT()
 
   const doneCount = Math.max(0, totalBaselineCount - undoneBaselineCount)
@@ -75,7 +81,8 @@ export function Sidebar() {
           {t('待办集合', 'COLLECTIONS')}
         </span>
         <DQIconButton
-          onClick={() => showToast(t('待办集合将在 Step 2 接入工作区后启用', 'Collections unlock in Step 2'))}
+          disabled={!hasActiveGoal}
+          onClick={() => setSheet({ kind: 'newCategory' })}
           title={t('新建集合 (⇧⌘N)', 'New collection (⇧⌘N)')}
           aria-label={t('新建集合', 'New collection')}
         >
@@ -86,13 +93,35 @@ export function Sidebar() {
       <div className="flex-1 overflow-y-auto">
         <div className="flex flex-col gap-[2px]">
           {categories.map((cat) => (
-            <SidebarItem
-              key={cat.id}
-              title={cat.name}
-              icon={<Folder className="h-[14px] w-[14px] stroke-[1.8]" />}
-              route={{ kind: 'category', id: cat.id }}
-              count={cat.count}
-            />
+            <div key={cat.id} className="group/cat relative">
+              <SidebarItem
+                title={cat.name}
+                icon={<Folder className="h-[14px] w-[14px] stroke-[1.8]" />}
+                route={{ kind: 'category', id: cat.id }}
+                count={cat.count}
+              />
+              <div className="absolute right-[14px] top-1/2 hidden -translate-y-1/2 items-center gap-0.5 rounded-[6px] bg-dq-surface/95 px-0.5 shadow-sm group-hover/cat:flex">
+                <button
+                  type="button"
+                  onClick={() => setSheet({ kind: 'renameCategory', categoryId: cat.id })}
+                  title={t('重命名', 'Rename')}
+                  className="rounded p-1 text-dq-secondary hover:bg-dq-hover hover:text-dq-ink cursor-pointer"
+                >
+                  <Pencil className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (route.kind === 'category' && route.id === cat.id) setRoute({ kind: 'workspace' })
+                    await runQuota(() => quotaApi.deleteCategory(cat.id), t('已删除集合（待办移至未分类）', 'Collection deleted'))
+                  }}
+                  title={t('删除集合（保留待办）', 'Delete collection (keep tasks)')}
+                  className="rounded p-1 text-dq-danger hover:bg-dq-hover cursor-pointer"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
           ))}
         </div>
       </div>

@@ -3,9 +3,16 @@ import { Menu } from 'lucide-react'
 import { DQIconButton, DQToastHost } from '@/components/dq'
 import { AuthGate } from '@/components/layout/AuthGate'
 import { Sidebar } from '@/components/layout/Sidebar'
+import { GoalAndCategoryModals } from '@/features/goals/GoalModals'
+import { GoalsView } from '@/features/goals/GoalsView'
 import { SettingsPage } from '@/features/settings/SettingsPage'
-import { PlaceholderRoutePage, WorkspaceShellPage } from '@/features/shell/ShellPages'
+import { PlaceholderRoutePage } from '@/features/shell/ShellPages'
+import { TaskActionModals } from '@/features/tasks/TaskActionModals'
+import { TaskEditorModal } from '@/features/tasks/TaskEditorModal'
+import { TaskListView } from '@/features/tasks/TaskListView'
+import { quotaApi } from '@/lib/quotaApi'
 import { useAppStore } from '@/stores/useAppStore'
+import { useQuotaStore } from '@/stores/useQuotaStore'
 
 export function App() {
   const ready = useAppStore((s) => s.ready)
@@ -18,10 +25,52 @@ export function App() {
   const init = useAppStore((s) => s.init)
   const setRoute = useAppStore((s) => s.setRoute)
   const syncSystemDark = useAppStore((s) => s.syncSystemDark)
+  const loadWorkspace = useQuotaStore((s) => s.load)
+  const applyWorkspace = useQuotaStore((s) => s.applyWorkspace)
+  const setQuotaSheet = useQuotaStore((s) => s.setSheet)
+  const hasActiveGoal = useQuotaStore((s) => Boolean(s.workspace?.selectedGoalID))
 
   useEffect(() => {
     void init()
   }, [init])
+
+  useEffect(() => {
+    if (!ready || (authRequired && !authenticated)) return
+    void loadWorkspace()
+  }, [ready, authRequired, authenticated, loadWorkspace])
+
+  // Zero-polling day boundary monitor: single timer to next local midnight + visibilitychange/focus check
+  useEffect(() => {
+    if (!ready || (authRequired && !authenticated)) return
+    let timer: number | undefined
+    const scheduleMidnight = () => {
+      const now = new Date()
+      const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 2)
+      const delay = Math.max(1000, nextMidnight.getTime() - now.getTime())
+      timer = window.setTimeout(async () => {
+        try {
+          const ws = await quotaApi.settleDay()
+          applyWorkspace(ws)
+        } catch {
+          // ignore transient offline errors
+        }
+        scheduleMidnight()
+      }, delay)
+    }
+    const onWake = () => {
+      if (document.visibilityState === 'visible') {
+        void quotaApi.settleDay().then(applyWorkspace).catch(() => {})
+      }
+    }
+    scheduleMidnight()
+    document.addEventListener('visibilitychange', onWake)
+    window.addEventListener('focus', onWake)
+    return () => {
+      if (timer) window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onWake)
+      window.removeEventListener('focus', onWake)
+    }
+  }, [ready, authRequired, authenticated, applyWorkspace])
 
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
@@ -30,10 +79,16 @@ export function App() {
     return () => mq.removeEventListener('change', onChange)
   }, [syncSystemDark])
 
-  // Global keyboard shortcuts matching macOS Way2Offer (⌘/Ctrl + 1..5, ⌘/Ctrl + ,)
+  // Global keyboard shortcuts matching macOS Way2Offer (⌘/Ctrl + 1..5, ⌘/Ctrl + ,, ⇧⌘/Ctrl + N)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return
+      if (e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault()
+        setQuotaSheet({ kind: 'newCategory' })
+        return
+      }
+      if (e.shiftKey) return
       const map: Record<string, () => void> = {
         '1': () => setRoute({ kind: 'goals' }),
         '2': () => setRoute({ kind: 'workspace' }),
@@ -50,7 +105,7 @@ export function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [setRoute])
+  }, [setRoute, setQuotaSheet])
 
   if (!ready) {
     return (
@@ -69,7 +124,8 @@ export function App() {
     )
   }
 
-  const isTasksRoute = route.kind === 'workspace' || route.kind === 'category'
+  const isTasksRoute = (route.kind === 'workspace' || route.kind === 'category') && hasActiveGoal
+  const showGoalsFallback = (route.kind === 'workspace' || route.kind === 'category') && !hasActiveGoal && useQuotaStore.getState().workspace !== null
 
   return (
     <div className="flex h-full w-full overflow-hidden bg-dq-canvas text-dq-ink">
@@ -103,9 +159,9 @@ export function App() {
         </div>
 
         <div className="relative min-h-0 flex-1 overflow-hidden">
-          {route.kind === 'goals' && (
+          {(route.kind === 'goals' || showGoalsFallback) && (
             <div className="absolute inset-0 z-10 bg-dq-canvas">
-              <PlaceholderRoutePage kind="goals" />
+              <GoalsView />
             </div>
           )}
 
@@ -117,7 +173,7 @@ export function App() {
 
           {(visited.workspace || isTasksRoute) && (
             <KeepAlivePane visible={isTasksRoute}>
-              <WorkspaceShellPage />
+              <TaskListView />
             </KeepAlivePane>
           )}
 
@@ -141,6 +197,9 @@ export function App() {
         </div>
       </main>
 
+      <GoalAndCategoryModals />
+      <TaskEditorModal />
+      <TaskActionModals />
       <DQToastHost />
     </div>
   )
