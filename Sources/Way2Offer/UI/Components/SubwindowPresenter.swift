@@ -146,8 +146,10 @@ private struct SubwindowContent: View {
                 if let task = store.tasks.first(where: { $0.id == id }) { StopLearningSheet(task: task) }
             case .taskNote(let id):
                 if let task = store.tasks.first(where: { $0.id == id }) { TaskNoteSheet(task: task) }
-            case .taskWork(let id):
-                if let task = store.tasks.first(where: { $0.id == id }) { TaskAccumulatedWorkSheet(task: task) }
+            case .taskWork(let id, let focus):
+                if let task = store.tasks.first(where: { $0.id == id }) {
+                    TaskAccumulatedWorkSheet(task: task, initialFocus: focus)
+                }
             case .advanceTask(let id):
                 if let task = store.tasks.first(where: { $0.id == id }) { AdvanceLearningSheet(task: task) }
             case .taskArchive: TaskArchiveSheet()

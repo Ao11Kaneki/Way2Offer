@@ -215,6 +215,46 @@ extension InterviewStore {
         bankDidChange(message: "解题笔记已保存。")
     }
     var codetopCatalogCount: Int { InterviewLibrary.loadCodeTopCatalog(libraryRoot: root).count }
+    var activeCodeTopUpdatedAt: String {
+        selectedCodeTopCompany == nil ? codetopUpdatedAt : (codetopCompanyCatalog?.updatedAt ?? "")
+    }
+    var activeCodeTopCatalogCount: Int {
+        selectedCodeTopCompany == nil ? codetopCatalogCount : (codetopCompanyCatalog?.totalCount ?? 0)
+    }
+    var activeCodeTopCachedCount: Int {
+        selectedCodeTopCompany == nil ? codetopCatalogCount : (codetopCompanyCatalog?.questions.count ?? 0)
+    }
+    func savedCodeTopCompanyTopN(_ companyID: Int) -> Int {
+        max(0, preferences.integer(forKey: "interview.codetop.companyTopN.\(companyID)"))
+    }
+    private func saveCodeTopCompanyTopN(_ topN: Int, for companyID: Int) {
+        preferences.set(max(0, topN), forKey: "interview.codetop.companyTopN.\(companyID)")
+    }
+    func refreshCodeTopCompanyState(root libraryRoot: URL?) {
+        codetopCompanies = InterviewLibrary.loadCodeTopCompanies(libraryRoot: libraryRoot)
+        guard let company = selectedCodeTopCompany else {
+            codetopCompanyCatalog = nil
+            codetopCompanyRankByID = [:]
+            codetopCompanyTopN = 0
+            return
+        }
+        let catalog = InterviewLibrary.loadCodeTopCompanyCatalogInfo(companyID: company.id, libraryRoot: libraryRoot)
+        codetopCompanyCatalog = catalog.questions.isEmpty ? nil : catalog
+        codetopCompanyRankByID = InterviewLibrary.companyRankLookup(catalog: catalog.questions, questions: questions)
+        codetopCompanyTopN = savedCodeTopCompanyTopN(company.id)
+    }
+    func selectCodeTopCompany(_ company: InterviewLibrary.CodeTopCompany?) async {
+        selectedCodeTopCompany = company
+        refreshCodeTopCompanyState(root: root)
+        if let company, codetopCompanyCatalog == nil {
+            await refreshCodeTop(company: company)
+        }
+    }
+    func clearCodeTopCompanyTopNCap() {
+        guard let company = selectedCodeTopCompany else { return }
+        saveCodeTopCompanyTopN(0, for: company.id)
+        codetopCompanyTopN = 0
+    }
     func setCodeTopTopN(_ topN: Int) throws {
         let (repo, original) = try editableBank()
         let activeIDs = Set(sessions.filter(\.active).flatMap { session in
@@ -231,63 +271,252 @@ extension InterviewStore {
         if result.keptWithNotes > 0 { parts.append("保留已有笔记/收藏的 \(result.keptWithNotes) 题") }
         bankDidChange(message: parts.joined(separator: "，") + "。")
     }
+    func setCodeTopCompanyTopN(_ topN: Int, for company: InterviewLibrary.CodeTopCompany) async throws {
+        let repo = try requireRepository()
+        var catalogInfo = InterviewLibrary.loadCodeTopCompanyCatalogInfo(companyID: company.id, libraryRoot: repo.root)
+        if topN > 0 && (catalogInfo.questions.isEmpty || (catalogInfo.questions.count < topN && catalogInfo.questions.count < catalogInfo.totalCount)) {
+            guard !updatingCodeTop, !busy, !syncing else { return }
+            updatingCodeTop = true
+            defer { updatingCodeTop = false }
+            _ = try await fetchAndCacheCodeTop(company: company, targetCount: topN, repo: repo)
+            catalogInfo = InterviewLibrary.loadCodeTopCompanyCatalogInfo(companyID: company.id, libraryRoot: repo.root)
+        }
+        let effectiveTopN = min(max(0, topN), catalogInfo.questions.count)
+        let (_, original) = try editableBank()
+        let activeIDs = Set(sessions.filter(\.active).flatMap { session in
+            session.events.map(\.questionID) + (session.plan?.items ?? [])
+        })
+        let result = try InterviewLibrary.applyCodeTopCompanySelection(
+            to: original,
+            company: company,
+            topN: effectiveTopN,
+            catalog: catalogInfo.questions,
+            activeSessionQuestionIDs: activeIDs
+        )
+        saveCodeTopCompanyTopN(effectiveTopN, for: company.id)
+        if result.bank != original {
+            try saveBank(result.bank, reason: .edit, repository: repo)
+            var parts = effectiveTopN > 0 ? ["已同步 \(company.name) 前 \(effectiveTopN) 名"] : ["已清理 \(company.name) 未标注题目"]
+            if result.added > 0 { parts.append("新增 \(result.added) 题") }
+            if result.reused > 0 { parts.append("复用已有 \(result.reused) 题") }
+            if result.removed > 0 { parts.append("移除未写笔记的 \(result.removed) 题") }
+            if result.keptWithNotes > 0 { parts.append("保留已有笔记/收藏的 \(result.keptWithNotes) 题") }
+            bankDidChange(message: parts.joined(separator: "，") + "。")
+        } else {
+            refreshCodeTopCompanyState(root: repo.root)
+            notice = effectiveTopN > 0 ? "已切换为 \(company.name) 前 \(effectiveTopN) 名（题库已全部覆盖）。" : "已显示 \(company.name) 全部已入库题目。"
+        }
+    }
     func refreshCodeTopFromGitHub() async {
+        await refreshCodeTop(company: nil)
+    }
+    func refreshCodeTop(company: InterviewLibrary.CodeTopCompany?, targetCount: Int? = nil) async {
         guard !updatingCodeTop, !busy, !syncing else { return }
         updatingCodeTop = true
         defer { updatingCodeTop = false }
         do {
             let repo = try requireRepository()
-            let existing = InterviewLibrary.loadCodeTopCatalog(libraryRoot: repo.root)
-            var topicLookup: [String: String] = [:]
-            for item in existing {
-                let topic = item.text("topic").importTrimmed
-                guard !topic.isEmpty else { continue }
-                let lcid = item.text("leetcode_id").importTrimmed
-                if !lcid.isEmpty { topicLookup[lcid] = topic }
-                let title = item.text("title").importTrimmed
-                if !title.isEmpty { topicLookup[title] = topic }
-            }
-
-            let targetCount = max(300, codetopTopN)
-            let pageLimit = min(30, (targetCount + 19) / 20)
-            func fetchPage(_ page: Int) async throws -> [String: Any] {
-                let url = URL(string: "\(InterviewLibrary.codetopOfficialAPIBase)?page=\(page)&ordering=-frequency")!
-                var request = URLRequest(url: url)
-                request.timeoutInterval = 15
-                request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-                request.setValue("https://codetop.cc/home", forHTTPHeaderField: "Referer")
-                let (data, response) = try await URLSession.shared.data(for: request)
-                guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-                      let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    throw InterviewError.message("无法从 CodeTop 官网获取最新排名，请检查网络后重试。")
+            let defaultTarget = company == nil ? max(300, codetopTopN) : max(200, savedCodeTopCompanyTopN(company!.id))
+            let parsed = try await fetchAndCacheCodeTop(company: company, targetCount: targetCount ?? defaultTarget, repo: repo)
+            let updatedAt = parsed.text("updated_at", "最新")
+            let count = parsed.records("questions").count
+            let total = parsed.integer("total_count", count)
+            if let company {
+                let summary = "已从 CodeTop 官网同步 \(company.name) 排名（版本 \(updatedAt)，已拉取 \(count)/\(total) 题）。"
+                if selectedCodeTopCompany?.id == company.id {
+                    refreshCodeTopCompanyState(root: repo.root)
+                    let activeTopN = savedCodeTopCompanyTopN(company.id)
+                    if activeTopN > 0 {
+                        let (_, original) = try editableBank()
+                        let activeIDs = Set(sessions.filter(\.active).flatMap { $0.events.map(\.questionID) + ($0.plan?.items ?? []) })
+                        let result = try InterviewLibrary.applyCodeTopCompanySelection(
+                            to: original,
+                            company: company,
+                            topN: min(activeTopN, count),
+                            catalog: parsed.records("questions"),
+                            activeSessionQuestionIDs: activeIDs
+                        )
+                        if result.bank != original {
+                            try saveBank(result.bank, reason: .edit, repository: repo)
+                            bankDidChange(message: summary)
+                            return
+                        }
+                    }
                 }
-                return obj
+                notice = summary
+            } else {
+                codetopUpdatedAt = updatedAt
+                if codetopTopN > 0 {
+                    try setCodeTopTopN(min(codetopTopN, count))
+                }
+                notice = "已从 CodeTop 官网同步最新排名（版本 \(updatedAt)，共 \(count) 题）。"
             }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+    private func fetchAndCacheCodeTop(
+        company: InterviewLibrary.CodeTopCompany?,
+        targetCount: Int,
+        repo: InterviewRepository
+    ) async throws -> InterviewRecord {
+        let existing = InterviewLibrary.loadCodeTopCatalog(libraryRoot: repo.root)
+        var topicLookup: [String: String] = [:]
+        for item in existing {
+            let topic = item.text("topic").importTrimmed
+            guard !topic.isEmpty else { continue }
+            let lcid = item.text("leetcode_id").importTrimmed
+            if !lcid.isEmpty { topicLookup[lcid] = topic }
+            let title = item.text("title").importTrimmed
+            if !title.isEmpty { topicLookup[title] = topic }
+        }
 
-            var pages: [[String: Any]] = []
-            pages.reserveCapacity(pageLimit)
-            for page in 1...pageLimit {
-                let payload = try await fetchPage(page)
-                let list = payload["list"] as? [[String: Any]] ?? []
-                if list.isEmpty { break }
-                pages.append(payload)
+        if company != nil {
+            let companiesURL = repo.url(InterviewLibrary.codetopCompaniesCachePath)
+            if !FileManager.default.fileExists(atPath: companiesURL.path),
+               let url = URL(string: InterviewLibrary.codetopCompaniesAPIBase) {
+                var req = URLRequest(url: url, timeoutInterval: 10)
+                req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+                req.setValue("https://codetop.cc/home", forHTTPHeaderField: "Referer")
+                if let (data, resp) = try? await URLSession.shared.data(for: req),
+                   let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                   let parsedCompanies = try? InterviewLibrary.parseCodeTopCompanies(data),
+                   let encoded = try? JSONEncoder().encode(parsedCompanies) {
+                    try? FileManager.default.createDirectory(at: companiesURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? encoded.write(to: companiesURL, options: .atomic)
+                    codetopCompanies = parsedCompanies
+                }
             }
+        }
 
-            let parsed = try InterviewLibrary.parseOfficialCodeTopPages(pages, existingTopics: topicLookup)
-            let cacheURL = repo.url(InterviewLibrary.codetopCachePath)
+        let pageLimit = max(1, min(30, (targetCount + 19) / 20))
+        func fetchPage(_ page: Int) async throws -> [String: Any] {
+            var query = "\(InterviewLibrary.codetopOfficialAPIBase)?page=\(page)&ordering=-frequency"
+            if let company { query += "&company=\(company.id)" }
+            let url = URL(string: query)!
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 15
+            request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+            request.setValue("https://codetop.cc/home", forHTTPHeaderField: "Referer")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw InterviewError.message("无法从 CodeTop 官网获取最新排名，请检查网络后重试。")
+            }
+            return obj
+        }
+
+        var pages: [[String: Any]] = []
+        pages.reserveCapacity(pageLimit)
+        var fetched = 0
+        var totalAvailable: Int? = nil
+        for page in 1...pageLimit {
+            let payload = try await fetchPage(page)
+            if totalAvailable == nil {
+                totalAvailable = (payload["count"] as? Int) ?? (payload["count"] as? Double).map(Int.init)
+            }
+            let list = payload["list"] as? [[String: Any]] ?? []
+            if list.isEmpty { break }
+            pages.append(payload)
+            fetched += list.count
+            if let totalAvailable, fetched >= totalAvailable { break }
+        }
+
+        let parsed = try InterviewLibrary.parseOfficialCodeTopPages(pages, existingTopics: topicLookup, company: company)
+        let cachePath = company.map { InterviewLibrary.codetopCompanyCachePath($0.id) } ?? InterviewLibrary.codetopCachePath
+        let cacheURL = repo.url(cachePath)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        try FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try encoder.encode(parsed).write(to: cacheURL, options: .atomic)
+        return parsed
+    }
+    func setHot100Enabled(_ enabled: Bool) throws {
+        let (repo, original) = try editableBank()
+        let activeIDs = Set(sessions.filter(\.active).flatMap { session in
+            session.events.map(\.questionID) + (session.plan?.items ?? [])
+        })
+        let result = try InterviewLibrary.applyHot100Selection(
+            to: original,
+            enabled: enabled,
+            activeSessionQuestionIDs: activeIDs,
+            libraryRoot: repo.root
+        )
+        if result.bank == original { return }
+        try saveBank(result.bank, reason: .edit, repository: repo)
+        if enabled {
+            var parts = ["已引入 LeetCode Hot 100"]
+            if result.added > 0 { parts.append("新增 \(result.added) 题") }
+            if result.linked > 0 { parts.append("复用已有 \(result.linked) 题") }
+            bankDidChange(message: parts.joined(separator: "，") + "。")
+        } else {
+            var parts = ["已移除 LeetCode Hot 100"]
+            if result.removed > 0 { parts.append("移除未写笔记的 \(result.removed) 题") }
+            if result.keptWithNotes > 0 { parts.append("保留已有笔记/收藏的 \(result.keptWithNotes) 题") }
+            bankDidChange(message: parts.joined(separator: "，") + "。")
+        }
+    }
+    func refreshHot100FromLeetCode() async {
+        guard !updatingHot100, !busy, !syncing else { return }
+        updatingHot100 = true
+        defer { updatingHot100 = false }
+        do {
+            let repo = try requireRepository()
+            guard let url = URL(string: "https://leetcode.cn/graphql/") else { return }
+            let body: [String: Any] = [
+                "operationName": "studyPlanDetail",
+                "variables": ["slug": "top-100-liked"],
+                "query": "query studyPlanDetail($slug: String!) { studyPlanV2Detail(planSlug: $slug) { name planSubGroups { slug name questions { questionFrontendId titleSlug translatedTitle difficulty } } } }"
+            ]
+            var request = URLRequest(url: url, timeoutInterval: 15)
+            request.httpMethod = "POST"
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("https://leetcode.cn", forHTTPHeaderField: "Origin")
+            request.setValue("https://leetcode.cn/studyplan/top-100-liked/", forHTTPHeaderField: "Referer")
+            request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let raw = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw InterviewError.message("无法连接力扣官网，请检查网络后重试。")
+            }
+            let parsed = try InterviewLibrary.parseHot100GraphQL(raw)
+            let cacheURL = repo.url(InterviewLibrary.hot100CachePath)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
             try FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try encoder.encode(parsed).write(to: cacheURL, options: .atomic)
             let updatedAt = parsed.text("updated_at", "最新")
-            let count = parsed.records("questions").count
-            codetopUpdatedAt = updatedAt
-            if codetopTopN > 0 {
-                try setCodeTopTopN(min(codetopTopN, count))
+            hot100UpdatedAt = updatedAt
+            if hot100Enabled {
+                try setHot100Enabled(true)
             }
-            notice = "已从 CodeTop 官网同步最新排名（版本 \(updatedAt)，共 \(count) 题）。"
+            notice = "已同步 LeetCode Hot 100 题单（版本 \(updatedAt)）。"
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+    func ensureAlgorithmDescription(for slug: String, force: Bool = false) async {
+        let cleanSlug = slug.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanSlug.isEmpty else { return }
+        if algorithmDescriptionsLoadedRoot != root {
+            algorithmDescriptionsLoadedRoot = root
+            let cached = InterviewLeetCodeDescriptions.loadCache(libraryRoot: root)
+            algorithmDescriptions = cached
+        }
+        if !force, let existing = algorithmDescriptions[cleanSlug], !existing.isEmpty {
+            return
+        }
+        guard !loadingAlgorithmSlugs.contains(cleanSlug) else { return }
+        loadingAlgorithmSlugs.insert(cleanSlug)
+        algorithmDescriptionErrors.removeValue(forKey: cleanSlug)
+        defer { loadingAlgorithmSlugs.remove(cleanSlug) }
+        do {
+            let html = try await InterviewLeetCodeDescriptions.fetchHTML(slug: cleanSlug)
+            algorithmDescriptions[cleanSlug] = html
+            InterviewLeetCodeDescriptions.saveCache(algorithmDescriptions, libraryRoot: root)
+        } catch {
+            algorithmDescriptionErrors[cleanSlug] = error.localizedDescription
         }
     }
     func addTopicFamily(_ name: String) throws {
@@ -419,18 +648,27 @@ extension InterviewStore {
         guard !sessions.contains(where: { $0.active && ($0.events.contains { $0.questionID == question.id } || $0.plan?.items.contains(question.id) == true) }) else { throw InterviewError.message("这道题正在面试中使用，结束该场后再删除。") }
         var bank = original
         guard bank.records("questions").first(where: { $0.text("id") == question.id }) == question.raw else { throw InterviewError.message("题目已被 Agent 修改，请刷新后再删除。") }
-        bank["questions"] = .array(bank.records("questions").filter { $0.text("id") != question.id }.map { rec in
+        Self.removeQuestions(ids: [question.id], from: &bank)
+        try saveBank(bank, reason: .delete, repository: repo)
+        bankDidChange(message: "题目已删除，背诵题库与同步目录已更新。")
+    }
+
+    static func removeQuestions(ids removedIDs: Set<String>, from bank: inout InterviewRecord) {
+        guard !removedIDs.isEmpty else { return }
+        bank["questions"] = .array(bank.records("questions").filter { !removedIDs.contains($0.text("id")) }.map { rec in
             var copy = rec
             let rel = copy.strings("related_ids")
-            if rel.contains(question.id) {
-                copy["related_ids"] = .strings(rel.filter { $0 != question.id })
+            if rel.contains(where: { removedIDs.contains($0) }) {
+                copy["related_ids"] = .strings(rel.filter { !removedIDs.contains($0) })
             }
             return .object(copy)
         })
-        if bank["memorization_bank_ids"] != nil { bank["memorization_bank_ids"] = .strings(bank.strings("memorization_bank_ids").filter { $0 != question.id }) }
+        if bank["memorization_bank_ids"] != nil {
+            bank["memorization_bank_ids"] = .strings(bank.strings("memorization_bank_ids").filter { !removedIDs.contains($0) })
+        }
         if case .object(var qOrder) = bank["question_order"] {
             for (k, v) in qOrder {
-                let filtered = v.list.map(\.text).filter { $0 != question.id }
+                let filtered = v.list.map(\.text).filter { !removedIDs.contains($0) }
                 qOrder[k] = .strings(filtered)
             }
             bank["question_order"] = .object(qOrder)
@@ -438,14 +676,12 @@ extension InterviewStore {
         if case .array = bank["personal_interviews"] {
             let cleanedInterviews = bank.records("personal_interviews").map { iv -> InterviewValue in
                 var copy = iv
-                let items = copy.records("items").filter { $0.text("question_id") != question.id }
+                let items = copy.records("items").filter { !removedIDs.contains($0.text("question_id")) }
                 copy["items"] = .array(items.map(InterviewValue.object))
                 return .object(copy)
             }
             bank["personal_interviews"] = .array(cleanedInterviews)
         }
-        try saveBank(bank, reason: .delete, repository: repo)
-        bankDidChange(message: "题目已删除，背诵题库与同步目录已更新。")
     }
     @discardableResult
     func registerProject(name: String, prefix: String, sourceRoot: String) throws -> String {
@@ -520,7 +756,7 @@ extension InterviewStore {
 
     func deleteProject(id: String, removeAssociatedQuestions: Bool = true) throws {
         let (repo, original) = try editableBank()
-        let activeIDs = Set(questions.filter { $0.section == "项目" && $0.project == id }.map(\.id))
+        let activeIDs = Set(original.records("questions").filter { $0.text("section") == "项目" && $0.text("project_id") == id }.map { $0.text("id") })
         guard !sessions.contains(where: { $0.active && ($0.events.contains { activeIDs.contains($0.questionID) } || $0.plan?.items.contains(where: { activeIDs.contains($0) }) == true) }) else {
             throw InterviewError.message("该项目有题目正在面试中使用，请先结束该场面试。")
         }
@@ -529,10 +765,15 @@ extension InterviewStore {
         guard remainingProjects.count != original.records("projects").count else { return }
         bank["projects"] = .array(remainingProjects.map(InterviewValue.object))
         if removeAssociatedQuestions {
-            bank["questions"] = .array(original.records("questions").filter { !($0.text("section") == "项目" && $0.text("project_id") == id) }.map(InterviewValue.object))
-            if bank["memorization_bank_ids"] != nil {
-                bank["memorization_bank_ids"] = .strings(original.strings("memorization_bank_ids").filter { !activeIDs.contains($0) })
-            }
+            Self.removeQuestions(ids: activeIDs, from: &bank)
+        }
+        if case .array = bank["personal_interviews"] {
+            bank["personal_interviews"] = .array(bank.records("personal_interviews").map { iv -> InterviewValue in
+                var copy = iv
+                let pids = copy.strings("project_ids")
+                if pids.contains(id) { copy["project_ids"] = .strings(pids.filter { $0 != id }) }
+                return .object(copy)
+            })
         }
         try saveBank(bank, reason: .delete, repository: repo)
         var docRegistry = (try? InterviewProjectDocs.load(from: repo.root)) ?? InterviewProjectDocsRegistry()
@@ -540,7 +781,7 @@ extension InterviewStore {
         if !removedDocs.isEmpty {
             for doc in removedDocs { removeCopiedProjectDocFiles(for: doc, libraryRoot: repo.root) }
             docRegistry.documents.removeAll { $0.projectID == id }
-            try? InterviewProjectDocs.save(docRegistry, to: repo.root)
+            try InterviewProjectDocs.save(docRegistry, to: repo.root)
         }
         bankDidChange(message: "项目及关联文档已移除。")
     }
@@ -738,6 +979,10 @@ extension InterviewStore {
         bankDidChange(message: "已加载 6 道示例题目，可以立即体验模拟面试与同步。")
     }
 
+    var hasOutdatedImportTemplates: Bool {
+        root.map { InterviewLibrary.hasOutdatedImportTemplates(in: $0) } ?? false
+    }
+
     func refreshAgentTemplates(templates: URL? = InterviewLibrary.templatesURL) throws {
         let repo = try requireRepository()
         let count = try InterviewLibrary.refreshAgentTemplates(in: repo.root, templates: templates)
@@ -842,15 +1087,15 @@ extension InterviewStore {
 
         let stageGoal: String = switch options.stage {
         case .outline:
-            "仅执行「阶段 1 · 源码测绘与考点大纲」：通读真实源码，输出端到端主链路与 \(count) 个核心面试考点规划并保存至「项目文档/<项目名>-测绘大纲.md」，本步不改 bank.json，等我确认后再进入下一步。"
+            "仅执行「阶段 1 · 源码测绘与考点大纲」：通读真实源码，输出端到端主链路与 \(count) 个核心面试考点规划（一次性含主链路专精题与高阶通用题）并保存至「项目文档/<项目名>-测绘大纲.md」，本步不改 bank.json，等我确认后再进入下一步。"
         case .docs:
-            "仅执行「阶段 2 · 系统全景学习文档」：结合测绘大纲（如有）与真实源码撰写全景学习文档并按 schemas/project-docs.schema.json 登记到 data/project-docs.json（copied 模式 stored_file 仅填相对项目文档/的文件名且必含 added_at），动画 SVG：\(svgLine)。"
+            "仅执行「阶段 2 · 系统全景学习文档」：结合测绘大纲（如有）与真实源码撰写全景学习文档——开篇写一句话核心价值与「内外相看」导读，第一部分绑定贯穿全程的具体一号业务案例与代号、落点精确到文件路径/方法/行号、核心状态流转/关键算法/并发原子控制或 SQL 摘录 3–8 行真实代码并配单行注释、每段旅程末尾附核心数据/状态/存储速查小表；第二部分固定只留 1. 模块边界表、2. 核心机制/状态机对比、3. 全局排障速查表、4. 项目通用问题（第 4 节直接逐题排列标准 `> 📌 **面试呼应**` 卡片，不写冗长复盘大段，确保所有活跃题号 100% 覆盖），按 schemas/project-docs.schema.json 登记到 data/project-docs.json（copied 模式 stored_file 仅填相对项目文档/的文件名且必含 added_at），动画 SVG：\(svgLine)。"
         case .bank:
-            "仅执行「阶段 3 · 源码取证写入题库与验收」：严格依据真实源码与文档主链路，生成 \(count) 道高质量背诵版项目题写入 data/bank.json（先备份，不写 .export-pending.json），运行 python3 tools/library.py validate 校验通过。"
+            "仅执行「阶段 3 · 源码取证写入题库与验收」：严格依据真实源码与文档，按 AGENT.md 单答案规范（300–900 字、优先带具体数字或场景样例演活机制、对齐面试易混口径并坦诚已知工程边界）生成 \(count) 道高质量背诵版项目题写入 data/bank.json（先备份，不写 .export-pending.json）；若已登记文档缺少新增或高阶题，主链路题补对应旅程 `📌 面试呼应` 卡片、高阶/通用题补入「4. 项目通用问题」`> 📌 **面试呼应**` 卡片，最后运行 python3 tools/library.py validate --check-doc-coverage 校验通过。"
         case .allInOne:
-            "执行「一步全流程（\(selectedMode.title)）」：按顺序完成源码测绘、\(selectedMode == .bankOnly ? "写入 \(count) 道项目题" : selectedMode == .docsOnly ? "生成/对齐全景学习文档" : "生成全景学习文档 + 写入 \(count) 道互嵌题号项目题")（动画 SVG：\(svgLine)），写入前备份（不写 .export-pending.json）并运行 library.py validate 验收。"
+            "执行「一步全流程（\(selectedMode.title)）」：按顺序完成源码测绘、\(selectedMode == .bankOnly ? "按 AGENT.md 单答案规范（300–900 字、带具体数字/场景样例并坦诚边界）写入 \(count) 道项目题" : selectedMode == .docsOnly ? "生成/对齐全景学习文档（开篇内外相看导读 + 贯穿全程一号案例 + 行号级源码落点 + 3–8 行关键代码摘录 + 旅程尾核心数据/状态/存储小表；第二部分只留 1–3 与「4. 项目通用问题」`📌 面试呼应` 卡片，100% 覆盖活跃题）" : "生成全景学习文档（开篇内外相看导读 + 贯穿全程一号案例 + 行号级源码落点 + 3–8 行关键代码摘录 + 旅程尾核心数据/状态/存储小表）+ 按 AGENT.md 单答案规范（300–900 字、带具体数字/场景样例）写入 \(count) 道互嵌题号项目题（主链路与第二部分「4. 项目通用问题」均以 `📌 面试呼应` 卡片 100% 覆盖）")（动画 SVG：\(svgLine)），写入前备份（不写 .export-pending.json）并运行 python3 tools/library.py validate --check-doc-coverage 验收。"
         case .incrementalUpdate:
-            "执行「项目更新后的增量同步（严禁覆盖重跑）」：先对照 last_synced_commit 做 git diff 评估受影响模块；复用已有文档 id 按受影响章节增量修订（清理废弃 SVG，仅架构推倒重写才备份后重绘）；题库严格四分类处理——未受影响旧题保留原样、实现变化旧题保原 id 与历史（user_edited 题先列 diff 确认）、新增考点从 max+1 分配 id 与 display_number、已删除代码对应旧题标 status:\"deprecated\" 绝不硬删；同时按 linked_project_ids 复核受影响的联动八股（含已标 answer_optimized 的题）；更新 last_synced_commit / updated_at 后运行 library.py validate。"
+            "执行「项目更新后的增量同步（严禁覆盖重跑）」：先对照 last_synced_commit 做 git diff 评估受影响模块；复用已有文档 id 按受影响章节增量修订（清理废弃 SVG，仅架构推倒重写才备份后重绘）；题库严格四分类处理——未受影响旧题保留原样、实现变化旧题保原 id 与历史（user_edited 题先列 diff 确认）、新增考点从 max+1 分配 id 与 display_number 并同步补入对应旅程或「4. 项目通用问题」的 `> 📌 **面试呼应**` 卡片、已删除代码对应旧题标 status:\"deprecated\" 绝不硬删并移除文档卡片；同时按 linked_project_ids 复核受影响的联动八股（含已标 answer_optimized 的题）；更新 last_synced_commit / updated_at 后运行 python3 tools/library.py validate --check-doc-coverage。"
         }
         let existingBlock = (options.stage == .incrementalUpdate && !existingContext.isEmpty) ? "\n\n现有建库基线（增量同步严禁覆写旧 ID）：\n\(existingContext)" : ""
         let focusLine = focus.isEmpty ? "" : "\n- 额外考察重点：\(focus)"
@@ -907,29 +1152,111 @@ extension InterviewStore {
         """
     }
 
+    func externalInterviewImportPrompt(
+        isPersonal: Bool,
+        projectIDs: [String] = [],
+        experienceIDs: [String] = [],
+        previewBeforeCommit: Bool = true,
+        linkProjects: Bool = true
+    ) -> String? {
+        guard var base = externalImportPrompt else { return nil }
+        var extras: [String] = []
+        if isPersonal {
+            let selectedProjectSet = Set(projectIDs)
+            let selectedExperienceSet = Set(experienceIDs)
+            let matchedProjects = projects.filter { selectedProjectSet.contains($0.text("id")) }
+            let matchedExperiences = experiences.filter { selectedExperienceSet.contains($0.text("id")) }
+            var cliFlags = ["--personal"]
+            cliFlags += matchedProjects.map { "--project-interview \($0.text("id"))" }
+            cliFlags += matchedExperiences.map { "--experience-interview \($0.text("id"))" }
+            let flagsText = cliFlags.joined(separator: " ")
+
+            extras.append("本次面经为「我的真实面经（个人面经）」：请在导入包 source 补齐 is_personal: true、company、role、round、interview_date 等字段。")
+            if matchedProjects.isEmpty && matchedExperiences.isEmpty {
+                extras.append("本场未授权任何项目题或实习/正职题（仅提炼八股/算法并归档个人面经）；预览与正式入库命令请追加 `\(flagsText)`，不要传入 `--project-interview` 或 `--experience-interview`。")
+            } else {
+                var scopeLines: [String] = ["本次授权归属（仅限以下已登记经历，未列出的项目/经历不得新增或匹配）："]
+                if !matchedProjects.isEmpty {
+                    let list = matchedProjects.map { "「\($0.text("name"))」（id: \($0.text("id"))，前缀: \($0.text("prefix"))）" }.joined(separator: "、")
+                    scopeLines.append("- 项目：\(list)")
+                }
+                if !matchedExperiences.isEmpty {
+                    let list = matchedExperiences.map { e -> String in
+                        let kind = (InterviewExperienceKind(rawValue: e.text("kind")) ?? .internship).title
+                        return "[\(kind)] 「\(e.text("name"))」（id: \(e.text("id"))，前缀: \(e.text("prefix"))）"
+                    }.joined(separator: "、")
+                    scopeLines.append("- 实习/正职：\(list)")
+                }
+                scopeLines.append("预览与正式入库命令请同时携带：`\(flagsText)`。")
+                if !matchedProjects.isEmpty {
+                    scopeLines.append("每道项目题在 `questions[]` 中各自填写对应的 `project_id`，并分别按对应项目的 `source_root` 真实源码核验。")
+                }
+                if !matchedExperiences.isEmpty {
+                    scopeLines.append("每道实习/正职题 `section` 写 \"实习/正职\" 并填写对应 `experience_id`，按工作区素材与脱敏要求核验。")
+                }
+                extras.append(scopeLines.joined(separator: "\n"))
+            }
+        } else {
+            extras.append("本次为「他人面经（通用八股）」：仅提炼通用八股与算法考点；严禁新增、匹配或累计任何已登记项目题或实习/正职题，预览与正式入库命令不要传入 `--project-interview`、`--experience-interview` 或 `--personal`。")
+        }
+        if previewBeforeCommit {
+            extras.append("请先给我看拆分与匹配预览（复用哪些旧题、拟新增哪些题、哪些跳过不建卡），等我批准后再正式入库。")
+        }
+        if linkProjects && (!projects.isEmpty || !experiences.isEmpty) {
+            extras.append("本次导入产生的八股题，若命中已登记项目或实习/正职的真实落点，请在答案末尾按 AGENT.md 追加「**项目实战联动（<名称>）**」或「**实习/正职实战联动（<名称>）**」（未命中不硬凑，不改变原分类）。")
+        }
+        if !extras.isEmpty, let range = base.range(of: "以下是本次面经：") {
+            base.insert(contentsOf: extras.joined(separator: "\n\n") + "\n\n", at: range.lowerBound)
+        }
+        return base
+    }
+
     func externalBulkBankImportPrompt(
-        projectID: String? = nil,
+        projectIDs: [String] = [],
+        experienceIDs: [String] = [],
         preserveExistingAnswers: Bool = true,
         batchSize: Int = 20,
         linkProjects: Bool = true
     ) -> String? {
         guard let root else { return nil }
         let safeBatch = min(max(batchSize, 10), 40)
-        let projectHint: String
-        if let projectID, let p = projects.first(where: { $0.text("id") == projectID }) {
-            let src = p.text("source_root").isEmpty ? "（未填写源码目录）" : p.text("source_root")
-            projectHint = "优先归属项目：\(p.text("name"))（id: \(projectID)，前缀: \(p.text("prefix"))，源码: \(src)）"
+        let projectSet = Set(projectIDs)
+        let experienceSet = Set(experienceIDs)
+        let matchedProjects = projects.filter { projectSet.contains($0.text("id")) }
+        let matchedExperiences = experiences.filter { experienceSet.contains($0.text("id")) }
+        var scopeHints: [String] = []
+        if !matchedProjects.isEmpty {
+            let list = matchedProjects.map { p -> String in
+                let src = p.text("source_root").isEmpty ? "（未填写源码目录）" : p.text("source_root")
+                return "\(p.text("name"))（id: \(p.text("id"))，前缀: \(p.text("prefix"))，源码: \(src)）"
+            }.joined(separator: "；")
+            scopeHints.append("优先归属项目：\(list)")
         } else if projects.isEmpty {
-            projectHint = "当前尚未登记项目；若导入材料包含项目题，请先向我确认项目名称、题号前缀与可选源码路径并登记到 bank.json 的 projects。"
+            scopeHints.append("当前尚未登记项目；若导入材料包含项目题，请先向我确认项目名称、题号前缀与可选源码路径并登记到 bank.json 的 projects。")
         } else {
             let list = projects.map { "\($0.text("name"))（id: \($0.text("id"))，前缀: \($0.text("prefix"))）" }.joined(separator: "、")
-            projectHint = "已登记项目：\(list)；若材料涉及未登记项目，先向我确认后再登记，严禁产生孤儿 project_id。"
+            scopeHints.append("已登记项目：\(list)；若材料涉及未登记项目，先向我确认后再登记，严禁产生孤儿 project_id。")
         }
+        if !matchedExperiences.isEmpty {
+            let list = matchedExperiences.map { e -> String in
+                let kind = (InterviewExperienceKind(rawValue: e.text("kind")) ?? .internship).title
+                let ws = e.text("workspace_root").isEmpty ? "（未填写工作区目录）" : e.text("workspace_root")
+                return "[\(kind)] \(e.text("name"))（id: \(e.text("id"))，前缀: \(e.text("prefix"))，工作区: \(ws)）"
+            }.joined(separator: "；")
+            scopeHints.append("优先归属实习/正职（section 写 \"实习/正职\" 并填 experience_id）：\(list)")
+        } else if !experiences.isEmpty {
+            let list = experiences.map { e -> String in
+                let kind = (InterviewExperienceKind(rawValue: e.text("kind")) ?? .internship).title
+                return "[\(kind)] \(e.text("name"))（id: \(e.text("id"))，前缀: \(e.text("prefix"))）"
+            }.joined(separator: "、")
+            scopeHints.append("已登记实习/正职：\(list)；如材料含对应经历题请按需匹配，严禁产生孤儿 experience_id。")
+        }
+        let projectHint = scopeHints.joined(separator: "\n- ")
         let answerRule = preserveExistingAnswers
-            ? "原笔记已有答案时，保留其正确核心内容，按 Way2Offer 单一背诵版 Markdown（结论先行、结构化分点、末尾 1 句 **注意/边界**；仅项目题附 2 条深挖追问，八股题不写追问）清洗整理；缺失答案时再补全。"
-            : "统一按 Way2Offer 单一背诵版 Markdown 口径重写精炼答案（结论先行、结构化分点、末尾 1 句 **注意/边界**；仅项目题附 2 条深挖追问，八股题不写追问）。"
+            ? "原笔记已有答案时，保留其正确核心内容，按 Way2Offer 单一背诵版 Markdown（结论先行、结构化分点、末尾 1 句 **注意/边界**；仅项目题附 2 条深挖追问，实习/正职题同样附 2 条，八股题不写追问）清洗整理；缺失答案时再补全。"
+            : "统一按 Way2Offer 单一背诵版 Markdown 口径重写精炼答案（结论先行、结构化分点、末尾 1 句 **注意/边界**；仅项目题附 2 条深挖追问，实习/正职题同样附 2 条，八股题不写追问）。"
         let linkageRule = linkProjects
-            ? "\n7. **八股联动已登记项目实战**：先盘点已登记项目的 `source_root`、已登记项目文档与项目题；对导入的八股题，仅当某项目真实落地了该技术点（如线程池配置、Kafka 分区/防堆积、Redis 缓存/分布式锁等）时，在答案末尾追加 2–4 句 `**项目实战联动（<项目名>）**：...`（真实类/配置用行内代码），严禁硬凑或编造，且不改变八股的 `section`/`topic`。"
+            ? "\n7. **八股联动已登记项目与实习/正职实战**：先盘点已登记项目的 `source_root`、实习/正职工作区与已登记文档/题目；对导入的八股题，仅当某经历真实落地了该技术点时，在答案末尾追加 2–4 句 `**项目实战联动（<名称>）**：...` 或 `**实习/正职实战联动（<名称>）**：...`（真实类/配置用行内代码），严禁硬凑或编造，且不改变八股的 `section`/`topic`。"
             : ""
         return """
         请在 Way2Offer 资料库目录「\(root.path)」内，帮我把已有的存量题库（八股题 / 项目题 / 笔记）批量导入到 data/bank.json。
@@ -1022,7 +1349,7 @@ extension InterviewStore {
             执行步骤与防错铁律：
             1. **先盘点项目真实技术落点**：只读上述项目的 `source_root` 源码、已登记项目文档及已有项目题，整理一份「项目技术栈与真实落点清单」（例如线程池参数配置、Kafka 分区与防消息堆积、Redis 缓存/分布式锁、状态机/幂等、RAG/Agent 调度等具体落点与真实代码符号）。
             2. **按单答案规范润色、精准联动并打标**：逐批审阅范围内的目标八股题（每批建议 15–25 题）：
-               - 统一为干净的单答案背诵版（结论先行、结构化分点、关键术语加粗、代码用反引号、末尾含避坑/边界；若存在旧 `memorization_answer`/`boundaries` 一并合并清空）。
+               - 严格按 `AGENT.md`「单答案规范」写透讲通：开篇一句话说人话、按题量弹性控篇幅（单点小题 250–450 字、综合大题 600–950 字、含项目联动可至约 1100 字，既禁电报体也防长段铺垫）、覆盖题干与 `aliases` 全部子问、每条分点限 1–2 句、抽象机制配极简小例子并讲清高频“为什么”、严格遵守 CommonMark 防裸星号铁律、末尾 1 句 `**避坑**`/`**注意**` 收口（若存在旧 `memorization_answer`/`boundaries` 一并合并清空）。
                - **仅当**某已登记项目在真实源码/文档中确实落地了该八股考点时，在末尾追加 2–4 句 `**项目实战联动（<项目名>）**：...`（讲清业务场景、关键配置/选型参数与兜底方式，可顺带标注对应项目题号）。
                - **严禁硬凑与编造**：项目未用到的技术点坚决不加联动段；所有参数、类名与配置必须有源码/文档依据。
                - **写入优化状态标记**：每完成一道题的优化（无论是否命中项目联动），均在该题写入 `"answer_optimized": true` 与 `"answer_optimized_at": "<今天日期 YYYY-MM-DD>"`，以便后续全局优化自动跳过。
@@ -1050,7 +1377,7 @@ extension InterviewStore {
             1. **确认分类与项目落点**：先盘点已登记项目的源码/文档提炼真实技术落点清单；同时检查 `data/bank.json` 的 `topic_catalog`（无该字段时参考 `topics.json`）。若目标岗位方向不在默认目录中，**注意 `topic_catalog` 一旦存在将完全取代 `topics.json`**，须先复制保留现有题库依赖的大类再追加新方向，然后再建题。
             2. **先出大纲再分批写入**：围绕「岗位高频主线 + 项目真实用到的中间件/并发/框架底层」规划约 \(safeCount) 道题（与现有题库语义去重），按每批 15–20 题分批写入 `data/bank.json`（先备份到 `data/backups/`，不写 `.export-pending.json`），每批结束后运行 `python3 tools/library.py validate`。
             3. **单答案 + 项目实战联动 + 优化标记**：
-               - 通用部分按 `AGENT.md` 单答案规范编写（结论先行、结构化分点、末尾避坑/边界）。
+               - 通用部分严格按 `AGENT.md`「单答案规范」编写（开篇说人话、按题量弹性控篇幅、抽象机制配极简小例子并讲清高频“为什么”、分点限 1–2 句、严格防裸星号、末尾 1 句避坑/注意）。
                - 命中已登记项目真实落点的题目，在末尾自然追加 2–4 句 `**项目实战联动（<项目名>）**：...`（写清场景、真实配置/选型与兜底，绝不硬凑或编造）。
                - 所有初次生成的八股题 `section` 为 `"八股"`、`project_id` 为 `null`、`seen_in` 固定为 `[]`（绝不伪造面经次数），并写入 `"answer_optimized": true` 与 `"answer_optimized_at": "<今天日期 YYYY-MM-DD>"`。
 
@@ -1115,11 +1442,11 @@ extension InterviewStore {
         改造边界与防错铁律：
         1. **绝不覆盖原文件**：只读我提供的原始文档，默认在资料库「\(AppStoragePaths.interviewProjectDocsStorageFolder)/<项目名>系统全景学习文档.md」输出改造稿，并原子更新 `data/project-docs.json`（`mode: "copied"`，保留其他已登记文档）。
         2. **零有效信息丢失 + 事实核验**：完整保留原文档中的有效架构、代码符号、压测数据与排障经验；若项目配置了 `source_root` 且原文档存在过时描述，以真实源码为准并在汇报中列出「已修正的过时点」；无源码目录时严格忠于原文档，绝不脑补。
-        3. **结构重构与 Obsidian 双链兼容**：按「开头 `## 目录`（使用 `[[#完整标题|显示名]]`）+ 第一部分置身之内（主链路旅程，每节写透源码落点/反问思考/边界兜底，末尾嵌 `📌 面试呼应 <前缀>-00X`）+ 第二部分置身事外（模块边界表、核心机制对比、排障速查表与验证口径）」重组；**所有正文标题（# ~ ####）严禁使用行内反引号**，避免 Obsidian 锚点跳转失效。
+        3. **结构重构与 Obsidian 双链兼容**：按「开头 `## 目录`（使用 `[[#完整标题|显示名]]`）+ 第一部分置身之内（主链路旅程，每节写透源码落点/反问思考/边界兜底，末尾嵌 `📌 面试呼应 <前缀>-00X`）+ 第二部分置身事外（固定只留 1. 模块边界表、2. 核心机制对比、3. 排障速查表、4. 项目通用问题——第 4 节直接排列高阶/评测/通用题的标准 `> 📌 **面试呼应**` 卡片，不写冗长复盘大段）」重组，确保该项目全部活跃题号 100% 覆盖；**所有正文标题（# ~ ####）严禁使用行内反引号**，避免 Obsidian 锚点跳转失效。
         4. **图片与图表防断链**：原文档引用的本地图片必须拷贝到输出文档同级 `assets/` 并改为相对路径 `![图注](./assets/xxx)`，防止同步 Obsidian 后断图；Mermaid 链路图统一用纵向 `flowchart TD`、换行用 `<br/>`、含特殊符号的边标签用双引号 `|"..."|`。动画 SVG：\(svgRule)
         5. **题号对齐策略**：\(questionRule)
 
-        完成后运行 `python3 tools/library.py validate`（若改动了 bank.json），汇报改造后的文档路径、保留/修正要点、题号对齐情况与图片检查结果，提示我回 Way2Offer 点「刷新」。
+        完成后运行 `python3 tools/library.py validate --check-doc-coverage`，汇报改造后的文档路径、保留/修正要点、题号覆盖情况与图片检查结果，提示我回 Way2Offer 点「刷新」。
         以下是我要改造的原文档路径或正文内容：
         """
     }
@@ -1257,11 +1584,11 @@ enum InterviewBootstrapStage: String, CaseIterable, Identifiable, Sendable {
 
     var hint: String {
         switch self {
-        case .outline: "先只读源码梳理主链路与考点大纲，不改题库，便于先核对方向。"
-        case .docs: "按确认后的大纲撰写系统全景学习文档并自动登记到项目文档清单。"
-        case .bank: "专心逐题源码取证，生成背诵版答案与追问并写入 bank.json，跑完校验。"
-        case .allInOne: "按顺序一次性执行测绘、文档与题库入库（适合初次建库的中小型项目）。"
-        case .incrementalUpdate: "项目/经历后续演进时使用：按变更增量更新文档章节、保旧题 ID 与复习历史、新题 max+1 分配、废弃考点软下线（deprecated）并复核受影响的联动八股。"
+        case .outline: "先梳理源码主链路与考点大纲，不改题库。"
+        case .docs: "按确认后的大纲生成全景学习文档。"
+        case .bank: "逐题核验源码并写入题库与追问。"
+        case .allInOne: "一次性完成测绘、文档与题库入库。"
+        case .incrementalUpdate: "按最新变更增量更新文档与题库，保留原有题号与练习记录。"
         }
     }
 }
@@ -1290,9 +1617,9 @@ enum InterviewKnowledgeBankMode: String, CaseIterable, Identifiable, Sendable {
     var hint: String {
         switch self {
         case .optimizeAndLinkProjects:
-            "扫描已登记项目源码与文档，按单答案规范润色现有八股，并仅对真实命中的技术点追加「项目实战联动」。"
+            "按规范润色现有八股，并对命中技术点补充项目实战联动。"
         case .bootstrapFromScratch:
-            "面向初次建库：按目标岗位与已登记项目技术栈从 0 生成高频八股题库（seen_in 留空，命中项目自动联动）。"
+            "按目标岗位与已登记项目从 0 生成高频八股题库。"
         }
     }
 }

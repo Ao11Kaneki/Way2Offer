@@ -58,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        NSApplication.shared.activate()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -76,9 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func registerMainWindow(_ window: NSWindow) {
-        guard mainWindow !== window else { return }
         mainWindow = window
-        // Only wrap once; avoid chaining proxies if SwiftUI re-triggers onAppear.
+        // Only wrap once; re-wrap if SwiftUI replaces the delegate later on macOS 14/15.
         if !(window.delegate is MainWindowCloseProxy) {
             let proxy = MainWindowCloseProxy(original: window.delegate, appDelegate: self)
             windowProxy = proxy
@@ -107,11 +106,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lastHandledURL = (url, now)
         let store = AppWorkspace.store
         if url.scheme == "way2offer", url.host == "interview" {
-            if url.path == "/start" || url.path == "/continue" {
-                store.requestInterviewStartFromWidget()
-            } else {
+            switch url.path {
+            case "/start", "/continue":
+                store.requestInterviewFromWidget(.continueOrBank)
+            case "/bank":
+                store.requestInterviewFromWidget(.bank)
+            case "/free":
+                store.requestInterviewFromWidget(.free)
+            case "/memorize":
+                store.requestInterviewFromWidget(.memorize)
+            case "/review":
+                store.requestInterviewFromWidget(.review)
+            default:
                 store.route = .interview
             }
+            showMainWindow()
+        } else if url.scheme == "way2offer", url.host == "library" {
+            store.route = .library
+            store.sheet = nil
             showMainWindow()
         } else if store.openWidgetDestination(url) {
             showMainWindow()
@@ -128,16 +140,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.collectionBehavior.insert(.moveToActiveSpace)
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
-            NSRunningApplication.current.activate(options: [.activateAllWindows])
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.activate()
             return
         }
         for window in NSApp.windows where window.isMiniaturized && !(window is NSPanel) {
             window.deminiaturize(nil)
         }
         reopenMainWindow?()
-        NSRunningApplication.current.activate(options: [.activateAllWindows])
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
     }
 }
 

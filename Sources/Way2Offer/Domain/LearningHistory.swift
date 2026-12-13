@@ -114,26 +114,130 @@ struct TaskOptionUnitTotal: Identifiable, Equatable {
     var id: String { "\(title)|\(unit.rawValue)|\(countUnit ?? "")" }
 }
 
+struct TaskOptionBreakdownItem: Identifiable, Equatable {
+    var id: String
+    var optionID: UUID?
+    var title: String
+    var recorded: Int
+    var allocated: Int
+    var total: Int { recorded + allocated }
+    var isCurrentOption: Bool
+}
+
+struct TaskOptionUnitBreakdown: Identifiable, Equatable {
+    var unit: TaskUnit
+    var countUnit: String?
+    var total: Int
+    var items: [TaskOptionBreakdownItem]
+    var unattributedPool: Int
+    var allocatedTotal: Int
+    var remainingUnattributed: Int
+    var id: String { TaskWorkUnitTotal(unit: unit, countUnit: countUnit, total: 0).id }
+}
+
 struct TaskAccumulatedWork: Equatable {
     var days: [TaskWorkDay]
     var conversions: [TaskWorkConversion] = []
+    var allocations: [TaskOptionAllocation] = []
+    var currentOptions: [TaskOption] = []
+
     var optionTotals: [TaskOptionUnitTotal] {
-        var counts: [String: TaskOptionUnitTotal] = [:]
-        var order: [String] = []
-        for day in days {
-            for option in day.optionProgress ?? [] where option.completed > 0 {
-                let item = TaskOptionUnitTotal(title: option.title, unit: day.unit, countUnit: day.countUnit, total: option.completed)
-                if counts[item.id] != nil {
-                    counts[item.id]?.total += option.completed
-                } else {
-                    counts[item.id] = item
-                    order.append(item.id)
-                }
+        var result: [TaskOptionUnitTotal] = []
+        for breakdown in optionBreakdowns {
+            let nonZero = breakdown.items.filter { $0.total > 0 }
+                .sorted { $0.total > $1.total }
+            for item in nonZero {
+                result.append(TaskOptionUnitTotal(
+                    title: item.title, unit: breakdown.unit, countUnit: breakdown.countUnit, total: item.total
+                ))
             }
         }
-        return order.compactMap { counts[$0] }
+        return result
     }
-    var totalsByUnit: [TaskWorkUnitTotal] {
+
+    var optionBreakdowns: [TaskOptionUnitBreakdown] {
+        let groups = Dictionary(grouping: replayedDays) {
+            TaskWorkUnitTotal(unit: $0.unit, countUnit: $0.countUnit, total: 0).id
+        }
+        let optionByID = Dictionary(uniqueKeysWithValues: currentOptions.map { ($0.id, $0) })
+        let optionByTitle = Dictionary(uniqueKeysWithValues: currentOptions.map {
+            ($0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), $0)
+        })
+        func canonical(id: UUID, title: String) -> (key: String, optionID: UUID?, title: String) {
+            if let match = optionByID[id] { return ("id:\(match.id.uuidString)", match.id, match.title) }
+            let norm = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let match = optionByTitle[norm.lowercased()] { return ("id:\(match.id.uuidString)", match.id, match.title) }
+            return ("legacy:\(norm.lowercased())", nil, norm.isEmpty ? title : norm)
+        }
+        return groups.values.compactMap { rows -> TaskOptionUnitBreakdown? in
+            guard let first = rows.first else { return nil }
+            let normalizedCU = TaskWorkUnitTotal.normalizedCountUnit(first.unit, first.countUnit)
+            let unitID = TaskWorkUnitTotal(unit: first.unit, countUnit: normalizedCU, total: 0).id
+            let total = rows.reduce(0) { $0 + $1.completed }
+            var recordedByKey: [String: Int] = [:]
+            var legacyOrder: [String] = []
+            var legacyTitle: [String: String] = [:]
+            for day in rows {
+                for opt in day.optionProgress ?? [] where opt.completed > 0 {
+                    let c = canonical(id: opt.id, title: opt.title)
+                    recordedByKey[c.key, default: 0] += opt.completed
+                    if c.optionID == nil, legacyTitle[c.key] == nil {
+                        legacyOrder.append(c.key); legacyTitle[c.key] = c.title
+                    }
+                }
+            }
+            let rawRecordedSum = recordedByKey.values.reduce(0, +)
+            if rawRecordedSum > total {
+                var excess = rawRecordedSum - total
+                for key in (currentOptions.map { "id:\($0.id.uuidString)" } + legacyOrder).reversed() where excess > 0 {
+                    guard let val = recordedByKey[key], val > 0 else { continue }
+                    let take = min(val, excess); recordedByKey[key] = val - take; excess -= take
+                }
+            }
+            let recordedSum = recordedByKey.values.reduce(0, +)
+            let pool = max(0, total - recordedSum)
+            var allocByKey: [String: Int] = [:]
+            for alloc in allocations where alloc.unitKey == unitID && alloc.amount > 0 {
+                let c = canonical(id: alloc.optionID, title: alloc.optionTitle)
+                allocByKey[c.key, default: 0] += alloc.amount
+                if c.optionID == nil, legacyTitle[c.key] == nil {
+                    legacyOrder.append(c.key); legacyTitle[c.key] = c.title
+                }
+            }
+            let orderedKeys = currentOptions.map { "id:\($0.id.uuidString)" } + legacyOrder
+            var excessAlloc = allocByKey.values.reduce(0, +) - pool
+            if excessAlloc > 0 {
+                for key in orderedKeys.reversed() where excessAlloc > 0 {
+                    guard let val = allocByKey[key], val > 0 else { continue }
+                    let take = min(val, excessAlloc); allocByKey[key] = val - take; excessAlloc -= take
+                }
+            }
+            var items: [TaskOptionBreakdownItem] = currentOptions.map { opt in
+                let key = "id:\(opt.id.uuidString)"
+                return TaskOptionBreakdownItem(
+                    id: key, optionID: opt.id, title: opt.title,
+                    recorded: recordedByKey[key] ?? 0, allocated: allocByKey[key] ?? 0, isCurrentOption: true
+                )
+            }
+            for key in legacyOrder {
+                let rec = recordedByKey[key] ?? 0, alc = allocByKey[key] ?? 0
+                if rec > 0 || alc > 0 {
+                    items.append(TaskOptionBreakdownItem(
+                        id: key, optionID: nil, title: legacyTitle[key] ?? "",
+                        recorded: rec, allocated: alc, isCurrentOption: false
+                    ))
+                }
+            }
+            let allocatedTotal = items.reduce(0) { $0 + $1.allocated }
+            return TaskOptionUnitBreakdown(
+                unit: first.unit, countUnit: normalizedCU, total: total, items: items,
+                unattributedPool: pool, allocatedTotal: allocatedTotal,
+                remainingUnattributed: max(0, pool - allocatedTotal)
+            )
+        }.sorted { $0.id < $1.id }
+    }
+
+    private var replayedDays: [TaskWorkDay] {
         // Replay conversions over the original records so backfills and deletions
         // still affect the cumulative amount. Daily quotas and history stay intact.
         var amounts = days
@@ -148,13 +252,49 @@ struct TaskAccumulatedWork: Equatable {
                 $0.date <= conversion.throughDay &&
                 TaskWorkUnitTotal(unit: $0.unit, countUnit: $0.countUnit, total: 0).id == conversion.source.id
             }
+            let newTotal = Int((Double(total) * Double(conversion.convertedTotal) / Double(conversion.source.total)).rounded())
             combined.date = conversion.throughDay
             combined.unit = conversion.unit
             combined.countUnit = conversion.countUnit
-            combined.completed = Int((Double(total) * Double(conversion.convertedTotal) / Double(conversion.source.total)).rounded())
+            combined.completed = newTotal
+            combined.optionProgress = Self.scaleOptionProgress(
+                from: matching, sourceTotal: conversion.source.total,
+                convertedTotal: conversion.convertedTotal, cappedAt: newTotal
+            )
             if combined.completed > 0 { amounts.append(combined) }
         }
-        let groups = Dictionary(grouping: amounts) {
+        return amounts
+    }
+
+    private static func scaleOptionProgress(
+        from rows: [TaskWorkDay], sourceTotal: Int, convertedTotal: Int, cappedAt: Int
+    ) -> [TaskOptionProgress]? {
+        guard cappedAt > 0, sourceTotal > 0, convertedTotal > 0 else { return nil }
+        var order: [UUID] = []
+        var byID: [UUID: TaskOptionProgress] = [:]
+        for day in rows {
+            for opt in day.optionProgress ?? [] where opt.completed > 0 {
+                if var existing = byID[opt.id] {
+                    existing.completed += opt.completed; byID[opt.id] = existing
+                } else {
+                    order.append(opt.id); byID[opt.id] = opt
+                }
+            }
+        }
+        let aggregated = order.compactMap { byID[$0] }
+        let rawSum = aggregated.reduce(0) { $0 + $1.completed }
+        guard rawSum > 0 else { return nil }
+        let targetOptSum = min(cappedAt, Int((Double(rawSum) * Double(convertedTotal) / Double(sourceTotal)).rounded()))
+        guard targetOptSum > 0 else { return nil }
+        let scaled = TaskOptionAllocation.distributeProportionally(weights: aggregated.map(\.completed), targetSum: targetOptSum)
+        let result = zip(aggregated, scaled).compactMap { opt, amount -> TaskOptionProgress? in
+            amount > 0 ? TaskOptionProgress(id: opt.id, title: opt.title, completed: amount) : nil
+        }
+        return result.isEmpty ? nil : result
+    }
+
+    var totalsByUnit: [TaskWorkUnitTotal] {
+        let groups = Dictionary(grouping: replayedDays) {
             TaskWorkUnitTotal(unit: $0.unit, countUnit: $0.countUnit, total: 0).id
         }
         return groups.values.compactMap { rows in
@@ -258,11 +398,18 @@ extension WorkspaceData {
             )
         }
         let conversionsByTask = Dictionary(grouping: taskWorkConversions ?? [], by: \.taskID)
+        let allocationsByTask = Dictionary(grouping: taskOptionAllocations ?? [], by: \.taskID)
+        let optionsByTask = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0.options ?? []) })
         var result: [UUID: TaskAccumulatedWork] = [:]
-        let allIDs = Set(rowsByTask.keys).union(conversionsByTask.keys)
+        let allIDs = Set(rowsByTask.keys).union(conversionsByTask.keys).union(allocationsByTask.keys)
         for id in allIDs {
             let sorted = (rowsByTask[id] ?? []).sorted { $0.date > $1.date }
-            result[id] = TaskAccumulatedWork(days: sorted, conversions: conversionsByTask[id] ?? [])
+            result[id] = TaskAccumulatedWork(
+                days: sorted,
+                conversions: conversionsByTask[id] ?? [],
+                allocations: allocationsByTask[id] ?? [],
+                currentOptions: optionsByTask[id] ?? []
+            )
         }
         return result
     }
@@ -283,7 +430,13 @@ extension WorkspaceData {
                                     unit: row.unit, countUnit: row.countUnit, optionProgress: row.optionProgress))
         }
         rows.sort { $0.date > $1.date }
-        return TaskAccumulatedWork(days: rows, conversions: (taskWorkConversions ?? []).filter { $0.taskID == taskID })
+        let currentOptions = tasks.first(where: { $0.id == taskID })?.options ?? []
+        return TaskAccumulatedWork(
+            days: rows,
+            conversions: (taskWorkConversions ?? []).filter { $0.taskID == taskID },
+            allocations: (taskOptionAllocations ?? []).filter { $0.taskID == taskID },
+            currentOptions: currentOptions
+        )
     }
 
     func workConversionSources(for taskID: UUID, unit: TaskUnit, countUnit: String?) -> [TaskWorkUnitTotal] {

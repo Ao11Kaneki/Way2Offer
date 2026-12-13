@@ -713,4 +713,78 @@ struct InterviewBankTests {
         #expect(store.groupOrder == ["项目:keep-me"] + reversed)
         #expect(f.store().bankGroups.filter { $0.section == "八股" }.map(\.id) == reversed)
     }
+
+    @Test func editorPreservesThirdFollowupAndDeleteProjectCleansOrphanReferences() throws {
+        let f = try BankFixture(); defer { f.remove() }
+        let repo = f.repo
+        var bank = try repo.read("data/bank.json")
+        var qs = bank.records("questions")
+        // Add a project question with 3 followups, referenced by R1's related_ids and a personal interview
+        let p3: InterviewRecord = [
+            "id": .string("Q-003"), "section": .string("项目"), "project_id": .string("quota"),
+            "title": .string("三追问项目题"), "topic": .string("配额账本"), "answer": .string("完整答案"),
+            "seen_in": .strings([]),
+            "followups": .array([
+                .object(["q": .string("追问1"), "a": .string("答1")]),
+                .object(["q": .string("追问2"), "a": .string("答2")]),
+                .object(["q": .string("追问3"), "a": .string("答3")])
+            ])
+        ]
+        qs.append(p3)
+        if let idx = qs.firstIndex(where: { $0.text("id") == "R1" }) {
+            qs[idx]["related_ids"] = .strings(["Q-003"])
+        }
+        bank["questions"] = .array(qs.map(InterviewValue.object))
+        bank["personal_interviews"] = .array([.object([
+            "id": .string("PI-1"), "source_name": .string("2026-12-09 某厂 一面"),
+            "project_ids": .strings(["quota"]),
+            "items": .array([.object(["raw_question": .string("原题"), "question_id": .string("Q-003")])])
+        ])])
+        try repo.write(bank, path: "data/bank.json")
+
+        let store = f.store()
+        let q3 = try #require(store.questions.first { $0.id == "Q-003" })
+        #expect(q3.followups.count == 3)
+        var draft = InterviewQuestionDraft(q3)
+        draft.followup1 = "追问1-修订"
+        try store.updateQuestion(q3, draft: draft)
+        let afterEdit = try #require(store.questions.first { $0.id == "Q-003" })
+        #expect(afterEdit.followups.count == 3)
+        #expect(afterEdit.followups[0].question == "追问1-修订")
+        #expect(afterEdit.followups[2].question == "追问3")
+
+        try store.deleteProject(id: "quota")
+        let updated = try repo.read("data/bank.json")
+        #expect(!updated.records("questions").contains { $0.text("id") == "Q-003" })
+        let r1 = try #require(updated.records("questions").first { $0.text("id") == "R1" })
+        #expect(!r1.strings("related_ids").contains("Q-003"))
+        let pi = try #require(updated.records("personal_interviews").first)
+        #expect(pi.strings("project_ids").isEmpty)
+        #expect(pi.records("items").isEmpty)
+    }
+
+    @Test func exportPrunesOrphanedConflictCopiesAndLegacyGeneratedFoldersWhileKeepingUserNotes() throws {
+        let f = try BankFixture(); defer { f.remove() }
+        let fm = FileManager.default
+        let questions = [BankFixture.question("R1", section: "八股", project: "", topic: "Redis")]
+        let documents = InterviewBankExport.documents(questions: questions, projects: [], selected: ["R1"], tag: "")
+
+        // Simulate iCloud "* 2.md" conflict copies (both legacy commitday and way2offer headers) in an old numbered folder.
+        let staleDir = f.cloud.appendingPathComponent("04_八股题库/05_八股题库-消息与分布式", isDirectory: true)
+        try fm.createDirectory(at: staleDir, withIntermediateDirectories: true)
+        try "---\ncommitday: true\nrecord_version: 1\ntype: bank-card\n---\nold card".write(
+            to: staleDir.appendingPathComponent("BG-001 2.md"), atomically: true, encoding: .utf8
+        )
+        try "---\nway2offer: true\nrecord_version: 1\ntype: bank-index\n---\nold index".write(
+            to: staleDir.appendingPathComponent("_目录 2.md"), atomically: true, encoding: .utf8
+        )
+        // Simulate a user-authored note in the same bank tree that must never be deleted.
+        let personalNote = f.cloud.appendingPathComponent("04_八股题库/我的个人笔记.md")
+        try "个人手写笔记".write(to: personalNote, atomically: true, encoding: .utf8)
+
+        try InterviewBankExport.write(documents, to: f.cloud)
+
+        #expect(!fm.fileExists(atPath: staleDir.path))
+        #expect(try String(contentsOf: personalNote, encoding: .utf8) == "个人手写笔记")
+    }
 }

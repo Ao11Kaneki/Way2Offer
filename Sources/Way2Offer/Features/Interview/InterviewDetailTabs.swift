@@ -65,15 +65,25 @@ struct InterviewDetailTabBar: View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
 
         return HStack(spacing: 5) {
-            Image(systemName: meta.icon)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(isActive ? DQStyle.accent : DQStyle.secondary)
-            Text(meta.title)
-                .font(.system(size: 11.5, weight: isActive ? .semibold : .regular))
-                .foregroundStyle(isActive ? Color.primary : DQStyle.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: 165, alignment: .leading)
+            Button {
+                onSelect(tab)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: meta.icon)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(isActive ? DQStyle.accent : DQStyle.secondary)
+                    Text(meta.title)
+                        .font(.system(size: 11.5, weight: isActive ? .semibold : .regular))
+                        .foregroundStyle(isActive ? Color.primary : DQStyle.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 165, alignment: .leading)
+                }
+                .padding(.leading, 9)
+                .padding(.vertical, 5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
             Button {
                 onClose(tab)
             } label: {
@@ -85,11 +95,9 @@ struct InterviewDetailTabBar: View {
             }
             .buttonStyle(.plain)
             .opacity(isActive || isHovered ? 1 : 0.35)
+            .padding(.trailing, 5)
             .help("关闭标签页")
         }
-        .padding(.leading, 9)
-        .padding(.trailing, 5)
-        .padding(.vertical, 5)
         .background(
             shape.fill(isActive ? Color(nsColor: .controlBackgroundColor) : (isHovered ? DQStyle.track.opacity(0.6) : .clear))
         )
@@ -97,7 +105,6 @@ struct InterviewDetailTabBar: View {
             shape.strokeBorder(isActive ? DQStyle.accent.opacity(0.35) : (isHovered ? DQStyle.line : .clear), lineWidth: 1)
         )
         .contentShape(shape)
-        .onTapGesture { onSelect(tab) }
         .onHover { inside in
             hoveredTab = inside ? tab : (hoveredTab == tab ? nil : hoveredTab)
         }

@@ -138,8 +138,8 @@ struct GoalPhaseDashboard: View {
             Image(systemName: "flag.2.crossed").font(.system(size: 18)).foregroundStyle(DQStyle.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(store.text("尚未设置阶段状态", "No phases yet")).font(.system(size: 13, weight: .medium))
-                Text(store.text("新建“学习中”“实习中”等状态后，可将不同待办绑定到对应阶段，切状态时非当前阶段待办自动免结转。",
-                                "Create phases like Studying or Internship to bind tasks and skip carryover for off-phase tasks."))
+                Text(store.text("按阶段划分待办，非当前阶段自动免结转。",
+                                "Bind tasks to phases; off-phase tasks skip carryover."))
                     .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
             }
             Spacer()

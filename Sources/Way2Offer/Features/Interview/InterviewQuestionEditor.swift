@@ -12,25 +12,46 @@ struct InterviewQuestionDraft {
     var points: String
     var boundaries: String
     var aliases: String
-    var followup1: String
-    var followupAnswer1: String
-    var followup2: String
-    var followupAnswer2: String
+    struct FollowupDraft: Identifiable, Equatable {
+        var id = UUID()
+        var question: String = ""
+        var answer: String = ""
+    }
+    var followups: [FollowupDraft]
     var answerStatus: String = ""
+    var followup1: String {
+        get { followups.indices.contains(0) ? followups[0].question : "" }
+        set { ensureFollowupSlot(0); followups[0].question = newValue }
+    }
+    var followupAnswer1: String {
+        get { followups.indices.contains(0) ? followups[0].answer : "" }
+        set { ensureFollowupSlot(0); followups[0].answer = newValue }
+    }
+    var followup2: String {
+        get { followups.indices.contains(1) ? followups[1].question : "" }
+        set { ensureFollowupSlot(1); followups[1].question = newValue }
+    }
+    var followupAnswer2: String {
+        get { followups.indices.contains(1) ? followups[1].answer : "" }
+        set { ensureFollowupSlot(1); followups[1].answer = newValue }
+    }
+    private mutating func ensureFollowupSlot(_ index: Int) {
+        while followups.count <= index { followups.append(FollowupDraft()) }
+    }
     init(_ q: InterviewQuestion) {
         title = q.title; section = q.section; project = q.project; experience = q.experience; topic = q.topic
         algorithmSet = q.algorithmSet
         answer = q.raw.text("answer"); summary = q.memorizationAnswer
         points = q.points.joined(separator: "\n"); boundaries = q.boundaries.joined(separator: "\n"); aliases = q.raw.strings("aliases").joined(separator: "\n")
-        followup1 = q.followups.first?.question ?? ""; followupAnswer1 = q.followups.first?.answer ?? ""
-        followup2 = q.followups.dropFirst().first?.question ?? ""; followupAnswer2 = q.followups.dropFirst().first?.answer ?? ""
+        var loaded = q.followups.map { FollowupDraft(question: $0.question, answer: $0.answer) }
+        while loaded.count < 2 { loaded.append(FollowupDraft()) }
+        followups = loaded
     }
     init(section: String = "八股", project: String = "", experience: String = "", topic: String = "") {
         self.title = ""; self.section = section; self.project = project; self.experience = experience; self.topic = topic
         self.algorithmSet = ""; self.answer = ""; self.summary = ""
         self.points = ""; self.boundaries = ""; self.aliases = ""
-        self.followup1 = ""; self.followupAnswer1 = ""
-        self.followup2 = ""; self.followupAnswer2 = ""
+        self.followups = [FollowupDraft(), FollowupDraft()]
     }
     func newRecord(projects: [InterviewRecord], experiences: [InterviewRecord] = [], catalog: [String: [String]] = InterviewBankCatalog.topics) throws -> InterviewRecord {
         let cleanedTitle = title.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -85,13 +106,12 @@ struct InterviewQuestionDraft {
             raw["experience_id"] = .string(experience)
         }
         if section == "项目" || section == "实习/正职" {
-            guard [followup1, followupAnswer1, followup2, followupAnswer2].allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
-                throw InterviewError.message("\(section)题需要两条完整的追问与回答（可点 AI 自动生成）。")
+            let trimmedFollowups = followups.map { ($0.question.importTrimmed, $0.answer.importTrimmed) }
+            guard trimmedFollowups.count >= 2,
+                  trimmedFollowups.allSatisfy({ !$0.0.isEmpty && !$0.1.isEmpty }) else {
+                throw InterviewError.message("\(section)题需要至少两条完整的追问与回答（可点 AI 自动生成）。")
             }
-            raw["followups"] = .array([
-                .object(["q": .string(followup1.importTrimmed), "a": .string(followupAnswer1.importTrimmed)]),
-                .object(["q": .string(followup2.importTrimmed), "a": .string(followupAnswer2.importTrimmed)])
-            ])
+            raw["followups"] = .array(trimmedFollowups.map { .object(["q": .string($0.0), "a": .string($0.1)]) })
         }
         return raw
     }
@@ -128,11 +148,16 @@ struct InterviewQuestionDraft {
         if contentChanged || q.isAlgorithm {
             guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw InterviewError.message("修改内容时，答案不能为空。") }
         }
-        let original = InterviewQuestionDraft(q)
-        let followupsChanged = followup1 != original.followup1 || followupAnswer1 != original.followupAnswer1 || followup2 != original.followup2 || followupAnswer2 != original.followupAnswer2
+        let originalPairs = q.followups.map { ($0.question, $0.answer) }
+        let currentPairs = followups.map { ($0.question, $0.answer) }
+        let nonEmptyPairs = currentPairs.filter { !$0.0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !$0.1.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let followupsChanged = originalPairs.count != nonEmptyPairs.count || zip(originalPairs, nonEmptyPairs).contains { $0.0 != $1.0 || $0.1 != $1.1 }
         let isScoped = section == "项目" || section == "实习/正职"
         if isScoped, contentChanged || followupsChanged || !q.isScopedEntity {
-            guard [followup1, followupAnswer1, followup2, followupAnswer2].allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { throw InterviewError.message("\(section)题需要两条完整的问题与回答。") }
+            guard currentPairs.count >= 2,
+                  currentPairs.allSatisfy({ !$0.0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !$0.1.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+                throw InterviewError.message("\(section)题需要至少两条完整的问题与回答。")
+            }
         }
         var raw = q.raw
         if q.isAlgorithm {
@@ -155,7 +180,7 @@ struct InterviewQuestionDraft {
             }
         }
         if isScoped, followupsChanged || !q.isScopedEntity {
-            raw["followups"] = .array([.object(["q": .string(followup1), "a": .string(followupAnswer1)]), .object(["q": .string(followup2), "a": .string(followupAnswer2)])])
+            raw["followups"] = .array(currentPairs.map { .object(["q": .string($0.0), "a": .string($0.1)]) })
         } else if !isScoped, q.isScopedEntity { raw["followups"] = .array([]) }
         return raw
     }
@@ -293,7 +318,6 @@ struct InterviewQuestionEditor: View {
                     Text("自动分配题号").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                 }
             }
-            Text(isCreating ? "填写题干后可直接手写答案，或点击「AI 用内置 Skill 写答案」按库内规范一键生成。" : "保存后同步更新关联题库和已加入的背诵题库。历史练习保留当时的题卡。").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     field("标题") { TextField("题目标题", text: $draft.title, axis: .vertical) }
@@ -365,7 +389,6 @@ struct InterviewQuestionEditor: View {
                     }
                     if draft.section == "八股" {
                         HStack {
-                            Text("分类可新增、改名或调整归属").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                             Spacer()
                             Button("管理八股分类…") { showTopics = true }.font(.system(size: 12))
                         }
@@ -385,7 +408,7 @@ struct InterviewQuestionEditor: View {
                         field("题单（可选）") { TextField("例如：LeetCode Hot 100", text: $draft.algorithmSet) }
                     } else { field("主题") { TextField("核心考点或项目章节", text: $draft.topic) } }
                     if draft.section == "算法" {
-                        Text("解题代码请在题目详情页「解题笔记」中直接添加与管理（支持多种解法与自定义方法名）。")
+                        Text("解题代码请在题目详情页「解题笔记」中管理。")
                             .font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                     } else {
                         VStack(alignment: .leading, spacing: 6) {
@@ -444,10 +467,28 @@ struct InterviewQuestionEditor: View {
                     }
                     textArea("别名（每行一条）", text: $draft.aliases, height: 65)
                     if draft.section == "项目" || draft.section == "实习/正职" {
-                        field("追问一") { TextField("问题", text: $draft.followup1, axis: .vertical) }
-                        textArea("追问一 · 回答", text: $draft.followupAnswer1, height: 80)
-                        field("追问二") { TextField("问题", text: $draft.followup2, axis: .vertical) }
-                        textArea("追问二 · 回答", text: $draft.followupAnswer2, height: 80)
+                        ForEach(Array(draft.followups.enumerated()), id: \.element.id) { idx, _ in
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text("追问 \(idx + 1)").font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.secondary)
+                                    Spacer()
+                                    if draft.followups.count > 2 {
+                                        Button("移除") { draft.followups.remove(at: idx) }
+                                            .buttonStyle(.plain)
+                                            .font(.system(size: 11)).foregroundStyle(DQStyle.danger)
+                                    }
+                                }
+                                TextField("问题", text: $draft.followups[idx].question, axis: .vertical)
+                                textArea("追问 \(idx + 1) · 回答", text: $draft.followups[idx].answer, height: 80)
+                            }
+                        }
+                        Button {
+                            draft.followups.append(InterviewQuestionDraft.FollowupDraft())
+                        } label: {
+                            Label("添加追问", systemImage: "plus")
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .buttonStyle(DQButtonStyle())
                     }
                 }.padding(.trailing, 8).textFieldStyle(.roundedBorder)
             }
@@ -581,7 +622,6 @@ struct InterviewTopicManager: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("管理八股分类").font(.system(size: 20, weight: .semibold))
-            Text("可新增、改名或调整主题归属。保存后批量更新关联题目及同步文件夹，历史练习保留原题卡。").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
             HStack(alignment: .top, spacing: 20) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("八股大类").font(.headline)
@@ -624,7 +664,7 @@ struct InterviewTopicManager: View {
                                 Spacer()
                                 Button("删除空主题", role: .destructive) { apply { try store.deleteTechnicalTopic(selectedTopic, in: family); self.selectedTopic = nil } }.disabled(locked || questionCount(selectedTopic) > 0)
                             }
-                        } else { Text("选择主题后可改名或调整所属大类。").font(.system(size: 12)).foregroundStyle(DQStyle.secondary) }
+                        } else { Text("选择一个主题以编辑").font(.system(size: 12)).foregroundStyle(DQStyle.secondary) }
                         Divider()
                         HStack {
                             TextField("在本大类下新增技术主题", text: $newTopic)

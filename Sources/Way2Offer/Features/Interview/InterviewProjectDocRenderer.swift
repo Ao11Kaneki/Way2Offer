@@ -27,7 +27,7 @@ enum InterviewProjectDocRenderer {
 
         var fenceChar: Character?
         var fenceLen = 0
-        var imageCache: [String: String] = [:]
+        var imageCache: [String: EmbeddedImage] = [:]
 
         while idx < lines.count {
             let line = lines[idx]
@@ -144,10 +144,15 @@ extension InterviewProjectDocRenderer {
         return count >= minLen && trimmed.dropFirst(count).trimmingCharacters(in: .whitespaces).isEmpty
     }
 
+    private struct EmbeddedImage {
+        let src: String
+        let animatedSrc: String?
+    }
+
     private static func rewriteLocalImages(
         in line: String,
         baseDir: URL,
-        cache: inout [String: String]
+        cache: inout [String: EmbeddedImage]
     ) -> String {
         guard line.contains("![") else { return line }
         guard let regex = try? NSRegularExpression(pattern: #"!\[([^\]]*)\]\(([^)]+)\)"#) else { return line }
@@ -163,17 +168,23 @@ extension InterviewProjectDocRenderer {
             if cleaned.hasPrefix("http://") || cleaned.hasPrefix("https://") || cleaned.hasPrefix("data:") {
                 continue
             }
-            let dataURI: String
+            let embedded: EmbeddedImage
             if let cached = cache[cleaned] {
-                dataURI = cached
-            } else if let encoded = loadLocalImageAsDataURI(relativePath: cleaned, baseDir: baseDir) {
+                embedded = cached
+            } else if let encoded = loadLocalImage(relativePath: cleaned, baseDir: baseDir) {
                 cache[cleaned] = encoded
-                dataURI = encoded
+                embedded = encoded
             } else {
                 continue
             }
             let escapedAlt = escapeHTML(alt)
-            let replacement = "\n<figure class=\"doc-figure\"><img class=\"doc-img\" src=\"\(dataURI)\" alt=\"\(escapedAlt)\" /><figcaption>\(escapedAlt)</figcaption></figure>\n"
+            let extraAttrs: String
+            if let animatedSrc = embedded.animatedSrc {
+                extraAttrs = " data-static-src=\"\(embedded.src)\" data-animated-src=\"\(animatedSrc)\""
+            } else {
+                extraAttrs = ""
+            }
+            let replacement = "\n<figure class=\"doc-figure\"><img class=\"doc-img\" src=\"\(embedded.src)\"\(extraAttrs) alt=\"\(escapedAlt)\" /><figcaption>\(escapedAlt)</figcaption></figure>\n"
             if let swiftRange = Range(match.range, in: result) {
                 result.replaceSubrange(swiftRange, with: replacement)
             }
@@ -183,8 +194,34 @@ extension InterviewProjectDocRenderer {
 
     private static let allowedImageExtensions: Set<String> = ["svg", "png", "jpg", "jpeg", "webp", "gif"]
     private static let maxEmbeddedImageBytes = 15 * 1024 * 1024
+    private static let svgAnimationRegex = try? NSRegularExpression(
+        pattern: #"@keyframes\b|animation(?:-name)?\s*:|<(?:animate|animateTransform|animateMotion|set)\b"#,
+        options: [.caseInsensitive]
+    )
+    private static let smilAnimationElementRegex = try? NSRegularExpression(
+        pattern: #"<(?:animate|animateTransform|animateMotion|set)\b[^>]*(?:\/>|>[\s\S]*?<\/(?:animate|animateTransform|animateMotion|set)>)"#,
+        options: [.caseInsensitive]
+    )
 
-    private static func loadLocalImageAsDataURI(relativePath: String, baseDir: URL) -> String? {
+    static func staticSVGData(from svgData: Data) -> Data? {
+        guard let text = String(data: svgData, encoding: .utf8) else { return nil }
+        let fullRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard svgAnimationRegex?.firstMatch(in: text, range: fullRange) != nil else { return nil }
+        var frozen = text
+        if let smilRegex = smilAnimationElementRegex {
+            let range = NSRange(frozen.startIndex..<frozen.endIndex, in: frozen)
+            frozen = smilRegex.stringByReplacingMatches(in: frozen, range: range, withTemplate: "")
+        }
+        guard let closeRange = frozen.range(of: "</svg>", options: [.caseInsensitive, .backwards]) else {
+            return nil
+        }
+        // Disable CSS animations/transitions so offscreen/hidden SVGs drop WebKit timers & CVDisplayLink.
+        let freezeStyle = "<style>*,*::before,*::after{animation:none !important;transition:none !important;}</style>"
+        frozen.insert(contentsOf: freezeStyle, at: closeRange.lowerBound)
+        return frozen.data(using: .utf8)
+    }
+
+    private static func loadLocalImage(relativePath: String, baseDir: URL) -> EmbeddedImage? {
         let decoded = relativePath.removingPercentEncoding ?? relativePath
         guard !decoded.isEmpty, !decoded.hasPrefix("/") else { return nil }
         let canonicalBase = URL(fileURLWithPath: baseDir.path, isDirectory: true)
@@ -212,7 +249,12 @@ extension InterviewProjectDocRenderer {
         default: ""
         }
         guard !mime.isEmpty else { return nil }
-        return "data:\(mime);base64,\(data.base64EncodedString())"
+        let originalURI = "data:\(mime);base64,\(data.base64EncodedString())"
+        if ext == "svg", let frozenData = staticSVGData(from: data) {
+            let staticURI = "data:image/svg+xml;base64,\(frozenData.base64EncodedString())"
+            return EmbeddedImage(src: staticURI, animatedSrc: originalURI)
+        }
+        return EmbeddedImage(src: originalURI, animatedSrc: nil)
     }
 
     private static func rewriteObsidianLinks(in line: String, questionDisplayIDs: Set<String>) -> String {
@@ -379,7 +421,7 @@ extension InterviewProjectDocRenderer {
     }
     .lightbox {
       display: none; position: fixed; inset: 0; z-index: 9999;
-      background: rgba(15,23,42,0.72); backdrop-filter: blur(4px);
+      background: rgba(15,23,42,0.72); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
       align-items: center; justify-content: center; padding: 24px;
     }
     .lightbox.open { display: flex; }
@@ -431,6 +473,8 @@ extension InterviewProjectDocRenderer {
                 || lower.startsWith('way2offer://') || lower.startsWith('data:image/')
                 || (!/^[a-z][a-z0-9+.-]*:/i.test(lower));
               if (!allowed) child.removeAttribute(attr.name);
+            } else if (name === 'data-animated-src' || name === 'data-static-src') {
+              if (!val.toLowerCase().startsWith('data:image/')) child.removeAttribute(attr.name);
             }
           }
           walk(child);
@@ -439,10 +483,21 @@ extension InterviewProjectDocRenderer {
       walk(parsed.body);
       container.replaceChildren(...Array.from(parsed.body.childNodes));
     }
+    let hostAnimationsActive = false;
+    let syncAnimatedImages = () => {};
+    let refreshVisibleAnimatedImages = () => {};
+    window.__setAnimationsActive = (active) => {
+      const next = !!active;
+      if (hostAnimationsActive === next) return;
+      hostAnimationsActive = next;
+      if (next) refreshVisibleAnimatedImages();
+      syncAnimatedImages();
+    };
     function openLightbox(node) {
       const body = document.getElementById('lightbox-body');
       body.replaceChildren(node);
       document.getElementById('lightbox').classList.add('open');
+      syncAnimatedImages();
     }
     function closeLightbox() {
       document.getElementById('lightbox').classList.remove('open');
@@ -496,11 +551,63 @@ extension InterviewProjectDocRenderer {
         mermaidWraps.push(wrap);
       });
 
+      // Play animated SVGs only while inside the viewport and while the host webview/window is visible.
+      const animatedImgs = Array.from(root.querySelectorAll('img.doc-img[data-animated-src][data-static-src]'));
+      const visibleAnimImgs = new Set();
+      const isInViewport = (img) => {
+        const r = img.getBoundingClientRect();
+        const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+        return r.width > 0 && r.height > 0 && r.bottom >= -80 && r.top <= vh + 80;
+      };
+      refreshVisibleAnimatedImages = () => {
+        visibleAnimImgs.clear();
+        for (const img of animatedImgs) {
+          if (isInViewport(img)) visibleAnimImgs.add(img);
+        }
+      };
+      syncAnimatedImages = () => {
+        const allowPlay = hostAnimationsActive;
+        for (const img of animatedImgs) {
+          const target = (allowPlay && visibleAnimImgs.has(img))
+            ? img.dataset.animatedSrc
+            : img.dataset.staticSrc;
+          if (target && img.getAttribute('src') !== target) {
+            img.setAttribute('src', target);
+          }
+        }
+        const zoomImg = document.querySelector('#lightbox.open #lightbox-body img[data-animated-src][data-static-src]');
+        if (zoomImg) {
+          const target = allowPlay ? zoomImg.dataset.animatedSrc : zoomImg.dataset.staticSrc;
+          if (target && zoomImg.getAttribute('src') !== target) {
+            zoomImg.setAttribute('src', target);
+          }
+        }
+      };
+      if (animatedImgs.length > 0) {
+        const animIO = new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) visibleAnimImgs.add(entry.target);
+            else visibleAnimImgs.delete(entry.target);
+          }
+          syncAnimatedImages();
+        }, { rootMargin: '80px 0px' });
+        animatedImgs.forEach((img) => animIO.observe(img));
+        refreshVisibleAnimatedImages();
+      }
+
       // Lightbox click-to-zoom for animated SVGs & Mermaid diagrams
       root.querySelectorAll('img.doc-img').forEach(img => {
         img.addEventListener('click', () => {
           const zoomImg = document.createElement('img');
-          zoomImg.src = img.src;
+          if (img.dataset.animatedSrc && img.dataset.staticSrc) {
+            zoomImg.dataset.animatedSrc = img.dataset.animatedSrc;
+            zoomImg.dataset.staticSrc = img.dataset.staticSrc;
+            zoomImg.src = hostAnimationsActive
+              ? img.dataset.animatedSrc
+              : img.dataset.staticSrc;
+          } else {
+            zoomImg.src = img.src;
+          }
           zoomImg.alt = img.alt || '';
           openLightbox(zoomImg);
         });

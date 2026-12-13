@@ -136,18 +136,10 @@ struct QuickNoteAgentPromptSheet: View {
             HStack(alignment: .center, spacing: 10) {
                 Text("向外部 Agent 提问")
                     .font(.system(size: 17, weight: .semibold))
-                Text("Claude Code / Cursor / Codex / ChatGPT 通用")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(DQStyle.accent)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(DQStyle.soft, in: Capsule())
                 Spacer()
                 Button { dismiss() } label: { Image(systemName: "xmark") }
                     .buttonStyle(DQIconButtonStyle())
             }
-            Text("选择要分析的便签范围与关联知识背景，自动生成结构化提问提示词，一键复制发给外部 Agent 解答。")
-                .font(.system(size: 12))
-                .foregroundStyle(DQStyle.secondary)
 
             HStack(alignment: .top, spacing: 16) {
                 configColumn.frame(width: 390)

@@ -459,6 +459,74 @@ class LibraryToolTests(unittest.TestCase):
         self.write('data/project-docs.json', bad)
         self.run_tool('validate', success=False)
 
+    def test_multi_project_and_experience_single_interview_import(self):
+        src2 = self.root / 'src2/Engine.java'
+        src2.parent.mkdir()
+        src2.write_text('class Engine { void run() {} }')
+        bank = self.read('data/bank.json')
+        bank['projects'].append({'id': 'p2', 'name': '项目二', 'prefix': 'P2', 'source_root': str(src2.parent)})
+        bank['experiences'] = [{'id': 'exp1', 'kind': 'internship', 'name': '后端实习', 'prefix': 'SX', 'workspace_root': str(self.root)}]
+        self.write('data/bank.json', bank)
+
+        sha1 = hashlib.sha256(self.source.read_bytes()).hexdigest()
+        sha2 = hashlib.sha256(src2.read_bytes()).hexdigest()
+        questions = [
+            {
+                'title': '项目一如何做缓存', 'section': '项目', 'project_id': 'p', 'topic': '项目',
+                'answer': '项目一通过 Service.cache 维护本地与远程缓存。',
+                'followups': [{'q': '追问1', 'a': '答1'}, {'q': '追问2', 'a': '答2'}],
+                'review': {
+                    'search_keywords': ['项目一缓存', 'Service.cache', '缓存策略'], 'candidate_ids': [],
+                    'decision': 'new', 'reason': '项目一新题', 'topic_reason': '项目题', 'status': 'verified',
+                    'evidence': [{'path': str(self.source), 'symbol': 'Service.cache', 'sha256': sha1, 'note': '源码核验'}]
+                }
+            },
+            {
+                'title': '项目二如何调度任务', 'section': '项目', 'project_id': 'p2', 'topic': '项目',
+                'answer': '项目二通过 Engine.run 调度核心任务。',
+                'followups': [{'q': '追问1', 'a': '答1'}, {'q': '追问2', 'a': '答2'}],
+                'review': {
+                    'search_keywords': ['项目二调度', 'Engine.run', '任务调度'], 'candidate_ids': [],
+                    'decision': 'new', 'reason': '项目二新题', 'topic_reason': '项目题', 'status': 'verified',
+                    'evidence': [{'path': str(src2), 'symbol': 'Engine.run', 'sha256': sha2, 'note': '源码核验'}]
+                }
+            },
+            {
+                'title': '实习期间如何排查慢查询', 'section': '实习/正职', 'experience_id': 'exp1', 'topic': '实习/正职',
+                'answer': '通过慢日志和索引下推排查优化。',
+                'followups': [{'q': '追问1', 'a': '答1'}, {'q': '追问2', 'a': '答2'}],
+                'review': {
+                    'search_keywords': ['慢查询排查', '索引下推', '实习调优'], 'candidate_ids': [],
+                    'decision': 'new', 'reason': '实习新题', 'topic_reason': '实习题', 'status': 'verified', 'evidence': []
+                }
+            }
+        ]
+        packet = {
+            'workflow_version': 2,
+            'source': {
+                'name': '2026-12-09 某厂 一面', 'company': '某厂', 'role': '后端开发', 'round': '一面',
+                'interview_date': '2026-12-09', 'is_personal': True, 'raw_text': 'Q1\nQ2\nQ3'
+            },
+            'coverage': [
+                {'text': 'Q1', 'question_indexes': [0]},
+                {'text': 'Q2', 'question_indexes': [1]},
+                {'text': 'Q3', 'question_indexes': [2]}
+            ],
+            'questions': questions
+        }
+        self.write('multi.json', packet)
+        # Missing p2 fails authorization
+        self.run_tool('import', str(self.root / 'multi.json'), '--personal', '--project-interview', 'p', '--experience-interview', 'exp1', success=False)
+        # Passing both projects (order independent preview_token) + experience succeeds
+        preview = self.run_tool('import', str(self.root / 'multi.json'), '--personal', '--project-interview', 'p2', '--project-interview', 'p', '--experience-interview', 'exp1', '--dry-run')
+        token = preview.stdout.split('preview_token: ')[1].strip()
+        self.run_tool('import', str(self.root / 'multi.json'), '--personal', '--project-interview', 'p', '--project-interview', 'p2', '--experience-interview', 'exp1', '--preview-token', token)
+        self.run_tool('finalize')
+        updated = self.read('data/bank.json')
+        self.assertEqual([q['id'] for q in updated['questions']], ['PJ-001', 'P2-001', 'SX-001'])
+        self.assertEqual(updated['personal_interviews'][0]['project_ids'], ['p', 'p2'])
+        self.assertEqual(updated['personal_interviews'][0]['experience_ids'], ['exp1'])
+
 
 class SkillInstallTests(unittest.TestCase):
     def test_install_backs_up_workflow_preserves_personal_data_and_is_idempotent(self):
@@ -582,6 +650,47 @@ class SkillInstallTests(unittest.TestCase):
             self.assertEqual(updated['questions'][0]['id'], 'SX1-001')
             self.assertEqual(updated['questions'][0]['section'], '实习/正职')
             self.assertEqual(updated['questions'][0]['experience_id'], 'exp-intern')
+
+    def test_validate_doc_question_coverage_warn_and_strict(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / 'lib'
+            shutil.copytree(TEMPLATES, root)
+            (root / 'data').mkdir(exist_ok=True)
+            bank = {
+                "schema_version": 1,
+                "projects": [{"id": "p1", "name": "DemoProj", "prefix": "DP"}],
+                "questions": [
+                    {"id": "DP-010", "display_number": 1, "section": "项目", "project_id": "p1", "title": "Q1", "answer": "A1", "seen_in": [], "followups": [{"q": "f1", "a": "a1"}, {"q": "f2", "a": "a2"}]},
+                    {"id": "DP-011", "display_number": 2, "section": "项目", "project_id": "p1", "title": "Q2", "answer": "A2", "seen_in": [], "followups": [{"q": "f1", "a": "a1"}, {"q": "f2", "a": "a2"}]},
+                    {"id": "DP-012", "display_number": 3, "section": "项目", "project_id": "p1", "title": "Q3", "answer": "A3", "seen_in": [], "status": "deprecated", "followups": [{"q": "f1", "a": "a1"}, {"q": "f2", "a": "a2"}]}
+                ],
+                "interviews": []
+            }
+            (root / 'data/bank.json').write_text(json.dumps(bank, ensure_ascii=False), encoding='utf-8')
+            (root / '项目文档').mkdir(exist_ok=True)
+            doc_path = root / '项目文档/demo.md'
+            doc_path.write_text('# DemoProj\n\n> 📌 **面试呼应 `DP-001`**\n> 📌 **面试呼应 `DP-003`**\n', encoding='utf-8')
+            pdocs = {
+                "schema_version": 1,
+                "link_questions": True,
+                "documents": [{"id": "d1", "project_id": "p1", "title": "DemoProj", "mode": "copied", "stored_file": "demo.md", "added_at": "2026-12-06T18:00:00+08:00"}]
+            }
+            (root / 'data/project-docs.json').write_text(json.dumps(pdocs, ensure_ascii=False), encoding='utf-8')
+
+            warn = subprocess.run([sys.executable, str(root / 'tools/library.py'), 'validate'], capture_output=True, text=True)
+            self.assertEqual(warn.returncode, 0, warn.stdout + warn.stderr)
+            self.assertIn('DP-002', warn.stdout)
+            self.assertIn('DP-003', warn.stdout)
+
+            strict = subprocess.run([sys.executable, str(root / 'tools/library.py'), 'validate', '--check-doc-coverage'], capture_output=True, text=True)
+            self.assertNotEqual(strict.returncode, 0)
+            self.assertIn('DP-002', strict.stderr)
+            self.assertIn('DP-003', strict.stderr)
+
+            doc_path.write_text('# DemoProj\n\n> 📌 **面试呼应 `DP-001`**\n\n### 4. 项目通用问题\n\n- `DP-002`：通用高阶题\n', encoding='utf-8')
+            ok = subprocess.run([sys.executable, str(root / 'tools/library.py'), 'validate', '--check-doc-coverage'], capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            self.assertNotIn('⚠️', ok.stdout)
 
 if __name__ == '__main__':
     unittest.main()

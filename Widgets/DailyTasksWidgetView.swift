@@ -4,10 +4,34 @@ import WidgetKit
 struct DailyTasksWidgetView: View {
     let entry: WorkspaceEntry
     @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var renderingMode
     private var isMedium: Bool { family == .systemMedium }
     private var limit: Int { family == .systemSmall ? 2 : isMedium ? 5 : 7 }
     private var tasks: [LearningTask] { entry.tasks }
     private var visible: [LearningTask] { Array(tasks.prefix(limit)) }
+
+    private var todayStatus: DayStatus {
+        entry.workspace?.status(on: entry.date) ?? .neutral
+    }
+
+    private var statusBadge: (text: String, status: DayStatus)? {
+        if entry.isCompletedGoal {
+            return (entry.language.text("已完成", "Done"), .excellent)
+        }
+        switch todayStatus {
+        case .excellent: return (entry.language.text("优秀", "Great"), .excellent)
+        case .complete: return (entry.language.text("达标", "Met"), .complete)
+        case .leave: return (entry.language.text("请假", "Leave"), .leave)
+        case .rest: return (entry.language.text("休息", "Rest"), .rest)
+        case .missed, .neutral: return nil
+        }
+    }
+
+    private var requiredSummary: (done: Int, total: Int) {
+        let required = tasks.filter { entry.workspace?.isTaskRequiredInCurrentPhase($0) ?? $0.isRequired }
+        return (required.filter(\.isDone).count, required.count)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
@@ -32,22 +56,26 @@ struct DailyTasksWidgetView: View {
                     }
                 }
             } else {
-                VStack(alignment: .leading, spacing: family == .systemSmall ? 8 : 8) {
+                VStack(alignment: .leading, spacing: 8) {
                     ForEach(visible) { task in
                         taskRow(task)
                     }
                 }
                 Spacer(minLength: 0)
+                if family == .systemLarge {
+                    largeFooter
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .contain)
     }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Text(entry.goalTitle ?? entry.language.text("学习目标", "Learning goal"))
-                    .font(.system(size: 14, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                    .font(.system(size: family == .systemSmall ? 13 : 14, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
                 if let phase = entry.activePhaseName, !phase.isEmpty, family != .systemSmall {
                     Text(phase)
                         .font(.system(size: 9.5, weight: .medium))
@@ -56,25 +84,69 @@ struct DailyTasksWidgetView: View {
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .background(Capsule().fill(Color.primary.opacity(0.07)))
                 }
+                if let badge = statusBadge, family != .systemSmall {
+                    let tint = renderingMode == .fullColor ? badge.status.color : Color.primary
+                    Text(badge.text)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(tint)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(tint.opacity(0.13), in: Capsule())
+                        .widgetAccentable(badge.status == .complete || badge.status == .excellent)
+                }
                 Spacer(minLength: 0)
                 if tasks.count > limit && !isMedium {
                     Text(entry.language.text("另有 \(tasks.count - limit) 项", "\(tasks.count - limit) more"))
                         .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if isMedium && tasks.count > limit {
-                    Text(entry.language.text("\(tasks.count - limit)+", "\(tasks.count - limit)+"))
+                    Text("\(tasks.count - limit)+")
                         .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .background(Capsule().fill(Color.primary.opacity(0.07)))
                 }
-                Text("\(Int(entry.progress * 100))%").font(.system(size: 13, weight: .semibold)).monospacedDigit().widgetAccentable()
+                Text("\(Int((entry.progress * 100).rounded()))%")
+                    .font(.system(size: family == .systemSmall ? 12 : 13, weight: .semibold))
+                    .monospacedDigit().widgetAccentable()
             }
             if !tasks.isEmpty {
-                Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.7)
-                    .padding(.top, 7).padding(.trailing, 2)
+                GeometryReader { proxy in
+                    let clamped = min(max(entry.progress, 0), 1)
+                    let fillColor = renderingMode == .fullColor
+                        ? (todayStatus == .excellent ? DayStatus.excellent.color : DayStatus.complete.color)
+                        : Color.primary
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(0.08))
+                        if clamped > 0 {
+                            Capsule()
+                                .fill(fillColor)
+                                .frame(width: max(4, proxy.size.width * clamped))
+                                .widgetAccentable()
+                        }
+                    }
+                }
+                .frame(height: 2.5)
+                .padding(.top, 6).padding(.trailing, 2)
             }
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, 7)
+    }
+
+    private var largeFooter: some View {
+        let req = requiredSummary
+        let statusText: String = statusBadge?.text ?? entry.language.text("进行中", "In progress")
+        let tint: Color = renderingMode == .fullColor ? (statusBadge?.status.color ?? .secondary) : .secondary
+        return HStack(spacing: 6) {
+            Text(entry.language.text("必做已完成 \(req.done)/\(req.total)", "Required \(req.done)/\(req.total)"))
+                .font(.system(size: 10.5, weight: .medium)).monospacedDigit().foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Text(statusText)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(tint)
+        }
+        .padding(.top, 8)
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.7).padding(.top, 2)
+        }
     }
     private func taskRow(_ task: LearningTask, rowHeight: CGFloat = 24) -> some View {
         let controlHeight = isMedium ? min(20, rowHeight) : 24

@@ -138,4 +138,109 @@ struct InterviewAlgorithmCodeTopTests {
         #expect(loaded.updatedAt == "2026-11-30")
         #expect(loaded.questions.count == 1)
     }
+
+    @Test func companyCodeTopParsingCachingReuseAndSafePruning() throws {
+        let companiesJSON = #"[{"id":1,"name":"字节跳动"},{"id":6,"name":"腾讯"}]"#
+        let companies = try InterviewLibrary.parseCodeTopCompanies(Data(companiesJSON.utf8))
+        #expect(companies.map(\.name) == ["字节跳动", "腾讯"])
+
+        let bytedance = companies[0]
+        let page1: [String: Any] = [
+            "count": 874,
+            "list": [
+                [
+                    "value": 704,
+                    "leetcode": ["frontend_question_id": "3", "title": "无重复字符的最长子串", "level": 2, "slug_title": "longest-substring-without-repeating-characters", "expand": false]
+                ],
+                [
+                    "value": 307,
+                    "leetcode": ["frontend_question_id": "25", "title": "K 个一组翻转链表", "level": 3, "slug_title": "reverse-nodes-in-k-group", "expand": false]
+                ],
+                [
+                    "value": 210,
+                    "leetcode": ["frontend_question_id": "199", "title": "二叉树的右视图", "level": 2, "slug_title": "binary-tree-right-side-view", "expand": false]
+                ]
+            ]
+        ]
+        let parsed = try InterviewLibrary.parseOfficialCodeTopPages([page1], existingTopics: ["3": "滑动窗口"], company: bytedance)
+        #expect(parsed.integer("total_count") == 874)
+        #expect(parsed.integer("company_id") == 1)
+        #expect(parsed.records("questions")[0].integer("frequency") == 704)
+        #expect(parsed.records("questions")[0].text("topic") == "滑动窗口")
+
+        // Verify per-company disk cache round-trip.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Way2Offer-CTCompany-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = InterviewRepository(root: root)
+        try repo.write(parsed, path: InterviewLibrary.codetopCompanyCachePath(bytedance.id), create: true)
+        let cached = InterviewLibrary.loadCodeTopCompanyCatalogInfo(companyID: bytedance.id, libraryRoot: root)
+        #expect(cached.totalCount == 874)
+        #expect(cached.questions.count == 3)
+
+        // Start with a bank that already has LC #3 (global CodeTop #1 with a note).
+        let sol = InterviewAlgorithmSolution(name: "滑动窗口", note: "O(n)", code: "// code")
+        let initial: InterviewRecord = [
+            "schema_version": .number(1),
+            "projects": .array([]),
+            "questions": .array([
+                .object([
+                    "id": .string("CT-001"),
+                    "section": .string("算法"),
+                    "project_id": .null,
+                    "title": .string("无重复字符的最长子串"),
+                    "topic": .string("哈希表"),
+                    "algorithm_set": .string("CodeTop"),
+                    "codetop_rank": .number(1),
+                    "leetcode_id": .string("3"),
+                    "difficulty": .string("中等"),
+                    "solutions": .array([.object(sol.record)])
+                ])
+            ]),
+            "interviews": .array([])
+        ]
+
+        // Import ByteDance Top 3: LC #3 is reused without altering codetop_rank; #25 & #199 are added as CTC-1-*.
+        let imported = try InterviewLibrary.applyCodeTopCompanySelection(
+            to: initial,
+            company: bytedance,
+            topN: 3,
+            catalog: cached.questions
+        )
+        #expect(imported.reused == 1)
+        #expect(imported.added == 2)
+        #expect(imported.removed == 0)
+        let qs = imported.bank.records("questions").map(InterviewQuestion.init(raw:))
+        #expect(qs.count == 3)
+        let lc3 = try #require(qs.first { $0.id == "CT-001" })
+        #expect(lc3.codetopRank == 1)
+        #expect(lc3.solutions.count == 1)
+
+        // Lookup maps each question to exact ByteDance rank and frequency.
+        let ranks = InterviewLibrary.companyRankLookup(catalog: cached.questions, questions: qs)
+        #expect(ranks["CT-001"] == .init(rank: 1, frequency: 704))
+        let q25 = try #require(qs.first { $0.leetcodeID == "25" })
+        let q199 = try #require(qs.first { $0.leetcodeID == "199" })
+        #expect(ranks[q25.id] == .init(rank: 2, frequency: 307))
+        #expect(ranks[q199.id] == .init(rank: 3, frequency: 210))
+
+        // Annotate #199, then shrink to Top 1: #25 (untouched) is pruned, #199 (with note) & CT-001 are preserved.
+        var annotated = imported.bank
+        var cards = annotated.records("questions")
+        let idx199 = try #require(cards.firstIndex { $0.text("id") == q199.id })
+        cards[idx199]["solutions"] = .array([.object(sol.record)])
+        annotated["questions"] = .array(cards.map(InterviewValue.object))
+
+        let shrunk = try InterviewLibrary.applyCodeTopCompanySelection(
+            to: annotated,
+            company: bytedance,
+            topN: 1,
+            catalog: cached.questions
+        )
+        #expect(shrunk.removed == 1)
+        #expect(shrunk.keptWithNotes == 1)
+        let remainingIDs = Set(shrunk.bank.records("questions").map { $0.text("id") })
+        #expect(remainingIDs.contains("CT-001"))
+        #expect(remainingIDs.contains(q199.id))
+        #expect(!remainingIDs.contains(q25.id))
+    }
 }

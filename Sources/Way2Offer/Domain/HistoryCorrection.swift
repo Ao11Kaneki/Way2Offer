@@ -22,6 +22,7 @@ extension WorkspaceData {
             else { dayRecords?[key] = record }
         }
         taskNotes?.removeAll { $0.taskID == taskID && Calendar.current.isDate($0.day, inSameDayAs: day) }
+        reconcileOptionAllocations(for: taskID)
         return true
     }
 

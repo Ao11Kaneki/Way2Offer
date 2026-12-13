@@ -101,7 +101,9 @@ enum InterviewBankCatalog {
         let frequencyOrder = questions.sorted { a, b in
             if a.isAlgorithm && b.isAlgorithm {
                 let left = a.codetopRank ?? Int.max, right = b.codetopRank ?? Int.max
-                return left == right ? a.id.localizedStandardCompare(b.id) == .orderedAscending : left < right
+                if left != right { return left < right }
+                let leftHot = a.hot100Rank ?? Int.max, rightHot = b.hot100Rank ?? Int.max
+                return leftHot == rightHot ? a.id.localizedStandardCompare(b.id) == .orderedAscending : leftHot < rightHot
             }
             return a.seen == b.seen ? a.id.localizedStandardCompare(b.id) == .orderedAscending : a.seen > b.seen
         }
@@ -115,7 +117,9 @@ enum InterviewBankCatalog {
             }
         let algorithms = frequencyOrder.filter(\.isAlgorithm).sorted { a, b in
             let left = a.codetopRank ?? Int.max, right = b.codetopRank ?? Int.max
-            return left == right ? a.id.localizedStandardCompare(b.id) == .orderedAscending : left < right
+            if left != right { return left < right }
+            let leftHot = a.hot100Rank ?? Int.max, rightHot = b.hot100Rank ?? Int.max
+            return leftHot == rightHot ? a.id.localizedStandardCompare(b.id) == .orderedAscending : leftHot < rightHot
         }
         // Keep each entity's and algorithm's slots in a mixed pool; compare ranks within each section.
         var offsets: [String: Int] = [:]
@@ -383,7 +387,8 @@ enum InterviewBankExport {
         return url
     }
     static func owned(_ text: String) -> Bool {
-        text.hasPrefix("---\nway2offer: true\n")
+        let prefixes = ["---\nway2offer: true\n", "---\ncommitday: true\n", "---\ndailyquota: true\n"]
+        return prefixes.contains(where: text.hasPrefix)
             && ["bank-card", "bank-index", "bank-collection"].contains { text.contains("\ntype: \($0)\n") }
     }
     static func paths(in root: URL) throws -> Set<String> {
@@ -416,6 +421,7 @@ enum InterviewBankExport {
             if (try? String(contentsOf: url, encoding: .utf8)) != text { try text.write(to: url, atomically: true, encoding: .utf8) }
         }
         try prune(old.subtracting(current), in: root)
+        pruneOrphanedGeneratedFiles(keeping: current, in: root, enabledSections: enabledSections)
         try updateMemorizationFolders(current: current, previous: old, in: root)
         if let enabledSections {
             for dir in directories + [personalInterviewsDirectory] {
@@ -467,6 +473,38 @@ enum InterviewBankExport {
             if fm.fileExists(atPath: url.path), owned(try String(contentsOf: url, encoding: .utf8)) { try fm.removeItem(at: url) }
             let parent = url.deletingLastPathComponent()
             if parent != root, parent.deletingLastPathComponent() != root, let names = try? fm.contentsOfDirectory(atPath: parent.path), names.isEmpty { try fm.removeItem(at: parent) }
+        }
+    }
+    /// Removes untracked software-generated cards (such as iCloud "* 2.md" conflict copies
+    /// or legacy CommitDay/DailyQuota cards) inside managed bank directories, never touching user notes.
+    static func pruneOrphanedGeneratedFiles(keeping current: Set<String>, in root: URL, enabledSections: Set<InterviewSyncSection>?) {
+        let fm = FileManager.default
+        let base = root.resolvingSymlinksInPath().standardizedFileURL
+        let basePrefix = base.path + "/"
+        for directory in activeDirectories(for: enabledSections) {
+            let dirURL = base.appendingPathComponent(directory, isDirectory: true)
+            guard fm.fileExists(atPath: dirURL.path),
+                  let items = fm.enumerator(at: dirURL, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles]) else { continue }
+            var touchedParents: Set<URL> = []
+            for case let fileURL as URL in items {
+                guard let info = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { continue }
+                if info.isSymbolicLink == true { items.skipDescendants(); continue }
+                guard info.isRegularFile == true, fileURL.pathExtension == "md" else { continue }
+                let resolved = fileURL.resolvingSymlinksInPath().standardizedFileURL
+                guard resolved.path.hasPrefix(basePrefix) else { continue }
+                let relative = String(resolved.path.dropFirst(basePrefix.count))
+                guard !current.contains(relative) else { continue }
+                if let text = try? String(contentsOf: resolved, encoding: .utf8), owned(text) {
+                    try? fm.removeItem(at: resolved)
+                    touchedParents.insert(resolved.deletingLastPathComponent())
+                }
+            }
+            for parent in touchedParents where parent != dirURL && parent != base {
+                guard let names = try? fm.contentsOfDirectory(atPath: parent.path) else { continue }
+                if names.allSatisfy({ $0 == ".DS_Store" }) {
+                    try? fm.removeItem(at: parent)
+                }
+            }
         }
     }
     /// Removes previously generated bank files from a local mirror folder once

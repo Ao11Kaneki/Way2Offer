@@ -27,6 +27,7 @@ struct WorkspaceData: Codable, Equatable {
     var taskNotes: [TaskNote]?
     var dayRecords: [String: DayLearningRecord]?
     var taskWorkConversions: [TaskWorkConversion]?
+    var taskOptionAllocations: [TaskOptionAllocation]?
     // Only lightweight widget snapshots use this aggregate; the app derives
     // its count from the original daily records, including backfilled changes.
     var studyDaysBeforeCurrentDay: Int?

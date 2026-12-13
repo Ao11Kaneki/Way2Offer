@@ -292,7 +292,7 @@ struct TaskListView: View {
                     }.buttonStyle(DQButtonStyle())
                 } else {
                     Button { store.sheet = .leaveOn(viewingDate) } label: {
-                        Label(store.text("请假", "Take leave"), systemImage: "cup.and.saucer")
+                        Label(store.text("请假/休息", "Leave / Rest"), systemImage: "cup.and.saucer")
                     }.buttonStyle(DQButtonStyle())
                 }
                 Button { startBackfill() } label: {
@@ -461,8 +461,8 @@ struct TaskListView: View {
             Image(systemName: "moon.stars.fill")
                 .font(.system(size: 16))
                 .foregroundStyle(DayStatus.rest.color)
-            Text(store.text("已连续坚持学习 \(store.restStreakDays) 天，今天要休息一天吗？",
-                            "You've studied \(store.restStreakDays) days in a row. Take a rest day today?"))
+            Text(store.text("已连续达标 \(store.restStreakDays) 天，今天要休息一天吗？",
+                            "You've met your goal \(store.restStreakDays) days in a row. Take a rest day today?"))
                 .font(.system(size: 13, weight: .semibold))
             Spacer(minLength: 8)
             Button(store.text("继续学习", "Keep studying")) { store.dismissRestPromptToday() }

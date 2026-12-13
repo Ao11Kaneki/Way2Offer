@@ -5,17 +5,14 @@ extension WorkspaceData {
         restDays?.contains(Self.dayKey(date)) == true
     }
 
-    /// A day qualifies toward a 5-day streak if it was met/excellent, or if it
-    /// was missed while still recording actual study activity (> 0).
+    /// A day qualifies toward a rest streak only if it was met or excellent.
     func qualifiesForRestStreak(on date: Date) -> Bool {
         let day = Calendar.current.startOfDay(for: date)
         guard day < currentDay else { return false }
         switch status(on: day) {
         case .complete, .excellent:
             return true
-        case .missed:
-            return dayRecords?[Self.dayKey(day)]?.hasStudyActivity == true
-        case .leave, .rest, .neutral:
+        case .missed, .leave, .rest, .neutral:
             return false
         }
     }
@@ -37,18 +34,7 @@ extension WorkspaceData {
         guard restPromptDismissedDay != todayKey else { return false }
         let todayStatus = currentLearningRecord().status
         guard todayStatus != .complete && todayStatus != .excellent else { return false }
-
-        let calendar = Calendar.current
-        var hasMetOrExcellent = false
-        for offset in 1...5 {
-            guard let day = calendar.date(byAdding: .day, value: -offset, to: currentDay),
-                  qualifiesForRestStreak(on: day) else { return false }
-            let dayStatus = status(on: day)
-            if dayStatus == .complete || dayStatus == .excellent {
-                hasMetOrExcellent = true
-            }
-        }
-        return hasMetOrExcellent
+        return consecutiveQualifyingStudyDaysBeforeToday >= 5
     }
 
     @discardableResult

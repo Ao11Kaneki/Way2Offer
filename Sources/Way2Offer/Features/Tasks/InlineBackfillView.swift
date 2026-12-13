@@ -28,8 +28,9 @@ struct InlineBackfillDraft {
     var dirty = false
 
     static func amount(from text: String) -> Int? {
-        if text.isEmpty { return 0 }
-        guard let amount = Int(text), (0...1_000_000).contains(amount) else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty { return 0 }
+        guard let amount = Int(trimmed), (0...1_000_000).contains(amount) else { return nil }
         return amount
     }
 
@@ -133,6 +134,20 @@ struct InlineBackfillDraft {
 
     mutating func setOption(taskID: UUID, optionID: UUID, value: String) {
         optionInputs[taskID]?.amounts[optionID] = value
+        optionInputs[taskID]?.edited = true
+        dirty = true
+    }
+
+    mutating func stepUnassigned(taskID: UUID, delta: Int) {
+        let current = Self.amount(from: optionInputs[taskID]?.unassigned ?? "") ?? 0
+        let next = min(1_000_000, max(0, current + delta))
+        optionInputs[taskID]?.unassigned = String(next)
+        optionInputs[taskID]?.edited = true
+        dirty = true
+    }
+
+    mutating func setUnassigned(taskID: UUID, value: String) {
+        optionInputs[taskID]?.unassigned = value
         optionInputs[taskID]?.edited = true
         dirty = true
     }
@@ -315,12 +330,19 @@ struct InlineBackfillTaskRow: View {
                     .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(DQStyle.soft))
             }
             if let optDraft = draft.optionInputs[row.id] {
-                let nonZero = optDraft.options.compactMap { opt -> String? in
-                    let v = optDraft.values[opt.id, default: 0]
-                    return v > 0 ? "\(opt.title) \(v)" : nil
-                }
-                if !nonZero.isEmpty {
-                    Text(nonZero.joined(separator: " · "))
+                let parts: [String] = {
+                    var list = optDraft.options.compactMap { opt -> String? in
+                        let v = optDraft.values[opt.id, default: 0]
+                        return v > 0 ? "\(opt.title) \(v)" : nil
+                    }
+                    if let rawUnassigned = optDraft.unassigned,
+                       let rem = InlineBackfillDraft.amount(from: rawUnassigned), rem > 0 {
+                        list.append(store.text("未归属 \(rem)", "Unassigned \(rem)"))
+                    }
+                    return list
+                }()
+                if !parts.isEmpty {
+                    Text(parts.joined(separator: " · "))
                         .foregroundStyle(DQStyle.accent)
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .background(Capsule().fill(DQStyle.soft))
@@ -403,6 +425,26 @@ struct InlineBackfillTaskRow: View {
                             .textFieldStyle(.roundedBorder).multilineTextAlignment(.center)
                             .frame(width: 56).monospacedDigit()
                             Button { draft.stepOption(taskID: row.id, optionID: option.id, delta: step) } label: {
+                                Image(systemName: "plus").frame(width: 22, height: 22)
+                            }.buttonStyle(DQIconButtonStyle())
+                        }
+                    }
+                    if optDraft.unassigned != nil {
+                        Divider()
+                        HStack(spacing: 8) {
+                            Text(store.text("未归属", "Unassigned"))
+                                .font(.system(size: 12)).foregroundStyle(DQStyle.warning)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button { draft.stepUnassigned(taskID: row.id, delta: -step) } label: {
+                                Image(systemName: "minus").frame(width: 22, height: 22)
+                            }.buttonStyle(DQIconButtonStyle())
+                            TextField("0", text: Binding(
+                                get: { draft.optionInputs[row.id]?.unassigned ?? "" },
+                                set: { draft.setUnassigned(taskID: row.id, value: $0) }
+                            ))
+                            .textFieldStyle(.roundedBorder).multilineTextAlignment(.center)
+                            .frame(width: 56).monospacedDigit()
+                            Button { draft.stepUnassigned(taskID: row.id, delta: step) } label: {
                                 Image(systemName: "plus").frame(width: 22, height: 22)
                             }.buttonStyle(DQIconButtonStyle())
                         }

@@ -31,7 +31,7 @@ struct InterviewMemorizationReview: View {
                 Button {
                     store.perform {
                         try store.exportDailyMemorize(day: list.day)
-                        if let folder = store.localOutputFolder {
+                        if let folder = store.outputFolder ?? store.localOutputFolder {
                             NSWorkspace.shared.activateFileViewerSelecting([folder.appendingPathComponent("\(InterviewBankExport.listsDirectory)/\(store.memorizeDocName(for: list))")])
                         }
                     }

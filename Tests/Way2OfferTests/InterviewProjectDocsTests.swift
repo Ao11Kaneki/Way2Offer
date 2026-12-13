@@ -208,7 +208,8 @@ struct InterviewProjectDocsTests {
         #expect(docsAndBankPrompt.contains("way2offer-project-bootstrap/SKILL.md"))
         #expect(docsAndBankPrompt.contains("profiles/backend.md"))
         #expect(docsAndBankPrompt.contains("未登记文档"))
-        #expect(docsAndBankPrompt.contains("生成全景学习文档 + 写入 15 道互嵌题号项目题"))
+        #expect(docsAndBankPrompt.contains("生成全景学习文档"))
+        #expect(docsAndBankPrompt.contains("写入 15 道互嵌题号项目题"))
 
         let src = f.sourceDir.appendingPathComponent("QuotaHub.md")
         try "# QuotaHub".write(to: src, atomically: true, encoding: .utf8)

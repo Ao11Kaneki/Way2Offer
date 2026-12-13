@@ -40,8 +40,8 @@ struct PersonalInterviewListColumn: View {
                         icon: "person.text.rectangle",
                         title: interviews.isEmpty ? "还没有个人面经" : "没有匹配的场次",
                         detail: interviews.isEmpty
-                            ? "点击「导入面经」并开启「个人真实面经」，即可归档整场面试并单独统计个人出现次数。"
-                            : "试试换一个公司、岗位或题目关键词。"
+                            ? "导入面经时选择「个人真实面经」即可归档。"
+                            : "换个关键词试试。"
                     )
                     if interviews.isEmpty {
                         Button("导入个人面经") { openImport() }
@@ -192,8 +192,8 @@ struct PersonalInterviewDetailColumn: View {
             } else {
                 InterviewEmptyState(
                     icon: "doc.text.magnifyingglass",
-                    title: "选择一场个人面经开始复盘",
-                    detail: "右侧会按提问顺序展示本场面试官原问、对应标准答案与整场复盘笔记。"
+                    title: "选择一场个人面经",
+                    detail: ""
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }

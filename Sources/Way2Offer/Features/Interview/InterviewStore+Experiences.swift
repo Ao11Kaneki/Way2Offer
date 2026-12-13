@@ -107,7 +107,7 @@ extension InterviewStore {
 
     func deleteExperience(id: String, removeAssociatedQuestions: Bool = true) throws {
         let (repo, original) = try editableBank()
-        let activeIDs = Set(questions.filter { $0.isExperience && $0.experience == id }.map(\.id))
+        let activeIDs = Set(original.records("questions").filter { $0.text("section") == "实习/正职" && $0.text("experience_id") == id }.map { $0.text("id") })
         guard !sessions.contains(where: { $0.active && ($0.events.contains { activeIDs.contains($0.questionID) } || $0.plan?.items.contains(where: { activeIDs.contains($0) }) == true) }) else {
             throw InterviewError.message("该经历有题目正在面试中使用，请先结束该场面试。")
         }
@@ -116,10 +116,15 @@ extension InterviewStore {
         guard remaining.count != original.records("experiences").count else { return }
         bank["experiences"] = .array(remaining.map(InterviewValue.object))
         if removeAssociatedQuestions {
-            bank["questions"] = .array(original.records("questions").filter { !($0.text("section") == "实习/正职" && $0.text("experience_id") == id) }.map(InterviewValue.object))
-            if bank["memorization_bank_ids"] != nil {
-                bank["memorization_bank_ids"] = .strings(original.strings("memorization_bank_ids").filter { !activeIDs.contains($0) })
-            }
+            Self.removeQuestions(ids: activeIDs, from: &bank)
+        }
+        if case .array = bank["personal_interviews"] {
+            bank["personal_interviews"] = .array(bank.records("personal_interviews").map { iv -> InterviewValue in
+                var copy = iv
+                let eids = copy.strings("experience_ids")
+                if eids.contains(id) { copy["experience_ids"] = .strings(eids.filter { $0 != id }) }
+                return .object(copy)
+            })
         }
         try saveBank(bank, reason: .delete, repository: repo)
         var docRegistry = (try? InterviewExperienceDocs.load(from: repo.root)) ?? InterviewExperienceDocsRegistry()
@@ -129,7 +134,7 @@ extension InterviewStore {
                 removeCopiedExperienceDocFiles(for: doc, libraryRoot: repo.root)
             }
             docRegistry.documents.removeAll { $0.experienceID == id }
-            try? InterviewExperienceDocs.save(docRegistry, to: repo.root)
+            try InterviewExperienceDocs.save(docRegistry, to: repo.root)
         }
         bankDidChange(message: "实习/正职经历及关联文档已移除。")
     }
@@ -323,13 +328,13 @@ extension InterviewStore {
         case .outline:
             "仅执行「阶段 1 · 材料测绘与产出大纲」：只读扫描工作区全部素材（方案、周报答辩稿、脱敏代码/PR、压测与故障复盘），输出核心产出拆解、\(count) 题规划及「待确认事实清单」，保存至「实习正职文档/<名称>-测绘大纲.md」，本步不改 bank.json，等我确认后再继续。"
         case .docs:
-            "仅执行「阶段 2 · 全景复盘文档」：结合大纲与素材按 templates/实习正职复盘文档模板.md 撰写全景复盘文档并按 schemas/experience-docs.schema.json 登记到 data/experience-docs.json（copied 模式 stored_file 仅填相对实习正职文档/的文件名且含 added_at），动画 SVG：\(svgLine)。"
+            "仅执行「阶段 2 · 全景复盘文档」：结合大纲与素材按 templates/实习正职复盘文档模板.md 撰写全景复盘文档（全部活跃题号含第三部分抗压复盘题均须有对应讲解与 `📌 面试呼应`）并按 schemas/experience-docs.schema.json 登记到 data/experience-docs.json（copied 模式 stored_file 仅填相对实习正职文档/的文件名且含 added_at），动画 SVG：\(svgLine)。"
         case .bank:
-            "仅执行「阶段 3 · 取证写入同级题库与验收」：生成 \(count) 道高质量背诵版「实习/正职」题写入 data/bank.json（section 为 \"实习/正职\"，填 experience_id，project_id 为 null，seen_in 为 []，至少 2 条深挖追问；先备份且不写 .export-pending.json），运行 python3 tools/library.py validate 校验通过。"
+            "仅执行「阶段 3 · 取证写入同级题库与验收」：生成 \(count) 道高质量背诵版「实习/正职」题写入 data/bank.json（section 为 \"实习/正职\"，填 experience_id，project_id 为 null，seen_in 为 []，至少 2 条深挖追问；先备份且不写 .export-pending.json）；若已登记文档缺少对应章节与 `📌 面试呼应` 须同步补齐，最后运行 python3 tools/library.py validate --check-doc-coverage 校验通过。"
         case .allInOne:
-            "执行「一步全流程（\(mode.title)）」：按顺序完成材料测绘、\(mode == .bankOnly ? "写入 \(count) 道实习/正职题" : mode == .docsOnly ? "生成/对齐全景复盘文档" : "生成全景复盘文档 + 写入 \(count) 道互嵌题号的实习/正职题")（动画 SVG：\(svgLine)），写前备份并运行 library.py validate 验收。"
+            "执行「一步全流程（\(mode.title)）」：按顺序完成材料测绘、\(mode == .bankOnly ? "写入 \(count) 道实习/正职题" : mode == .docsOnly ? "生成/对齐全景复盘文档（全量活跃题均嵌 `📌 面试呼应`）" : "生成全景复盘文档 + 写入 \(count) 道互嵌题号的实习/正职题（100% 覆盖 `📌 面试呼应`）")（动画 SVG：\(svgLine)），写前备份并运行 python3 tools/library.py validate --check-doc-coverage 验收。"
         case .incrementalUpdate:
-            "执行「经历产出更新与增量同步（严禁覆盖重跑）」：扫描工作区新增素材与最新简历（优先读 data/resumes.json），复用已有文档 id 按受影响章节增量修订并更新 updated_at；既有题卡保原 id 与复习历史（user_edited 先列 diff 确认），新增考点从 max+1 分配 id 与 display_number，不再讲述的旧题标 status:\"deprecated\" 绝不硬删；更新 experiences[].last_synced_at 后运行 library.py validate。"
+            "执行「经历产出更新与增量同步（严禁覆盖重跑）」：扫描工作区新增素材与最新简历（优先读 data/resumes.json），复用已有文档 id 按受影响章节增量修订并更新 updated_at；既有题卡保原 id 与复习历史（user_edited 先列 diff 确认），新增考点从 max+1 分配 id 与 display_number 并同步补入文档章节与 `📌 面试呼应`，不再讲述的旧题标 status:\"deprecated\" 绝不硬删并移除文档呼应；更新 experiences[].last_synced_at 后运行 python3 tools/library.py validate --check-doc-coverage。"
         }
         let focusLine = focus.isEmpty ? "" : "\n- 额外考察重点：\(focus)"
 

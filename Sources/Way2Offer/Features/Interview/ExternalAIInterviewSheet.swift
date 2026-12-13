@@ -3,12 +3,19 @@ import SwiftUI
 
 struct ExternalAIInterviewSheet: View {
     @ObservedObject var store: InterviewStore
+    var initialJobDescriptionID: String? = nil
     var openSettings: (() -> Void)? = nil
+    var openImportReceipt: (() -> Void)? = nil
+    var openAgentWorkspace: (() -> Void)? = nil
+    var openManageJDs: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedProfileID = ""
     @State private var modelOverride = ""
+    @State private var companyName = ""
     @State private var role = ""
+    @State private var selectedJDSelection = "" // "" = none, "__new__" = paste new, else saved JD id
+    @State private var jobDescription = ""
     @State private var round: ExternalInterviewRound = .firstRound
     @State private var questionCount = 8
     @State private var topics: Set<ExternalInterviewTopic> = [.project, .fundamentals]
@@ -16,6 +23,8 @@ struct ExternalAIInterviewSheet: View {
     @State private var feedbackMode: ExternalInterviewFeedbackMode = .endSummary
     @State private var resumeSource: ExternalInterviewResumeSource = .inApp
     @State private var selectedResumeID = ""
+    @State private var selectedProjectIDs = Set<String>()
+    @State private var projectContextPayload: (text: String, groundedCount: Int) = ("", 0)
     @State private var selectedExperienceIDs = Set<String>()
     @State private var pressureVerify = false
     @State private var extraFocus = ""
@@ -38,9 +47,18 @@ struct ExternalAIInterviewSheet: View {
         return selectedProfile?.model.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
-    private var canStartInApp: Bool {
+    private var modelReadyForInApp: Bool {
         guard let profile = selectedProfile else { return false }
         return InterviewAIClient.requestURL(for: profile.asSettings) != nil && !effectiveModelName.isEmpty
+    }
+
+    private var resumeReadyForInApp: Bool {
+        if case .embedded = activeResumePayload { return true }
+        return false
+    }
+
+    private var canStartInApp: Bool {
+        modelReadyForInApp && resumeReadyForInApp
     }
 
     private var selectedResume: InterviewResume? {
@@ -86,8 +104,14 @@ struct ExternalAIInterviewSheet: View {
         return String(blocks.joined(separator: "\n\n").prefix(6000))
     }
 
+    private var selectedSavedJD: InterviewJobDescription? {
+        guard !selectedJDSelection.isEmpty, selectedJDSelection != "__new__" else { return nil }
+        return store.jobDescriptions.first { $0.id == selectedJDSelection }
+    }
+
     private var config: ExternalInterviewConfig {
         ExternalInterviewConfig(
+            companyName: companyName,
             role: role,
             round: round,
             questionCount: questionCount,
@@ -95,6 +119,8 @@ struct ExternalAIInterviewSheet: View {
             followUp: followUp,
             feedbackMode: feedbackMode,
             extraFocus: extraFocus,
+            jobDescription: selectedJDSelection.isEmpty ? "" : jobDescription,
+            projectContext: projectContextPayload.text,
             experienceContext: experienceContextText,
             pressureVerify: pressureVerify
         )
@@ -123,16 +149,9 @@ struct ExternalAIInterviewSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 10) {
                 FormHeading(title: "自由 AI 模拟面试")
-                Text("软件内直连 / 外部 AI 通用")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(DQStyle.accent)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(DQStyle.soft, in: Capsule())
                 Spacer()
                 Button { dismiss() } label: { Image(systemName: "xmark") }.buttonStyle(DQIconButtonStyle())
             }
-            Text("可直接调用已配置的 API 在软件内实时面试并归档复盘，也可一键复制提示词粘给任意外部 AI。")
-                .font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
 
             HStack(alignment: .top, spacing: 16) {
                 configColumn.frame(width: 372)
@@ -150,15 +169,30 @@ struct ExternalAIInterviewSheet: View {
             role = store.role
             selectedProfileID = store.activeAIProfileID
             modelOverride = store.activeAIProfile.model
+            if let initialID = initialJobDescriptionID,
+               let jd = store.jobDescriptions.first(where: { $0.id == initialID }) {
+                selectedJDSelection = jd.id
+                jobDescription = jd.content
+                if !jd.company.isEmpty { companyName = jd.company }
+                if !jd.role.isEmpty { role = jd.role }
+            }
             if let first = store.resumes.first {
                 selectedResumeID = first.id
                 resumeSource = .inApp
             } else {
                 resumeSource = .manualUpload
             }
+            selectedProjectIDs = Set(store.projects.compactMap { project in
+                let pid = project.text("id")
+                return projectGroundingBadge(for: pid).hasSource ? pid : nil
+            })
+            reloadProjectContext()
         }
         .task(id: "\(resumeSource.rawValue)|\(selectedResumeID)|\(store.resumes.count)") {
             reloadResumePayload()
+        }
+        .task(id: "\(selectedProjectIDs.sorted().joined(separator: ","))|\(store.projects.count)|\(store.projectDocs.documents.count)") {
+            reloadProjectContext()
         }
         .fileImporter(
             isPresented: $importingResume,
@@ -185,10 +219,18 @@ private extension ExternalAIInterviewSheet {
             VStack(alignment: .leading, spacing: 12) {
                 modelPickerSection
 
-                VStack(alignment: .leading, spacing: 6) {
-                    FieldLabel(title: "目标岗位")
-                    TextField("例如：后端工程师 / Go 开发", text: $role).dqInput()
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        FieldLabel(title: "目标公司（可选）")
+                        TextField("如：字节跳动", text: $companyName).dqInput()
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        FieldLabel(title: "目标岗位")
+                        TextField("如：后端工程师", text: $role).dqInput()
+                    }
                 }
+
+                jobDescriptionSection
 
                 VStack(alignment: .leading, spacing: 6) {
                     FieldLabel(title: "面试风格")
@@ -244,6 +286,8 @@ private extension ExternalAIInterviewSheet {
 
                 resumeSection
 
+                projectGroundingSection
+
                 if !store.experiences.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         FieldLabel(title: "附加实习/正职上下文（可选）")
@@ -281,6 +325,94 @@ private extension ExternalAIInterviewSheet {
 }
 
 private extension ExternalAIInterviewSheet {
+    var jobDescriptionSection: some View {
+        let normalizedJD = ExternalAIInterviewPrompt.normalizeJobDescription(jobDescription)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                FieldLabel(title: "岗位 JD（可选）")
+                Spacer()
+                if let openManageJDs {
+                    Button("管理 JD…") {
+                        dismiss()
+                        openManageJDs()
+                    }
+                    .font(.system(size: 11))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(DQStyle.accent)
+                }
+                if let saved = selectedSavedJD {
+                    Button {
+                        store.perform {
+                            try store.deleteJobDescription(saved)
+                            selectedJDSelection = ""
+                            jobDescription = ""
+                        }
+                    } label: {
+                        Image(systemName: "trash").font(.system(size: 11))
+                    }
+                    .buttonStyle(DQIconButtonStyle())
+                    .help("删除这条已保存的岗位 JD")
+                }
+            }
+            Picker("选择岗位 JD", selection: $selectedJDSelection) {
+                Text("不附加 JD").tag("")
+                Text("粘贴新 JD（使用后自动保存）").tag("__new__")
+                if !store.jobDescriptions.isEmpty {
+                    Divider()
+                    ForEach(store.jobDescriptions) { jd in
+                        Text(jd.displayTitle).tag(jd.id)
+                    }
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .onChange(of: selectedJDSelection) { _, newValue in
+                if newValue.isEmpty {
+                    jobDescription = ""
+                } else if newValue == "__new__" {
+                    if selectedSavedJD != nil || store.jobDescriptions.contains(where: { $0.content == jobDescription }) {
+                        jobDescription = ""
+                    }
+                } else if let jd = store.jobDescriptions.first(where: { $0.id == newValue }) {
+                    jobDescription = jd.content
+                    if !jd.company.isEmpty { companyName = jd.company }
+                    if !jd.role.isEmpty { role = jd.role }
+                }
+            }
+
+            if !selectedJDSelection.isEmpty {
+                TextEditor(text: $jobDescription)
+                    .font(.system(size: 12)).lineSpacing(3)
+                    .scrollContentBackground(.hidden)
+                    .frame(height: 108)
+                    .padding(6)
+                    .background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DQStyle.line))
+                    .overlay(alignment: .topLeading) {
+                        if jobDescription.isEmpty {
+                            Text("粘贴岗位职责与任职要求，开始面试或复制提示词后自动保存，后续可直接选用…")
+                                .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
+                                .padding(.horizontal, 11).padding(.top, 12)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                HStack(spacing: 6) {
+                    if normalizedJD.text.isEmpty {
+                        Text("未填写内容时将按通用简历面试进行。")
+                            .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                    } else {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(DQStyle.success).font(.system(size: 11))
+                        Text(normalizedJD.truncated
+                             ? "已载入 JD（超长已截断至 \(normalizedJD.text.count) 字），使用后自动保存"
+                             : "已载入 JD（\(normalizedJD.text.count) 字），使用后自动保存")
+                            .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                    }
+                }
+            }
+        }
+        .padding(12).dqCard(radius: 10)
+    }
+
     var resumeSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             FieldLabel(title: "简历来源")
@@ -313,9 +445,8 @@ private extension ExternalAIInterviewSheet {
                     resumeStatusBadge
                 }
             } else {
-                Text("提示词已内置防幻觉门控：把提示词与简历一起发给外部 AI；若未附简历，AI 会先提醒你上传再出第 1 题。")
+                Text("请将提示词与简历一并发给外部 AI。")
                     .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(12).dqCard(radius: 10)
@@ -328,8 +459,8 @@ private extension ExternalAIInterviewSheet {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(DQStyle.success).font(.system(size: 11))
                 Text(truncated
-                     ? "已提取简历正文（截断至 \(text.count) 字），将自动嵌入提示词。"
-                     : "已提取简历正文（\(text.count) 字），将自动嵌入提示词。")
+                     ? "已提取简历正文（截断至 \(text.count) 字）"
+                     : "已提取简历正文（\(text.count) 字）")
                     .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -345,13 +476,93 @@ private extension ExternalAIInterviewSheet {
                     Button {
                         NSWorkspace.shared.activateFileViewerSelecting([url])
                     } label: {
-                        Label("在 Finder 中显示简历文件（方便拖给外部 AI）", systemImage: "folder")
+                        Label("在 Finder 中显示简历", systemImage: "folder")
                             .font(.system(size: 11))
                     }
                     .buttonStyle(DQButtonStyle())
                 }
             }
         }
+    }
+
+    var projectGroundingSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                FieldLabel(title: "项目实现依据（用于真实架构评判）")
+                Spacer()
+                if let openAgentWorkspace {
+                    Button(store.projects.isEmpty ? "去登记项目…" : "补充文档…") {
+                        dismiss()
+                        openAgentWorkspace()
+                    }
+                    .font(.system(size: 11))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(DQStyle.accent)
+                }
+            }
+            if store.projects.isEmpty {
+                Text("暂未登记项目或全景学习文档；当前将仅依据简历与通用工程最佳实践追问及评判，复盘项目建议将标注为通用参考。")
+                    .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ForEach(store.projects.indices, id: \.self) { idx in
+                    let project = store.projects[idx]
+                    let pid = project.text("id")
+                    let badge = projectGroundingBadge(for: pid)
+                    HStack(spacing: 6) {
+                        Toggle(project.text("name").isEmpty ? pid : project.text("name"), isOn: Binding(
+                            get: { selectedProjectIDs.contains(pid) },
+                            set: { if $0 { selectedProjectIDs.insert(pid) } else { selectedProjectIDs.remove(pid) } }
+                        ))
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 12))
+                        Spacer(minLength: 4)
+                        Text(badge.label)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(badge.color)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(badge.color.opacity(0.10), in: Capsule())
+                    }
+                }
+                if projectContextPayload.groundedCount > 0 {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(DQStyle.success).font(.system(size: 11))
+                        Text("已挂载 \(projectContextPayload.groundedCount) 个项目的真实依据（\(projectContextPayload.text.count) 字），复盘将对照该实现评判")
+                            .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Text("未勾选含全景文档或题库的项目，项目题将仅按简历与通用工程逻辑评判。")
+                        .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(12).dqCard(radius: 10)
+    }
+
+    func projectGroundingBadge(for projectID: String) -> (label: String, color: Color, hasSource: Bool) {
+        if let root = store.root,
+           store.projectDocs(for: projectID).contains(where: {
+               InterviewProjectDocs.resolvedSourceURL(for: $0, libraryRoot: root) != nil
+           }) {
+            return ("全景文档", DQStyle.success, true)
+        }
+        let qCount = store.questions.filter { $0.section == "项目" && $0.project == projectID && $0.prepared }.count
+        if qCount > 0 {
+            return ("题库 \(qCount) 题", DQStyle.accent, true)
+        }
+        return ("无文档/题卡", Color.orange, false)
+    }
+
+    func reloadProjectContext() {
+        projectContextPayload = ExternalAIInterviewPrompt.buildProjectContext(
+            selectedIDs: selectedProjectIDs,
+            projects: store.projects,
+            projectDocs: store.projectDocs.documents,
+            questions: store.questions,
+            libraryRoot: store.root
+        )
     }
 }
 
@@ -396,6 +607,15 @@ private extension ExternalAIInterviewSheet {
                 }
                 .buttonStyle(DQButtonStyle())
             }
+            if let openImportReceipt {
+                Button {
+                    dismiss()
+                    openImportReceipt()
+                } label: {
+                    Label("导入外部回执", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(DQButtonStyle())
+            }
             Button {
                 copyPrompt()
             } label: {
@@ -410,6 +630,9 @@ private extension ExternalAIInterviewSheet {
             .buttonStyle(DQButtonStyle(prominent: true))
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!canStartInApp)
+            .help(resumeReadyForInApp
+                  ? "使用上方直连模型在软件内开始面试"
+                  : "软件内直连需要可提取文本的软件内简历；手动上传或扫描件请使用「复制给外部 AI」")
         }
     }
 
@@ -461,7 +684,7 @@ private extension ExternalAIInterviewSheet {
                     Task { await runConnectionTest() }
                 }
                 .buttonStyle(DQButtonStyle())
-                .disabled(testingConnection || !canStartInApp)
+                .disabled(testingConnection || !modelReadyForInApp)
             }
             if let connectionResult {
                 HStack(spacing: 6) {
@@ -474,8 +697,12 @@ private extension ExternalAIInterviewSheet {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if !canStartInApp {
+            if !modelReadyForInApp {
                 Text("尚未配置有效 API 接口或模型名；请先在设置中配置，或直接点击「复制给外部 AI」。")
+                    .font(.system(size: 11)).foregroundStyle(Color.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if !resumeReadyForInApp {
+                Text("软件内直连需要可提取文本的软件内简历；当前为手动上传或扫描件，请先导入文本/PDF 简历，或点「复制给外部 AI」。")
                     .font(.system(size: 11)).foregroundStyle(Color.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -499,13 +726,18 @@ private extension ExternalAIInterviewSheet {
     }
 
     func startInAppInterview() {
+        guard resumeReadyForInApp else {
+            localError = "软件内直连需要可提取文本的软件内简历；当前为手动上传或扫描件，请点「复制给外部 AI」。"
+            return
+        }
         do {
             localError = nil
             try store.startFreeInterview(
                 config: config,
                 resume: activeResumePayload,
                 profileID: selectedProfile?.id,
-                modelOverride: effectiveModelName
+                modelOverride: effectiveModelName,
+                jobDescriptionID: selectedSavedJD?.id
             )
             dismiss()
         } catch {
@@ -530,11 +762,33 @@ private extension ExternalAIInterviewSheet {
     }
 
     func copyPrompt() {
+        var savedJDID = selectedSavedJD?.id
+        if config.hasJobDescription,
+           let saved = store.saveJobDescription(
+               existingID: selectedSavedJD?.id,
+               company: config.normalizedCompanyName,
+               role: config.normalizedRole,
+               content: config.jobDescription
+           ) {
+            selectedJDSelection = saved.id
+            savedJDID = saved.id
+        }
+        let resumeTitle: String? = switch activeResumePayload {
+        case .embedded(let title, _, _): title
+        case .requiresUpload(let title, _): title
+        }
+        store.rememberExternalInterviewDraft(
+            config: config,
+            resumeTitle: resumeTitle,
+            jobDescriptionID: savedJDID
+        )
         NSPasteboard.general.clearContents()
         let ok = NSPasteboard.general.setString(generatedPrompt, forType: .string)
         copied = ok
         if ok {
-            store.notice = "已复制外部 AI 模拟面试提示词"
+            store.notice = config.hasJobDescription
+                ? "已复制提示词并保存 JD，面试结束后可点「导入外部回执」归档复盘"
+                : "已复制外部 AI 提示词，面试结束后可点「导入外部回执」归档复盘"
             Task {
                 try? await Task.sleep(for: .seconds(2))
                 copied = false

@@ -5,7 +5,6 @@ struct Way2OfferApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store: QuotaStore
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage(DQAppearance.storageKey) private var storedAppearance = ""
 
     init() {
         _store = StateObject(wrappedValue: AppWorkspace.store)
@@ -17,7 +16,6 @@ struct Way2OfferApp: App {
                 .modifier(MainWindowLifecycle(delegate: appDelegate))
                 .frame(minWidth: 760, minHeight: 560)
                 .tint(DQStyle.accent)
-                .preferredColorScheme(DQAppearance(rawValue: storedAppearance)?.colorScheme)
                 .environment(\.locale, store.language.locale)
                 .onOpenURL { url in
                     appDelegate.handleOpenURL(url)
@@ -80,8 +78,8 @@ struct Way2OfferApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                store.advanceDay(to: Date())
                 store.importPendingWidgetActions()
+                store.advanceDay(to: Date())
             }
         }
     }

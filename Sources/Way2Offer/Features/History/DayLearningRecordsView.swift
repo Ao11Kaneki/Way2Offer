@@ -24,7 +24,7 @@ struct DayLearningRecordsView: View {
                 }
                 Spacer()
                 if workspace == nil, let onLeave, store.leave(on: date) == nil, !store.isRestDay(on: date) {
-                    Button(store.text("请假", "Take leave")) { onLeave(date) }
+                    Button(store.text("请假/休息", "Leave / Rest")) { onLeave(date) }
                         .buttonStyle(DQButtonStyle())
                 }
                 if canEdit, let onBackfill {

@@ -132,7 +132,7 @@ struct InterviewResumeListColumn: View {
                     InterviewEmptyState(
                         icon: "doc.text",
                         title: "还没有导入简历",
-                        detail: "支持 PDF、Markdown、文本和图片，可直接拖入此处或点击导入。"
+                        detail: "支持拖入 PDF、Markdown、文本或图片。"
                     )
                     Button("选择简历文件…") { picker = true }
                         .buttonStyle(DQButtonStyle(prominent: true))
@@ -249,7 +249,7 @@ struct InterviewResumeDetailColumn: View {
                         HStack(spacing: 2) {
                             Button { zoomCommand = .out } label: { Image(systemName: "minus.magnifyingglass") }
                                 .buttonStyle(DQIconButtonStyle()).help("缩小")
-                            Button { zoomCommand = .fit } label: { Image(systemName: "arrow.up.left.and.arrow.down.right.magnifyingglass") }
+                            Button { zoomCommand = .fit } label: { Image(systemName: "1.magnifyingglass") }
                                 .buttonStyle(DQIconButtonStyle()).help("适应宽度")
                             Button { zoomCommand = .in } label: { Image(systemName: "plus.magnifyingglass") }
                                 .buttonStyle(DQIconButtonStyle()).help("放大")
@@ -282,7 +282,7 @@ struct InterviewResumeDetailColumn: View {
                 InterviewEmptyState(
                     icon: "doc.text",
                     title: "选择或导入一份简历",
-                    detail: "导入后的简历会托管保存在软件资料库内，随时快速翻阅。"
+                    detail: ""
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }

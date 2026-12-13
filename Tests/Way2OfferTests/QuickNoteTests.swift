@@ -91,7 +91,7 @@ struct QuickNoteTests {
         #expect(prompt.contains("仅记录了标题"))
     }
 
-    @Test func windowManagerSupportsMultipleMovableFloatingWindowsAndPinToggle() {
+    @Test func windowManagerSupportsMultipleMovableFloatingWindowsAndCollapseToggle() {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("way2offer-notewin-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -103,15 +103,75 @@ struct QuickNoteTests {
         let a = manager.createAndOpenWindow(noteStore: noteStore, interview: interview, quota: quota)
         let b = manager.createAndOpenWindow(noteStore: noteStore, interview: interview, quota: quota)
         #expect(manager.openNoteIDs == [a.id, b.id])
-        #expect(!manager.isPinned(a.id))
+        #expect(!manager.isCollapsed(a.id))
 
-        manager.togglePin(for: a.id)
-        #expect(manager.isPinned(a.id))
-        manager.togglePin(for: a.id)
-        #expect(!manager.isPinned(a.id))
+        manager.toggleCollapse(for: a.id)
+        #expect(manager.isCollapsed(a.id))
+        manager.toggleCollapse(for: a.id)
+        #expect(!manager.isCollapsed(a.id))
 
         manager.closeWindow(for: a.id)
         manager.closeWindow(for: b.id)
         #expect(manager.openNoteIDs.isEmpty)
+    }
+
+    @Test func bodyEditorPreservesIMEMarkedTextAndCaretPosition() {
+        var reported: [String] = []
+        let coordinator = QuickNoteBodyEditor.Coordinator(
+            lastReportedText: "Hello world",
+            typingAttributes: [:],
+            onTextChange: { reported.append($0) }
+        )
+
+        let textView = QuickNoteNSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        textView.string = "Hello world"
+        textView.setSelectedRange(NSRange(location: 5, length: 0))
+
+        // Mid-text cursor stays put when the store echoes back the same content.
+        coordinator.applyExternalText("Hello world", to: textView)
+        #expect(textView.selectedRange() == NSRange(location: 5, length: 0))
+
+        // Active IME composition (marked text) must neither emit to the store nor be overwritten.
+        textView.setMarkedText("nihao", selectedRange: NSRange(location: 5, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(textView.hasMarkedText())
+        coordinator.textDidChange(Notification(name: NSText.didChangeNotification, object: textView))
+        #expect(reported.isEmpty)
+
+        coordinator.applyExternalText("stale external text", to: textView)
+        #expect(textView.hasMarkedText())
+        #expect(textView.string == "Hellonihao world")
+
+        // Committing the IME candidate clears marked text and reports the final text once.
+        textView.insertText("你好", replacementRange: textView.markedRange())
+        #expect(!textView.hasMarkedText())
+        coordinator.textDidChange(Notification(name: NSText.didChangeNotification, object: textView))
+        #expect(reported == ["Hello你好 world"])
+
+        // Editor views must not trigger window drag when clicking/selecting inside.
+        #expect(!textView.mouseDownCanMoveWindow)
+        #expect(!QuickNoteScrollView().mouseDownCanMoveWindow)
+        #expect(!QuickNoteTitleNSTextField().mouseDownCanMoveWindow)
+    }
+
+    @Test func titleFieldSkipsSubmitDuringIMEMarkedText() {
+        var submitted = 0
+        let coordinator = QuickNoteTitleField.Coordinator(
+            lastReportedText: "",
+            onTextChange: { _ in },
+            onSubmit: { submitted += 1 }
+        )
+
+        let field = QuickNoteTitleNSTextField()
+        let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 30))
+        editor.setMarkedText("ceshi", selectedRange: NSRange(location: 5, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+
+        let handledDuringIME = coordinator.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        #expect(!handledDuringIME)
+        #expect(submitted == 0)
+
+        editor.unmarkText()
+        let handledAfterCommit = coordinator.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        #expect(handledAfterCommit)
+        #expect(submitted == 1)
     }
 }

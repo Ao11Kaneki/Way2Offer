@@ -1,21 +1,81 @@
 import AppKit
+import Combine
 import SwiftUI
+
+enum QuickNoteWindowGeometry {
+    static let collapsedHeight: CGFloat = 40
+    static let expandedMinSize = NSSize(width: 320, height: 260)
+    static let collapsedMinWidth: CGFloat = 260
+
+    static func collapsedFrame(from current: NSRect, height: CGFloat = collapsedHeight) -> NSRect {
+        NSRect(x: current.minX, y: current.maxY - height, width: max(current.width, collapsedMinWidth), height: height)
+    }
+
+    static func expandedFrame(
+        from current: NSRect,
+        restoredHeight: CGFloat,
+        minSize: NSSize = expandedMinSize,
+        visibleFrame: NSRect?
+    ) -> NSRect {
+        let targetHeight = max(restoredHeight, minSize.height)
+        let clampedHeight = visibleFrame.map { min(targetHeight, max(minSize.height, $0.height - 24)) } ?? targetHeight
+        let clampedWidth = max(current.width, minSize.width)
+        var originY = current.maxY - clampedHeight
+        if let visibleFrame {
+            originY = max(visibleFrame.minY + 12, originY)
+        }
+        return NSRect(x: current.minX, y: originY, width: clampedWidth, height: clampedHeight)
+    }
+}
+
+private final class QuickNoteNSWindow: NSWindow {
+    var onMiniaturize: (() -> Void)?
+    var onExpandIfCollapsed: (() -> Bool)?
+
+    override func miniaturize(_ sender: Any?) {
+        if let onMiniaturize {
+            onMiniaturize()
+        } else {
+            super.miniaturize(sender)
+        }
+    }
+
+    override func zoom(_ sender: Any?) {
+        if onExpandIfCollapsed?() == true { return }
+        super.zoom(sender)
+    }
+}
 
 /// Manages multiple independent, freely movable native macOS windows for individual sticky notes.
 @MainActor
 final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate {
     @Published private(set) var openNoteIDs: Set<UUID> = []
-    @Published private(set) var pinnedNoteIDs: Set<UUID> = []
+    @Published private(set) var collapsedNoteIDs: Set<UUID> = []
 
-    private var windows: [UUID: NSWindow] = [:]
+    private var windows: [UUID: QuickNoteNSWindow] = [:]
+    private var expandedHeights: [UUID: CGFloat] = [:]
     private var cascadeOffset: CGFloat = 0
+    private var lastFocusedNoteID: UUID?
+    private weak var lastNoteStore: QuickNoteStore?
+    private var appLifecycleCancellables: Set<AnyCancellable> = []
+
+    override init() {
+        super.init()
+        let center = NotificationCenter.default
+        center.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in self?.syncAllWindowLevels(appActive: true) }
+            .store(in: &appLifecycleCancellables)
+        center.publisher(for: NSApplication.didResignActiveNotification)
+            .sink { [weak self] _ in self?.syncAllWindowLevels(appActive: false) }
+            .store(in: &appLifecycleCancellables)
+    }
 
     func isOpen(_ noteID: UUID) -> Bool {
         openNoteIDs.contains(noteID)
     }
 
-    func isPinned(_ noteID: UUID) -> Bool {
-        pinnedNoteIDs.contains(noteID)
+    func isCollapsed(_ noteID: UUID) -> Bool {
+        collapsedNoteIDs.contains(noteID)
     }
 
     func openWindow(
@@ -24,15 +84,18 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
         interview: InterviewStore,
         quota: QuotaStore
     ) {
+        lastNoteStore = noteStore
         if let existing = windows[noteID] {
             if existing.isMiniaturized { existing.deminiaturize(nil) }
-            existing.makeKeyAndOrderFront(nil)
+            if collapsedNoteIDs.contains(noteID) { toggleCollapse(for: noteID) }
+            syncWindowLevel(for: noteID)
+            activateWindow(existing, noteID: noteID)
             return
         }
 
         let initialSize = NSSize(width: 400, height: 390)
         let origin = nextWindowOrigin(size: initialSize)
-        let window = NSWindow(
+        let window = QuickNoteNSWindow(
             contentRect: NSRect(origin: origin, size: initialSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -43,9 +106,18 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.tabbingMode = .disallowed
-        window.contentMinSize = NSSize(width: 320, height: 260)
+        window.backgroundColor = DQStyle.adaptiveNSColor(light: 0xFFFFFF, dark: 0x141F33)
+        window.minSize = QuickNoteWindowGeometry.expandedMinSize
         window.title = noteStore.note(id: noteID)?.displayTitle ?? "便签"
         window.delegate = self
+        window.onMiniaturize = { [weak self] in
+            self?.toggleCollapse(for: noteID)
+        }
+        window.onExpandIfCollapsed = { [weak self] in
+            guard let self, self.collapsedNoteIDs.contains(noteID) else { return false }
+            self.toggleCollapse(for: noteID)
+            return true
+        }
 
         let content = QuickNoteFloatingWindowView(
             noteID: noteID,
@@ -62,7 +134,8 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
         window.contentView = hosting
         windows[noteID] = window
         openNoteIDs.insert(noteID)
-        window.makeKeyAndOrderFront(nil)
+        syncWindowLevel(for: noteID)
+        activateWindow(window, noteID: noteID)
     }
 
     @discardableResult
@@ -79,33 +152,86 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
 
     func closeWindow(for noteID: UUID) {
         guard let window = windows.removeValue(forKey: noteID) else { return }
+        window.makeFirstResponder(nil)
+        lastNoteStore?.flushPendingSave()
         openNoteIDs.remove(noteID)
-        pinnedNoteIDs.remove(noteID)
+        collapsedNoteIDs.remove(noteID)
+        expandedHeights.removeValue(forKey: noteID)
+        window.onMiniaturize = nil
+        window.onExpandIfCollapsed = nil
         window.delegate = nil
         window.close()
     }
 
-    func togglePin(for noteID: UUID) {
+    func toggleCollapse(for noteID: UUID) {
         guard let window = windows[noteID] else { return }
-        if pinnedNoteIDs.contains(noteID) {
-            pinnedNoteIDs.remove(noteID)
-            window.level = .normal
+        if collapsedNoteIDs.contains(noteID) {
+            collapsedNoteIDs.remove(noteID)
+            let restoredHeight = expandedHeights[noteID] ?? 390
+            let visible = (window.screen ?? NSScreen.main)?.visibleFrame
+            let target = QuickNoteWindowGeometry.expandedFrame(
+                from: window.frame,
+                restoredHeight: restoredHeight,
+                visibleFrame: visible
+            )
+            window.minSize = QuickNoteWindowGeometry.expandedMinSize
+            window.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            window.setFrame(target, display: true, animate: false)
         } else {
-            pinnedNoteIDs.insert(noteID)
-            window.level = .floating
+            window.makeFirstResponder(nil)
+            lastNoteStore?.flushPendingSave()
+            expandedHeights[noteID] = max(window.frame.height, QuickNoteWindowGeometry.expandedMinSize.height)
+            collapsedNoteIDs.insert(noteID)
+            let h = QuickNoteWindowGeometry.collapsedHeight
+            window.minSize = NSSize(width: QuickNoteWindowGeometry.collapsedMinWidth, height: h)
+            window.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: h)
+            let target = QuickNoteWindowGeometry.collapsedFrame(from: window.frame, height: h)
+            window.setFrame(target, display: true, animate: false)
         }
     }
 
     func updateWindowTitle(for noteID: UUID, title: String) {
-        windows[noteID]?.title = title
+        guard let window = windows[noteID], window.title != title else { return }
+        window.title = title
     }
 
     func windowWillClose(_ notification: Notification) {
         guard let closed = notification.object as? NSWindow,
               let match = windows.first(where: { $0.value === closed })?.key else { return }
+        closed.makeFirstResponder(nil)
+        lastNoteStore?.flushPendingSave()
         windows.removeValue(forKey: match)
         openNoteIDs.remove(match)
-        pinnedNoteIDs.remove(match)
+        collapsedNoteIDs.remove(match)
+        expandedHeights.removeValue(forKey: match)
+    }
+
+    private func syncWindowLevel(for noteID: UUID, appActive: Bool? = nil) {
+        guard let window = windows[noteID] else { return }
+        let active = appActive ?? (NSApp?.isActive ?? true)
+        // Stay above Way2Offer's main window while active; drop to normal when switching to other apps.
+        window.level = active ? .floating : .normal
+    }
+
+    private func syncAllWindowLevels(appActive: Bool) {
+        for noteID in windows.keys {
+            syncWindowLevel(for: noteID, appActive: appActive)
+        }
+    }
+
+    private func activateWindow(_ window: NSWindow, noteID: UUID) {
+        lastFocusedNoteID = noteID
+        NSApp?.activate()
+        window.makeKeyAndOrderFront(nil)
+        // Re-assert key focus on the next tick so dismissing a SwiftUI popover cannot steal it back.
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window,
+                  self.lastFocusedNoteID == noteID,
+                  self.windows[noteID] === window,
+                  window.isVisible else { return }
+            NSApp?.activate()
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 
     private func nextWindowOrigin(size: NSSize) -> NSPoint {
@@ -128,41 +254,54 @@ private struct QuickNoteFloatingWindowView: View {
     @EnvironmentObject private var quota: QuotaStore
     @State private var showAgentPrompt = false
     @State private var confirmDelete = false
+    @State private var focusBridge = QuickNoteFocusBridge()
 
     private var note: QuickNote? { noteStore.note(id: noteID) }
-    private var pinned: Bool { windowManager.isPinned(noteID) }
+    private var collapsed: Bool { windowManager.isCollapsed(noteID) }
 
     var body: some View {
         Group {
             if let note {
                 VStack(spacing: 0) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         Spacer().frame(width: 66)
-                        Text(note.dayKey)
-                            .font(.system(size: 11, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(DQStyle.secondary)
-                            .padding(.horizontal, 7).padding(.vertical, 2)
-                            .background(DQStyle.track, in: Capsule())
-                        Spacer(minLength: 4)
+                        if collapsed {
+                            Text(note.displayTitle)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(DQStyle.ink)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 4)
+                            Button {
+                                windowManager.toggleCollapse(for: noteID)
+                            } label: {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                            }
+                            .buttonStyle(DQIconButtonStyle())
+                            .help("展开便签")
+                        } else {
+                            Text(note.dayKey)
+                                .font(.system(size: 11, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(DQStyle.secondary)
+                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                .background(DQStyle.track, in: Capsule())
+                            Spacer(minLength: 4)
+                        }
                         Button {
                             showAgentPrompt = true
                         } label: {
-                            Label("问 Agent", systemImage: "sparkles")
-                                .font(.system(size: 11.5, weight: .medium))
+                            if collapsed {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 11.5, weight: .medium))
+                            } else {
+                                Label("问 Agent", systemImage: "sparkles")
+                                    .font(.system(size: 11.5, weight: .medium))
+                            }
                         }
                         .buttonStyle(DQIconButtonStyle())
-                        .help("生成提示词向外部 Agent 提问这条便签")
-
-                        Button {
-                            windowManager.togglePin(for: noteID)
-                        } label: {
-                            Image(systemName: pinned ? "pin.fill" : "pin")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(pinned ? DQStyle.accent : DQStyle.secondary)
-                        }
-                        .buttonStyle(DQIconButtonStyle(active: pinned))
-                        .help(pinned ? "取消窗口置顶" : "窗口置顶（浮在最前）")
+                        .help("问外部 Agent")
 
                         Button {
                             if note.isEmpty {
@@ -177,40 +316,45 @@ private struct QuickNoteFloatingWindowView: View {
                                 .foregroundStyle(DQStyle.secondary)
                         }
                         .buttonStyle(DQIconButtonStyle())
-                        .help("删除这条便签")
+                        .help("删除便签")
                     }
                     .padding(.horizontal, 12)
-                    .padding(.top, 9)
-                    .padding(.bottom, 8)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: QuickNoteWindowGeometry.collapsedHeight)
                     .background(DQStyle.surface)
 
-                    Rectangle().fill(DQStyle.line).frame(height: 1)
+                    if !collapsed {
+                        Rectangle().fill(DQStyle.line).frame(height: 1)
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        TextField(
-                            "便签标题",
-                            text: Binding(
-                                get: { noteStore.note(id: noteID)?.title ?? "" },
-                                set: { newValue in
+                        VStack(alignment: .leading, spacing: 8) {
+                            QuickNoteTitleField(
+                                placeholder: "便签标题",
+                                text: note.title,
+                                fontSize: 15,
+                                onTextChange: { newValue in
                                     noteStore.updateNote(id: noteID, title: newValue)
                                     windowManager.updateWindowTitle(
                                         for: noteID,
                                         title: noteStore.note(id: noteID)?.displayTitle ?? "便签"
                                     )
+                                },
+                                onSubmit: {
+                                    focusBridge.focusBody()
                                 }
                             )
-                        )
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 15, weight: .semibold))
-                        .padding(.horizontal, 14)
-                        .padding(.top, 12)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 12)
 
-                        Divider().padding(.horizontal, 14)
+                            Divider().padding(.horizontal, 14)
 
-                        TextEditor(
-                            text: Binding(
-                                get: { noteStore.note(id: noteID)?.content ?? "" },
-                                set: { newValue in
+                            QuickNoteBodyEditor(
+                                text: note.content,
+                                fontSize: 13,
+                                lineSpacing: 4,
+                                contentInset: NSSize(width: 10, height: 6),
+                                focusBridge: focusBridge,
+                                autoFocusOnAppear: true,
+                                onTextChange: { newValue in
                                     noteStore.updateNote(id: noteID, content: newValue)
                                     windowManager.updateWindowTitle(
                                         for: noteID,
@@ -218,16 +362,16 @@ private struct QuickNoteFloatingWindowView: View {
                                     )
                                 }
                             )
-                        )
-                        .font(.system(size: 13))
-                        .lineSpacing(4)
-                        .scrollContentBackground(.hidden)
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 10)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .padding(.bottom, 6)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(DQStyle.canvas)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(DQStyle.canvas)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .background(collapsed ? DQStyle.surface : DQStyle.canvas)
+                .ignoresSafeArea(edges: .top)
                 .confirmationDialog("删除这条便签？", isPresented: $confirmDelete, titleVisibility: .visible) {
                     Button("删除", role: .destructive) {
                         windowManager.closeWindow(for: noteID)

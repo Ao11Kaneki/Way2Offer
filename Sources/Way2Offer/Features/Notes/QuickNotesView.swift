@@ -13,6 +13,7 @@ struct QuickNotesView: View {
     @State private var agentSheetScope: QuickNotePromptScope?
     @State private var pendingDeleteNote: QuickNote?
     @State private var confirmBatchDelete = false
+    @State private var focusBridge = QuickNoteFocusBridge()
 
     private var groups: [QuickNoteDayGroup] {
         noteStore.dayGroups(matching: search, filterDayKey: filterDayKey.isEmpty ? nil : filterDayKey)
@@ -44,7 +45,7 @@ struct QuickNotesView: View {
                 EmptyState(
                     icon: "note.text",
                     title: "还没有学习便签",
-                    subtitle: "随手记录学习卡点、面试疑问或待查资料，按日期沉淀，随时弹出独立窗口或一键向外部 Agent 提问。",
+                    subtitle: "按日期沉淀学习疑问，支持独立窗口与 Agent 提问",
                     button: "新建第一条便签"
                 ) {
                     createNote()
@@ -411,44 +412,41 @@ struct QuickNotesView: View {
 
                 Rectangle().fill(DQStyle.line).frame(height: 1)
 
-                TextField(
-                    "便签标题",
-                    text: Binding(
-                        get: { noteStore.note(id: noteID)?.title ?? "" },
-                        set: { newValue in
-                            noteStore.updateNote(id: noteID, title: newValue)
-                            noteWindows.updateWindowTitle(
-                                for: noteID,
-                                title: noteStore.note(id: noteID)?.displayTitle ?? "便签"
-                            )
-                        }
-                    )
+                QuickNoteTitleField(
+                    placeholder: "便签标题",
+                    text: note.title,
+                    fontSize: 20,
+                    onTextChange: { newValue in
+                        noteStore.updateNote(id: noteID, title: newValue)
+                        noteWindows.updateWindowTitle(
+                            for: noteID,
+                            title: noteStore.note(id: noteID)?.displayTitle ?? "便签"
+                        )
+                    },
+                    onSubmit: {
+                        focusBridge.focusBody()
+                    }
                 )
-                .textFieldStyle(.plain)
-                .font(.system(size: 20, weight: .semibold))
                 .padding(.horizontal, 22)
                 .padding(.top, 18)
                 .padding(.bottom, 10)
 
                 Divider().padding(.horizontal, 22)
 
-                TextEditor(
-                    text: Binding(
-                        get: { noteStore.note(id: noteID)?.content ?? "" },
-                        set: { newValue in
-                            noteStore.updateNote(id: noteID, content: newValue)
-                            noteWindows.updateWindowTitle(
-                                for: noteID,
-                                title: noteStore.note(id: noteID)?.displayTitle ?? "便签"
-                            )
-                        }
-                    )
+                QuickNoteBodyEditor(
+                    text: note.content,
+                    fontSize: 14,
+                    lineSpacing: 5,
+                    contentInset: NSSize(width: 18, height: 12),
+                    focusBridge: focusBridge,
+                    onTextChange: { newValue in
+                        noteStore.updateNote(id: noteID, content: newValue)
+                        noteWindows.updateWindowTitle(
+                            for: noteID,
+                            title: noteStore.note(id: noteID)?.displayTitle ?? "便签"
+                        )
+                    }
                 )
-                .font(.system(size: 14))
-                .lineSpacing(5)
-                .scrollContentBackground(.hidden)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 Rectangle().fill(DQStyle.line).frame(height: 1)
@@ -467,7 +465,7 @@ struct QuickNotesView: View {
             .id(noteID)
         } else {
             VStack(spacing: 14) {
-                InterviewEmptyState(icon: "note.text", title: "选择或新建一条便签", detail: "支持在主页面编辑，也可随时弹出独立可移动窗口。")
+                InterviewEmptyState(icon: "note.text", title: "选择或新建一条便签", detail: "")
                 HStack(spacing: 10) {
                     Button("新建便签") { createNote() }
                         .buttonStyle(DQButtonStyle(prominent: true))

@@ -175,6 +175,17 @@ private struct SplitDividerHandle: View {
     let onReset: () -> Void
     @State private var dragStart: CGFloat?
     @State private var hovering = false
+    @State private var cursorPushed = false
+
+    private func updateCursor(_ active: Bool) {
+        if active, !cursorPushed {
+            NSCursor.resizeLeftRight.push()
+            cursorPushed = true
+        } else if !active, cursorPushed {
+            NSCursor.pop()
+            cursorPushed = false
+        }
+    }
 
     var body: some View {
         Rectangle()
@@ -186,18 +197,33 @@ private struct SplitDividerHandle: View {
                     .contentShape(Rectangle())
                     .onHover { inside in
                         hovering = inside
-                        if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                        updateCursor(inside || dragStart != nil)
                     }
-                    .onTapGesture(count: 2, perform: onReset)
+                    .onDisappear {
+                        dragStart = nil
+                        hovering = false
+                        updateCursor(false)
+                    }
                     .gesture(
-                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        DragGesture(minimumDistance: 3, coordinateSpace: .global)
                             .onChanged { value in
-                                if dragStart == nil { dragStart = currentValue }
+                                if dragStart == nil {
+                                    dragStart = currentValue
+                                    updateCursor(true)
+                                }
                                 if let start = dragStart {
                                     onDrag(start + value.translation.width)
                                 }
                             }
-                            .onEnded { _ in dragStart = nil }
+                            .onEnded { _ in
+                                dragStart = nil
+                                updateCursor(hovering)
+                            }
+                    )
+                    .simultaneousGesture(
+                        TapGesture(count: 2).onEnded {
+                            if dragStart == nil { onReset() }
+                        }
                     )
             }
             .zIndex(10)

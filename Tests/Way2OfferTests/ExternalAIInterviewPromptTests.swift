@@ -167,6 +167,108 @@ struct FreeAIInterviewAndProfilesTests {
         try FreeAIInterviewStorage.delete(id: session.id, from: dir)
         #expect(FreeAIInterviewStorage.loadAll(from: dir).isEmpty)
     }
+
+    @Test func jobDescriptionPromptStorageAndResultSummaryParsing() throws {
+        // 1. Prompt embeds JD, company, JD-vs-resume strategy, and match score format.
+        let config = ExternalInterviewConfig(
+            companyName: "字节跳动",
+            role: "后端工程师",
+            round: .secondRound,
+            questionCount: 8,
+            topics: [.project, .systemDesign],
+            jobDescription: "负责高并发 IM 消息链路设计与优化，要求熟悉 Go/Redis/Kafka 及分布式一致性。"
+        )
+        let prompt = ExternalAIInterviewPrompt.build(
+            config: config,
+            resume: .embedded(title: "主简历", text: "负责订单系统与 Redis 缓存优化", truncated: false)
+        )
+        #expect(prompt.contains("资深「字节跳动 · 后端工程师」技术面试官"))
+        #expect(prompt.contains("JD × 简历交叉提问策略"))
+        #expect(prompt.contains("<job_description>"))
+        #expect(prompt.contains("JD匹配度：XX/100"))
+
+        // 2. Saved JD upsert creates once, deduplicates identical entries, updates by ID, and persists.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Way2OfferJD-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var list: [InterviewJobDescription] = []
+        let created = try #require(InterviewJobDescriptions.upsert(
+            existingID: nil,
+            company: "字节跳动",
+            role: "后端工程师",
+            content: "熟悉 Go、Redis、Kafka",
+            in: &list
+        ))
+        #expect(list.count == 1)
+        #expect(created.displayTitle == "字节跳动 · 后端工程师")
+
+        let deduped = try #require(InterviewJobDescriptions.upsert(
+            existingID: nil,
+            company: "字节跳动",
+            role: "后端工程师",
+            content: "熟悉 Go、Redis、Kafka",
+            in: &list
+        ))
+        #expect(list.count == 1)
+        #expect(deduped.id == created.id)
+
+        _ = InterviewJobDescriptions.upsert(
+            existingID: created.id,
+            company: "字节跳动 · 飞书",
+            role: "后端工程师",
+            content: "熟悉 Go、Redis、Kafka 及 IM 推送",
+            in: &list
+        )
+        #expect(list.count == 1)
+        #expect(list[0].company == "字节跳动 · 飞书")
+
+        try InterviewJobDescriptions.save(list, to: dir)
+        let reloaded = InterviewJobDescriptions.load(from: dir)
+        #expect(reloaded == list)
+
+        // 3. Result summary parser extracts scores, recommendation, highlights, and gaps.
+        let report = """
+        ## 模拟面试复盘报告
+        1. **综合评估**
+        - 综合得分：82/100｜JD匹配度：76/100｜录用倾向：强烈推荐
+        整体基础扎实，高并发缓存设计清晰。
+        2. **人岗匹配度评估**
+        - `JD 契合亮点：` 高并发 Redis 架构实战、线上故障排查能力
+        - `JD 能力缺口：` Kafka 顺序消费细节、IM 离线消息推拉结合
+        """
+        let summary = try #require(FreeAIInterviewResultSummary.parse(from: report))
+        #expect(summary.overallScore == 82)
+        #expect(summary.jdMatchScore == 76)
+        #expect(summary.hireRecommendation == "强烈推荐")
+        #expect(summary.jdMatchedHighlights == ["高并发 Redis 架构实战", "线上故障排查能力"])
+        #expect(summary.jdGapItems == ["Kafka 顺序消费细节", "IM 离线消息推拉结合"])
+        #expect(summary.compactLabel == "82分 · 匹配76% · 强烈推荐")
+        #expect(FreeAIInterviewResultSummary.parse(from: "请介绍一下你的项目架构。") == nil)
+
+        // 4. Legacy session JSON without new optional JD/result fields still decodes cleanly.
+        let legacyJSON = """
+        {
+          "id": "free-legacy-1",
+          "createdAt": "2026-12-01T10:00:00+08:00",
+          "role": "后端工程师",
+          "roundTitle": "技术一面",
+          "questionCount": 8,
+          "topicsSummary": "项目深挖4·八股基础4",
+          "profileID": "default",
+          "providerName": "DeepSeek",
+          "modelName": "deepseek-chat",
+          "systemPrompt": "prompt",
+          "messages": [],
+          "active": false
+        }
+        """
+        let legacySession = try JSONDecoder().decode(FreeAIInterviewSession.self, from: Data(legacyJSON.utf8))
+        #expect(legacySession.companyName == nil)
+        #expect(legacySession.jobDescription == nil)
+        #expect(legacySession.resultSummary == nil)
+        #expect(legacySession.displayTitle == "后端工程师")
+    }
 }
 
 
@@ -217,5 +319,181 @@ struct ResponsesAPIAndRealisticEngineTests {
         // Projects come first, then fundamentals (clustered in pairs), then business last.
         #expect(plan.items.prefix(2) == ["P1", "P2"])
         #expect(plan.items.last == "B1")
+    }
+}
+
+struct ExternalAIReceiptImportTests {
+    @Test func parsesStructuredReceiptBlockAndStripsJSONFromMarkdown() throws {
+        let prompt = ExternalAIInterviewPrompt.build(
+            config: ExternalInterviewConfig(companyName: "字节跳动", role: "后端工程师", questionCount: 6, topics: [.project, .fundamentals]),
+            resume: .embedded(title: "主简历", text: "高并发订单系统", truncated: false)
+        )
+        #expect(prompt.contains("way2offer-receipt"))
+        #expect(prompt.contains("得分（0–100）"))
+
+        let raw = """
+        ## 模拟面试复盘报告
+        1. **综合评估**
+        - 综合得分：84/100｜JD匹配度：88/100｜录用倾向：推荐
+        整体基础扎实，能讲清订单链路一致性方案。
+
+        6. **导入回执**
+        ```way2offer-receipt
+        {"company":"字节跳动","role":"后端工程师","round":"技术二面","overall_score":84,"jd_match_score":88,"hire_recommendation":"推荐","summary":"架构思路清晰，但极端边界分析偏弱。","jd_highlights":["高并发订单链路"],"jd_gaps":["Kafka 事务消息"],"questions":[{"title":"订单幂等如何设计？","topic":"项目深挖","score":86,"answer_summary":"使用唯一索引与状态机防重","feedback":"主路径完整","missed":["重试超时后的补偿状态"],"improved":"补充对账兜底与过期清理策略"},{"title":"Redis 脑裂怎么处理？","topic":"八股基础","score":72,"answer_summary":"提到了 min-replicas 配置","feedback":"方向正确","missed":["客户端写丢数据补偿"],"improved":"结合哨兵选主窗口说明"}],"weak_notes":[{"question":"Redis 脑裂怎么处理？","key_points":"配置 min-replicas-to-write 与 max-lag，并配合幂等消费兜底。"}]}
+        ```
+        """
+        let parsed = FreeAIInterviewReceiptParser.parse(from: raw)
+        #expect(parsed.format == .structuredJSON)
+        #expect(parsed.company == "字节跳动")
+        #expect(parsed.role == "后端工程师")
+        #expect(parsed.roundTitle == "技术二面")
+        #expect(parsed.questionCount == 2)
+        #expect(parsed.topicsSummary == "项目深挖1·八股基础1")
+        #expect(!parsed.cleanMarkdown.contains("way2offer-receipt"))
+        let summary = try #require(parsed.summary)
+        #expect(summary.overallScore == 84)
+        #expect(summary.jdMatchScore == 88)
+        #expect(summary.summary == "架构思路清晰，但极端边界分析偏弱。")
+        #expect(summary.questions?.count == 2)
+        #expect(summary.questions?.first?.score == 86)
+        #expect(summary.weakNotes?.count == 1)
+    }
+
+    @Test func normalizesTenPointScaleAndParsesMarkdownFallback() throws {
+        let tenScaleJSON = """
+        {"overall_score":80,"hire_recommendation":"推荐","questions":[{"title":"Q1","score":7.5},{"title":"Q2","score":8}]}
+        """
+        let jsonParsed = FreeAIInterviewReceiptParser.parse(from: tenScaleJSON)
+        #expect(jsonParsed.format == .structuredJSON)
+        #expect(jsonParsed.summary?.questions?.map(\.score) == [75, 80])
+        #expect(jsonParsed.cleanMarkdown.isEmpty)
+
+        let mdOnly = """
+        ## 模拟面试复盘报告
+        1. **综合评估**
+        - 综合得分：78/100｜录用倾向：待定
+        基础概念清晰，但缺少线上排障量化指标。
+        2. **逐题表现**
+        - 第1题：缓存击穿怎么防｜得分 8/10｜亮点：互斥锁和逻辑过期都答到了
+        - 第2题：MySQL 死锁排查｜得分 75/100｜缺失：未提 gap lock 范围
+        """
+        let mdParsed = FreeAIInterviewReceiptParser.parse(from: mdOnly)
+        #expect(mdParsed.format == .markdownReport)
+        #expect(mdParsed.summary?.summary == "基础概念清晰，但缺少线上排障量化指标。")
+        #expect(mdParsed.summary?.questions?.count == 2)
+        #expect(mdParsed.summary?.questions?[0].score == 80)
+        #expect(mdParsed.summary?.questions?[1].score == 75)
+    }
+
+    @MainActor
+    @Test func importsExternalReceiptExportsReportAndUpdatesWidgetSnapshot() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Way2OfferExtReceipt-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = InterviewRepository(root: root)
+        try repo.write(["projects": .array([]), "questions": .array([])], path: "data/bank.json", create: true)
+        let prefs = UserDefaults(suiteName: "Way2OfferExtReceipt-\(UUID())")!
+        let store = InterviewStore(preferences: prefs)
+        store.connect(root)
+
+        let cfg = ExternalInterviewConfig(companyName: "美团", role: "Java 后端", round: .secondRound, questionCount: 6, jobDescription: "熟悉分布式事务")
+        store.rememberExternalInterviewDraft(config: cfg, resumeTitle: "2026主简历", jobDescriptionID: nil)
+        #expect(store.lastExternalInterviewDraft?.companyName == "美团")
+        #expect(store.lastExternalInterviewDraft?.jobDescription == "熟悉分布式事务")
+
+        let receipt = """
+        ```way2offer-receipt
+        {"company":"美团","role":"Java 后端","round":"技术二面","overall_score":68,"hire_recommendation":"推荐","summary":"整体扎实。","questions":[{"title":"分布式事务选型","topic":"系统设计","score":86,"asked_question":"大促下单怎么保证跨服务一致性？","follow_ups":["MQ 挂了怎么兜底？"],"covered":["答出本地消息表+幂等消费"],"missed":["未提对账补偿"],"reference_answer":"用本地消息表同事务落库，异步投递配消费幂等与定时对账。"},{"title":"Python GIL 原理","topic":"八股基础","score":40,"asked_question":"GIL 对多线程有什么影响？","follow_ups":["FastAPI async def 阻塞怎么处理？"],"covered":["知道单核限制"],"missed":["未答 I/O 释放 GIL 与 AnyIO 线程池"],"reference_answer":"GIL 限制 CPU 密集多线程但 I/O 会释放，FastAPI 同步阻塞需放线程池或独立进程。"}]}
+        ```
+        """
+        let session = try store.importExternalInterviewReceipt(
+            rawText: receipt, companyName: "", role: "", roundTitle: "", questionCount: 6,
+            topicsSummary: "", providerName: "Claude", modelName: "Sonnet", resumeTitle: "2026主简历"
+        )
+        #expect(session.isExternalReceipt)
+        #expect(session.displayTitle == "美团 · Java 后端")
+        #expect(session.effectiveQuestionCount == 2)
+        #expect(session.resultSummary?.questions?.first?.askedQuestion == "大促下单怎么保证跨服务一致性？")
+        #expect(session.resultSummary?.questions?.first?.followUps == ["MQ 挂了怎么兜底？"])
+        #expect(session.resultSummary?.questions?.first?.coveredPoints == ["答出本地消息表+幂等消费"])
+        #expect(session.resultSummary?.questions?.first?.effectiveReferenceAnswer?.contains("本地消息表") == true)
+        #expect(store.pendingHistoryItemID == "free:" + session.id)
+
+        // Weak questions (< pass_score) surface into freeWeakQuestions and disappear once marked mastered.
+        let weakBefore = store.freeWeakQuestions(passScore: 60)
+        #expect(weakBefore.count == 1)
+        #expect(weakBefore.first?.question.title == "Python GIL 原理")
+        store.setFreeQuestionMastered(sessionID: session.id, questionID: weakBefore[0].question.id, mastered: true)
+        #expect(store.freeWeakQuestions(passScore: 60).isEmpty)
+
+        let exportedURL = try store.exportFreeReport(session)
+        let exportedMD = try String(contentsOf: exportedURL, encoding: .utf8)
+        #expect(exportedMD.contains("外部 AI 模拟面试复盘"))
+        #expect(exportedMD.contains("面试官提问"))
+        #expect(exportedMD.contains("标准答案"))
+
+        let snapshot = InterviewWidgetSnapshotFactory.make(sessions: [], questions: [], dueReviews: 0, freeSessions: store.freeSessions)
+        #expect(snapshot.latestKind == "external")
+        #expect(snapshot.latestAverage == 68)
+        #expect(snapshot.freeSessionsCount == 1)
+    }
+
+    @Test func buildsThreeTierProjectGroundingAndInjectsHonestBoundaryRules() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Way2OfferProjGround-\(UUID())")
+        let docDir = dir.appendingPathComponent("项目文档", isDirectory: true)
+        try FileManager.default.createDirectory(at: docDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let docURL = docDir.appendingPathComponent("orderflow.md")
+        try Data("""
+        ---
+        title: OrderFlow
+        ---
+        ![arch](./arch.png)
+        ```mermaid
+        flowchart LR
+          A --> B
+        ```
+        核心链路采用本地消息表 + 状态机保证支付回调幂等。
+        """.utf8).write(to: docURL)
+
+        let p1: InterviewRecord = ["id": .string("p1"), "name": .string("OrderFlow"), "tech_stack": .strings(["Go", "Redis"])]
+        let p2: InterviewRecord = ["id": .string("p2"), "name": .string("MiniRPC"), "summary": .string("轻量 RPC 框架")]
+        let p3: InterviewRecord = ["id": .string("p3"), "name": .string("EmptyProj")]
+        let docs = [InterviewProjectDoc(id: "d1", projectID: "p1", title: "OrderFlow 全景文档", mode: .copied, storedFile: "项目文档/orderflow.md")]
+        let qs = [InterviewQuestion(raw: [
+            "id": .string("MR-01"), "title": .string("自定义协议怎么防粘包？"),
+            "section": .string("项目"), "project_id": .string("p2"),
+            "answer": .string("采用定长 Header + Length 字段拆包。")
+        ])]
+
+        let built = ExternalAIInterviewPrompt.buildProjectContext(
+            selectedIDs: ["p1", "p2", "p3"],
+            projects: [p1, p2, p3],
+            projectDocs: docs,
+            questions: qs,
+            libraryRoot: dir
+        )
+        #expect(built.groundedCount == 2)
+        #expect(built.text.contains("本地消息表 + 状态机"))
+        #expect(!built.text.contains("flowchart LR"))
+        #expect(!built.text.contains("![arch]"))
+        #expect(built.text.contains("项目题库参考答案"))
+        #expect(built.text.contains("定长 Header + Length"))
+        #expect(built.text.contains("尚未登记全景学习文档或项目题卡"))
+
+        let groundedPrompt = ExternalAIInterviewPrompt.build(
+            config: ExternalInterviewConfig(role: "后端工程师", projectContext: built.text),
+            resume: .embedded(title: "主简历", text: "负责 OrderFlow", truncated: false)
+        )
+        #expect(groundedPrompt.contains("<project_grounding>"))
+        #expect(groundedPrompt.contains("依据真实项目评判"))
+
+        let ungroundedPrompt = ExternalAIInterviewPrompt.build(
+            config: ExternalInterviewConfig(role: "后端工程师"),
+            resume: .embedded(title: "主简历", text: "负责 OrderFlow", truncated: false)
+        )
+        #expect(!ungroundedPrompt.contains("<project_grounding>"))
+        #expect(ungroundedPrompt.contains("诚实评判边界"))
+        #expect(ungroundedPrompt.contains("通用参考思路"))
     }
 }

@@ -1,10 +1,11 @@
 import Foundation
 
+enum TaskWorkFocus: String, Hashable { case overview, allocate, mergeUnits }
 enum Route: Hashable { case goals, workspace, category(UUID), interview, library, notes, settings }
 enum PresentedSheet: Identifiable {
     case learningRecords(UUID?, Date, Date? = nil)
     case newGoal, editGoal(UUID), goalRecords(UUID), managePhases
-    case newTask, editTask(UUID), mergeTasks(UUID, UUID), stopTask(UUID), taskNote(UUID), taskWork(UUID), advanceTask(UUID), taskArchive, newCategory, renameCategory(UUID), leave, leaveOn(Date), supplementRecord(Date)
+    case newTask, editTask(UUID), mergeTasks(UUID, UUID), stopTask(UUID), taskNote(UUID), taskWork(UUID, focus: TaskWorkFocus = .overview), advanceTask(UUID), taskArchive, newCategory, renameCategory(UUID), leave, leaveOn(Date), supplementRecord(Date)
     var id: String {
         switch self {
         case .learningRecords(let id, let date, let day): "learning-records-\(id?.uuidString ?? "current")-\(WorkspaceData.dayKey(date))-\(day.map(WorkspaceData.dayKey) ?? "overview")"
@@ -17,7 +18,7 @@ enum PresentedSheet: Identifiable {
         case .mergeTasks(let first, let second): "merge-tasks-\(first)-\(second)"
         case .stopTask(let id): "stop-task-\(id)"
         case .taskNote(let id): "task-note-\(id)"
-        case .taskWork(let id): "task-work-\(id)"
+        case .taskWork(let id, let focus): "task-work-\(id)-\(focus.rawValue)"
         case .advanceTask(let id): "advance-task-\(id)"
         case .taskArchive: "task-archive"
         case .newCategory: "category"
@@ -72,7 +73,7 @@ extension PresentedSheet {
         case .taskNote:
             SubwindowConfiguration(minWidth: 360, minHeight: 420, idealWidth: 390, idealHeight: 460)
         case .taskWork:
-            SubwindowConfiguration(minWidth: 340, minHeight: 320, idealWidth: 370, idealHeight: 400)
+            SubwindowConfiguration(minWidth: 370, minHeight: 340, idealWidth: 420, idealHeight: 460)
         case .taskArchive:
             SubwindowConfiguration(minWidth: 400, minHeight: 320, idealWidth: 430, idealHeight: 420)
         case .newCategory, .renameCategory:

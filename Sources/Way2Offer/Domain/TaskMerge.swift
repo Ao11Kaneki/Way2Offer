@@ -17,6 +17,7 @@ struct TaskMergePlan {
     var scheduledDate: Date
     var completionRequired: Bool
     var options: [TaskOption]?
+    var phaseIDs: [UUID]? = nil
     var historySource: TaskMergeHistorySource
 }
 
@@ -77,7 +78,7 @@ extension WorkspaceData {
             task.unit == plan.unit && (plan.unit != .count || task.countUnit == normalizedCountUnit)
         }
 
-        let merged: LearningTask
+        var merged: LearningTask
         switch plan.historySource {
         case .keepPrimary:
             retainLearningProgress(secondary)
@@ -89,6 +90,7 @@ extension WorkspaceData {
                 keepProgress: sameMeasure(primary), currentDay: currentDay,
                 retainBase: { retainLearningProgress(primary) }
             )
+            merged.phaseIDs = plan.phaseIDs
         case .keepSecondary:
             retainLearningProgress(primary)
             merged = Self.buildInheritedTask(
@@ -99,6 +101,7 @@ extension WorkspaceData {
                 keepProgress: sameMeasure(secondary), currentDay: currentDay,
                 retainBase: { retainLearningProgress(secondary) }
             )
+            merged.phaseIDs = plan.phaseIDs
         case .fresh:
             retainLearningProgress(primary)
             retainLearningProgress(secondary)
@@ -108,7 +111,7 @@ extension WorkspaceData {
                 goalTarget: plan.goalTarget, daily: plan.daily, scheduledDate: plan.scheduledDate,
                 createdAt: now, activeTarget: activeTarget, countUnit: normalizedCountUnit,
                 options: normalizedOptions, selectedOptionID: normalizedOptions?.first?.id,
-                completionRequired: plan.completionRequired
+                completionRequired: plan.completionRequired, phaseIDs: plan.phaseIDs
             )
         case .combineBoth:
             var combined = Self.buildCombinedTask(
@@ -118,6 +121,7 @@ extension WorkspaceData {
                 completionRequired: plan.completionRequired, options: normalizedOptions,
                 pMatch: sameMeasure(primary), sMatch: sameMeasure(secondary), currentDay: currentDay
             )
+            combined.phaseIDs = plan.phaseIDs
             if !sameMeasure(primary) { retainLearningProgress(primary) }
             if !sameMeasure(secondary) { retainLearningProgress(secondary) }
             if !combined.isActionable(on: currentDay) {
@@ -131,6 +135,18 @@ extension WorkspaceData {
 
         tasks.removeAll { $0.id == primary.id || $0.id == secondary.id }
         tasks.insert(merged, at: min(insertIndex, tasks.count))
+        switch plan.historySource {
+        case .keepPrimary:
+            reconcileOptionAllocationsForUpdatedOptions(for: primary.id, newOptions: normalizedOptions)
+            reconcileOptionAllocations(for: primary.id)
+        case .keepSecondary:
+            reconcileOptionAllocationsForUpdatedOptions(for: secondary.id, newOptions: normalizedOptions)
+            reconcileOptionAllocations(for: secondary.id)
+        case .combineBoth:
+            mergeOptionAllocations(from: secondary.id, into: primary.id, mergedOptions: normalizedOptions)
+        case .fresh:
+            break
+        }
         return merged.id
     }
 

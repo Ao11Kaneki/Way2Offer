@@ -17,9 +17,7 @@ struct SettingsView: View {
         ScrollViewReader { proxy in
             ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                PageHeader(title: store.text("设置", "Settings"), subtitle: store.text("通用、存储与模拟面试", "General, storage and interview")) {
-                    QuickNoteEntryButton()
-                }
+                PageHeader(title: store.text("设置", "Settings"), subtitle: store.text("通用、存储与模拟面试", "General, storage and interview"))
                 VStack(spacing: 0) {
                     HStack {
                         Label(store.text("开机自启", "Launch at login"), systemImage: "power")
@@ -60,8 +58,8 @@ struct SettingsView: View {
                             .buttonStyle(DQButtonStyle())
                         }
                         Text(store.text(
-                            "支持将学习工作区、随手便签、面试知识库与全部练习痕迹统一导出为 .w2obackup 备份包（不含钥匙串密钥），或从备份一键恢复。",
-                            "Export your learning workspace, quick notes, interview library and history into one .w2obackup archive (without Keychain API keys), or restore from any backup."
+                            "统一导出或恢复工作区、便签与面试知识库（不含钥匙串密钥）。",
+                            "Export or restore workspace, quick notes, and interview library (excludes Keychain keys)."
                         ))
                         .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                         HStack(alignment: .top, spacing: 10) {

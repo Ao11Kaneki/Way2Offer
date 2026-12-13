@@ -204,4 +204,26 @@ struct TaskMergeTests {
         let three = (7...9).map { TaskOption(title: "Opt \($0)") }
         #expect(WorkspaceData.mergedOptions(primary: six, secondary: three) == nil)
     }
+
+    @Test func mergePreservesExplicitPhaseBindingsAcrossModes() throws {
+        let folder = workspace()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let now = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 9))!
+        let store = QuotaStore(storageURL: folder.appendingPathComponent("Way2Offer.json"), preferences: nil, now: now)
+
+        let phase1 = try #require(store.addGoalPhase(name: "冲刺"))
+        let phase2 = try #require(store.addGoalPhase(name: "复盘"))
+        var dA = TaskDraft(); dA.title = "A"; dA.amount = "1"; dA.phaseIDs = [phase1]
+        var dB = TaskDraft(); dB.title = "B"; dB.amount = "1"; dB.phaseIDs = [phase2]
+        store.addTask(dA, now: now)
+        store.addTask(dB, now: now)
+        let idA = store.tasks[0].id, idB = store.tasks[1].id
+
+        var mergedDraft = TaskDraft(task: store.tasks[0])
+        mergedDraft.title = "AB"
+        mergedDraft.phaseIDs = [phase1, phase2]
+        let mergedID = try #require(store.mergeTasks(idA, with: idB, draft: mergedDraft, historySource: .combineBoth, now: now))
+        let mergedTask = try #require(store.tasks.first { $0.id == mergedID })
+        #expect(mergedTask.phaseIDs == [phase1, phase2])
+    }
 }

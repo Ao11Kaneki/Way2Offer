@@ -29,9 +29,11 @@ extension QuotaStore {
         let ids = Set(record.tasks.map(\.id))
         guard Set(amounts.keys).isSubset(of: ids), Set(notes.keys).isSubset(of: ids),
               Set(optionAmounts.keys).isSubset(of: amounts.keys) else { return false }
+        var optionDeductions: [UUID: [String: [UUID: Int]]] = [:]
         for index in record.tasks.indices {
             var row = record.tasks[index]
             guard let amount = amounts[row.id] else { continue }
+            let previousByOption = Dictionary(uniqueKeysWithValues: (row.optionProgress ?? []).map { ($0.id, $0.completed) })
             let breakdown: [TaskOptionProgress]
             if let values = optionAmounts[row.id] {
                 let options = data.backfillOptions(for: row)
@@ -46,6 +48,13 @@ extension QuotaStore {
             } else {
                 breakdown = row.optionProgress(upTo: amount)
             }
+            let unitKey = TaskWorkUnitTotal(unit: row.unit, countUnit: row.countUnit, total: 0).id
+            var deltaMap: [UUID: Int] = [:]
+            for item in breakdown {
+                let gain = item.completed - (previousByOption[item.id] ?? 0)
+                if gain > 0 { deltaMap[item.id] = gain }
+            }
+            if !deltaMap.isEmpty { optionDeductions[row.id, default: [:]][unitKey] = deltaMap }
             row.optionProgress = breakdown.isEmpty ? nil : breakdown
             row.completed = amount
             let validAdvance = row.validAdvanceSent()
@@ -54,6 +63,7 @@ extension QuotaStore {
             record.tasks[index] = row
         }
         record.updatedAt = now
-        return persistHistoryCorrection(record, notes: notes, creditLegacyCarry: creditLegacyCarry, now: now)
+        return persistHistoryCorrection(record, notes: notes, creditLegacyCarry: creditLegacyCarry,
+                                        now: now, optionDeductions: optionDeductions)
     }
 }

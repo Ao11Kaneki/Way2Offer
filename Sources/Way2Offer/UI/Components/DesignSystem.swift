@@ -56,7 +56,8 @@ enum DQStyle {
     static let success = adaptive(light: 0x1D7A6C, dark: 0x4CC3AE)
     static let danger = adaptive(light: 0xB84A52, dark: 0xDF7A82)
     static let warning = adaptive(light: 0x8F6A3E, dark: 0xC9A270)
-    static let ink = adaptive(light: 0x111C2E, dark: 0xEDF3FA)
+    static let inkNSColor = adaptiveNSColor(light: 0x111C2E, dark: 0xEDF3FA)
+    static let ink = Color(nsColor: inkNSColor)
     // High-contrast slate gray so small captions stay readable in both appearances.
     static let secondary = adaptive(light: 0x55657D, dark: 0x8EA2BE)
     static let canvas = adaptive(light: 0xF5F7FA, dark: 0x0D1524)
@@ -68,13 +69,16 @@ enum DQStyle {
     static let track = adaptive(light: 0xEBF0F5, dark: 0x09101C)
     static let shadow = Color.black.opacity(0.05)
     static let spring = Animation.spring(response: 0.18, dampingFraction: 0.88)
-    static func adaptive(light: Int, dark: Int) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
+    static func adaptiveNSColor(light: Int, dark: Int) -> NSColor {
+        NSColor(name: nil) { appearance in
             let value = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
             return NSColor(red: CGFloat((value >> 16) & 255) / 255,
                            green: CGFloat((value >> 8) & 255) / 255,
                            blue: CGFloat(value & 255) / 255, alpha: 1)
-        })
+        }
+    }
+    static func adaptive(light: Int, dark: Int) -> Color {
+        Color(nsColor: adaptiveNSColor(light: light, dark: dark))
     }
 }
 

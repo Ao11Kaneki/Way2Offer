@@ -104,8 +104,14 @@ enum InterviewSecret {
             return
         }
         let data = Data(secret.utf8)
-        var status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if status == errSecItemNotFound {
+        var updateQuery = query
+        updateQuery[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+        var status = SecItemUpdate(updateQuery as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status != errSecSuccess {
+            // Re-create the item when missing or when an app update changed the ad-hoc signing ACL.
+            if status != errSecItemNotFound {
+                SecItemDelete(query as CFDictionary)
+            }
             var add = query
             add[kSecValueData as String] = data
             add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly

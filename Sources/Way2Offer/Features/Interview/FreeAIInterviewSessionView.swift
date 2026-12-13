@@ -7,6 +7,7 @@ struct FreeAIInterviewSessionView: View {
     var openHistory: () -> Void
     @State private var draft = ""
     @State private var copied = false
+    @State private var showJDPopover = false
     @FocusState private var inputFocused: Bool
 
     var body: some View {
@@ -39,7 +40,34 @@ struct FreeAIInterviewSessionView: View {
                 .foregroundStyle(DQStyle.accent)
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .background(DQStyle.soft, in: Capsule())
-            Text(session.role).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            Text(session.displayTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            if let jd = session.jobDescription, session.hasJobDescription {
+                Button {
+                    showJDPopover.toggle()
+                } label: {
+                    Label("JD", systemImage: "doc.text")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(DQStyle.accent)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(DQStyle.soft, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("查看本场岗位 JD")
+                .popover(isPresented: $showJDPopover, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("本场岗位 JD · \(session.displayTitle)")
+                            .font(.system(size: 13, weight: .semibold))
+                        ScrollView {
+                            Text(jd)
+                                .font(.system(size: 12)).lineSpacing(4)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(14)
+                    .frame(width: 420, height: 320)
+                }
+            }
             Text("\(session.providerName) · \(session.modelName)")
                 .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary).lineLimit(1)
             if let tag = session.latestProgressTag {
@@ -103,7 +131,7 @@ private extension FreeAIInterviewSessionView {
                     .foregroundStyle(DQStyle.accent)
                     .frame(width: 28, height: 28)
                     .background(DQStyle.accent.opacity(0.10), in: Circle())
-                InterviewMarkdownView(text: turn.content)
+                InterviewMarkdownView(text: FreeAIInterviewReceiptParser.stripReceiptBlock(from: turn.content))
                     .textSelection(.enabled)
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)

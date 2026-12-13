@@ -32,6 +32,7 @@ struct GoalWorkspace: Codable, Equatable {
     var taskNotes: [TaskNote]?
     var dayRecords: [String: DayLearningRecord]?
     var taskWorkConversions: [TaskWorkConversion]?
+    var taskOptionAllocations: [TaskOptionAllocation]?
     var restDays: [String]?
     var restPromptDismissedDay: String?
     var goalPhases: [GoalPhase]?
@@ -43,6 +44,7 @@ struct GoalWorkspace: Codable, Equatable {
         taskLifecycleRecords = data.taskLifecycleRecords
         taskNotes = data.taskNotes; dayRecords = data.dayRecords
         taskWorkConversions = data.taskWorkConversions
+        taskOptionAllocations = data.taskOptionAllocations
         restDays = data.restDays
         restPromptDismissedDay = data.restPromptDismissedDay
         goalPhases = data.goalPhases
@@ -55,6 +57,7 @@ struct GoalWorkspace: Codable, Equatable {
         data.taskLifecycleRecords = taskLifecycleRecords
         data.taskNotes = taskNotes; data.dayRecords = dayRecords
         data.taskWorkConversions = taskWorkConversions
+        data.taskOptionAllocations = taskOptionAllocations
         data.restDays = restDays
         data.restPromptDismissedDay = restPromptDismissedDay
         data.goalPhases = goalPhases

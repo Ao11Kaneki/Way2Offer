@@ -29,52 +29,65 @@ private enum ExternalImportScenario: String, CaseIterable, Identifiable {
     }
 }
 
+private enum InterviewImportSourceKind: String, CaseIterable, Identifiable {
+    case others
+    case personal
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .others: "他人面经（通用八股）"
+        case .personal: "我的真实面经"
+        }
+    }
+}
+
 struct InterviewImportGuide: View {
     @ObservedObject var store: InterviewStore
     @Environment(\.dismiss) private var dismiss
     @State private var scenario: ExternalImportScenario = .interviews
-    @State private var selectedProjectID: String = ""
-    @State private var selectedExperienceID: String = ""
-    @State private var personalInterview = false
+    @State private var interviewSourceKind: InterviewImportSourceKind = .others
+    @State private var interviewProjectIDs: Set<String> = []
+    @State private var interviewExperienceIDs: Set<String> = []
     @State private var previewBeforeCommit = true
+    @State private var interviewLinkProjects = true
+
+    @State private var bulkProjectIDs: Set<String> = []
+    @State private var bulkExperienceIDs: Set<String> = []
     @State private var preserveAnswers = true
-    @State private var linkProjects = true
+    @State private var bulkLinkProjects = true
     @State private var batchSize = 20
+
+    @State private var refactorProjectID: String = ""
     @State private var refactorIncludeSVG = false
     @State private var refactorSyncMissing = true
+    @State private var templatesOutdated = false
 
-    private var chosenProjectID: String? {
-        selectedProjectID.isEmpty ? nil : selectedProjectID
+    private var hasEntities: Bool { !store.projects.isEmpty || !store.experiences.isEmpty }
+    private var orderedInterviewProjectIDs: [String] {
+        store.projects.map { $0.text("id") }.filter { interviewProjectIDs.contains($0) }
     }
-    private var chosenExperienceID: String? {
-        selectedExperienceID.isEmpty ? nil : selectedExperienceID
+    private var orderedInterviewExperienceIDs: [String] {
+        store.experiences.map { $0.text("id") }.filter { interviewExperienceIDs.contains($0) }
+    }
+    private var orderedBulkProjectIDs: [String] {
+        store.projects.map { $0.text("id") }.filter { bulkProjectIDs.contains($0) }
+    }
+    private var orderedBulkExperienceIDs: [String] {
+        store.experiences.map { $0.text("id") }.filter { bulkExperienceIDs.contains($0) }
+    }
+    private var chosenRefactorProjectID: String? {
+        refactorProjectID.isEmpty ? nil : refactorProjectID
     }
 
     private var interviewPrompt: String? {
-        guard var base = store.externalImportPrompt else { return nil }
-        var extras: [String] = []
-        if personalInterview {
-            extras.append("本次面经请作为「个人真实面经」归档：请在导入包 source 补齐 is_personal: true、company、role、round、interview_date 等字段，并在预览与正式写入命令后追加 --personal。")
-        }
-        if let projectID = chosenProjectID,
-           let p = store.projects.first(where: { $0.text("id") == projectID }) {
-            extras.append("这是已登记项目「\(p.text("name"))」（id: \(projectID)，前缀: \(p.text("prefix"))）的真实面经，预览与正式入库请使用 --project-interview \(projectID)，并按项目源码核验相关项目题。")
-        }
-        if let expID = chosenExperienceID,
-           let e = store.experiences.first(where: { $0.text("id") == expID }) {
-            let kind = (InterviewExperienceKind(rawValue: e.text("kind")) ?? .internship).title
-            extras.append("这是已登记\(kind)「\(e.text("name"))」（id: \(expID)，前缀: \(e.text("prefix"))）的真实面经，预览与正式入库请使用 --experience-interview \(expID)，新题 section 写 \"实习/正职\" 并填 experience_id，按工作区素材与脱敏要求核验。")
-        }
-        if previewBeforeCommit {
-            extras.append("请先给我看拆分与匹配预览（复用哪些旧题、拟新增哪些题、哪些跳过不建卡），等我批准后再正式入库。")
-        }
-        if linkProjects && (!store.projects.isEmpty || !store.experiences.isEmpty) {
-            extras.append("本次导入产生的八股题，若命中已登记项目或实习/正职的真实落点，请在答案末尾按 AGENT.md 追加「**项目实战联动（<名称>）**」或「**实习/正职实战联动（<名称>）**」（未命中不硬凑，不改变原分类）。")
-        }
-        if !extras.isEmpty, let range = base.range(of: "以下是本次面经：") {
-            base.insert(contentsOf: extras.joined(separator: "\n") + "\n\n", at: range.lowerBound)
-        }
-        return base
+        store.externalInterviewImportPrompt(
+            isPersonal: interviewSourceKind == .personal,
+            projectIDs: orderedInterviewProjectIDs,
+            experienceIDs: orderedInterviewExperienceIDs,
+            previewBeforeCommit: previewBeforeCommit,
+            linkProjects: hasEntities && interviewLinkProjects
+        )
     }
 
     var body: some View {
@@ -91,6 +104,25 @@ struct InterviewImportGuide: View {
                     step("1. 在资料库目录建立外部 Agent 工作区",
                          "用 Claude Code / Cursor / Codex / Antigravity 等工具打开下方资料库目录作为工作区；库内已内置 .agents/skills/way2offer-import Skill 与 AGENT.md 规范。")
                     InterviewImportCopyBox(value: store.root?.path, label: "资料库路径", monospaced: true)
+                    if templatesOutdated {
+                        HStack(spacing: 10) {
+                            Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                                .font(.system(size: 13)).foregroundStyle(DQStyle.warning)
+                            Text("资料库内的导入脚本或 Skill 有新版本（已支持单场多项目/多经历导入），建议先同步再发给 Agent。")
+                                .font(.system(size: 11.5)).foregroundStyle(DQStyle.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            Button("更新规则模板") {
+                                store.perform { try store.refreshAgentTemplates() }
+                                templatesOutdated = store.hasOutdatedImportTemplates
+                            }
+                            .buttonStyle(DQButtonStyle(prominent: true))
+                            .controlSize(.small)
+                        }
+                        .padding(10)
+                        .background(DQStyle.warning.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(DQStyle.warning.opacity(0.4)))
+                    }
 
                     switch scenario {
                     case .interviews:
@@ -112,49 +144,56 @@ struct InterviewImportGuide: View {
             }.buttonStyle(DQButtonStyle())
         }
         .padding(22)
-        .frame(width: 680, height: 660)
+        .frame(width: 680, height: 680)
+        .onAppear { templatesOutdated = store.hasOutdatedImportTemplates }
     }
 
     @ViewBuilder
     private var interviewsContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if !store.experiences.isEmpty {
-                HStack {
-                    Text("涉及实习/正职（可选）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
-                    Spacer()
-                    Picker("涉及实习/正职", selection: $selectedExperienceID) {
-                        Text("不限定 / 自动识别").tag("")
-                        ForEach(store.experiences.indices, id: \.self) { idx in
-                            let e = store.experiences[idx]
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                DQSegmented(
+                    selection: $interviewSourceKind.animation(DQStyle.spring),
+                    options: InterviewImportSourceKind.allCases.map { ($0, $0.title) },
+                    fill: true
+                )
+                Text(interviewSourceKind == .personal
+                     ? "归档至「个人面经」，可关联已登记项目与经历。"
+                     : "仅提炼通用八股与算法考点，不改动个人项目题。")
+                    .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+            }
+
+            if interviewSourceKind == .personal {
+                if !store.projects.isEmpty {
+                    multiSelectSection(
+                        title: "本场涉及项目（可多选）",
+                        emptyHint: "未选 = 本场不涉及项目题",
+                        items: store.projects.map { (id: $0.text("id"), label: "\($0.text("name"))（\($0.text("prefix"))）") },
+                        selection: $interviewProjectIDs
+                    )
+                }
+                if !store.experiences.isEmpty {
+                    multiSelectSection(
+                        title: "本场涉及实习/正职（可多选）",
+                        emptyHint: "未选 = 本场不涉及实习/正职题",
+                        items: store.experiences.map { e in
                             let kind = (InterviewExperienceKind(rawValue: e.text("kind")) ?? .internship).title
-                            Text("[\(kind)] \(e.text("name"))（\(e.text("prefix"))）").tag(e.text("id"))
-                        }
-                    }.labelsHidden().pickerStyle(.menu).frame(maxWidth: 260)
+                            return (id: e.text("id"), label: "[\(kind)] \(e.text("name"))（\(e.text("prefix"))）")
+                        },
+                        selection: $interviewExperienceIDs
+                    )
                 }
             }
-            if !store.projects.isEmpty {
-                HStack {
-                    Text("涉及项目（可选）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
-                    Spacer()
-                    Picker("涉及项目", selection: $selectedProjectID) {
-                        Text("仅普通面经 / 自动识别").tag("")
-                        ForEach(store.projects.indices, id: \.self) { idx in
-                            let p = store.projects[idx]
-                            Text("\(p.text("name"))（\(p.text("prefix"))）").tag(p.text("id"))
-                        }
-                    }.labelsHidden().pickerStyle(.menu).frame(maxWidth: 260)
-                }
-            }
-            HStack(spacing: 16) {
+
+            Divider()
+            HStack(spacing: 18) {
                 Toggle("先给我看匹配预览，批准后再入库", isOn: $previewBeforeCommit)
                     .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
-                Toggle("作为「个人真实面经」导入", isOn: $personalInterview)
-                    .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
+                if hasEntities {
+                    Toggle("八股答案自动联动项目与实习/正职实战", isOn: $interviewLinkProjects)
+                        .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
+                }
                 Spacer()
-            }
-            if !store.projects.isEmpty || !store.experiences.isEmpty {
-                Toggle("八股答案自动联动已登记项目与实习/正职实战", isOn: $linkProjects)
-                    .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
             }
         }
         .padding(12).dqCard(radius: 10)
@@ -165,31 +204,40 @@ struct InterviewImportGuide: View {
         noticeBox(title: "Skill 规范保障", bullets: [
             "自动读取库内 .agents/skills/way2offer-import/SKILL.md、AGENT.md 与资料格式.md，不自行编造规则。",
             "先关键词 + 语义匹配复用旧题，再判断独立考点是否值得新建并自动分配新题号；无关寒暄题自动跳过。",
-            "涉及项目题时会自动核验已登记项目的真实源码；导入完成后点下方「刷新题库」即可查看。"
+            "单场面经支持同时勾选多个项目与实习/正职，入库时分别核验对应源码目录并写入个人面经记录。"
         ])
     }
 
     @ViewBuilder
     private var existingBankContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             if !store.projects.isEmpty {
-                HStack {
-                    Text("涉及项目（可选）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
-                    Spacer()
-                    Picker("项目", selection: $selectedProjectID) {
-                        Text("自动识别 / 仅八股题").tag("")
-                        ForEach(store.projects.indices, id: \.self) { idx in
-                            let p = store.projects[idx]
-                            Text("\(p.text("name"))（\(p.text("prefix"))）").tag(p.text("id"))
-                        }
-                    }.labelsHidden().pickerStyle(.menu).frame(maxWidth: 240)
-                }
+                multiSelectSection(
+                    title: "涉及项目（可多选，留空则自动识别）",
+                    emptyHint: "未选 = 自动识别或仅八股",
+                    items: store.projects.map { (id: $0.text("id"), label: "\($0.text("name"))（\($0.text("prefix"))）") },
+                    selection: $bulkProjectIDs
+                )
             }
+            if !store.experiences.isEmpty {
+                multiSelectSection(
+                    title: "涉及实习/正职（可多选，留空则自动识别）",
+                    emptyHint: "未选 = 自动识别",
+                    items: store.experiences.map { e in
+                        let kind = (InterviewExperienceKind(rawValue: e.text("kind")) ?? .internship).title
+                        return (id: e.text("id"), label: "[\(kind)] \(e.text("name"))（\(e.text("prefix"))）")
+                    },
+                    selection: $bulkExperienceIDs
+                )
+            }
+            if hasEntities { Divider() }
             HStack(spacing: 16) {
                 Toggle("尽量保留原笔记正确内容", isOn: $preserveAnswers)
                     .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
-                Toggle("八股联动已登记项目实战", isOn: $linkProjects)
-                    .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
+                if hasEntities {
+                    Toggle("八股联动已登记实战", isOn: $bulkLinkProjects)
+                        .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
+                }
                 Spacer()
                 HStack(spacing: 6) {
                     Text("单批上限").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
@@ -204,10 +252,11 @@ struct InterviewImportGuide: View {
              "支持 Markdown、Notion/Obsidian/飞书导出笔记、TXT、JSON 或整个题库文件夹，把路径或内容贴在指令后即可。")
         InterviewImportCopyBox(
             value: store.externalBulkBankImportPrompt(
-                projectID: chosenProjectID,
+                projectIDs: orderedBulkProjectIDs,
+                experienceIDs: orderedBulkExperienceIDs,
                 preserveExistingAnswers: preserveAnswers,
                 batchSize: batchSize,
-                linkProjects: linkProjects
+                linkProjects: hasEntities && bulkLinkProjects
             ),
             label: "存量题库导入指令"
         )
@@ -225,7 +274,7 @@ struct InterviewImportGuide: View {
                 HStack {
                     Text("目标项目").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                     Spacer()
-                    Picker("目标项目", selection: $selectedProjectID) {
+                    Picker("目标项目", selection: $refactorProjectID) {
                         Text("由 Agent 确认或新建").tag("")
                         ForEach(store.projects.indices, id: \.self) { idx in
                             let p = store.projects[idx]
@@ -248,7 +297,7 @@ struct InterviewImportGuide: View {
              "粘贴原 Markdown/Wiki 文件路径或正文，Agent 会按 Way2Offer 全景文档结构重组并登记到项目文档清单。")
         InterviewImportCopyBox(
             value: store.externalDocRefactorPrompt(
-                projectID: chosenProjectID,
+                projectID: chosenRefactorProjectID,
                 includeSVG: refactorIncludeSVG,
                 syncMissingQuestions: refactorSyncMissing
             ),
@@ -259,6 +308,51 @@ struct InterviewImportGuide: View {
             "正文标题禁用反引号、自动生成 Obsidian 页内目录锚点，并将原文档引用的本地图片迁移至同级 assets/ 防止同步断图。",
             "自动读取已有项目题号嵌入「📌 面试呼应」块；如登记了源码目录，会顺带核验并标出原文档中过时的实现描述。"
         ])
+    }
+
+    private func multiSelectSection(
+        title: String,
+        emptyHint: String,
+        items: [(id: String, label: String)],
+        selection: Binding<Set<String>>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(DQStyle.secondary)
+                Spacer()
+                if selection.wrappedValue.isEmpty {
+                    Text(emptyHint).font(.system(size: 10.5)).foregroundStyle(DQStyle.secondary.opacity(0.8))
+                } else {
+                    Text("已选 \(selection.wrappedValue.count) 项")
+                        .font(.system(size: 10.5, weight: .medium)).foregroundStyle(DQStyle.accent)
+                    Button("清空") { selection.wrappedValue.removeAll() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5)).foregroundStyle(DQStyle.secondary)
+                }
+            }
+            DQFlowLayout(spacing: 6, lineSpacing: 6) {
+                ForEach(items, id: \.id) { item in
+                    let isSelected = selection.wrappedValue.contains(item.id)
+                    Button {
+                        if isSelected { selection.wrappedValue.remove(item.id) }
+                        else { selection.wrappedValue.insert(item.id) }
+                    } label: {
+                        HStack(spacing: 4) {
+                            if isSelected {
+                                Image(systemName: "checkmark").font(.system(size: 9.5, weight: .bold))
+                            }
+                            Text(item.label).lineLimit(1)
+                        }
+                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? DQStyle.accent : DQStyle.ink.opacity(0.85))
+                        .padding(.horizontal, 9).padding(.vertical, 4.5)
+                        .background(isSelected ? DQStyle.accent.opacity(0.14) : DQStyle.canvas, in: Capsule())
+                        .overlay(Capsule().stroke(isSelected ? DQStyle.accent.opacity(0.55) : DQStyle.line, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
     }
 
     private func noticeBox(title: String, bullets: [String]) -> some View {
@@ -305,7 +399,7 @@ struct InterviewImportCopyBox: View {
                 NSPasteboard.general.clearContents()
                 copied = NSPasteboard.general.setString(value, forType: .string)
             } label: {
-                Image(systemName: copied ? "checkmark" : "document.on.document")
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 12))
                     .frame(width: 14, height: 20)
             }

@@ -29,6 +29,9 @@ struct MergeTasksSheet: View {
         let combined = WorkspaceData.mergedOptions(primary: primary.options, secondary: secondary.options)
         self.mergedOptionsCandidate = combined
         var initial = TaskDraft(task: primary)
+        let pPhases = primary.phaseIDs ?? []
+        let sPhases = secondary.phaseIDs ?? []
+        initial.phaseIDs = (!pPhases.isEmpty && !sPhases.isEmpty) ? Set(pPhases).union(sPhases) : []
         if combined != nil {
             initial.optionsEnabled = true
             initial.options = combined!
@@ -227,6 +230,24 @@ struct MergeTasksSheet: View {
                 if !draft.daily {
                     DatePicker(store.text("日期", "Date"), selection: $draft.date,
                                in: earliestDate..., displayedComponents: .date).datePickerStyle(.field)
+                }
+            }
+            if !store.goalPhases.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    FieldLabel(title: store.text("所属状态", "Applicable phases"))
+                    DQFlowLayout(spacing: 6, lineSpacing: 6) {
+                        Button(store.text("全部通用", "All phases")) { draft.phaseIDs.removeAll() }
+                            .buttonStyle(DQIconButtonStyle(active: draft.phaseIDs.isEmpty))
+                            .font(.system(size: 11, weight: draft.phaseIDs.isEmpty ? .semibold : .regular))
+                        ForEach(store.goalPhases) { phase in
+                            let on = draft.phaseIDs.contains(phase.id)
+                            Button(phase.name) {
+                                if on { draft.phaseIDs.remove(phase.id) } else { draft.phaseIDs.insert(phase.id) }
+                            }
+                            .buttonStyle(DQIconButtonStyle(active: on))
+                            .font(.system(size: 11, weight: on ? .semibold : .regular))
+                        }
+                    }
                 }
             }
         }

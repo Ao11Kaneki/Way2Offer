@@ -72,7 +72,7 @@ extension InterviewStore {
         let newestSession = sessions.filter { !$0.active && InterviewDocuments.sessionDay($0) == day }
             .max { finishedAt($0) < finishedAt($1) }
         let newestList = memorizationLists.filter { $0.day == day }.max { $0.createdAt < $1.createdAt }
-        guard let folder = localOutputFolder else { return nil }
+        guard let folder = outputFolder ?? localOutputFolder else { return nil }
         switch (newestSession, newestList) {
         case let (s?, l?):
             let name = finishedAt(s) > l.createdAt ? memorizeDocName(for: s) : memorizeDocName(for: l)

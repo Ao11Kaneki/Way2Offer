@@ -29,6 +29,21 @@ struct TaskOptionProgress: Codable, Identifiable, Equatable {
     var completed: Int
 }
 
+/// Cumulative-only attribution of historically unattributed work to a specific option.
+/// Daily snapshots stay untouched; amounts are bounded by the unattributed pool per unit.
+struct TaskOptionAllocation: Codable, Equatable {
+    var taskID: UUID
+    var unit: TaskUnit
+    var countUnit: String?
+    var optionID: UUID
+    var optionTitle: String
+    var amount: Int
+
+    var unitKey: String {
+        TaskWorkUnitTotal(unit: unit, countUnit: countUnit, total: 0).id
+    }
+}
+
 struct InterviewEntryRequest: Identifiable, Equatable {
     let id = UUID()
     let action: TaskOptionAction

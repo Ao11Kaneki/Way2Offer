@@ -17,7 +17,7 @@ struct InterviewPreferencesView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("允许累计项目题面经次数").font(.system(size: 13))
-                        Text("默认关闭。仅开启时，导入项目面经才会增加项目题库的面经累计次数；关闭时仅累计八股题。算法题采用 CodeTop 排名，不累计面经次数。")
+                        Text("仅在开启时累计项目面经次数（八股默认累计）")
                             .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                     }
                     Spacer()
@@ -47,10 +47,24 @@ struct InterviewPreferencesView: View {
                         }
                 }
                 Divider()
-                Text("提示：Way2Offer 本身定位为本地知识库与练习工具，资料库与软件源码完全独立。后续的题库批量优化、八股与项目实战联动、以及开源版软件的个性化拓展，均建议在外部 Coding Agent（Claude Code / Cursor / Codex / Antigravity）中完成，修改资料库后点「刷新」即可生效。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(DQStyle.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("LeetCode Hot 100").font(.system(size: 13))
+                        Text((interview.hot100Enabled ? "已引入 100 题" : "未引入") + " · 数据版本 \(interview.hot100UpdatedAt.isEmpty ? "内置" : interview.hot100UpdatedAt)")
+                            .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                    }
+                    Spacer()
+                    Button(interview.updatingHot100 ? "更新中…" : "更新题单") {
+                        Task { await interview.refreshHot100FromLeetCode() }
+                    }
+                    .buttonStyle(DQButtonStyle())
+                    .disabled(interview.updatingHot100 || interview.syncing || interview.busy)
+                    Button(interview.hot100Enabled ? "移除" : "一键引入") {
+                        interview.perform { try interview.setHot100Enabled(!interview.hot100Enabled) }
+                    }
+                    .buttonStyle(DQButtonStyle(prominent: !interview.hot100Enabled))
+                    .disabled(interview.updatingHot100 || interview.syncing || interview.busy)
+                }
             }
             section("iCloud / Obsidian 同步", detail: "开启后按下方勾选的模块直接向 Obsidian 目录维护学习文档，未勾选的模块不会同步。") {
                 Text(interview.outputFolder?.path ?? "未设置同步目录").font(.system(size: 12)).foregroundStyle(DQStyle.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
@@ -64,7 +78,7 @@ struct InterviewPreferencesView: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
-                        Text("同步内容（可按需勾选，未勾选部分不同步到外接目录）")
+                        Text("同步内容")
                             .font(.system(size: 12, weight: .medium))
                         Spacer()
                         Button("全选") {
@@ -332,7 +346,7 @@ private struct InterviewAIProfileSettingsCard: View {
             }
 
             VStack(alignment: .leading, spacing: 5) {
-                Text("API 密钥（服务支持免密时可留空）").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                Text("API 密钥").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                 HStack(spacing: 8) {
                     SecureField(hasKeyForCurrent ? "已保存，留空保持不变" : "保存在系统钥匙串", text: $keyInput).dqInput()
                     if hasKeyForCurrent, let profile = currentProfile {
@@ -376,13 +390,9 @@ private struct InterviewAIProfileSettingsCard: View {
                 }
             }
 
-            DisclosureGroup("API 协议与多配置说明") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("支持「OpenAI Responses」「Chat Completions」「Anthropic Messages」三种协议。默认关闭「完整 URL」，直接填服务商的 Base URL，软件会自动拼接协议路径，并自动请求 /models 拉取模型列表。")
-                    Text("OpenAI：https://api.openai.com/v1（默认 OpenAI Responses）")
-                    Text("Anthropic Claude：https://api.anthropic.com/v1（Anthropic Messages，自动携带 x-api-key 与 anthropic-version）")
-                    Text("DeepSeek / 通义千问 / 智谱 / Kimi / 豆包 / OpenRouter / 硅基流动 / 本地 Ollama：通过「+ 添加配置」直接选用预设即可。")
-                }.font(.system(size: 12)).lineSpacing(4).textSelection(.enabled).padding(.top, 8)
+            DisclosureGroup("协议说明") {
+                Text("默认填 Base URL，自动拼接协议路径与 /models；主流服务商可直接通过「+ 添加配置」选用预设。")
+                    .font(.system(size: 12)).lineSpacing(4).padding(.top, 6)
             }.font(.system(size: 12))
         }
         .onAppear {

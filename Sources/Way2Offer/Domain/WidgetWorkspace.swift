@@ -21,6 +21,7 @@ struct WidgetWorkspace {
         snapshot.taskNotes = nil
         snapshot.taskLifecycleRecords = nil
         snapshot.taskWorkConversions = nil
+        snapshot.taskOptionAllocations = nil
         snapshot.categories = []
         snapshot.tasks.removeAll { !$0.isLearningActive }
         let month = Calendar.current.dateInterval(of: .month, for: workspace.currentDay)!.start

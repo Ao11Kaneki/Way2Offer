@@ -27,6 +27,24 @@ struct TaskRow: View {
         guard !totals.isEmpty else { return "0 \(unit)" }
         return totals.map { "\($0.total) \(store.unitLabel($0.unit, countUnit: $0.countUnit))" }.joined(separator: " · ")
     }
+    private var hasOptionAccumulatedSection: Bool {
+        (!(task.options ?? []).isEmpty || !accumulatedWork.optionTotals.isEmpty) && !accumulatedWork.optionBreakdowns.isEmpty
+    }
+    private var accumulatedHelpText: String {
+        guard hasOptionAccumulatedSection else {
+            return store.text("查看累积工作量明细", "View accumulated work details")
+        }
+        let lines = accumulatedWork.optionBreakdowns.map { b -> String in
+            let u = store.unitLabel(b.unit, countUnit: b.countUnit)
+            var parts = b.items.filter { $0.total > 0 }.map { "\($0.title) \($0.total) \(u)" }
+            if b.remainingUnattributed > 0 {
+                parts.append(store.text("未归属 \(b.remainingUnattributed) \(u)", "Unassigned \(b.remainingUnattributed) \(u)"))
+            }
+            return parts.joined(separator: " · ")
+        }.filter { !$0.isEmpty }
+        let suffix = store.text("（点击查看分布或分配历史累计）", " (Click to view or assign)")
+        return lines.isEmpty ? store.text("查看累积工作量明细", "View accumulated work details") : lines.joined(separator: "\n") + suffix
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -85,12 +103,23 @@ struct TaskRow: View {
                     }
                 }.font(.system(size: 11)).foregroundStyle(DQStyle.secondary).lineLimit(1).labelStyle(CompactLabelStyle())
             }
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            if task.selectedOption != nil {
-                TaskOptionsBar(task: task)
-                    .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in
-                        min(136, max(84, width * 0.16))
+            .frame(minWidth: 120, maxWidth: .infinity, alignment: .leading)
+            if task.selectedOption != nil || hasOptionAccumulatedSection {
+                VStack(alignment: .trailing, spacing: 4) {
+                    if task.selectedOption != nil {
+                        TaskOptionsBar(task: task)
+                            .frame(maxWidth: 148, alignment: .trailing)
                     }
+                    if hasOptionAccumulatedSection {
+                        TaskOptionAccumulatedStrip(
+                            task: task,
+                            work: accumulatedWork,
+                            onOpenOverview: { store.sheet = .taskWork(task.id) },
+                            onOpenAllocate: { store.sheet = .taskWork(task.id, focus: .allocate) },
+                            onOpenMergeUnits: { store.sheet = .taskWork(task.id, focus: .mergeUnits) }
+                        )
+                    }
+                }
             }
             progressColumn
                 .frame(width: 110, alignment: .trailing)
@@ -194,7 +223,7 @@ struct TaskRow: View {
                     .lineLimit(1).minimumScaleFactor(0.75).frame(width: 110, alignment: .trailing)
                     .contentShape(Rectangle())
             }.buttonStyle(.plain)
-                .help(store.text("查看累积工作量明细", "View accumulated work details"))
+                .help(accumulatedHelpText)
                 .accessibilityLabel("\(store.text("累积工作量", "Accumulated work")): \(accumulatedLabel)")
             if let recommendation = task.goalTarget {
                 Label(store.text("目标 \(canRecord ? (task.totalGoalTarget ?? recommendation) : recommendation) \(unit)", "Goal \(canRecord ? (task.totalGoalTarget ?? recommendation) : recommendation) \(unit)"),

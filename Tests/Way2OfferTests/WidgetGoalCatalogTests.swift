@@ -141,4 +141,42 @@ struct WidgetGoalCatalogTests {
         let frozen = try #require(completedCatalog.goal(id: first))
         #expect(frozen.elapsedDays(at: next(20)) == 6)
     }
+
+    @Test func phaseSummariesPreserveAllPhaseStudyDaysAndLiveTodayProgress() throws {
+        let folder = folder(); defer { try? FileManager.default.removeItem(at: folder) }
+        let store = QuotaStore(storageURL: folder, preferences: nil, now: day)
+        let studyID = try #require(store.addGoalPhase(name: "学习中", note: "备战日常实习", activate: true, now: day))
+        let taskID = add("算法", to: store)
+        store.setProgress(taskID, value: 3)
+
+        // Advance to next day, add a second phase and make it active without studying yet today.
+        store.advanceDay(to: next(1))
+        let internID = try #require(store.addGoalPhase(name: "实习中", activate: true, now: next(1)))
+
+        let catalog = WidgetGoalCatalog(workspace: store.data, now: next(1))
+        let goal = try #require(catalog.goal(id: nil))
+        let summaries = try #require(goal.phaseSummaries)
+        // Active phase comes first, paused phase second.
+        #expect(summaries.map(\.id) == [internID, studyID])
+        #expect(summaries[0].name == "实习中")
+        #expect(summaries[0].isActive)
+        #expect(summaries[0].studiedDays(in: goal.workspace) == 0)
+        #expect(summaries[1].name == "学习中")
+        #expect(summaries[1].trimmedNote == "备战日常实习")
+        #expect(summaries[1].studiedDays(in: goal.workspace) == 1)
+
+        // Simulating a widget completion on today immediately increments active phase count.
+        var liveToday = goal.projected(at: next(1))
+        liveToday.tasks[0].applyCompleted(3)
+        #expect(summaries[0].studiedDays(in: liveToday) == 1)
+
+        // Projecting into a future day preserves snapshot-day progress and prior counts.
+        store.setProgress(taskID, value: 3)
+        let afterStudyCatalog = WidgetGoalCatalog(workspace: store.data, now: next(1))
+        let afterGoal = try #require(afterStudyCatalog.goal(id: nil))
+        let afterSummaries = try #require(afterGoal.phaseSummaries)
+        let tomorrow = afterGoal.projected(at: next(2))
+        #expect(afterSummaries[0].studiedDays(in: tomorrow) == 1)
+        #expect(afterSummaries[1].studiedDays(in: tomorrow) == 1)
+    }
 }

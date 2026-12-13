@@ -33,6 +33,18 @@ final class InterviewStore: ObservableObject {
     @Published private(set) var codetopTopN: Int = 0
     @Published var codetopUpdatedAt: String = ""
     @Published var updatingCodeTop = false
+    @Published var codetopCompanies: [InterviewLibrary.CodeTopCompany] = InterviewLibrary.defaultCodeTopCompanies
+    @Published var selectedCodeTopCompany: InterviewLibrary.CodeTopCompany? = nil
+    @Published var codetopCompanyCatalog: InterviewLibrary.CodeTopCatalog? = nil
+    @Published var codetopCompanyRankByID: [String: InterviewLibrary.CodeTopCompanyRank] = [:]
+    @Published var codetopCompanyTopN: Int = 0
+    @Published private(set) var hot100Enabled: Bool = false
+    @Published var hot100UpdatedAt: String = ""
+    @Published var updatingHot100 = false
+    @Published var algorithmDescriptions: [String: String] = [:]
+    @Published var loadingAlgorithmSlugs = Set<String>()
+    @Published var algorithmDescriptionErrors: [String: String] = [:]
+    var algorithmDescriptionsLoadedRoot: URL? = nil
     @Published private(set) var config: InterviewRecord = [:]
     @Published var selectedSessionID: String?
     @Published var error: String?
@@ -42,6 +54,7 @@ final class InterviewStore: ObservableObject {
     @Published var scrollToAIModelSettings = false
     @Published var showDailyMemorization = false
     @Published var selectedMemorizationDay: String?
+    @Published var pendingHistoryItemID: String?
     @Published var busy = false
     @Published private(set) var syncing = false
     @Published private(set) var syncError: String?
@@ -53,6 +66,7 @@ final class InterviewStore: ObservableObject {
     @Published var activeAIProfileID: String = InterviewAIProfile.legacyDefaultID
     @Published var fetchingModels = false
     @Published var freeSessions: [FreeAIInterviewSession] = []
+    @Published var jobDescriptions: [InterviewJobDescription] = []
     @Published var activeFreeSessionID: String?
     @Published var freeStreaming = false
     @Published var freeStreamingText = ""
@@ -216,10 +230,13 @@ final class InterviewStore: ObservableObject {
         memorizationBankIDs = Set(bank.strings("memorization_bank_ids"))
         codetopTopN = bank.integer("codetop_top_n", 0)
         codetopUpdatedAt = InterviewLibrary.loadCodeTopCatalogInfo(libraryRoot: repo.root).updatedAt
+        hot100UpdatedAt = InterviewLibrary.loadHot100CatalogInfo(libraryRoot: repo.root).updatedAt
         topicCatalog = InterviewBankCatalog.catalog(in: bank)
         groupOrder = InterviewBankCatalog.groupOrder(in: bank)
         questionOrder = InterviewBankCatalog.questionOrder(in: bank)
         questions = bank.records("questions").map { InterviewQuestion(raw: $0) }
+        refreshCodeTopCompanyState(root: repo.root)
+        hot100Enabled = (bank["hot100_enabled"] == .bool(true)) || questions.contains(where: \.isInHot100)
         projects = bank.records("projects")
         experiences = bank.records("experiences")
         cachedSourceCount = Set(questions.filter { !$0.isAlgorithm }.flatMap { $0.raw.strings("seen_in") }).count
@@ -253,6 +270,7 @@ final class InterviewStore: ObservableObject {
         lastBankFingerprint = bankFileFingerprint(in: repo)
         projectDocs = loadedProjectDocs; experienceDocs = loadedExperienceDocs; resumes = loadedResumes.resumes; config = cfg
         freeSessions = FreeAIInterviewStorage.loadAll(from: repo.root)
+        jobDescriptions = InterviewJobDescriptions.load(from: repo.root)
         if let activeID = activeFreeSessionID, !freeSessions.contains(where: { $0.id == activeID }) {
             activeFreeSessionID = nil
         }
@@ -323,6 +341,7 @@ final class InterviewStore: ObservableObject {
         try requireRepository().write(list.raw, path: "练习记录/memorization/\(list.id).json", create: index == nil)
         if let index { memorizationLists[index] = list }
         else { memorizationLists.insert(list, at: 0) }
+        publishWidgetSnapshot()
     }
     private func save(_ session: InterviewSession, create: Bool = false) throws {
         let repo = try requireRepository()
@@ -334,10 +353,17 @@ final class InterviewStore: ObservableObject {
         publishWidgetSnapshot()
     }
 
-    private func publishWidgetSnapshot() {
+    func publishWidgetSnapshot() {
         guard preferences === UserDefaults.standard, let folder = WidgetWorkspace.containerURL() else { return }
-        InterviewWidgetSnapshotFactory.make(sessions: sessions, questions: questions, dueReviews: engine.due().count)
-            .write(to: folder)
+        InterviewWidgetSnapshotFactory.make(
+            sessions: sessions,
+            questions: questions,
+            dueReviews: engine.due().count,
+            freeSessions: freeSessions,
+            memorizationLists: memorizationLists,
+            memorizationBankCount: memorizationBankIDs.count,
+            projectDocCount: projectDocs.documents.count + experienceDocs.documents.count
+        ).write(to: folder)
         WidgetCenter.shared.reloadTimelines(ofKind: "Way2OfferInterview")
     }
 
@@ -345,8 +371,29 @@ final class InterviewStore: ObservableObject {
     func continueFromWidgetIfPossible() -> Bool {
         do {
             try reload()
+            if let activeFree = freeSessions.first(where: \.active) {
+                activeFreeSessionID = activeFree.id
+                viewingWelcome = false
+                showPractice = true
+                return true
+            }
             guard let active = sessions.first(where: \.active) else { return false }
             selectedSessionID = active.id
+            viewingWelcome = false
+            showPractice = true
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return true
+        }
+    }
+
+    @discardableResult
+    func continueFreeInterviewFromWidgetIfPossible() -> Bool {
+        do {
+            try reload()
+            guard let activeFree = freeSessions.first(where: \.active) else { return false }
+            activeFreeSessionID = activeFree.id
             viewingWelcome = false
             showPractice = true
             return true
@@ -380,6 +427,8 @@ final class InterviewStore: ObservableObject {
         if let livePlan { raw["plan"] = .object(livePlan.raw) }
         var s = InterviewSession(raw: raw)
         let q = try engine.next(s); append(question: q, to: &s)
+        cancelFreeInterviewStream()
+        activeFreeSessionID = nil
         viewingWelcome = false
         try save(s, create: true); notice = nil
     }
@@ -577,8 +626,8 @@ final class InterviewStore: ObservableObject {
         )
     }
     func applyBackupPreferences(_ prefs: UnifiedBackupPreferences) throws {
-        if let appearance = prefs.appearance, !appearance.isEmpty {
-            UserDefaults.standard.set(appearance, forKey: DQAppearance.storageKey)
+        if let appearance = prefs.appearance, let mode = DQAppearance(rawValue: appearance) {
+            DQAppearance.apply(mode)
         }
         if let profiles = prefs.aiProfiles, !profiles.isEmpty {
             let activeID = prefs.activeAIProfileID.flatMap { id in profiles.contains { $0.id == id } ? id : nil } ?? profiles[0].id

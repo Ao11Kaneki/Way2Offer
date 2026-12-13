@@ -63,15 +63,17 @@ extension WorkspaceData {
     /// Counts distinct days where tasks belonging to `phaseID` had recorded progress,
     /// plus days active in `phaseID` where general (unassigned) tasks had progress.
     func studiedDayCount(for phaseID: UUID) -> Int {
+        studiedDayCountBeforeCurrentDay(for: phaseID) + (hasStudiedToday(for: phaseID) ? 1 : 0)
+    }
+
+    func studiedDayCountBeforeCurrentDay(for phaseID: UUID) -> Int {
         guard let phase = phases.first(where: { $0.id == phaseID }) else { return 0 }
         let calendar = Calendar.current
         let taskPhases = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0.phaseIDs ?? []) })
         var keys = Set<String>()
-
-        func inspect(_ record: DayLearningRecord) {
+        for record in (dayRecords ?? [:]).values where !calendar.isDate(record.date, inSameDayAs: currentDay) {
             let day = calendar.startOfDay(for: record.date)
-            let isInPhase = (calendar.isDate(day, inSameDayAs: currentDay) && activePhase?.id == phaseID)
-                || phase.intervals.contains { $0.contains(day, calendar: calendar) }
+            let isInPhase = phase.intervals.contains { $0.contains(day, calendar: calendar) }
             let matched = record.tasks.contains { row in
                 guard record.hasProgress(for: row), row.completed > 0 else { return false }
                 let assigned = taskPhases[row.id] ?? []
@@ -80,12 +82,20 @@ extension WorkspaceData {
             }
             if matched { keys.insert(Self.dayKey(day)) }
         }
-
-        for record in (dayRecords ?? [:]).values where !calendar.isDate(record.date, inSameDayAs: currentDay) {
-            inspect(record)
-        }
-        inspect(currentLearningRecord())
         return keys.count
+    }
+
+    func hasStudiedToday(for phaseID: UUID) -> Bool {
+        guard phases.contains(where: { $0.id == phaseID }) else { return false }
+        let taskPhases = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0.phaseIDs ?? []) })
+        let isInPhase = activePhase?.id == phaseID
+        let record = currentLearningRecord()
+        return record.tasks.contains { row in
+            guard record.hasProgress(for: row), row.completed > 0 else { return false }
+            let assigned = taskPhases[row.id] ?? []
+            if assigned.contains(phaseID) { return true }
+            return assigned.isEmpty && isInPhase
+        }
     }
 
     @discardableResult

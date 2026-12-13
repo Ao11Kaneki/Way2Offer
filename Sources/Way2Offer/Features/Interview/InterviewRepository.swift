@@ -136,7 +136,7 @@ enum InterviewDocuments {
             let prefix = numbered ? String(format: "%0*d. ", width, offset + 1) : ""
             let position = numbered ? "第 \(offset + 1)/\(total) 题" : ""
             if q.isAlgorithm {
-                let labels = [q.displayID, position, q.codetopLabel, q.leetcodeID.isEmpty ? "" : "LC \(q.leetcodeID)", q.difficulty, q.section, q.topic].filter { !$0.isEmpty }
+                let labels = [q.displayID, position, q.codetopLabel, q.hot100Label, q.leetcodeID.isEmpty ? "" : "LC \(q.leetcodeID)", q.difficulty, q.section, q.topic].filter { !$0.isEmpty }
                 var body = "### \(prefix)\(q.title)\n\n" + labels.joined(separator: " · ") + "\n\n"
                 if !q.solutions.isEmpty {
                     body += "**解题笔记**\n\n"
@@ -148,6 +148,10 @@ enum InterviewDocuments {
                         if !sol.code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             let lang = detectCodeLanguage(sol.code)
                             body += "```\(lang)\n\(sol.code)\n```\n\n"
+                        }
+                        if !sol.acmCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            let lang = detectCodeLanguage(sol.acmCode)
+                            body += "**ACM 模式**\n\n```\(lang)\n\(sol.acmCode)\n```\n\n"
                         }
                     }
                 } else {

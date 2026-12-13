@@ -21,6 +21,11 @@ struct InterviewView: View {
     @State private var reviewRequest = 0
     @State private var plans = false
     @State private var externalAI = false
+    @State private var preselectedJDID: String? = nil
+    @State private var jobDescriptionsSheet = false
+    @State private var openExternalAIAfterJDSheet = false
+    @State private var openJDSheetAfterExternalAI = false
+    @State private var externalReceiptImport = false
     @State private var guide = false
     @State private var agentWorkspace = false
     @State private var handledWidgetStartID: UUID?
@@ -66,10 +71,54 @@ struct InterviewView: View {
             InterviewSetupView(store: interview, initialKind: kind)
         }
         .sheet(isPresented: $plans) { InterviewPlansView(store: interview) }
-        .sheet(isPresented: $externalAI) {
-            ExternalAIInterviewSheet(store: interview) {
-                interview.scrollToAIModelSettings = true
-                quota.route = .settings
+        .sheet(isPresented: $externalAI, onDismiss: {
+            preselectedJDID = nil
+            if openJDSheetAfterExternalAI {
+                openJDSheetAfterExternalAI = false
+                jobDescriptionsSheet = true
+            }
+        }) {
+            ExternalAIInterviewSheet(
+                store: interview,
+                initialJobDescriptionID: preselectedJDID,
+                openSettings: {
+                    interview.scrollToAIModelSettings = true
+                    quota.route = .settings
+                },
+                openImportReceipt: {
+                    externalReceiptImport = true
+                },
+                openAgentWorkspace: {
+                    agentWorkspace = true
+                },
+                openManageJDs: {
+                    openJDSheetAfterExternalAI = true
+                }
+            )
+        }
+        .sheet(isPresented: $jobDescriptionsSheet, onDismiss: {
+            if openExternalAIAfterJDSheet {
+                openExternalAIAfterJDSheet = false
+                externalAI = true
+            }
+        }) {
+            InterviewJobDescriptionsSheet(
+                store: interview,
+                startFreeInterview: { jdID in
+                    preselectedJDID = jdID
+                    openExternalAIAfterJDSheet = true
+                },
+                openFreeSession: { freeID in
+                    interview.pendingHistoryItemID = "free:" + freeID
+                    reviewMode = "records"
+                    tab = "history"
+                }
+            )
+        }
+        .sheet(isPresented: $externalReceiptImport) {
+            ExternalAIReceiptImportSheet(store: interview) {
+                reviewMode = "records"
+                tab = "history"
             }
         }
         .sheet(isPresented: $guide) { InterviewImportGuide(store: interview) }
@@ -77,10 +126,10 @@ struct InterviewView: View {
         .alert("模拟面试", isPresented: Binding(get: { interview.error != nil }, set: { if !$0 { interview.error = nil } })) { Button("好") { interview.error = nil } } message: { Text(interview.error ?? "") }
         .onAppear {
             interview.perform { try interview.reloadIfBankChanged() }
-            handleWidgetStart(quota.interviewWidgetStartID)
+            handleWidgetRequest(quota.interviewWidgetRequest)
         }
-        .onChange(of: quota.interviewWidgetStartID) { _, requestID in
-            handleWidgetStart(requestID)
+        .onChange(of: quota.interviewWidgetRequest) { _, request in
+            handleWidgetRequest(request)
         }
         .onChange(of: interview.showPractice) { _, value in if value { tab = "practice"; interview.showPractice = false } }
     }
@@ -93,31 +142,64 @@ struct InterviewView: View {
     }
     private var reviewHub: some View {
         let dueCount = interview.engine.due().count
+        let passScore = interview.config.integer("pass_score", 60)
+        let freeWeakCount = interview.freeWeakQuestions(passScore: passScore).count
+        let reviewBadgeCount = dueCount + freeWeakCount
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 DQSegmented(
                     selection: $reviewMode,
                     options: [
                         ("records", "历史场次"),
-                        ("review", dueCount > 0 ? "到期与薄弱 (\(dueCount))" : "到期与薄弱")
+                        ("review", reviewBadgeCount > 0 ? "到期与薄弱 (\(reviewBadgeCount))" : "到期与薄弱")
                     ],
                     animateSelection: false
                 )
                 Spacer()
+                if reviewMode == "records" {
+                    Button {
+                        externalReceiptImport = true
+                    } label: {
+                        Label("导入外部回执", systemImage: "square.and.arrow.down")
+                    }
+                    .buttonStyle(DQButtonStyle())
+                }
             }
             if reviewMode == "review" {
-                InterviewStatsView(store: interview)
+                InterviewStatsView(store: interview) { freeID in
+                    interview.pendingHistoryItemID = "free:" + freeID
+                    reviewMode = "records"
+                }
             } else {
                 InterviewHistoryView(store: interview) { tab = "practice" }.id(reviewRequest)
             }
         }
     }
-    private func handleWidgetStart(_ requestID: UUID?) {
-        guard let requestID, handledWidgetStartID != requestID else { return }
-        handledWidgetStartID = requestID
-        quota.consumeInterviewWidgetStartRequest(requestID)
-        tab = "practice"
-        if !interview.continueFromWidgetIfPossible() { setup = .interview }
+    private func handleWidgetRequest(_ request: InterviewWidgetRequest?) {
+        guard let request, handledWidgetStartID != request.id else { return }
+        handledWidgetStartID = request.id
+        quota.consumeInterviewWidgetRequest(request.id)
+        interview.notice = nil
+        switch request.action {
+        case .continueOrBank:
+            tab = "practice"
+            if !interview.continueFromWidgetIfPossible() { setup = .interview }
+        case .bank:
+            tab = "practice"
+            setup = .interview
+        case .free:
+            tab = "practice"
+            if !interview.continueFreeInterviewFromWidgetIfPossible() { externalAI = true }
+        case .memorize:
+            tab = "practice"
+            interview.perform {
+                try interview.reload()
+                setup = .memorize
+            }
+        case .review:
+            reviewMode = "review"
+            tab = "history"
+        }
     }
     private var practice: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -131,9 +213,12 @@ struct InterviewView: View {
                 InterviewSessionView(store: interview, session: session).id(session.id)
             } else {
                 let dueCount = interview.engine.due().count
+                let passScore = interview.config.integer("pass_score", 60)
+                let freeWeakCount = interview.freeWeakQuestions(passScore: passScore).count
+                let attentionCount = dueCount + freeWeakCount
                 GeometryReader { proxy in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 14) {
                         if let active = interview.current, active.active {
                             HStack(spacing: 12) {
                                 Circle().fill(DQStyle.success).frame(width: 7, height: 7)
@@ -146,27 +231,52 @@ struct InterviewView: View {
                             .padding(.horizontal, 16).padding(.vertical, 12)
                             .dqCard(radius: 12, fill: DQStyle.soft.opacity(0.6))
                         }
-                        VStack(alignment: .leading, spacing: 18) {
-                            HStack(alignment: .top) {
-                                Image(systemName: "quote.bubble").font(.system(size: 28, weight: .light))
-                                    .foregroundStyle(DQStyle.accent)
-                                    .frame(width: 48, height: 48)
-                                    .background(DQStyle.soft, in: RoundedRectangle(cornerRadius: 14))
+                        if let pausedFree = interview.pausedFreeSession {
+                            HStack(spacing: 12) {
+                                Circle().fill(DQStyle.accent).frame(width: 7, height: 7)
+                                Text("有一场暂存的自由 AI 面试：\(pausedFree.role)（已对话 \(pausedFree.userTurnCount) 轮）")
+                                    .font(.system(size: 13, weight: .medium))
                                 Spacer()
-                                HStack(spacing: 8) {
-                                    statPill("\(interview.questions.count) 道题库", icon: "books.vertical")
-                                    statPill("\(dueCount) 道到期复述", icon: "clock.arrow.circlepath",
-                                             highlight: dueCount > 0)
-                                }
+                                Button("继续面试") { interview.resumeFreeSession(pausedFree.id) }
+                                    .buttonStyle(DQButtonStyle(prominent: true))
                             }
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("把学过的，讲清楚。").font(.system(size: 24, weight: .semibold)).tracking(-0.6)
-                            }
-                            InterviewImportActions(store: interview) { guide = true }
+                            .padding(.horizontal, 16).padding(.vertical, 12)
+                            .dqCard(radius: 12, fill: DQStyle.soft.opacity(0.6))
                         }
-                        .padding(24)
+                        HStack(alignment: .center, spacing: 14) {
+                            Image(systemName: "quote.bubble").font(.system(size: 20, weight: .light))
+                                .foregroundStyle(DQStyle.accent)
+                                .frame(width: 38, height: 38)
+                                .background(DQStyle.soft, in: RoundedRectangle(cornerRadius: 11))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("把学过的，讲清楚。").font(.system(size: 19, weight: .semibold)).tracking(-0.4)
+                                Text("背诵题库 \(interview.memorizationBank.count) 题 · 已存 \(interview.jobDescriptions.count) 份岗位 JD")
+                                    .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            HStack(spacing: 8) {
+                                Button {
+                                    interview.notice = nil
+                                    quota.route = .library
+                                } label: {
+                                    statPill("\(interview.questions.count) 道题库", icon: "books.vertical")
+                                }.buttonStyle(.plain)
+                                Button {
+                                    interview.notice = nil
+                                    reviewMode = "review"
+                                    tab = "history"
+                                } label: {
+                                    statPill(
+                                        attentionCount > 0 ? "\(attentionCount) 道待巩固" : "\(dueCount) 道到期复述",
+                                        icon: "clock.arrow.circlepath",
+                                        highlight: attentionCount > 0
+                                    )
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 18).padding(.vertical, 13)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .dqCard(radius: 14)
+                        .dqCard(radius: 13)
                         if interview.questions.isEmpty {
                             InterviewZeroBankOnboardingCard(
                                 store: interview,
@@ -177,7 +287,6 @@ struct InterviewView: View {
 
                         InterviewWelcomeCards(
                             canPractice: !interview.questions.isEmpty,
-                            dueCount: dueCount,
                             choose: { kind in
                                 if kind == .memorize {
                                     interview.perform {
@@ -188,22 +297,23 @@ struct InterviewView: View {
                                     setup = kind
                                 }
                             },
-                            browseBank: {
-                                interview.notice = nil
-                                quota.route = .library
+                            openImportGuide: {
+                                guide = true
                             },
-                            openReview: {
+                            openJobDescriptions: {
                                 interview.notice = nil
-                                reviewMode = "review"
-                                tab = "history"
+                                jobDescriptionsSheet = true
                             },
                             openAgentWorkspace: {
                                 agentWorkspace = true
                             },
                             openExternalAI: {
+                                preselectedJDID = nil
                                 externalAI = true
                             }
                         )
+
+                        Spacer(minLength: 0)
 
                         InterviewOverviewPanel(
                             interview: interview,
@@ -211,25 +321,30 @@ struct InterviewView: View {
                                 interview.notice = nil
                                 quota.route = .library
                             },
-                            openReview: {
+                            openHistory: {
                                 interview.notice = nil
-                                reviewMode = "review"
+                                reviewMode = "records"
                                 tab = "history"
                             },
                             openSession: { sessionID in
                                 interview.notice = nil
-                                interview.selectedSessionID = sessionID
+                                interview.pendingHistoryItemID = sessionID
                                 reviewMode = "records"
                                 tab = "history"
                             },
                             openMemorization: { day in
                                 interview.notice = nil
-                                interview.selectedMemorizationDay = day
+                                interview.pendingHistoryItemID = "memorization:" + day
+                                reviewMode = "records"
+                                tab = "history"
+                            },
+                            openFreeSession: { freeID in
+                                interview.notice = nil
+                                interview.pendingHistoryItemID = "free:" + freeID
                                 reviewMode = "records"
                                 tab = "history"
                             }
                         )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                         .padding(2)
                         .frame(minHeight: max(0, proxy.size.height - 2), alignment: .topLeading)
@@ -256,8 +371,8 @@ private enum InterviewPracticeKind: String, Identifiable, CaseIterable {
     var title: String { self == .interview ? "知识库面试" : "直接背诵" }
     var subtitle: String {
         switch self {
-        case .interview: "仅从背诵题库按岗位抽题问答，依据参考答案统一生成 AI 评分与遗忘曲线复盘。"
-        case .memorize: "仅从背诵题库按每日配比或指定试卷生成结构化背诵清单，快速过一遍核心结论与边界。"
+        case .interview: "从背诵题库抽题问答，生成 AI 评分与复盘"
+        case .memorize: "按配比或试卷生成背诵清单，快速过考点"
         }
     }
     var icon: String { self == .interview ? "bubble.left.and.bubble.right.fill" : "text.book.closed.fill" }
@@ -266,10 +381,9 @@ private enum InterviewPracticeKind: String, Identifiable, CaseIterable {
 
 private struct InterviewWelcomeCards: View {
     let canPractice: Bool
-    let dueCount: Int
     let choose: (InterviewPracticeKind) -> Void
-    let browseBank: () -> Void
-    let openReview: () -> Void
+    let openImportGuide: () -> Void
+    let openJobDescriptions: () -> Void
     let openAgentWorkspace: () -> Void
     let openExternalAI: () -> Void
 
@@ -286,7 +400,7 @@ private struct InterviewWelcomeCards: View {
                 InterviewModeCard(
                     icon: "sparkles.rectangle.stack",
                     title: "自由 AI 面试",
-                    subtitle: "依据简历与参数直连已配 API 实时流式面试并归档复盘，也支持复制提示词给外部 AI。",
+                    subtitle: "结合简历、JD 与项目依据直连或外部 AI 面试",
                     actionTitle: "配置并开始自由面试",
                     enabled: true,
                     action: openExternalAI
@@ -299,75 +413,91 @@ private struct InterviewWelcomeCards: View {
                     enabled: canPractice
                 ) { choose(.memorize) }
             }
-            HStack(spacing: 12) {
-                Button(action: browseBank) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "square.grid.2x2").foregroundStyle(DQStyle.accent)
-                        Text("浏览与管理题库").font(.system(size: 13, weight: .medium))
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(DQStyle.secondary)
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 12)
-                    .dqCard(radius: 12)
-                    .contentShape(RoundedRectangle(cornerRadius: 12))
-                }.buttonStyle(.plain)
-
-                Button(action: openAgentWorkspace) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkles").foregroundStyle(DQStyle.accent)
-                        Text("建库内置 Skill").font(.system(size: 13, weight: .medium))
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(DQStyle.secondary)
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 12)
-                    .dqCard(radius: 12)
-                    .contentShape(RoundedRectangle(cornerRadius: 12))
-                }.buttonStyle(.plain)
-
-                if dueCount > 0 {
-                    Button(action: openReview) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "clock.arrow.circlepath").foregroundStyle(DQStyle.accent)
-                            Text("查看 \(dueCount) 道到期复述题").font(.system(size: 13, weight: .medium))
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(DQStyle.secondary)
-                        }
-                        .padding(.horizontal, 16).padding(.vertical, 12)
-                        .dqCard(radius: 12, fill: DQStyle.soft.opacity(0.55))
-                        .contentShape(RoundedRectangle(cornerRadius: 12))
-                    }.buttonStyle(.plain)
-                }
+            HStack(spacing: 14) {
+                InterviewSecondaryCard(
+                    icon: "square.and.arrow.down",
+                    title: "导入面经",
+                    subtitle: "整理面经与存量题库，通过 Agent 核验入库",
+                    action: openImportGuide
+                )
+                InterviewSecondaryCard(
+                    icon: "briefcase",
+                    title: "岗位 JD 管理",
+                    subtitle: "维护目标岗位要求，一键发起针对性面试",
+                    action: openJobDescriptions
+                )
+                InterviewSecondaryCard(
+                    icon: "sparkles",
+                    title: "建库内置 Skill",
+                    subtitle: "从项目源码或实习经历一键生成全景文档与题库",
+                    action: openAgentWorkspace
+                )
             }
-            HStack(spacing: 8) {
-                Image(systemName: "info.circle")
+        }
+    }
+}
+
+private struct InterviewSecondaryCard: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 10) {
+                    Image(systemName: icon)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DQStyle.accent)
+                        .frame(width: 34, height: 34)
+                        .background(DQStyle.soft, in: RoundedRectangle(cornerRadius: 10))
+                    Text(title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DQStyle.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(hovering ? DQStyle.accent : DQStyle.secondary)
+                }
+                Text(subtitle)
                     .font(.system(size: 12))
                     .foregroundStyle(DQStyle.secondary)
-                Text("Way2Offer 专注本地知识库与练习；后续批量优化答案、八股联动项目实战及软件个性化拓展，均建议在外部 Coding Agent 中完成。")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(DQStyle.secondary)
+                    .lineSpacing(3)
+                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                Button("去优化与联动") { openAgentWorkspace() }
-                    .font(.system(size: 11.5, weight: .medium))
-                    .buttonStyle(.plain)
-                    .foregroundStyle(DQStyle.accent)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 14).padding(.vertical, 9)
-            .background(DQStyle.surface.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DQStyle.line))
+            .padding(18)
+            .frame(maxWidth: .infinity, minHeight: 124, maxHeight: 124, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: 13)
+                    .fill(hovering ? DQStyle.soft.opacity(0.32) : DQStyle.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 13)
+                    .stroke(hovering ? DQStyle.accent.opacity(0.32) : DQStyle.line, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 13))
         }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.14), value: hovering)
     }
 }
 
 private struct InterviewOverviewPanel: View {
     @ObservedObject var interview: InterviewStore
     let openLibrary: () -> Void
-    let openReview: () -> Void
+    let openHistory: () -> Void
     let openSession: (String) -> Void
     let openMemorization: (String) -> Void
+    let openFreeSession: (String) -> Void
 
     private struct RecentItem: Identifiable {
-        enum Kind { case session(String), memorization(String), free }
+        enum Kind { case session(String), memorization(String), free(String) }
         let id: String
         let tag: String
         let title: String
@@ -382,10 +512,10 @@ private struct InterviewOverviewPanel: View {
         for s in interview.sessions where !s.active && !s.events.isEmpty {
             let created = s.raw.text("finished_at", s.raw.text("created_at"))
             let count = s.events.filter { !$0.isFollowup }.count
-            let scorePart = s.average.map { " · 均分 \(Int($0.rounded()))" } ?? ""
+            let scorePart = s.average.map { " · \(Int($0.rounded()))分" } ?? ""
             items.append(RecentItem(
                 id: "s-\(s.id)",
-                tag: "面试",
+                tag: "知识库",
                 title: s.role,
                 detail: "\(count) 题\(scorePart)",
                 dateText: shortDate(created),
@@ -409,15 +539,15 @@ private struct InterviewOverviewPanel: View {
             let key = f.finishedAt ?? f.createdAt
             items.append(RecentItem(
                 id: "f-\(f.id)",
-                tag: "自由 AI",
-                title: f.role,
-                detail: "\(f.userTurnCount) 轮对话",
+                tag: f.effectiveSource.shortTag,
+                title: f.displayTitle,
+                detail: f.compactMetricsSubtitle,
                 dateText: shortDate(key),
                 sortKey: key,
-                kind: .free
+                kind: .free(f.id)
             ))
         }
-        return Array(items.sorted { $0.sortKey > $1.sortKey }.prefix(6))
+        return Array(items.sorted { $0.sortKey > $1.sortKey }.prefix(5))
     }
 
     private func shortDate(_ text: String) -> String {
@@ -451,35 +581,35 @@ private struct InterviewOverviewPanel: View {
         let dueCount = interview.engine.due().filter { validIDs.contains($0.id) }.count
 
         HStack(alignment: .top, spacing: 14) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("背诵题库进度").font(.system(size: 13.5, weight: .semibold))
+                    Text("背诵题库进度").font(.system(size: 12.5, weight: .semibold))
                     Spacer()
                     Button(action: openLibrary) {
                         HStack(spacing: 3) {
                             Text("查看题库")
                             Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold))
                         }
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(DQStyle.accent)
                     }.buttonStyle(.plain)
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .firstTextBaseline) {
                         Text("已练 \(practiced) / \(total) 题")
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(.system(size: 12, weight: .medium))
                             .monospacedDigit()
                         Spacer()
                         Text("\(Int((coverage * 100).rounded()))%")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 11.5, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(DQStyle.accent)
                     }
-                    ProgressBar(value: coverage, tint: DQStyle.accent, height: 6)
+                    ProgressBar(value: coverage, tint: DQStyle.accent, height: 5)
                 }
 
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     if experienceCount > 0 {
                         metricCell(title: "实习/正职", count: experienceCount)
                     }
@@ -489,7 +619,7 @@ private struct InterviewOverviewPanel: View {
                     metricCell(title: "到期复述", count: dueCount)
                 }
 
-                VStack(spacing: 8) {
+                VStack(spacing: 6) {
                     if experienceCount > 0 {
                         sectionProgressRow(title: "实习/正职", practiced: experiencePracticed, total: experienceCount)
                     }
@@ -497,25 +627,24 @@ private struct InterviewOverviewPanel: View {
                     sectionProgressRow(title: "八股题", practiced: knowledgePracticed, total: knowledgeCount)
                     sectionProgressRow(title: "算法题", practiced: algoPracticed, total: algoCount)
                 }
-                .padding(10)
+                .padding(8)
                 .background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
-
                 Spacer(minLength: 0)
             }
-            .padding(18)
-            .frame(maxWidth: .infinity, minHeight: 200, maxHeight: .infinity, alignment: .topLeading)
-            .dqCard(radius: 12)
+            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .dqCard(radius: 11)
 
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("最近练习记录").font(.system(size: 13.5, weight: .semibold))
+                    Text("最近练习记录").font(.system(size: 12.5, weight: .semibold))
                     Spacer()
-                    Button(action: openReview) {
+                    Button(action: openHistory) {
                         HStack(spacing: 3) {
                             Text("全部复盘")
                             Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold))
                         }
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(DQStyle.accent)
                     }.buttonStyle(.plain)
                 }
@@ -529,10 +658,6 @@ private struct InterviewOverviewPanel: View {
                         Text("暂无练习记录")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(DQStyle.secondary)
-                        Text("从上方选择一种练习方式，完成后会自动归档到这里。")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(DQStyle.secondary.opacity(0.85))
-                            .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.vertical, 14)
@@ -543,7 +668,7 @@ private struct InterviewOverviewPanel: View {
                                 switch item.kind {
                                 case .session(let id): openSession(id)
                                 case .memorization(let day): openMemorization(day)
-                                case .free: openReview()
+                                case .free(let id): openFreeSession(id)
                                 }
                             } label: {
                                 HStack(spacing: 8) {
@@ -575,42 +700,43 @@ private struct InterviewOverviewPanel: View {
                     Spacer(minLength: 0)
                 }
             }
-            .padding(18)
-            .frame(maxWidth: .infinity, minHeight: 200, maxHeight: .infinity, alignment: .topLeading)
-            .dqCard(radius: 12)
+            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .dqCard(radius: 11)
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func sectionProgressRow(title: String, practiced: Int, total: Int) -> some View {
         let ratio = total > 0 ? Double(practiced) / Double(total) : 0
         return HStack(spacing: 10) {
             Text(title)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(DQStyle.secondary)
                 .frame(width: 40, alignment: .leading)
             ProgressBar(value: ratio, tint: DQStyle.accent, height: 4)
             Text("\(practiced)/\(total)")
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(DQStyle.secondary)
                 .monospacedDigit()
-                .frame(width: 50, alignment: .trailing)
+                .frame(width: 48, alignment: .trailing)
         }
     }
 
     private func metricCell(title: String, count: Int) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             Text("\(count)")
-                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(DQStyle.ink)
             Text(title)
-                .font(.system(size: 11))
+                .font(.system(size: 10.5))
                 .foregroundStyle(DQStyle.secondary)
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 7))
     }
 }
 
@@ -628,29 +754,29 @@ private struct InterviewModeCard: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     Image(systemName: icon)
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(DQStyle.accent)
-                        .frame(width: 36, height: 36)
-                        .background(DQStyle.soft, in: RoundedRectangle(cornerRadius: 10))
+                        .frame(width: 40, height: 40)
+                        .background(DQStyle.soft, in: RoundedRectangle(cornerRadius: 11))
                     Spacer()
                     Image(systemName: "arrow.up.right")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(hovering && enabled ? DQStyle.accent : DQStyle.secondary)
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(title).font(.system(size: 16, weight: .semibold)).foregroundStyle(DQStyle.ink)
-                    Text(subtitle).font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                    Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(DQStyle.ink)
+                    Text(subtitle).font(.system(size: 12.5)).foregroundStyle(DQStyle.secondary)
                         .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: 6) {
-                    Text(actionTitle).font(.system(size: 12, weight: .semibold))
+                    Text(actionTitle).font(.system(size: 12.5, weight: .semibold))
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold))
                 }
                 .foregroundStyle(DQStyle.accent)
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, minHeight: 168, alignment: .topLeading)
+            .padding(22)
+            .frame(maxWidth: .infinity, minHeight: 184, maxHeight: 184, alignment: .topLeading)
             .background(
                 RoundedRectangle(cornerRadius: 14)
                     .fill(hovering && enabled ? DQStyle.soft.opacity(0.35) : DQStyle.surface)
@@ -868,10 +994,8 @@ private struct InterviewSetupView: View {
                             .font(.system(size: 11))
                             .foregroundStyle(store.memorizationBankIDs.isEmpty ? DQStyle.warning : DQStyle.accent)
                         Text(store.memorizationBankIDs.isEmpty
-                             ? "背诵题库暂无题目，\(memorizationOnly ? "直接背诵" : "知识库面试")仅从背诵题库出题，请先在知识库加入题目。"
-                             : (memorizationOnly
-                                ? "仅从背诵题库出题（已选 \(store.memorizationBankIDs.count) 题），按场次顺序轮转生成结构化背诵清单。"
-                                : "仅从背诵题库出题（已选 \(store.memorizationBankIDs.count) 题），按所选分区出题。"))
+                             ? "背诵题库为空，请先在知识库加入题目"
+                             : "背诵题库已选 \(store.memorizationBankIDs.count) 题")
                             .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -949,9 +1073,8 @@ private struct InterviewSetupView: View {
                     }
                     if mode == "daily" {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("默认 8 道新项目题 + 8 道新八股题 + 8 道到期复述。复述不足时以新题补齐，按背诵题库内主题轮转出题。")
+                            Text("默认：8 项目 + 8 八股 + 8 到期复述")
                                 .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
                             Divider().overlay(DQStyle.line)
                             HStack {
                                 Text("冲刺配比").font(.system(size: 13, weight: .medium))

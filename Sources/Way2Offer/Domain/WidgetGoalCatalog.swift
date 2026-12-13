@@ -1,5 +1,33 @@
 import Foundation
 
+struct WidgetGoalPhaseSummary: Codable, Identifiable, Equatable {
+    var id: UUID
+    var name: String
+    var note: String? = nil
+    var studiedDaysBeforeCurrentDay: Int
+    var studiedOnSnapshotDay: Bool = false
+    var snapshotDayKey: String = ""
+    var isActive: Bool
+    var isEnded: Bool
+
+    var trimmedNote: String? {
+        guard let raw = note?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        return raw
+    }
+
+    func studiedDays(in workspace: WorkspaceData?) -> Int {
+        guard let workspace else {
+            return studiedDaysBeforeCurrentDay + (studiedOnSnapshotDay ? 1 : 0)
+        }
+        let currentKey = WorkspaceData.dayKey(workspace.currentDay)
+        let todayBonus = workspace.hasStudiedToday(for: id) ? 1 : 0
+        if !snapshotDayKey.isEmpty && currentKey > snapshotDayKey {
+            return studiedDaysBeforeCurrentDay + (studiedOnSnapshotDay ? 1 : 0) + todayBonus
+        }
+        return studiedDaysBeforeCurrentDay + todayBonus
+    }
+}
+
 /// One atomic index gives every widget instance its own goal without copying
 /// full learning journals or depending on the app's current selection.
 struct WidgetGoalSnapshot: Codable, Identifiable, Equatable {
@@ -8,6 +36,7 @@ struct WidgetGoalSnapshot: Codable, Identifiable, Equatable {
     var completedAt: Date?
     var learningStartDay: Date? = nil
     var activePhaseName: String? = nil
+    var phaseSummaries: [WidgetGoalPhaseSummary]? = nil
     var workspace: WorkspaceData
 
     func tasks(on date: Date) -> [LearningTask] {
@@ -38,14 +67,34 @@ struct WidgetGoalCatalog: Codable, Equatable {
     init(workspace: WorkspaceData, now: Date = Date()) {
         defaultGoalID = workspace.selectedGoalID
         goals = (workspace.goals ?? []).compactMap { goal in
-            guard let data = workspace.workspace(for: goal.id) else { return nil }
+            guard var data = workspace.workspace(for: goal.id) else { return nil }
             let startDay = data.learningPeriod(createdAt: goal.createdAt).start
-            var snapshot = WidgetWorkspace.displaySnapshot(data)
-            if goal.completedAt == nil { snapshot.advanceDay(to: now, recordDetails: false) }
+            if goal.completedAt == nil { data.advanceDay(to: now, recordDetails: true) }
+            let dayKey = WorkspaceData.dayKey(data.currentDay)
+            let activeID = data.activePhase?.id
+            let orderedPhases = data.phases.sorted { lhs, rhs in
+                let lRank = lhs.id == activeID ? 0 : (lhs.isEnded ? 2 : 1)
+                let rRank = rhs.id == activeID ? 0 : (rhs.isEnded ? 2 : 1)
+                return lRank < rRank
+            }
+            let summaries = orderedPhases.map { phase in
+                WidgetGoalPhaseSummary(
+                    id: phase.id,
+                    name: phase.name,
+                    note: phase.trimmedNote,
+                    studiedDaysBeforeCurrentDay: data.studiedDayCountBeforeCurrentDay(for: phase.id),
+                    studiedOnSnapshotDay: data.hasStudiedToday(for: phase.id),
+                    snapshotDayKey: dayKey,
+                    isActive: phase.id == activeID,
+                    isEnded: phase.isEnded
+                )
+            }
+            let snapshot = WidgetWorkspace.displaySnapshot(data)
             return WidgetGoalSnapshot(id: goal.id, title: goal.title, completedAt: goal.completedAt,
                                       learningStartDay: startDay,
                                       activePhaseName: data.activePhase?.name,
-                                      workspace: WidgetWorkspace.displaySnapshot(snapshot))
+                                      phaseSummaries: summaries.isEmpty ? nil : summaries,
+                                      workspace: snapshot)
         }
     }
 

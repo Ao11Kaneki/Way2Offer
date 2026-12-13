@@ -255,6 +255,78 @@ def validate_experience_docs(bank, root=None):
     return len(registry["documents"])
 
 
+def display_question_id(question):
+    if "display_number" in question and question["display_number"] is not None:
+        return question["id"].rsplit("-", 1)[0] + f"-{int(question['display_number']):03d}"
+    return question["id"]
+
+
+def _extract_doc_question_refs(text):
+    refs = set()
+    in_fence = False
+    general_section_level = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        heading = re.match(r"^(#{1,6})\s+(.+)$", stripped)
+        if heading:
+            level = len(heading.group(1))
+            if "通用问题" in heading.group(2):
+                general_section_level = level
+            elif general_section_level is not None and level <= general_section_level:
+                general_section_level = None
+            continue
+        if "面试呼应" in line or general_section_level is not None:
+            refs.update(re.findall(r"\b[A-Z][A-Z0-9]*-\d+\b", line))
+    return refs
+
+
+def _doc_coverage_issues(bank, registry_rel, storage_name, entity_key, id_key, section, label, root=None):
+    base_root = Path(root) if root is not None else ROOT
+    registry_path = base_root / registry_rel
+    if not registry_path.exists():
+        return []
+    registry = read(registry_path)
+    storage_dir = (base_root / storage_name).resolve()
+    docs_by_entity = {}
+    for doc in registry.get("documents", []):
+        if not isinstance(doc, dict) or not doc.get(id_key):
+            continue
+        fp = (storage_dir / doc["stored_file"]).resolve() if doc.get("mode") == "copied" and doc.get("stored_file") else (Path(doc["source_path"]) if doc.get("mode") == "linked" and doc.get("source_path") else None)
+        if fp is not None and fp.is_file():
+            docs_by_entity.setdefault(doc[id_key], []).append(fp)
+    names = {e["id"]: e.get("name", e["id"]) for e in bank.get(entity_key, []) if isinstance(e, dict) and e.get("id")}
+    issues = []
+    for entity_id, files in docs_by_entity.items():
+        scoped = [q for q in bank.get("questions", []) if q.get("section") == section and q.get(id_key) == entity_id]
+        if not scoped:
+            continue
+        refs = set()
+        for fp in files:
+            refs.update(_extract_doc_question_refs(fp.read_text(encoding="utf-8", errors="ignore")))
+        active = sorted([q for q in scoped if str(q.get("status", "")).lower() != "deprecated"], key=lambda q: (q.get("display_number") or 10**9, q["id"]))
+        deprecated = sorted([q for q in scoped if str(q.get("status", "")).lower() == "deprecated"], key=lambda q: (q.get("display_number") or 10**9, q["id"]))
+        missing = [display_question_id(q) for q in active if display_question_id(q) not in refs]
+        stale = [display_question_id(q) for q in deprecated if display_question_id(q) in refs]
+        title = names.get(entity_id, entity_id)
+        if missing:
+            issues.append(f"{label}「{title}」文档缺少 {len(missing)} 道活跃题的题号引用（面试呼应/通用问题清单）：{', '.join(missing)}")
+        if stale:
+            issues.append(f"{label}「{title}」文档仍引用了已废弃题号：{', '.join(stale)}")
+    return issues
+
+
+def check_all_doc_coverage(bank, root=None):
+    return (
+        _doc_coverage_issues(bank, "data/project-docs.json", "项目文档", "projects", "project_id", "项目", "项目", root)
+        + _doc_coverage_issues(bank, "data/experience-docs.json", "实习正职文档", "experiences", "experience_id", "实习/正职", "实习/正职", root)
+    )
+
+
 def complete_algorithm(question):
     require_text(question.get("topic"), "算法分类 topic")
     if "algorithm_set" in question:
@@ -398,6 +470,23 @@ def check_import_reviews(change, bank):
             raise ValueError(question_id + "：入库内容变化或审查记录未覆盖，请重新预览导入")
 
 
+def normalize_scope_ids(raw, flag_name):
+    if raw is None:
+        return []
+    entries = [raw] if isinstance(raw, str) else list(raw)
+    result = []
+    for entry in entries:
+        if not isinstance(entry, str):
+            raise ValueError(f"{flag_name} 必须指定已登记的 id")
+        parts = [part.strip() for part in entry.split(",")]
+        if not parts or any(not part for part in parts):
+            raise ValueError(f"{flag_name} 必须指定已登记的 id")
+        for part in parts:
+            if part not in result:
+                result.append(part)
+    return result
+
+
 def import_packet(path, dry_run, preview_token=None, project_interview=None, personal=False, experience_interview=None):
     original = BANK.read_bytes()
     bank = validate(json.loads(original))
@@ -416,24 +505,40 @@ def import_packet(path, dry_run, preview_token=None, project_interview=None, per
     check_coverage(packet.get("coverage"), len(packet["questions"]), raw)
     project_ids = {project["id"] for project in bank["projects"]}
     experience_ids = {exp["id"] for exp in bank.get("experiences", []) if isinstance(exp, dict) and exp.get("id")}
-    if project_interview is not None and project_interview not in project_ids:
+    project_interviews = normalize_scope_ids(project_interview, "--project-interview")
+    experience_interviews = normalize_scope_ids(experience_interview, "--experience-interview")
+    if any(pid not in project_ids for pid in project_interviews):
         raise ValueError("--project-interview 必须指定已登记的项目 id")
-    if experience_interview is not None and experience_interview not in experience_ids:
+    if any(eid not in experience_ids for eid in experience_interviews):
         raise ValueError("--experience-interview 必须指定已登记的实习/正职 id")
-    if source.get("project_interview_id") not in (None, project_interview):
-        raise ValueError("导入包声明的项目归属与 --project-interview 不一致")
-    if source.get("experience_interview_id") not in (None, experience_interview):
-        raise ValueError("导入包声明的实习/正职归属与 --experience-interview 不一致")
+    project_interview_set = set(project_interviews)
+    experience_interview_set = set(experience_interviews)
+    if source.get("project_interview_id") is not None:
+        if not isinstance(source.get("project_interview_id"), str) or project_interviews != [source["project_interview_id"]]:
+            raise ValueError("导入包声明的项目归属与 --project-interview 不一致")
+    if source.get("project_interview_ids") is not None:
+        declared = source.get("project_interview_ids")
+        if not isinstance(declared, list) or not all(isinstance(x, str) and x.strip() for x in declared) or set(declared) != project_interview_set:
+            raise ValueError("导入包声明的项目归属与 --project-interview 不一致")
+    if source.get("experience_interview_id") is not None:
+        if not isinstance(source.get("experience_interview_id"), str) or experience_interviews != [source["experience_interview_id"]]:
+            raise ValueError("导入包声明的实习/正职归属与 --experience-interview 不一致")
+    if source.get("experience_interview_ids") is not None:
+        declared = source.get("experience_interview_ids")
+        if not isinstance(declared, list) or not all(isinstance(x, str) and x.strip() for x in declared) or set(declared) != experience_interview_set:
+            raise ValueError("导入包声明的实习/正职归属与 --experience-interview 不一致")
     is_personal = bool(personal or source.get("is_personal"))
     source = {
         **source,
-        "project_interview_id": project_interview,
-        **({"experience_interview_id": experience_interview} if experience_interview is not None else {}),
+        "project_interview_id": project_interviews[0] if len(project_interviews) == 1 else None,
+        **({"project_interview_ids": project_interviews} if project_interviews else {}),
+        **({"experience_interview_id": experience_interviews[0]} if len(experience_interviews) == 1 else {}),
+        **({"experience_interview_ids": experience_interviews} if experience_interviews else {}),
         **({"is_personal": True} if is_personal else {}),
     }
     scope = (
-        (b"\x00" + project_interview.encode("utf-8") if project_interview is not None else b"")
-        + (b"\x00exp:" + experience_interview.encode("utf-8") if experience_interview is not None else b"")
+        (b"\x00proj:" + ",".join(sorted(project_interviews)).encode("utf-8") if project_interviews else b"")
+        + (b"\x00exp:" + ",".join(sorted(experience_interviews)).encode("utf-8") if experience_interviews else b"")
         + (b"\x00personal" if is_personal else b"")
     )
     token = digest(original + b"\x00" + packet_bytes + scope)
@@ -465,10 +570,10 @@ def import_packet(path, dry_run, preview_token=None, project_interview=None, per
         if len(matches) > 1 or (item.get("id") and not matches):
             raise ValueError("题目匹配歧义或指定题号不存在，请先 search")
         target = matches[0] if matches else item
-        if target.get("section") == "项目" and (not project_interview or target.get("project_id") != project_interview):
-            raise ValueError("只有用户明确指定该项目的真实面经，才能新增、匹配或累计该项目题；请使用 --project-interview 项目id")
-        if target.get("section") == "实习/正职" and (not experience_interview or target.get("experience_id") != experience_interview):
-            raise ValueError("只有用户明确指定该实习/正职的真实面经，才能新增、匹配或累计该经历题；请使用 --experience-interview 经历id")
+        if target.get("section") == "项目" and target.get("project_id") not in project_interview_set:
+            raise ValueError("只有用户明确指定该项目的真实面经，才能新增、匹配或累计该项目题；请使用 --project-interview 项目id（多项目可重复传参）")
+        if target.get("section") == "实习/正职" and target.get("experience_id") not in experience_interview_set:
+            raise ValueError("只有用户明确指定该实习/正职的真实面经，才能新增、匹配或累计该经历题；请使用 --experience-interview 经历id（多经历可重复传参）")
         if matches and item.get("section") and item["section"] != target.get("section"):
             raise ValueError("匹配旧题不能改变题型")
         if matches and item.get("project_id") and item["project_id"] != target.get("project_id"):
@@ -595,8 +700,8 @@ def import_packet(path, dry_run, preview_token=None, project_interview=None, per
         iv_entry["round"] = str(source.get("round") or "").strip()
         iv_entry["date"] = str(source.get("interview_date") or source.get("date") or "").strip()
         iv_entry["result"] = str(source.get("result") or "待结果").strip() or "待结果"
-        iv_entry["project_ids"] = [project_interview] if project_interview else []
-        iv_entry["experience_ids"] = [experience_interview] if experience_interview else []
+        iv_entry["project_ids"] = list(project_interviews)
+        iv_entry["experience_ids"] = list(experience_interviews)
         iv_entry["notes"] = str(source.get("notes") or "").strip()
         iv_entry["raw_text"] = raw
         iv_entry["items"] = ordered_items
@@ -644,8 +749,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     search = commands.add_parser("search"); search.add_argument("keyword")
-    imp = commands.add_parser("import"); imp.add_argument("packet", type=Path); imp.add_argument("--dry-run", action="store_true"); imp.add_argument("--preview-token"); imp.add_argument("--project-interview", metavar="PROJECT_ID"); imp.add_argument("--experience-interview", metavar="EXPERIENCE_ID"); imp.add_argument("--personal", action="store_true")
-    commands.add_parser("validate"); commands.add_parser("finalize"); commands.add_parser("rollback-pending")
+    imp = commands.add_parser("import"); imp.add_argument("packet", type=Path); imp.add_argument("--dry-run", action="store_true"); imp.add_argument("--preview-token"); imp.add_argument("--project-interview", action="append", metavar="PROJECT_ID"); imp.add_argument("--experience-interview", action="append", metavar="EXPERIENCE_ID"); imp.add_argument("--personal", action="store_true")
+    val = commands.add_parser("validate"); val.add_argument("--check-doc-coverage", action="store_true")
+    commands.add_parser("finalize"); commands.add_parser("rollback-pending")
     args = parser.parse_args()
     if args.command in ("finalize", "rollback-pending") or (args.command == "import" and not args.dry_run):
         # Coordinate with Way2Offer's editor.
@@ -713,10 +819,17 @@ def run(args):
             pending.unlink()
         validate_project_docs(bank)
         validate_experience_docs(bank)
+        for warning in check_all_doc_coverage(bank):
+            print("⚠️ " + warning)
         print("校验通过，待补标记已处理。可在 Way2Offer 刷新；无需构建应用。")
     else:
         doc_count = validate_project_docs(bank)
         exp_doc_count = validate_experience_docs(bank)
+        coverage_issues = check_all_doc_coverage(bank)
+        if coverage_issues and getattr(args, "check_doc_coverage", False):
+            raise ValueError("；".join(coverage_issues))
+        for warning in coverage_issues:
+            print("⚠️ " + warning)
         exp_count = len(bank.get("experiences", []))
         parts = [f"{len(bank['questions'])} 题", f"{len(bank['projects'])} 项目"]
         if exp_count:

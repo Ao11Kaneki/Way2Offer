@@ -85,7 +85,7 @@ struct InterviewExperienceRegistrationSheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("本地素材工作区目录（可选：放方案、周报、脱敏代码、压测与复盘）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                        Text("素材工作区目录（可选）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                         HStack(spacing: 8) {
                             TextField("/path/to/your/work-materials", text: $workspaceRoot).dqInput()
                             Button("选择目录…") { chooseWorkspaceFolder() }.buttonStyle(DQButtonStyle())
@@ -96,11 +96,11 @@ struct InterviewExperienceRegistrationSheet: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("个人职责边界（选填，用于防止题库夸大功劳）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                        Text("个人职责（选填）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                         TextField("如：主导召回链路延迟优化与监控建设，协作完成灰度发布", text: $ownership).dqInput()
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("核心技术栈（选填，逗号分隔，用于八股实战联动）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                        Text("核心技术栈（选填，逗号分隔）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                         TextField("如：Go, Redis, Kafka, ClickHouse", text: $techStackText).dqInput()
                     }
                     VStack(alignment: .leading, spacing: 8) {
@@ -111,7 +111,7 @@ struct InterviewExperienceRegistrationSheet: View {
                         }
                         HStack(spacing: 8) {
                             Button("选择文档…") { chooseDocFiles() }.buttonStyle(DQButtonStyle())
-                            Text(selectedDocURLs.isEmpty ? "未选择文档（可稍后让 Agent 生成）" : "已选择 \(selectedDocURLs.count) 份 Markdown")
+                            Text(selectedDocURLs.isEmpty ? "未选择文档" : "已选择 \(selectedDocURLs.count) 份 Markdown")
                                 .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                             Spacer()
                         }
@@ -209,6 +209,7 @@ struct InterviewExperienceBootstrapSection: View {
     @State private var options = InterviewExperienceBootstrapOptions()
     @State private var showPromptPreview = false
     @State private var copied = false
+    @State private var pendingDeleteExperience: (id: String, name: String)?
 
     private var filteredDocs: [InterviewExperienceDoc] {
         if let selectedExperienceID {
@@ -240,11 +241,7 @@ struct InterviewExperienceBootstrapSection: View {
                                             Button("重新定位工作区目录…") { relocateExperienceWorkspace(id: id, name: exp.text("name")) }
                                             Divider()
                                             Button("移除此经历及关联题/文档", role: .destructive) {
-                                                do {
-                                                    try store.deleteExperience(id: id)
-                                                    if selectedExperienceID == id { selectedExperienceID = nil }
-                                                    onNotice("已移除经历「\(exp.text("name"))」。")
-                                                } catch { onError(error.localizedDescription) }
+                                                pendingDeleteExperience = (id: id, name: exp.text("name"))
                                             }
                                         }
                                 }
@@ -252,12 +249,12 @@ struct InterviewExperienceBootstrapSection: View {
                         }
                     }
                 } else {
-                    Text("尚未登记实习或正职经历。点右上角「登记实习/正职…」指定工作区素材目录（方案、周报、脱敏代码、压测与复盘），即可生成专属建库指令。")
+                    Text("请先点击右上角「登记实习/正职…」。")
                         .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("领域专精与题型配比").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                    Text("领域与题型配比").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(InterviewProjectDomain.allCases) { domain in
@@ -276,7 +273,7 @@ struct InterviewExperienceBootstrapSection: View {
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("执行阶段（推荐先阶段 1 输出产出大纲与待确认指标，再写文档和题库）").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                    Text("执行阶段").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                     DQSegmented(selection: $options.stage, options: InterviewBootstrapStage.allCases.map { ($0, $0.title) }, fill: true)
                     if options.stage == .allInOne {
                         DQSegmented(selection: $bootstrapMode, options: InterviewProjectBootstrapMode.allCases.map { ($0, $0.title) }, fill: true)
@@ -329,7 +326,7 @@ struct InterviewExperienceBootstrapSection: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
-                    Text("实习/正职文档（可选同步至 09_实习正职文档）").font(.system(size: 14, weight: .semibold))
+                    Text("实习/正职文档").font(.system(size: 14, weight: .semibold))
                     Spacer()
                     Toggle("题号转双链", isOn: Binding(
                         get: { store.experienceDocs.linkQuestions },
@@ -351,7 +348,7 @@ struct InterviewExperienceBootstrapSection: View {
                     }
                 }
                 if filteredDocs.isEmpty {
-                    Text("暂无已登记的实习/正职文档。可先登记经历后添加已有复盘 Markdown，或用上方指令让外部 Agent 自动生成。")
+                    Text("暂无经历文档。")
                         .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
                 } else {
                     ForEach(filteredDocs) { doc in
@@ -381,6 +378,27 @@ struct InterviewExperienceBootstrapSection: View {
         }
         .sheet(isPresented: $registeringExperience) {
             InterviewExperienceRegistrationSheet(store: store)
+        }
+        .confirmationDialog(
+            "移除实习/正职「\(pendingDeleteExperience?.name ?? "")」？",
+            isPresented: Binding(get: { pendingDeleteExperience != nil }, set: { if !$0 { pendingDeleteExperience = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("确认移除", role: .destructive) {
+                guard let target = pendingDeleteExperience else { return }
+                do {
+                    try store.deleteExperience(id: target.id)
+                    if selectedExperienceID == target.id { selectedExperienceID = nil }
+                    onNotice("已移除经历「\(target.name)」。")
+                } catch { onError(error.localizedDescription) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            if let target = pendingDeleteExperience {
+                let qCount = store.questions.filter { $0.isExperience && $0.experience == target.id }.count
+                let dCount = store.experienceDocs(for: target.id).count
+                Text("将同时删除关联的 \(qCount) 道经历题与 \(dCount) 份文档登记，并清理相关引用。此操作无法撤销。")
+            }
         }
     }
 

@@ -36,6 +36,55 @@ final class InterviewProjectDocRendererTests: XCTestCase {
         XCTAssertTrue(result.contains("class=\"q-link\" href=\"way2offer://question/QH-001\""), "Question token should become clickable pill")
         XCTAssertTrue(result.contains("A[\"QH-001\"] --> B"), "Mermaid code fence must stay untouched")
         XCTAssertTrue(result.contains("data:image/svg+xml;base64,"), "Local SVG should be embedded as base64 data URI")
+        XCTAssertFalse(result.contains("data-animated-src="), "Static SVG should not generate dual data URIs")
+    }
+
+    func testAnimatedSVGGeneratesValidStaticFallbackAndPreservesOriginal() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Way2OfferAnimSVGTest-\(UUID().uuidString)")
+        let assets = dir.appendingPathComponent("assets")
+        try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let cssSVG = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40" width="100" height="40">
+          <style>
+            @keyframes move { 0% { width: 10px; } 100% { width: 80px; } }
+            .bar { animation: move 4s ease-in-out infinite; }
+          </style>
+          <rect class="bar" x="0" y="10" width="10" height="20" fill="#16a34a"/>
+        </svg>
+        """
+        let smilSVG = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40" width="100" height="40">
+          <circle cx="20" cy="20" r="8" fill="#2563eb">
+            <animate attributeName="cx" from="20" to="80" dur="3s" repeatCount="indefinite"/>
+          </circle>
+        </svg>
+        """
+        try cssSVG.write(to: assets.appendingPathComponent("css.svg"), atomically: true, encoding: .utf8)
+        try smilSVG.write(to: assets.appendingPathComponent("smil.svg"), atomically: true, encoding: .utf8)
+
+        let frozenCSS = try XCTUnwrap(InterviewProjectDocRenderer.staticSVGData(from: Data(cssSVG.utf8)))
+        let frozenCSSText = try XCTUnwrap(String(data: frozenCSS, encoding: .utf8))
+        XCTAssertTrue(frozenCSSText.contains("animation:none !important"))
+        XCTAssertTrue(XMLParser(data: frozenCSS).parse(), "Static CSS SVG must remain valid XML")
+
+        let frozenSMIL = try XCTUnwrap(InterviewProjectDocRenderer.staticSVGData(from: Data(smilSVG.utf8)))
+        let frozenSMILText = try XCTUnwrap(String(data: frozenSMIL, encoding: .utf8))
+        XCTAssertFalse(frozenSMILText.contains("<animate"))
+        XCTAssertTrue(XMLParser(data: frozenSMIL).parse(), "Static SMIL SVG must remain valid XML")
+
+        let processed = InterviewProjectDocRenderer.preprocessMarkdown(
+            "![动画](./assets/css.svg)",
+            sourceDirectory: dir,
+            questionDisplayIDs: []
+        )
+        XCTAssertTrue(processed.contains("data-static-src=\"data:image/svg+xml;base64,"))
+        XCTAssertTrue(processed.contains("data-animated-src=\"data:image/svg+xml;base64,"))
+        let expectedStatic = "data:image/svg+xml;base64,\(frozenCSS.base64EncodedString())"
+        let expectedAnimated = "data:image/svg+xml;base64,\(Data(cssSVG.utf8).base64EncodedString())"
+        XCTAssertTrue(processed.contains("src=\"\(expectedStatic)\""))
+        XCTAssertTrue(processed.contains("data-animated-src=\"\(expectedAnimated)\""))
     }
 
     func testNewQuestionDraftAndAnswerDecoder() throws {

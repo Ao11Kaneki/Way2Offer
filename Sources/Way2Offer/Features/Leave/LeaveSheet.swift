@@ -121,8 +121,6 @@ struct LeaveSheet: View {
                         }.frame(width: 130)
                     }
                     if mode == .leave {
-                        Text(store.text("可选择过去日期补请假，也可提前安排请假。", "Choose a past date to record missed leave, or schedule leave ahead."))
-                            .font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                         VStack(alignment: .leading, spacing: 8) {
                             FieldLabel(title: store.text("原因 *", "Reason *"))
                             TextField(store.text("记录这次请假的原因", "What are you taking time off for?"), text: $reason, axis: .vertical)
@@ -136,10 +134,9 @@ struct LeaveSheet: View {
                             }
                         }
                     } else {
-                        Text(store.text("休息日自动跳过当日新增基本量（原有结转保留），可选择过去日期补记或提前安排多天休息。",
-                                        "Rest days skip fresh daily quotas while keeping older carryover. Choose past dates to backfill or schedule ahead."))
+                        Text(store.text("跳过当日新增基本量，原有结转保留。",
+                                        "Skips today's fresh quota while keeping older carryover."))
                             .font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                     if overlapping {
                         FieldError(message: mode == .leave

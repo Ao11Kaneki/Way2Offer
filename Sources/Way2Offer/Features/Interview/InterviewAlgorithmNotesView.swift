@@ -12,6 +12,11 @@ struct InterviewAlgorithmNotesSection: View {
     @State private var editingSolution: InterviewAlgorithmSolution?
     @State private var isAdding = false
     @State private var hideCode = false
+    @State private var showACM = false
+    @State private var editingACM = false
+    @State private var acmDraft = ""
+    @State private var generatingACMSolutionID: String?
+    @State private var acmGenerationTask: Task<Void, Never>?
     @State private var copiedID: String?
     @State private var deletingSolution: InterviewAlgorithmSolution?
     @State private var errorMessage: String?
@@ -40,11 +45,22 @@ struct InterviewAlgorithmNotesSection: View {
             }
         }
         .onChange(of: question.id) { _, _ in
+            acmGenerationTask?.cancel()
+            acmGenerationTask = nil
+            generatingACMSolutionID = nil
             selectedID = question.solutions.first?.id
             editingSolution = nil
             isAdding = false
             hideCode = false
+            showACM = false
+            editingACM = false
+            acmDraft = ""
             errorMessage = nil
+        }
+        .onDisappear {
+            acmGenerationTask?.cancel()
+            acmGenerationTask = nil
+            generatingACMSolutionID = nil
         }
         .confirmationDialog(
             "删除这个解法？",
@@ -96,6 +112,9 @@ struct InterviewAlgorithmNotesSection: View {
                     Button {
                         selectedID = item.id
                         hideCode = false
+                        showACM = false
+                        editingACM = false
+                        errorMessage = nil
                     } label: {
                         Text(item.name)
                             .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
@@ -117,10 +136,48 @@ struct InterviewAlgorithmNotesSection: View {
     }
 
     private func solutionCard(_ item: InterviewAlgorithmSolution) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let trimmedCode = item.code.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedACM = item.acmCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasACM = !trimmedACM.isEmpty
+        let canShowACM = hasACM || (!trimmedCode.isEmpty && !InterviewAlgorithmACM.looksLikeACM(trimmedCode))
+        let isGeneratingThis = generatingACMSolutionID == item.id
+        let activeCode = showACM ? item.acmCode : item.code
+        let hasActiveCode = !(showACM ? trimmedACM : trimmedCode).isEmpty
+        return VStack(alignment: .leading, spacing: 8) {
             methodTabs
             HStack(spacing: 6) {
-                if !item.code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if canShowACM {
+                    Button {
+                        errorMessage = nil
+                        if showACM {
+                            showACM = false
+                            editingACM = false
+                        } else {
+                            showACM = true
+                            editingACM = false
+                            hideCode = false
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "terminal")
+                                .font(.system(size: 10.5))
+                            Text("ACM")
+                                .font(.system(size: 11, weight: showACM ? .semibold : .medium))
+                            if hasACM && !showACM {
+                                Circle()
+                                    .fill(DQStyle.accent)
+                                    .frame(width: 5, height: 5)
+                            }
+                        }
+                        .lineLimit(1)
+                        .fixedSize()
+                    }
+                    .buttonStyle(DQButtonStyle(prominent: showACM))
+                    .fixedSize()
+                    .help(showACM ? "切换回核心代码" : (hasACM ? "切换到 ACM 模式代码" : "生成或填写 ACM 模式代码"))
+                }
+
+                if hasActiveCode && !editingACM && !isGeneratingThis {
                     Button {
                         hideCode.toggle()
                     } label: {
@@ -133,15 +190,16 @@ struct InterviewAlgorithmNotesSection: View {
                     .fixedSize()
                     .help(hideCode ? "显示代码核对" : "隐藏代码，按方法名和思路自行默写")
 
+                    let copyKey = showACM ? "\(item.id):acm" : item.id
                     Button {
                         NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(item.code, forType: .string)
-                        copiedID = item.id
+                        NSPasteboard.general.setString(activeCode, forType: .string)
+                        copiedID = copyKey
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                            if copiedID == item.id { copiedID = nil }
+                            if copiedID == copyKey { copiedID = nil }
                         }
                     } label: {
-                        Label(copiedID == item.id ? "已复制" : "复制", systemImage: copiedID == item.id ? "checkmark" : "doc.on.doc")
+                        Label(copiedID == copyKey ? "已复制" : "复制", systemImage: copiedID == copyKey ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 11))
                             .lineLimit(1)
                             .fixedSize()
@@ -153,6 +211,8 @@ struct InterviewAlgorithmNotesSection: View {
                 if canEdit {
                     Button {
                         isAdding = false
+                        showACM = false
+                        editingACM = false
                         errorMessage = nil
                         editingSolution = item
                     } label: {
@@ -188,25 +248,15 @@ struct InterviewAlgorithmNotesSection: View {
                 .background(DQStyle.soft.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
             }
 
-            if item.code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("暂无代码，点击右上角编辑即可粘贴解题代码。")
+            if showACM {
+                acmCodeSection(for: item, hasACM: hasACM, hasSourceCode: !trimmedCode.isEmpty, isGenerating: isGeneratingThis)
+            } else if trimmedCode.isEmpty {
+                Text("暂无代码")
                     .font(.system(size: 12))
                     .foregroundStyle(DQStyle.secondary)
                     .padding(.vertical, 8)
             } else if hideCode {
-                VStack(spacing: 8) {
-                    Image(systemName: "eye.slash")
-                        .font(.system(size: 18))
-                        .foregroundStyle(DQStyle.secondary)
-                    Text("代码已隐藏，试着默写核心逻辑后点击「显示代码」核对")
-                        .font(.system(size: 12))
-                        .foregroundStyle(DQStyle.secondary)
-                    Button("显示代码") { hideCode = false }
-                        .buttonStyle(DQButtonStyle())
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-                .background(DQStyle.track.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
+                hiddenCodeBox
             } else {
                 HighlightedCodeBlock(code: item.code)
             }
@@ -214,6 +264,164 @@ struct InterviewAlgorithmNotesSection: View {
         .padding(10)
         .background(DQStyle.surface.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DQStyle.line))
+    }
+
+    private var hiddenCodeBox: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "eye.slash")
+                .font(.system(size: 18))
+                .foregroundStyle(DQStyle.secondary)
+            Text("代码已隐藏")
+                .font(.system(size: 12))
+                .foregroundStyle(DQStyle.secondary)
+            Button("显示代码") { hideCode = false }
+                .buttonStyle(DQButtonStyle())
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
+        .background(DQStyle.track.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    @ViewBuilder
+    private func acmCodeSection(for item: InterviewAlgorithmSolution, hasACM: Bool, hasSourceCode: Bool, isGenerating: Bool) -> some View {
+        if editingACM {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text("ACM 模式代码")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(DQStyle.accent)
+                    Spacer(minLength: 4)
+                    if canEdit && hasSourceCode {
+                        Button {
+                            generateACM(for: item, saveImmediately: false)
+                        } label: {
+                            Label(isGenerating ? "生成中…" : "AI 生成", systemImage: "sparkles")
+                                .font(.system(size: 11))
+                        }
+                        .buttonStyle(DQButtonStyle())
+                        .disabled(isGenerating || store?.syncing == true || store?.busy == true)
+                    }
+                    Button("取消") {
+                        if isGenerating {
+                            acmGenerationTask?.cancel()
+                            acmGenerationTask = nil
+                            generatingACMSolutionID = nil
+                        }
+                        editingACM = false
+                        errorMessage = nil
+                    }
+                    .buttonStyle(DQButtonStyle())
+                    Button("保存") {
+                        saveACMCode(acmDraft, for: item)
+                        editingACM = false
+                    }
+                    .buttonStyle(DQButtonStyle(prominent: true))
+                    .disabled(isGenerating || store?.syncing == true || store?.busy == true)
+                }
+                InterviewCodeEditor(text: $acmDraft)
+                    .frame(minHeight: 200, idealHeight: 260)
+                    .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line))
+            }
+        } else if isGenerating {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text("正在生成 ACM 模式代码…")
+                    .font(.system(size: 12))
+                    .foregroundStyle(DQStyle.secondary)
+                Spacer()
+                Button("取消") {
+                    acmGenerationTask?.cancel()
+                    acmGenerationTask = nil
+                    generatingACMSolutionID = nil
+                }
+                .buttonStyle(DQButtonStyle())
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity)
+            .background(DQStyle.track.opacity(0.5), in: RoundedRectangle(cornerRadius: 9))
+        } else if hasACM {
+            if hideCode {
+                hiddenCodeBox
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text("ACM 输入输出模式")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(DQStyle.secondary)
+                        Spacer(minLength: 4)
+                        if canEdit {
+                            Button("编辑") {
+                                acmDraft = item.acmCode
+                                editingACM = true
+                                errorMessage = nil
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11))
+                            .foregroundStyle(DQStyle.secondary)
+                            .disabled(store?.syncing == true || store?.busy == true)
+                            if hasSourceCode {
+                                Button {
+                                    generateACM(for: item, saveImmediately: true)
+                                } label: {
+                                    Label("重新生成", systemImage: "sparkles")
+                                        .font(.system(size: 11))
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(DQStyle.accent)
+                                .disabled(store?.syncing == true || store?.busy == true)
+                            }
+                            Button("清除") {
+                                saveACMCode("", for: item)
+                                if !hasSourceCode || InterviewAlgorithmACM.looksLikeACM(item.code) {
+                                    showACM = false
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11))
+                            .foregroundStyle(DQStyle.secondary)
+                            .disabled(store?.syncing == true || store?.busy == true)
+                        }
+                    }
+                    .textSelection(.disabled)
+                    .padding(.horizontal, 2)
+                    HighlightedCodeBlock(code: item.acmCode)
+                }
+            }
+        } else {
+            HStack(spacing: 8) {
+                if canEdit {
+                    if hasSourceCode {
+                        Button {
+                            generateACM(for: item, saveImmediately: true)
+                        } label: {
+                            Label("AI 生成 ACM 代码", systemImage: "sparkles")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .buttonStyle(DQButtonStyle(prominent: true))
+                        .disabled(store?.syncing == true || store?.busy == true)
+                    }
+                    Button {
+                        acmDraft = ""
+                        editingACM = true
+                        errorMessage = nil
+                    } label: {
+                        Label("手动填写", systemImage: "pencil")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .buttonStyle(DQButtonStyle())
+                    .disabled(store?.syncing == true || store?.busy == true)
+                } else {
+                    Text("暂无 ACM 代码")
+                        .font(.system(size: 12))
+                        .foregroundStyle(DQStyle.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(DQStyle.track.opacity(0.45), in: RoundedRectangle(cornerRadius: 9))
+        }
     }
 
     private func solutionEditor(draft: InterviewAlgorithmSolution) -> some View {
@@ -281,10 +489,6 @@ struct InterviewAlgorithmNotesSection: View {
             Text("还没有解题笔记")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(DQStyle.ink)
-            Text("可以把自己的解题代码放进来方便背诵，支持添加多种解法并自定义方法名（如“双指针”“哈希表”“动态规划”）。")
-                .font(.system(size: 12))
-                .foregroundStyle(DQStyle.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             if canEdit {
                 Button {
                     startAdding()
@@ -337,15 +541,88 @@ struct InterviewAlgorithmNotesSection: View {
 
     private func deleteSolution(_ target: InterviewAlgorithmSolution) {
         guard let store else { return }
+        if generatingACMSolutionID == target.id {
+            acmGenerationTask?.cancel()
+            acmGenerationTask = nil
+            generatingACMSolutionID = nil
+        }
         let updated = solutions.filter { $0.id != target.id }
         do {
             try store.saveAlgorithmSolutions(for: question, solutions: updated)
             if selectedID == target.id {
                 selectedID = updated.first?.id
+                showACM = false
+                editingACM = false
             }
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func saveACMCode(_ acmCode: String, for target: InterviewAlgorithmSolution) {
+        guard let store else { return }
+        let freshQuestion = store.questions.first(where: { $0.id == question.id }) ?? question
+        var updated = freshQuestion.solutions
+        guard let idx = updated.firstIndex(where: { $0.id == target.id }) else { return }
+        updated[idx].acmCode = acmCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : acmCode
+        do {
+            try store.saveAlgorithmSolutions(for: freshQuestion, solutions: updated)
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func generateACM(for target: InterviewAlgorithmSolution, saveImmediately: Bool) {
+        guard let store else { return }
+        acmGenerationTask?.cancel()
+        errorMessage = nil
+        let client: InterviewAIClient
+        do {
+            client = try store.aiClient()
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        let targetQuestion = question
+        let descHTML = store.algorithmDescriptions[targetQuestion.leetcodeSlug]
+        generatingACMSolutionID = target.id
+        hideCode = false
+        acmGenerationTask = Task {
+            do {
+                let generated = try await InterviewAlgorithmACM.generateACMCode(
+                    question: targetQuestion,
+                    solution: target,
+                    descriptionHTML: descHTML,
+                    client: client
+                )
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    generatingACMSolutionID = nil
+                    acmGenerationTask = nil
+                    if saveImmediately {
+                        saveACMCode(generated, for: target)
+                    } else if editingACM && activeSolution?.id == target.id {
+                        acmDraft = generated
+                    }
+                }
+            } catch is CancellationError {
+                await MainActor.run {
+                    if generatingACMSolutionID == target.id {
+                        generatingACMSolutionID = nil
+                        acmGenerationTask = nil
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    if generatingACMSolutionID == target.id {
+                        generatingACMSolutionID = nil
+                        acmGenerationTask = nil
+                        errorMessage = error.localizedDescription
+                    }
+                }
+            }
         }
     }
 }
@@ -353,38 +630,60 @@ struct InterviewAlgorithmNotesSection: View {
 /// Popover for selecting how many top CodeTop algorithm problems to include in the bank.
 struct InterviewCodeTopPickerView: View {
     @ObservedObject var store: InterviewStore
+    let company: InterviewLibrary.CodeTopCompany?
     @Environment(\.dismiss) private var dismiss
     @State private var customInput: String
     @State private var errorMessage: String?
 
     private let presets = [50, 100, 150, 200, 300, 500]
-    private var maxCount: Int { max(1, store.codetopCatalogCount) }
+    private var activeTopN: Int { company == nil ? store.codetopTopN : store.codetopCompanyTopN }
+    private var maxCount: Int {
+        max(1, company == nil ? store.codetopCatalogCount : store.activeCodeTopCatalogCount)
+    }
+    private var updatedAtText: String {
+        let value = company == nil ? store.codetopUpdatedAt : store.activeCodeTopUpdatedAt
+        return value.isEmpty ? "未知" : value
+    }
+    private var visiblePresets: [Int] {
+        let filtered = presets.filter { $0 <= maxCount }
+        return filtered.isEmpty ? [maxCount] : filtered
+    }
 
-    init(store: InterviewStore) {
+    init(store: InterviewStore, company: InterviewLibrary.CodeTopCompany? = nil) {
         self.store = store
-        _customInput = State(initialValue: "\(store.codetopTopN)")
+        self.company = company
+        let initial = company == nil ? store.codetopTopN : store.codetopCompanyTopN
+        _customInput = State(initialValue: "\(initial > 0 ? initial : min(100, max(1, company == nil ? store.codetopCatalogCount : store.activeCodeTopCatalogCount)))")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("CodeTop 企业常考题").font(.system(size: 14, weight: .semibold))
+                Text(company.map { "\($0.name) · CodeTop" } ?? "CodeTop 企业常考题")
+                    .font(.system(size: 14, weight: .semibold))
                 Spacer()
-                Text("共 \(maxCount) 题").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                if company != nil && store.activeCodeTopCachedCount > 0 && store.activeCodeTopCachedCount < maxCount {
+                    Text("已拉 \(store.activeCodeTopCachedCount) / \(maxCount) 题")
+                        .font(.system(size: 11)).foregroundStyle(DQStyle.secondary).monospacedDigit()
+                } else {
+                    Text("共 \(maxCount) 题").font(.system(size: 11)).foregroundStyle(DQStyle.secondary).monospacedDigit()
+                }
             }
 
             HStack(spacing: 6) {
-                Text("排名版本：\(store.codetopUpdatedAt.isEmpty ? "未知" : store.codetopUpdatedAt)")
+                Text("排名版本：\(updatedAtText)")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(DQStyle.secondary)
                     .monospacedDigit()
                 Button("官网 ↗") { NSWorkspace.shared.open(InterviewLibrary.codetopWebsiteURL) }
                     .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(DQStyle.accent)
-                Button("GitHub ↗") { NSWorkspace.shared.open(InterviewLibrary.codetopRepoURL) }
-                    .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(DQStyle.accent)
+                if company == nil {
+                    Button("GitHub ↗") { NSWorkspace.shared.open(InterviewLibrary.codetopRepoURL) }
+                        .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(DQStyle.accent)
+                }
                 Spacer()
                 Button {
-                    Task { await store.refreshCodeTopFromGitHub() }
+                    Task { await store.refreshCodeTop(company: company) }
                 } label: {
                     if store.updatingCodeTop {
                         ProgressView().controlSize(.mini)
@@ -400,14 +699,25 @@ struct InterviewCodeTopPickerView: View {
             .padding(.horizontal, 10).padding(.vertical, 7)
             .background(DQStyle.track.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
 
-            Text("调大时自动补齐；调小时仅移除未写笔记且未收藏的题目，已写代码绝不丢失。")
-                .font(.system(size: 11))
-                .foregroundStyle(DQStyle.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Text(company == nil ? "调小时保留已写笔记与收藏题目。" : "自动复用已有笔记与收藏，调小保留已标注题目。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(DQStyle.secondary)
+                Spacer()
+                if company != nil && store.codetopCompanyTopN > 0 {
+                    Button("全部已入库") {
+                        store.clearCodeTopCompanyTopNCap()
+                        dismiss()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(DQStyle.accent)
+                }
+            }
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-                ForEach(presets.filter { $0 <= maxCount }, id: \.self) { n in
-                    let active = store.codetopTopN == n
+                ForEach(visiblePresets, id: \.self) { n in
+                    let active = activeTopN == n
                     Button {
                         customInput = "\(n)"
                         apply(n)
@@ -454,12 +764,24 @@ struct InterviewCodeTopPickerView: View {
     }
 
     private func apply(_ n: Int) {
-        do {
-            try store.setCodeTopTopN(n)
-            errorMessage = nil
-            dismiss()
-        } catch {
-            errorMessage = error.localizedDescription
+        if let company {
+            Task {
+                do {
+                    try await store.setCodeTopCompanyTopN(n, for: company)
+                    errorMessage = nil
+                    dismiss()
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+            }
+        } else {
+            do {
+                try store.setCodeTopTopN(n)
+                errorMessage = nil
+                dismiss()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }

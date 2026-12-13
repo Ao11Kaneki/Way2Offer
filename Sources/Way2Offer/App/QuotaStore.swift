@@ -1,9 +1,26 @@
 import SwiftUI
 
+enum InterviewWidgetAction: String, Equatable, Sendable {
+    case continueOrBank
+    case bank
+    case free
+    case memorize
+    case review
+}
+
+struct InterviewWidgetRequest: Identifiable, Equatable, Sendable {
+    let id: UUID
+    let action: InterviewWidgetAction
+    init(id: UUID = UUID(), action: InterviewWidgetAction) {
+        self.id = id
+        self.action = action
+    }
+}
+
 @MainActor
 final class QuotaStore: ObservableObject {
     @Published var route: Route = .workspace
-    @Published private(set) var interviewWidgetStartID: UUID?
+    @Published private(set) var interviewWidgetRequest: InterviewWidgetRequest?
     @Published private(set) var interviewEntryRequest: InterviewEntryRequest?
     @Published var sheet: PresentedSheet?
     @Published private(set) var data = WorkspaceData() {
@@ -86,12 +103,16 @@ final class QuotaStore: ObservableObject {
     }
     func text(_ zh: String, _ en: String) -> String { language.text(zh, en) }
     func requestInterviewStartFromWidget() {
-        route = .interview
-        interviewWidgetStartID = UUID()
+        requestInterviewFromWidget(.continueOrBank)
     }
-    func consumeInterviewWidgetStartRequest(_ id: UUID) {
-        guard interviewWidgetStartID == id else { return }
-        interviewWidgetStartID = nil
+    func requestInterviewFromWidget(_ action: InterviewWidgetAction) {
+        route = .interview
+        sheet = nil
+        interviewWidgetRequest = InterviewWidgetRequest(action: action)
+    }
+    func consumeInterviewWidgetRequest(_ id: UUID) {
+        guard interviewWidgetRequest?.id == id else { return }
+        interviewWidgetRequest = nil
     }
     func requestInterviewEntry(_ action: TaskOptionAction) {
         guard action != .none else { return }
@@ -201,7 +222,60 @@ final class QuotaStore: ObservableObject {
         data.tasks[index].completed = sum
         data.tasks[index].optionCompleted = cleaned.isEmpty ? nil : cleaned
         data.tasks[index].reconcilePendingAdvance(on: data.currentDay)
-        if !save() { data = original }
+        if !save() {
+            data = original
+        } else if widgetPublisher is SystemWidgetPublisher,
+                  let goalID = activeGoal?.id ?? data.selectedGoalID,
+                  let folder = WidgetWorkspace.containerURL() {
+            WidgetActionQueue.clearTask(goalID: goalID, taskID: id, day: Self.dayKey(data.currentDay), in: folder)
+        }
+    }
+
+    @discardableResult
+    func setOptionAllocations(
+        _ taskID: UUID, unit: TaskUnit, countUnit: String?, allocations: [UUID: Int], now: Date = Date()
+    ) -> Bool {
+        let original = data
+        var workspace = data
+        workspace.advanceDay(to: now)
+        guard workspace.setOptionAllocations(for: taskID, unit: unit, countUnit: countUnit, values: allocations) else {
+            errorMessage = text("分配数量无效或超过未归属累计，请重新检查。",
+                                "Allocation amounts are invalid or exceed the unattributed total.")
+            return false
+        }
+        data = workspace
+        guard save() else { data = original; return false }
+        return true
+    }
+
+    @discardableResult
+    func convertWorkUnits(_ taskID: UUID, conversions: [TaskWorkConversionInput], now: Date = Date()) -> Bool {
+        guard activeGoal?.isComplete != true, !conversions.isEmpty else { return false }
+        let original = data
+        var workspace = data
+        workspace.advanceDay(to: now)
+        guard let task = workspace.tasks.first(where: { $0.id == taskID }),
+              let throughDay = Calendar.current.date(byAdding: .day, value: -1, to: workspace.currentDay) else { return false }
+        let sources = workspace.workConversionSources(for: taskID, unit: task.unit, countUnit: task.countUnit)
+        guard conversions.count == sources.count,
+              Set(conversions.map(\.source.id)).count == sources.count,
+              conversions.allSatisfy({ input in
+                  (0...1_000_000).contains(input.convertedTotal) &&
+                  sources.contains(where: { $0.id == input.source.id && $0.total == input.source.total })
+              }) else {
+            errorMessage = text("历史累计已变化，请重新确认合并数量。", "Historical totals changed. Please review the merge amounts again.")
+            return false
+        }
+        let added = conversions.map {
+            TaskWorkConversion(taskID: taskID, throughDay: throughDay, source: $0.source,
+                               unit: task.unit, countUnit: task.countUnit, convertedTotal: $0.convertedTotal)
+        }
+        workspace.taskWorkConversions = (workspace.taskWorkConversions ?? []) + added
+        workspace.migrateOptionAllocationsOnConversion(for: taskID, conversions: added)
+        workspace.reconcileOptionAllocations(for: taskID)
+        data = workspace
+        guard save() else { data = original; return false }
+        return true
     }
     @discardableResult
     func updateTask(_ id: UUID, draft: TaskDraft, workConversions: [TaskWorkConversionInput]? = nil, now: Date = Date()) -> Bool {
@@ -282,11 +356,15 @@ final class QuotaStore: ObservableObject {
         workspace.tasks[index] = updated
         if let workConversions, !workConversions.isEmpty,
            let throughDay = Calendar.current.date(byAdding: .day, value: -1, to: workspace.currentDay) {
-            workspace.taskWorkConversions = (workspace.taskWorkConversions ?? []) + workConversions.map {
+            let added = workConversions.map {
                 TaskWorkConversion(taskID: id, throughDay: throughDay, source: $0.source,
                                    unit: draft.unit, countUnit: draft.normalizedCountUnit, convertedTotal: $0.convertedTotal)
             }
+            workspace.taskWorkConversions = (workspace.taskWorkConversions ?? []) + added
+            workspace.migrateOptionAllocationsOnConversion(for: id, conversions: added)
         }
+        workspace.reconcileOptionAllocationsForUpdatedOptions(for: id, newOptions: updated.options)
+        workspace.reconcileOptionAllocations(for: id)
         data = workspace
         guard save() else { data = originalWorkspace; return false }
         return true
@@ -303,7 +381,8 @@ final class QuotaStore: ObservableObject {
             categoryID: draft.categoryID, unit: draft.unit, countUnit: draft.normalizedCountUnit,
             target: target, goalTarget: draft.validGoalTarget, daily: draft.daily,
             scheduledDate: draft.date, completionRequired: draft.completionRequired,
-            options: draft.normalizedOptions, historySource: historySource
+            options: draft.normalizedOptions, phaseIDs: draft.normalizedPhaseIDs(orderedBy: data.phases),
+            historySource: historySource
         )
         var mergedID: UUID?
         let committed = updateWorkspace { workspace in
@@ -505,9 +584,15 @@ final class QuotaStore: ObservableObject {
         return true
     }
 
-    func persistHistoryCorrection(_ record: DayLearningRecord, notes: [UUID: String], creditLegacyCarry: Bool, now: Date) -> Bool {
+    func persistHistoryCorrection(
+        _ record: DayLearningRecord, notes: [UUID: String], creditLegacyCarry: Bool, now: Date,
+        optionDeductions: [UUID: [String: [UUID: Int]]] = [:]
+    ) -> Bool {
         let original = data
         data.correctLearningRecord(record, creditLegacyCarry: creditLegacyCarry)
+        for row in record.tasks {
+            data.reconcileOptionAllocations(for: row.id, preferredDeductions: optionDeductions[row.id] ?? [:])
+        }
         for row in record.tasks {
             guard let content = notes[row.id] else { continue }
             data.setNote(taskID: row.id, title: row.title, content: content, on: record.date, now: now)

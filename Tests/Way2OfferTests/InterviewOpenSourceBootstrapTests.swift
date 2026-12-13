@@ -225,4 +225,43 @@ struct InterviewOpenSourceBootstrapTests {
         let bootstrapAfter = try #require(skillsAfter.first(where: { $0.id == "way2offer-project-bootstrap" }))
         #expect(bootstrapAfter.isSyncedToLibrary)
     }
+
+    @Test func multiProjectAndExperienceImportPromptsAndOutdatedTemplateDetection() throws {
+        let (root, store) = try freshLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try store.registerProject(name: "QuotaHub", prefix: "QH", sourceRoot: "")
+        try store.registerProject(name: "NexusAI", prefix: "NA", sourceRoot: "")
+        let expID = try store.registerExperience(name: "某厂后端", kind: .internship, prefix: "SX")
+        let qhID = try #require(store.projects.first(where: { $0.text("prefix") == "QH" })?.text("id"))
+        let naID = try #require(store.projects.first(where: { $0.text("prefix") == "NA" })?.text("id"))
+
+        let othersPrompt = try #require(store.externalInterviewImportPrompt(
+            isPersonal: false, projectIDs: [qhID, naID], experienceIDs: [expID]
+        ))
+        #expect(othersPrompt.contains("他人面经（通用八股）"))
+        #expect(!othersPrompt.contains("--project-interview \(qhID)"))
+
+        let personalMulti = try #require(store.externalInterviewImportPrompt(
+            isPersonal: true, projectIDs: [qhID, naID], experienceIDs: [expID]
+        ))
+        #expect(personalMulti.contains("--personal --project-interview \(qhID) --project-interview \(naID) --experience-interview \(expID)"))
+        #expect(personalMulti.contains("QuotaHub"))
+        #expect(personalMulti.contains("NexusAI"))
+        #expect(personalMulti.contains("某厂后端"))
+
+        let bulkMulti = try #require(store.externalBulkBankImportPrompt(
+            projectIDs: [qhID, naID], experienceIDs: [expID]
+        ))
+        #expect(bulkMulti.contains("QuotaHub"))
+        #expect(bulkMulti.contains("NexusAI"))
+        #expect(bulkMulti.contains("某厂后端"))
+
+        #expect(!store.hasOutdatedImportTemplates)
+        let libPy = root.appendingPathComponent("tools/library.py")
+        try "# outdated\n".write(to: libPy, atomically: true, encoding: .utf8)
+        #expect(store.hasOutdatedImportTemplates)
+        try store.refreshAgentTemplates()
+        #expect(!store.hasOutdatedImportTemplates)
+    }
 }

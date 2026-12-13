@@ -14,6 +14,7 @@ struct InterviewProjectDocView: View {
     @AppStorage(DQAppearance.storageKey) private var storedAppearance = ""
     @State private var loadedDoc: (key: String, html: String)?
     @State private var loadFailed = false
+    @State private var scrollToTopTrigger = 0
 
     private var isDarkAppearance: Bool {
         storedAppearance == DQAppearance.dark.rawValue || (storedAppearance.isEmpty && colorScheme == .dark)
@@ -71,6 +72,15 @@ struct InterviewProjectDocView: View {
                     .help(rootURL.path)
                 }
                 Button {
+                    scrollToTopTrigger += 1
+                    onScrollYChange(0)
+                } label: {
+                    Image(systemName: "arrow.up.to.line")
+                }
+                .buttonStyle(DQIconButtonStyle())
+                .disabled(loadedDoc == nil)
+                .help("回到顶部")
+                Button {
                     focusDetail.toggle()
                 } label: {
                     Image(systemName: focusDetail ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
@@ -87,6 +97,7 @@ struct InterviewProjectDocView: View {
                     html: loaded.html,
                     sourceDirectory: url.deletingLastPathComponent(),
                     initialScrollY: initialScrollY,
+                    scrollToTopTrigger: scrollToTopTrigger,
                     onScrollYChange: onScrollYChange,
                     onOpenQuestionByDisplayID: onOpenQuestionByDisplayID
                 )
@@ -135,6 +146,70 @@ struct InterviewProjectDocView: View {
 }
 
 final class VisibilityAwareWebView: WKWebView {
+    private weak var observedWindow: NSWindow?
+    private var lastSentAnimationsActive: Bool?
+
+    var isEffectivelyVisible: Bool {
+        guard !isHiddenOrHasHiddenAncestor,
+              !(NSApp?.isHidden ?? false),
+              let window else { return false }
+        return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+    }
+
+    override var isHidden: Bool {
+        didSet {
+            if oldValue != isHidden {
+                syncAnimationPlaybackState()
+            }
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateVisibilityObservers()
+        syncAnimationPlaybackState()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    func syncAnimationPlaybackState(force: Bool = false) {
+        let active = isEffectivelyVisible
+        guard force || lastSentAnimationsActive != active else { return }
+        lastSentAnimationsActive = active
+        evaluateJavaScript(
+            "window.__setAnimationsActive && window.__setAnimationsActive(\(active ? "true" : "false"));",
+            completionHandler: nil
+        )
+    }
+
+    private func updateVisibilityObservers() {
+        let center = NotificationCenter.default
+        if let prev = observedWindow {
+            center.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: prev)
+            center.removeObserver(self, name: NSWindow.willMiniaturizeNotification, object: prev)
+            center.removeObserver(self, name: NSWindow.didDeminiaturizeNotification, object: prev)
+            center.removeObserver(self, name: NSWindow.willCloseNotification, object: prev)
+        }
+        center.removeObserver(self, name: NSApplication.didHideNotification, object: nil)
+        center.removeObserver(self, name: NSApplication.didUnhideNotification, object: nil)
+
+        observedWindow = window
+        if let window {
+            center.addObserver(self, selector: #selector(handleVisibilityChange(_:)), name: NSWindow.didChangeOcclusionStateNotification, object: window)
+            center.addObserver(self, selector: #selector(handleVisibilityChange(_:)), name: NSWindow.willMiniaturizeNotification, object: window)
+            center.addObserver(self, selector: #selector(handleVisibilityChange(_:)), name: NSWindow.didDeminiaturizeNotification, object: window)
+            center.addObserver(self, selector: #selector(handleVisibilityChange(_:)), name: NSWindow.willCloseNotification, object: window)
+            center.addObserver(self, selector: #selector(handleVisibilityChange(_:)), name: NSApplication.didHideNotification, object: nil)
+            center.addObserver(self, selector: #selector(handleVisibilityChange(_:)), name: NSApplication.didUnhideNotification, object: nil)
+        }
+    }
+
+    @objc private func handleVisibilityChange(_ notification: Notification) {
+        syncAnimationPlaybackState()
+    }
+
     override func scrollWheel(with event: NSEvent) {
         guard !isHiddenOrHasHiddenAncestor else { return }
         super.scrollWheel(with: event)
@@ -152,6 +227,7 @@ private struct InterviewProjectDocWebView: NSViewRepresentable {
     let html: String
     let sourceDirectory: URL
     let initialScrollY: Double
+    var scrollToTopTrigger: Int = 0
     var onScrollYChange: (Double) -> Void
     var onOpenQuestionByDisplayID: (String) -> Void
 
@@ -167,6 +243,7 @@ private struct InterviewProjectDocWebView: NSViewRepresentable {
         Coordinator(
             sourceDirectory: sourceDirectory,
             initialScrollY: initialScrollY,
+            lastScrollToTopTrigger: scrollToTopTrigger,
             onScrollYChange: onScrollYChange,
             onOpenQuestionByDisplayID: onOpenQuestionByDisplayID
         )
@@ -189,13 +266,18 @@ private struct InterviewProjectDocWebView: NSViewRepresentable {
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         AppKitVisibility.sync(webView, isVisible: isPaneVisible)
+        (webView as? VisibilityAwareWebView)?.syncAnimationPlaybackState()
         context.coordinator.sourceDirectory = sourceDirectory
         context.coordinator.onScrollYChange = onScrollYChange
         context.coordinator.onOpenQuestionByDisplayID = onOpenQuestionByDisplayID
         if context.coordinator.loadedKey != docKey {
             context.coordinator.loadedKey = docKey
             context.coordinator.initialScrollY = initialScrollY
+            context.coordinator.lastScrollToTopTrigger = scrollToTopTrigger
             webView.loadHTMLString(html, baseURL: Self.assetBaseURL)
+        } else if context.coordinator.lastScrollToTopTrigger != scrollToTopTrigger {
+            context.coordinator.lastScrollToTopTrigger = scrollToTopTrigger
+            webView.evaluateJavaScript("window.scrollTo({ top: 0, behavior: 'smooth' });", completionHandler: nil)
         }
     }
 
@@ -209,22 +291,26 @@ private struct InterviewProjectDocWebView: NSViewRepresentable {
         var loadedKey = ""
         var sourceDirectory: URL
         var initialScrollY: Double
+        var lastScrollToTopTrigger: Int
         var onScrollYChange: (Double) -> Void
         var onOpenQuestionByDisplayID: (String) -> Void
 
         init(
             sourceDirectory: URL,
             initialScrollY: Double,
+            lastScrollToTopTrigger: Int,
             onScrollYChange: @escaping (Double) -> Void,
             onOpenQuestionByDisplayID: @escaping (String) -> Void
         ) {
             self.sourceDirectory = sourceDirectory
             self.initialScrollY = initialScrollY
+            self.lastScrollToTopTrigger = lastScrollToTopTrigger
             self.onScrollYChange = onScrollYChange
             self.onOpenQuestionByDisplayID = onOpenQuestionByDisplayID
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            (webView as? VisibilityAwareWebView)?.syncAnimationPlaybackState(force: true)
             if initialScrollY > 0 {
                 let y = Int(initialScrollY.rounded())
                 webView.evaluateJavaScript("window.__restoreScroll ? window.__restoreScroll(\(y)) : window.scrollTo(0, \(y));", completionHandler: nil)
@@ -302,7 +388,7 @@ private struct InterviewProjectDocWebView: NSViewRepresentable {
     }
 }
 
-private final class WebAssetsSchemeHandler: NSObject, WKURLSchemeHandler {
+final class WebAssetsSchemeHandler: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
         guard let url = urlSchemeTask.request.url,
               let assetsDir = InterviewProjectDocWebView.webAssetsDirectory else {
@@ -347,6 +433,7 @@ struct InterviewExperienceDocView: View {
     @AppStorage(DQAppearance.storageKey) private var storedAppearance = ""
     @State private var loadedDoc: (key: String, html: String)?
     @State private var loadFailed = false
+    @State private var scrollToTopTrigger = 0
 
     private var isDarkAppearance: Bool {
         storedAppearance == DQAppearance.dark.rawValue || (storedAppearance.isEmpty && colorScheme == .dark)
@@ -399,6 +486,15 @@ struct InterviewExperienceDocView: View {
                         Label("打开工作区", systemImage: "folder").font(.system(size: 11.5)).lineLimit(1).fixedSize()
                     }.buttonStyle(DQButtonStyle()).help(rootURL.path)
                 }
+                Button {
+                    scrollToTopTrigger += 1
+                    onScrollYChange(0)
+                } label: {
+                    Image(systemName: "arrow.up.to.line")
+                }
+                .buttonStyle(DQIconButtonStyle())
+                .disabled(loadedDoc == nil)
+                .help("回到顶部")
                 Button { focusDetail.toggle() } label: {
                     Image(systemName: focusDetail ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                 }.buttonStyle(DQIconButtonStyle()).help(focusDetail ? "还原三栏视图" : "宽屏专注查看")
@@ -409,8 +505,8 @@ struct InterviewExperienceDocView: View {
             if let loaded = loadedDoc, let url = sourceURL {
                 InterviewProjectDocWebView(
                     docKey: loaded.key, html: loaded.html, sourceDirectory: url.deletingLastPathComponent(),
-                    initialScrollY: initialScrollY, onScrollYChange: onScrollYChange,
-                    onOpenQuestionByDisplayID: onOpenQuestionByDisplayID
+                    initialScrollY: initialScrollY, scrollToTopTrigger: scrollToTopTrigger,
+                    onScrollYChange: onScrollYChange, onOpenQuestionByDisplayID: onOpenQuestionByDisplayID
                 )
             } else if loadFailed {
                 InterviewEmptyState(icon: "doc.questionmark", title: "无法读取实习/正职文档", detail: sourceURL?.path ?? "未找到文档源文件。")

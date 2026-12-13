@@ -26,18 +26,37 @@ struct RestDayTests {
         #expect(!data.shouldOfferRestToday)
     }
 
-    @Test func intermediateMissedDayWithStudyActivityStillTriggersRestPrompt() {
+    @Test func anyMissedDayBreaksRestStreakEvenWithStudyActivity() {
         let start = Calendar.current.date(byAdding: .day, value: -5, to: Date())!
-        let data = makeWorkspace(startDay: start, daysToSimulate: 5, perDayCompleted: [2, 1, 3, 2, 2])
+        let partialMissed = makeWorkspace(startDay: start, daysToSimulate: 5, perDayCompleted: [2, 1, 3, 2, 2])
         let day2 = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: start))!
-        #expect(data.status(on: day2) == .missed)
-        #expect(data.shouldOfferRestToday)
+        #expect(partialMissed.status(on: day2) == .missed)
+        #expect(!partialMissed.shouldOfferRestToday)
+        #expect(partialMissed.consecutiveQualifyingStudyDaysBeforeToday == 3)
 
-        // Pure missed days with zero study activity should not trigger rest.
-        var zeroDayData = makeWorkspace(startDay: start, daysToSimulate: 5, perDayCompleted: [2, 0, 4, 2, 2])
+        let yesterdayMissed = makeWorkspace(startDay: start, daysToSimulate: 5, perDayCompleted: [2, 2, 2, 2, 1])
+        #expect(!yesterdayMissed.shouldOfferRestToday)
+        #expect(yesterdayMissed.consecutiveQualifyingStudyDaysBeforeToday == 0)
+
+        let zeroDayData = makeWorkspace(startDay: start, daysToSimulate: 5, perDayCompleted: [2, 0, 4, 2, 2])
         #expect(!zeroDayData.shouldOfferRestToday)
-        zeroDayData.tasks[0].completed = 0
         #expect(zeroDayData.consecutiveQualifyingStudyDaysBeforeToday == 3)
+    }
+
+    @Test func mixedCompleteAndExcellentDaysTriggerRestPrompt() {
+        let calendar = Calendar.current
+        let start = calendar.date(byAdding: .day, value: -5, to: Date())!
+        var data = WorkspaceData()
+        data.currentDay = calendar.startOfDay(for: start)
+        data.tasks = [LearningTask(title: "Algorithm", unit: .count, target: 2, goalTarget: 4, createdAt: data.currentDay)]
+        for completed in [2, 4, 2, 4, 2] {
+            data.tasks[0].completed = completed
+            data.advanceDay(to: calendar.date(byAdding: .day, value: 1, to: data.currentDay)!)
+        }
+        let day2 = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: start))!
+        #expect(data.status(on: day2) == .excellent)
+        #expect(data.consecutiveQualifyingStudyDaysBeforeToday == 5)
+        #expect(data.shouldOfferRestToday)
     }
 
     @Test func leaveOrPriorRestBreaksFiveDayStreak() {

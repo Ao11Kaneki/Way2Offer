@@ -15,13 +15,6 @@ struct UnifiedBackupExportSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(store.text("导出统一全量备份（.w2obackup）", "Export Full Backup (.w2obackup)"))
                 .font(.system(size: 16, weight: .semibold))
-            Text(store.text(
-                "打包学习工作区、随手便签与面试知识库（含项目/经历文档、面经原文、练习记录与个人简历）；不打包内置规则模板与钥匙串 API 密钥。",
-                "Bundles learning workspace, quick notes, and interview library (docs, raw interviews, sessions, resumes). Never exports Keychain API keys or built-in templates."
-            ))
-            .font(.system(size: 12))
-            .foregroundStyle(DQStyle.secondary)
-            .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: 10) {
                 Toggle(store.text("学习工作区（目标、任务、打卡历史与备注）", "Learning Workspace (goals, tasks, history, notes)"), isOn: $options.includeWorkspace)

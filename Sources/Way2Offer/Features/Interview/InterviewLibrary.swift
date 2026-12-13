@@ -30,15 +30,52 @@ enum InterviewLibrary {
     }
     static let defaultCodeTopLimit = 100
     static let codetopCachePath = "data/codetop-cache.json"
+    static let codetopCompaniesCachePath = "data/codetop-companies.json"
     static let codetopWebsiteURL = URL(string: "https://codetop.cc")!
     static let codetopRepoURL = URL(string: "https://github.com/dogxii/algoTop")!
     static let codetopOfficialAPIBase = "https://codetop.cc/api/questions/"
+    static let codetopCompaniesAPIBase = "https://codetop.cc/api/companies/"
     static let codetopRemoteURL = URL(string: "https://raw.githubusercontent.com/dogxii/algoTop/main/public/data/codetop.json")!
+    static let hot100CachePath = "data/hot100-cache.json"
+    static let hot100WebsiteURL = URL(string: "https://leetcode.cn/studyplan/top-100-liked/")!
+
+    struct CodeTopCompany: Identifiable, Hashable, Codable, Sendable {
+        let id: Int
+        let name: String
+    }
+
+    struct CodeTopCompanyRank: Equatable, Sendable {
+        let rank: Int
+        let frequency: Int?
+    }
+
+    static let defaultCodeTopCompanies: [CodeTopCompany] = [
+        .init(id: 1, name: "字节跳动"), .init(id: 2, name: "微软"), .init(id: 3, name: "美团"),
+        .init(id: 4, name: "阿里巴巴"), .init(id: 5, name: "快手"), .init(id: 6, name: "腾讯"),
+        .init(id: 7, name: "猿辅导"), .init(id: 8, name: "百度"), .init(id: 9, name: "滴滴"),
+        .init(id: 10, name: "京东"), .init(id: 11, name: "华为"), .init(id: 13, name: "拼多多"),
+        .init(id: 16, name: "网易"), .init(id: 17, name: "小米"), .init(id: 18, name: "商汤"),
+        .init(id: 19, name: "旷视"), .init(id: 20, name: "亚马逊"), .init(id: 21, name: "虾皮"),
+        .init(id: 22, name: "图森"), .init(id: 23, name: "携程"), .init(id: 24, name: "bilibili"),
+        .init(id: 25, name: "小红书")
+    ]
+
+    static func codetopCompanyCachePath(_ companyID: Int) -> String {
+        "data/codetop-companies/company-\(companyID).json"
+    }
 
     struct CodeTopCatalog: Sendable {
         let updatedAt: String
         let source: String
         let questions: [InterviewRecord]
+        let totalCount: Int
+
+        init(updatedAt: String, source: String, questions: [InterviewRecord], totalCount: Int? = nil) {
+            self.updatedAt = updatedAt
+            self.source = source
+            self.questions = questions
+            self.totalCount = max(questions.count, totalCount ?? questions.count)
+        }
     }
 
     static func demoBankURL(templates: URL? = templatesURL) -> URL? {
@@ -46,6 +83,77 @@ enum InterviewLibrary {
     }
     static func codetopCatalogURL(templates: URL? = templatesURL) -> URL? {
         templates?.appendingPathComponent("codetop.json")
+    }
+    static func hot100CatalogURL(templates: URL? = templatesURL) -> URL? {
+        templates?.appendingPathComponent("hot100.json")
+    }
+    static func loadHot100CatalogInfo(libraryRoot: URL? = nil, templates: URL? = templatesURL) -> CodeTopCatalog {
+        let candidates = [
+            libraryRoot?.appendingPathComponent(hot100CachePath),
+            hot100CatalogURL(templates: templates)
+        ].compactMap { $0 }
+        var best: CodeTopCatalog?
+        for url in candidates {
+            if let data = try? Data(contentsOf: url),
+               let root = try? JSONDecoder().decode(InterviewRecord.self, from: data) {
+                let questions = root.records("questions")
+                guard !questions.isEmpty else { continue }
+                let catalog = CodeTopCatalog(
+                    updatedAt: root.text("updated_at", "未知"),
+                    source: root.text("source", "LeetCode Hot 100"),
+                    questions: questions
+                )
+                if let current = best {
+                    if catalog.updatedAt > current.updatedAt { best = catalog }
+                } else {
+                    best = catalog
+                }
+            }
+        }
+        return best ?? CodeTopCatalog(updatedAt: "未加载", source: "LeetCode Hot 100", questions: [])
+    }
+    static func loadHot100Catalog(libraryRoot: URL? = nil, templates: URL? = templatesURL) -> [InterviewRecord] {
+        loadHot100CatalogInfo(libraryRoot: libraryRoot, templates: templates).questions
+    }
+    static func parseHot100GraphQL(_ raw: [String: Any]) throws -> InterviewRecord {
+        guard let data = raw["data"] as? [String: Any],
+              let plan = data["studyPlanV2Detail"] as? [String: Any],
+              let groups = plan["planSubGroups"] as? [[String: Any]] else {
+            throw InterviewError.message("力扣返回的 Hot 100 数据格式异常。")
+        }
+        let diffMap = ["EASY": "简单", "MEDIUM": "中等", "HARD": "困难"]
+        var items: [InterviewValue] = []
+        var rank = 0
+        for grp in groups {
+            let groupName = (grp["name"] as? String ?? "算法基础").importTrimmed
+            let qs = grp["questions"] as? [[String: Any]] ?? []
+            for q in qs {
+                let title = (q["translatedTitle"] as? String ?? q["title"] as? String ?? "").importTrimmed
+                guard !title.isEmpty else { continue }
+                rank += 1
+                let lcid = (q["questionFrontendId"] as? String ?? "").importTrimmed
+                let slug = (q["titleSlug"] as? String ?? "").importTrimmed
+                let diff = diffMap[(q["difficulty"] as? String ?? "").uppercased()] ?? "中等"
+                var rec: InterviewRecord = [
+                    "hot100_rank": .number(Double(rank)),
+                    "hot100_group": .string(groupName),
+                    "leetcode_id": .string(lcid),
+                    "title": .string(title),
+                    "difficulty": .string(diff)
+                ]
+                if !slug.isEmpty { rec["slug"] = .string(slug) }
+                items.append(.object(rec))
+            }
+        }
+        guard !items.isEmpty else {
+            throw InterviewError.message("力扣 Hot 100 题单为空，未更新本地缓存。")
+        }
+        return [
+            "version": .number(1),
+            "source": .string("LeetCode 热题 100 (leetcode.cn/studyplan/top-100-liked)"),
+            "updated_at": .string(InterviewClock.day()),
+            "questions": .array(items)
+        ]
     }
     static func loadCodeTopCatalogInfo(libraryRoot: URL? = nil, templates: URL? = templatesURL) -> CodeTopCatalog {
         let candidates = [
@@ -76,6 +184,50 @@ enum InterviewLibrary {
     }
     static func loadCodeTopCatalog(libraryRoot: URL? = nil, templates: URL? = templatesURL) -> [InterviewRecord] {
         loadCodeTopCatalogInfo(libraryRoot: libraryRoot, templates: templates).questions
+    }
+
+    static func parseCodeTopCompanies(_ data: Data) throws -> [CodeTopCompany] {
+        guard let raw = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            throw InterviewError.message("CodeTop 公司列表格式无法识别。")
+        }
+        let companies = raw.compactMap { entry -> CodeTopCompany? in
+            guard let id = entry["id"] as? Int, id > 0 else { return nil }
+            let name = (entry["name"] as? String ?? "").importTrimmed
+            guard !name.isEmpty else { return nil }
+            return CodeTopCompany(id: id, name: name)
+        }
+        guard !companies.isEmpty else {
+            throw InterviewError.message("CodeTop 公司列表为空。")
+        }
+        return companies
+    }
+
+    static func loadCodeTopCompanies(libraryRoot: URL? = nil) -> [CodeTopCompany] {
+        if let url = libraryRoot?.appendingPathComponent(codetopCompaniesCachePath),
+           let data = try? Data(contentsOf: url),
+           let decoded = try? JSONDecoder().decode([CodeTopCompany].self, from: data),
+           !decoded.isEmpty {
+            return decoded
+        }
+        return defaultCodeTopCompanies
+    }
+
+    static func loadCodeTopCompanyCatalogInfo(companyID: Int, libraryRoot: URL?) -> CodeTopCatalog {
+        if let url = libraryRoot?.appendingPathComponent(codetopCompanyCachePath(companyID)),
+           let data = try? Data(contentsOf: url),
+           let root = try? JSONDecoder().decode(InterviewRecord.self, from: data) {
+            let questions = root.records("questions")
+            if !questions.isEmpty {
+                let total = root.integer("total_count", questions.count)
+                return CodeTopCatalog(
+                    updatedAt: root.text("updated_at", "未知"),
+                    source: root.text("source", "CodeTop"),
+                    questions: questions,
+                    totalCount: total
+                )
+            }
+        }
+        return CodeTopCatalog(updatedAt: "", source: "CodeTop", questions: [], totalCount: 0)
     }
 
     /// Parses raw `dogxii/algoTop` `codetop.json` into Way2Offer's compact catalog record.
@@ -154,10 +306,15 @@ enum InterviewLibrary {
     }
 
     /// Parses paginated JSON payloads fetched directly from `https://codetop.cc/api/questions/`.
-    static func parseOfficialCodeTopPages(_ pages: [[String: Any]], existingTopics: [String: String] = [:]) throws -> InterviewRecord {
+    static func parseOfficialCodeTopPages(
+        _ pages: [[String: Any]],
+        existingTopics: [String: String] = [:],
+        company: CodeTopCompany? = nil
+    ) throws -> InterviewRecord {
         let levelMap = [1: "简单", 2: "中等", 3: "困难"]
         var items: [InterviewValue] = []
         var rank = 0
+        let totalCount = (pages.first?["count"] as? Int) ?? (pages.first?["count"] as? Double).map(Int.init)
         for page in pages {
             guard let list = page["list"] as? [[String: Any]] else { continue }
             for entry in list {
@@ -169,6 +326,7 @@ enum InterviewLibrary {
                 let level = levelMap[lc["level"] as? Int ?? 2] ?? "中等"
                 let slug = (lc["slug_title"] as? String ?? "").importTrimmed
                 let expand = (lc["expand"] as? Bool) ?? false
+                let freq = (entry["value"] as? Int) ?? (entry["value"] as? Double).map(Int.init)
                 let topic = existingTopics[displayID] ?? existingTopics[title] ?? "算法基础"
                 var rec: InterviewRecord = [
                     "codetop_rank": .number(Double(rank)),
@@ -177,6 +335,7 @@ enum InterviewLibrary {
                     "difficulty": .string(level),
                     "topic": .string(topic)
                 ]
+                if let freq, freq > 0 { rec["frequency"] = .number(Double(freq)) }
                 if !slug.isEmpty {
                     if expand && slug.hasPrefix("http") {
                         rec["external_url"] = .string(slug)
@@ -190,12 +349,18 @@ enum InterviewLibrary {
         guard !items.isEmpty else {
             throw InterviewError.message("CodeTop 官网返回数据为空，未更新本地排名。")
         }
-        return [
+        var result: InterviewRecord = [
             "version": .number(1),
-            "source": .string("CodeTop 官网 (codetop.cc)"),
+            "source": .string(company.map { "CodeTop 官网 · \($0.name) (codetop.cc)" } ?? "CodeTop 官网 (codetop.cc)"),
             "updated_at": .string(InterviewClock.day()),
+            "total_count": .number(Double(max(items.count, totalCount ?? items.count))),
             "questions": .array(items)
         ]
+        if let company {
+            result["company_id"] = .number(Double(company.id))
+            result["company_name"] = .string(company.name)
+        }
+        return result
     }
 
     /// Lists all Agent Skills bundled inside the application package so any user can
@@ -310,6 +475,24 @@ enum InterviewLibrary {
         return checkedAny
     }
 
+    /// Returns true when the bundled import script or rules differ from the runtime library copy.
+    static func hasOutdatedImportTemplates(in destination: URL, templates: URL? = templatesURL) -> Bool {
+        guard let templates else { return false }
+        let paths = [
+            "tools/library.py",
+            ".agents/skills/way2offer-import/SKILL.md",
+            "AGENT.md",
+            "资料格式.md",
+        ]
+        for relative in paths {
+            let src = templates.appendingPathComponent(relative)
+            let dst = destination.appendingPathComponent(relative)
+            guard let srcData = try? Data(contentsOf: src) else { continue }
+            guard let dstData = try? Data(contentsOf: dst), srcData == dstData else { return true }
+        }
+        return false
+    }
+
     /// Materializes any missing bundled Agent template files (e.g. newly added Skills, profiles,
     /// or schemas after an app upgrade) without overwriting existing files or touching user data.
     @discardableResult
@@ -417,6 +600,7 @@ enum InterviewLibrary {
                         guard case .string(let name) = obj["name"], !name.importTrimmed.isEmpty else { return false }
                         if let code = obj["code"] { guard case .string = code else { return false } }
                         if let note = obj["note"] { guard case .string = note else { return false } }
+                        if let acm = obj["acm_code"] { guard case .string = acm else { return false } }
                         return true
                     }) else {
                         throw InterviewError.message("\(id) 的 solutions 格式无效，每条解法必须包含非空方法名 name。")
@@ -572,6 +756,7 @@ enum InterviewLibrary {
                 guard !matchedIndices.contains(idx), questions[idx].text("section") == "算法" else { return false }
                 let q = questions[idx]
                 if !leetcodeID.isEmpty && q.text("leetcode_id").importTrimmed == leetcodeID { return true }
+                if !slug.isEmpty && q.text("slug").importTrimmed == slug { return true }
                 let candidates = [q.text("title")] + q.strings("aliases")
                 return candidates.contains { normalizeTitle($0) == normTarget }
             }) {
@@ -618,15 +803,21 @@ enum InterviewLibrary {
             }
         }
 
-        // Safely prune auto-seeded CT-* cards above topN only if untouched by the user.
+        // Safely prune auto-seeded CT-* cards above topN only if untouched and not shared with Hot 100.
         var pruned: [InterviewRecord] = []
         pruned.reserveCapacity(questions.count)
-        for q in questions {
+        for var q in questions {
             let model = InterviewQuestion(raw: q)
-            if model.isAlgorithm, model.id.hasPrefix("CT-"), let rank = model.codetopRank, rank > topN {
+            if model.isAlgorithm, let rank = model.codetopRank, rank > topN {
+                let inHot100 = model.hot100Rank != nil
                 let hasUserData = !model.solutions.isEmpty
                     || memorizationIDs.contains(model.id) || activeSessionQuestionIDs.contains(model.id)
-                if hasUserData {
+                if inHot100 || !model.id.hasPrefix("CT-") {
+                    q.removeValue(forKey: "codetop_rank")
+                    if inHot100 { q["algorithm_set"] = .string("LeetCode Hot 100") }
+                    pruned.append(q)
+                    changed = true
+                } else if hasUserData {
                     keptWithNotes += 1
                     pruned.append(q)
                 } else {
@@ -653,6 +844,296 @@ enum InterviewLibrary {
             try validate(bank)
         }
         return (bank, added, removed, keptWithNotes)
+    }
+
+    static func normalizeAlgorithmTitle(_ raw: String) -> String {
+        let trimmed = raw.components(separatedBy: CharacterSet(charactersIn: "（("))[0]
+        return InterviewImportIndex.normalized(trimmed)
+            .replacingOccurrences(of: "缓存机制", with: "缓存")
+            .replacingOccurrences(of: "翻转", with: "反转")
+    }
+
+    static func companyRankLookup(
+        catalog: [InterviewRecord],
+        questions: [InterviewQuestion]
+    ) -> [String: CodeTopCompanyRank] {
+        var byLC: [String: [String]] = [:]
+        var bySlug: [String: [String]] = [:]
+        var byTitle: [String: [String]] = [:]
+        for q in questions where q.isAlgorithm {
+            if !q.leetcodeID.isEmpty { byLC[q.leetcodeID, default: []].append(q.id) }
+            let slug = q.raw.text("slug").importTrimmed
+            if !slug.isEmpty { bySlug[slug, default: []].append(q.id) }
+            for name in [q.title] + q.raw.strings("aliases") {
+                let norm = normalizeAlgorithmTitle(name)
+                if !norm.isEmpty { byTitle[norm, default: []].append(q.id) }
+            }
+        }
+        var result: [String: CodeTopCompanyRank] = [:]
+        for (offset, item) in catalog.enumerated() {
+            let rank = item.integer("codetop_rank", offset + 1)
+            guard rank > 0 else { continue }
+            let lcid = item.text("leetcode_id").importTrimmed
+            let slug = item.text("slug").importTrimmed
+            let norm = normalizeAlgorithmTitle(item.text("title").importTrimmed)
+            let matchedID: String? =
+                (!lcid.isEmpty ? byLC[lcid]?.first(where: { result[$0] == nil }) : nil)
+                ?? (!slug.isEmpty ? bySlug[slug]?.first(where: { result[$0] == nil }) : nil)
+                ?? (!norm.isEmpty ? byTitle[norm]?.first(where: { result[$0] == nil }) : nil)
+            if let matchedID {
+                let freq = item.integer("frequency", 0)
+                result[matchedID] = CodeTopCompanyRank(rank: rank, frequency: freq > 0 ? freq : nil)
+            }
+        }
+        return result
+    }
+
+    static func applyCodeTopCompanySelection(
+        to original: InterviewRecord,
+        company: CodeTopCompany,
+        topN: Int,
+        catalog: [InterviewRecord],
+        activeSessionQuestionIDs: Set<String> = []
+    ) throws -> (bank: InterviewRecord, added: Int, reused: Int, removed: Int, keptWithNotes: Int) {
+        guard topN >= 0, topN <= catalog.count else {
+            throw InterviewError.message("请输入 0 到 \(catalog.count) 之间的名次。")
+        }
+        var bank = original
+        var questions = bank.records("questions")
+        let memorizationIDs = Set(bank.strings("memorization_bank_ids"))
+        var changed = false, added = 0, reused = 0, removed = 0, keptWithNotes = 0
+        var existingIDs = Set(questions.map { $0.text("id") })
+        var matchedIndices = Set<Int>()
+        let companyPrefix = "CTC-\(company.id)-"
+
+        for (offset, item) in catalog.prefix(topN).enumerated() {
+            let rank = item.integer("codetop_rank", offset + 1)
+            guard rank > 0 else { continue }
+            let title = item.text("title").importTrimmed
+            guard !title.isEmpty else { continue }
+            let leetcodeID = item.text("leetcode_id").importTrimmed
+            let difficulty = item.text("difficulty").importTrimmed
+            let topic = item.text("topic", "算法基础").importTrimmed
+            let slug = item.text("slug").importTrimmed
+            let externalURL = item.text("external_url").importTrimmed
+            let normTarget = normalizeAlgorithmTitle(title)
+
+            if let matchIndex = questions.indices.first(where: { idx in
+                guard !matchedIndices.contains(idx), questions[idx].text("section") == "算法" else { return false }
+                let q = questions[idx]
+                if !leetcodeID.isEmpty && q.text("leetcode_id").importTrimmed == leetcodeID { return true }
+                if !slug.isEmpty && q.text("slug").importTrimmed == slug { return true }
+                return ([q.text("title")] + q.strings("aliases")).contains { normalizeAlgorithmTitle($0) == normTarget }
+            }) {
+                var q = questions[matchIndex]
+                if !leetcodeID.isEmpty && q.text("leetcode_id").importTrimmed.isEmpty { q["leetcode_id"] = .string(leetcodeID) }
+                if !difficulty.isEmpty && q.text("difficulty").importTrimmed.isEmpty { q["difficulty"] = .string(difficulty) }
+                if !slug.isEmpty && q.text("slug").importTrimmed.isEmpty { q["slug"] = .string(slug) }
+                if !externalURL.isEmpty && q.text("external_url").importTrimmed.isEmpty { q["external_url"] = .string(externalURL) }
+                if q["solutions"] == nil { q["solutions"] = .array([]) }
+                if q != questions[matchIndex] { questions[matchIndex] = q; changed = true }
+                matchedIndices.insert(matchIndex)
+                reused += 1
+            } else {
+                var candidateID = String(format: "%@%03d", companyPrefix, rank)
+                var suffix = 1
+                while existingIDs.contains(candidateID) {
+                    candidateID = String(format: "%@%03d-%d", companyPrefix, rank, suffix)
+                    suffix += 1
+                }
+                var card: InterviewRecord = [
+                    "id": .string(candidateID),
+                    "title": .string(title),
+                    "section": .string("算法"),
+                    "project_id": .null,
+                    "topic": .string(topic),
+                    "algorithm_set": .string("CodeTop · \(company.name)"),
+                    "leetcode_id": .string(leetcodeID),
+                    "difficulty": .string(difficulty),
+                    "solutions": .array([])
+                ]
+                if !slug.isEmpty { card["slug"] = .string(slug) }
+                if !externalURL.isEmpty { card["external_url"] = .string(externalURL) }
+                questions.append(card)
+                existingIDs.insert(candidateID)
+                matchedIndices.insert(questions.count - 1)
+                added += 1
+                changed = true
+            }
+        }
+
+        var pruned: [InterviewRecord] = []
+        pruned.reserveCapacity(questions.count)
+        for (idx, q) in questions.enumerated() {
+            let model = InterviewQuestion(raw: q)
+            if !matchedIndices.contains(idx), model.isAlgorithm, model.id.hasPrefix(companyPrefix),
+               model.codetopRank == nil, model.hot100Rank == nil {
+                let hasUserData = !model.solutions.isEmpty
+                    || memorizationIDs.contains(model.id) || activeSessionQuestionIDs.contains(model.id)
+                if hasUserData { keptWithNotes += 1; pruned.append(q) }
+                else { removed += 1; changed = true }
+            } else {
+                pruned.append(q)
+            }
+        }
+        questions = pruned
+
+        if changed {
+            bank["questions"] = .array(questions.map(InterviewValue.object))
+            try validate(bank)
+        }
+        return (bank, added, reused, removed, keptWithNotes)
+    }
+
+    static func applyHot100Selection(
+        to original: InterviewRecord,
+        enabled: Bool,
+        activeSessionQuestionIDs: Set<String> = [],
+        libraryRoot: URL? = nil,
+        templates: URL? = templatesURL
+    ) throws -> (bank: InterviewRecord, added: Int, linked: Int, removed: Int, keptWithNotes: Int) {
+        var bank = original
+        var questions = bank.records("questions")
+        let memorizationIDs = Set(bank.strings("memorization_bank_ids"))
+        var added = 0
+        var linked = 0
+        var removed = 0
+        var keptWithNotes = 0
+        var changed = false
+
+        if enabled {
+            let catalog = loadHot100Catalog(libraryRoot: libraryRoot, templates: templates)
+            guard !catalog.isEmpty else {
+                throw InterviewError.message("未找到内置 LeetCode Hot 100 题单，请检查应用资源。")
+            }
+            var existingIDs = Set(questions.map { $0.text("id") })
+            var matchedIndices = Set<Int>()
+
+            func normalizeTitle(_ raw: String) -> String {
+                let trimmed = raw.components(separatedBy: CharacterSet(charactersIn: "（("))[0]
+                return InterviewImportIndex.normalized(trimmed)
+                    .replacingOccurrences(of: "缓存机制", with: "缓存")
+                    .replacingOccurrences(of: "翻转", with: "反转")
+            }
+
+            for item in catalog {
+                let rank = item.integer("hot100_rank", 0)
+                guard rank > 0 else { continue }
+                let title = item.text("title").importTrimmed
+                let group = item.text("hot100_group", "算法基础").importTrimmed
+                let leetcodeID = item.text("leetcode_id").importTrimmed
+                let difficulty = item.text("difficulty").importTrimmed
+                let slug = item.text("slug").importTrimmed
+                let normTarget = normalizeTitle(title)
+
+                if let matchIndex = questions.indices.first(where: { idx in
+                    guard !matchedIndices.contains(idx), questions[idx].text("section") == "算法" else { return false }
+                    let q = questions[idx]
+                    if !leetcodeID.isEmpty && q.text("leetcode_id").importTrimmed == leetcodeID { return true }
+                    if !slug.isEmpty && q.text("slug").importTrimmed == slug { return true }
+                    let candidates = [q.text("title")] + q.strings("aliases")
+                    return candidates.contains { normalizeTitle($0) == normTarget }
+                }) {
+                    var q = questions[matchIndex]
+                    let wasHot100 = q["hot100_rank"] != nil
+                    q["hot100_rank"] = .number(Double(rank))
+                    q["hot100_group"] = .string(group)
+                    if !leetcodeID.isEmpty && q.text("leetcode_id").importTrimmed.isEmpty { q["leetcode_id"] = .string(leetcodeID) }
+                    if !difficulty.isEmpty && q.text("difficulty").importTrimmed.isEmpty { q["difficulty"] = .string(difficulty) }
+                    if !slug.isEmpty && q.text("slug").importTrimmed.isEmpty { q["slug"] = .string(slug) }
+                    if q["solutions"] == nil { q["solutions"] = .array([]) }
+                    if q != questions[matchIndex] {
+                        questions[matchIndex] = q
+                        changed = true
+                    }
+                    if !wasHot100 { linked += 1 }
+                    matchedIndices.insert(matchIndex)
+                } else {
+                    var candidateID = String(format: "HOT-%03d", rank)
+                    var suffix = 1
+                    while existingIDs.contains(candidateID) {
+                        candidateID = String(format: "HOT-%03d-%d", rank, suffix)
+                        suffix += 1
+                    }
+                    var card: InterviewRecord = [
+                        "id": .string(candidateID),
+                        "title": .string(title),
+                        "section": .string("算法"),
+                        "project_id": .null,
+                        "topic": .string(group),
+                        "algorithm_set": .string("LeetCode Hot 100"),
+                        "hot100_rank": .number(Double(rank)),
+                        "hot100_group": .string(group),
+                        "leetcode_id": .string(leetcodeID),
+                        "difficulty": .string(difficulty),
+                        "solutions": .array([])
+                    ]
+                    if !slug.isEmpty { card["slug"] = .string(slug) }
+                    questions.append(card)
+                    existingIDs.insert(candidateID)
+                    matchedIndices.insert(questions.count - 1)
+                    added += 1
+                    changed = true
+                }
+            }
+            // Clear stale hot100 markers if a problem left the official list after a live refresh.
+            var refreshed: [InterviewRecord] = []
+            refreshed.reserveCapacity(questions.count)
+            for (idx, var q) in questions.enumerated() {
+                if !matchedIndices.contains(idx), q.text("section") == "算法", q["hot100_rank"] != nil {
+                    let model = InterviewQuestion(raw: q)
+                    let inCodeTop = model.codetopRank != nil
+                    let hasUserData = !model.solutions.isEmpty
+                        || memorizationIDs.contains(model.id) || activeSessionQuestionIDs.contains(model.id)
+                    if (model.id.hasPrefix("HOT-") || model.id.hasPrefix("CT-")), !inCodeTop, !hasUserData {
+                        removed += 1
+                        changed = true
+                        continue
+                    }
+                    q.removeValue(forKey: "hot100_rank")
+                    q.removeValue(forKey: "hot100_group")
+                    changed = true
+                }
+                refreshed.append(q)
+            }
+            questions = refreshed
+        } else {
+            var pruned: [InterviewRecord] = []
+            pruned.reserveCapacity(questions.count)
+            for var q in questions {
+                let model = InterviewQuestion(raw: q)
+                if model.isAlgorithm, model.hot100Rank != nil {
+                    let inCodeTop = model.codetopRank != nil
+                    let hasUserData = !model.solutions.isEmpty
+                        || memorizationIDs.contains(model.id) || activeSessionQuestionIDs.contains(model.id)
+                    if (model.id.hasPrefix("HOT-") || model.id.hasPrefix("CT-")), !inCodeTop, !hasUserData {
+                        removed += 1
+                        changed = true
+                        continue
+                    }
+                    q.removeValue(forKey: "hot100_rank")
+                    q.removeValue(forKey: "hot100_group")
+                    if hasUserData && (model.id.hasPrefix("HOT-") || model.id.hasPrefix("CT-")) && !inCodeTop {
+                        keptWithNotes += 1
+                    }
+                    pruned.append(q)
+                    changed = true
+                } else {
+                    pruned.append(q)
+                }
+            }
+            questions = pruned
+        }
+
+        if (bank["hot100_enabled"] == .bool(true)) != enabled {
+            bank["hot100_enabled"] = .bool(enabled)
+            changed = true
+        }
+        if changed {
+            bank["questions"] = .array(questions.map(InterviewValue.object))
+            try validate(bank)
+        }
+        return (bank, added, linked, removed, keptWithNotes)
     }
     static func prepare(at destination: URL = defaultURL, importing source: URL? = nil, templates: URL? = templatesURL) throws {
         let fm = FileManager.default

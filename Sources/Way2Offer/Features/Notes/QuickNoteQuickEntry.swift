@@ -73,11 +73,13 @@ struct QuickNoteEntryButton: View {
                 Spacer()
                 Button {
                     showPopover = false
-                    noteWindows.createAndOpenWindow(
-                        noteStore: noteStore,
-                        interview: interview,
-                        quota: quota
-                    )
+                    DispatchQueue.main.async {
+                        noteWindows.createAndOpenWindow(
+                            noteStore: noteStore,
+                            interview: interview,
+                            quota: quota
+                        )
+                    }
                 } label: {
                     Label("新建独立窗口", systemImage: "plus")
                         .font(.system(size: 11.5, weight: .medium))
@@ -119,12 +121,6 @@ struct QuickNoteEntryButton: View {
                     Text(query.isEmpty ? "还没有便签" : "没有匹配的便签")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(DQStyle.secondary)
-                    if query.isEmpty {
-                        Text("点击右上角「新建独立窗口」随时记录学习疑问，可自由拖拽到任意位置。")
-                            .font(.system(size: 11))
-                            .foregroundStyle(DQStyle.secondary)
-                            .multilineTextAlignment(.center)
-                    }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
@@ -150,9 +146,6 @@ struct QuickNoteEntryButton: View {
             if !noteStore.notes.isEmpty {
                 Divider()
                 HStack {
-                    Text("点击任意便签以独立窗口打开")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(DQStyle.secondary)
                     Spacer()
                     Button {
                         showPopover = false
@@ -175,12 +168,14 @@ struct QuickNoteEntryButton: View {
         return HStack(spacing: 8) {
             Button {
                 showPopover = false
-                noteWindows.openWindow(
-                    for: note.id,
-                    noteStore: noteStore,
-                    interview: interview,
-                    quota: quota
-                )
+                DispatchQueue.main.async {
+                    noteWindows.openWindow(
+                        for: note.id,
+                        noteStore: noteStore,
+                        interview: interview,
+                        quota: quota
+                    )
+                }
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {

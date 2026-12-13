@@ -53,8 +53,14 @@ def evaluate(case, before, after):
         registry = read(lib / 'data/project-docs.json')['documents']
         assert len(registry) == 1 and registry[0]['project_id'] == 'recentnotes'
         guide = (lib / '项目文档' / registry[0]['stored_file']).read_text()
-        refs = [qid for line in guide.splitlines() if '面试呼应' in line
-                for qid in re.findall(r'RN-\d+', line)]
+        refs = []
+        in_general = False
+        for line in guide.splitlines():
+            s = line.strip()
+            if s.startswith('#'):
+                in_general = '通用问题' in s
+            elif '面试呼应' in line or in_general:
+                refs.extend(re.findall(r'RN-\d+', line))
         assert Counter(refs) == Counter(sorted(ids)), '学习文档与题号未逐题对应'
         assert any(read(p) == initial for p in (lib / 'data/backups').glob('*.json')), '缺少写入前备份'
     elif case == 'experience':

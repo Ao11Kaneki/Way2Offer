@@ -34,4 +34,22 @@ struct WindowMaximizationTests {
         #expect(restored.size == NSSize(width: 980, height: 760))
         #expect(usable.contains(restored))
     }
+
+    @Test func quickNoteCollapseKeepsTopEdgeAndRestoresHeight() {
+        let original = NSRect(x: 200, y: 300, width: 400, height: 390)
+        let collapsed = QuickNoteWindowGeometry.collapsedFrame(from: original)
+        #expect(collapsed.height == QuickNoteWindowGeometry.collapsedHeight)
+        #expect(collapsed.maxY == original.maxY)
+        #expect(collapsed.width == original.width)
+
+        let expanded = QuickNoteWindowGeometry.expandedFrame(from: collapsed, restoredHeight: original.height, visibleFrame: usable)
+        #expect(expanded == original)
+    }
+
+    @Test func quickNoteExpandNearBottomClampsInsideVisibleScreen() {
+        let lowBar = NSRect(x: 200, y: 80, width: 280, height: QuickNoteWindowGeometry.collapsedHeight)
+        let expanded = QuickNoteWindowGeometry.expandedFrame(from: lowBar, restoredHeight: 390, visibleFrame: usable)
+        #expect(expanded.minY >= usable.minY + 12)
+        #expect(expanded.width == QuickNoteWindowGeometry.expandedMinSize.width)
+    }
 }

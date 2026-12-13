@@ -8,6 +8,7 @@ struct WorkspaceEntry: TimelineEntry {
     var goalID: UUID? = nil
     var goalTitle: String? = nil
     var activePhaseName: String? = nil
+    var phaseSummaries: [WidgetGoalPhaseSummary] = []
     var isCompletedGoal = false
     var elapsedDays: Int? = nil
     var destinationURL: URL? {
@@ -33,8 +34,19 @@ struct WorkspaceEntry: TimelineEntry {
             LearningTask(title: workspace.language.text("阅读笔记", "Reading notes"), unit: .count, target: 1)
         ]
         workspace.tasks = Array(samples.prefix(taskCount))
+        let previewPhases = [
+            WidgetGoalPhaseSummary(id: UUID(), name: workspace.language.text("学习中", "Studying"),
+                                   note: workspace.language.text("备战日常实习", "Internship prep"),
+                                   studiedDaysBeforeCurrentDay: 28, studiedOnSnapshotDay: true,
+                                   snapshotDayKey: WorkspaceData.dayKey(date), isActive: true, isEnded: false),
+            WidgetGoalPhaseSummary(id: UUID(), name: workspace.language.text("实习中", "Internship"),
+                                   note: nil, studiedDaysBeforeCurrentDay: 14, studiedOnSnapshotDay: false,
+                                   snapshotDayKey: WorkspaceData.dayKey(date), isActive: false, isEnded: false)
+        ]
         return WorkspaceEntry(date: date, workspace: workspace, goalID: UUID(),
                               goalTitle: workspace.language.text("后端 / Agent 开发", "Backend / Agent"),
+                              activePhaseName: previewPhases.first?.name,
+                              phaseSummaries: previewPhases,
                               elapsedDays: 42)
     }
 }
@@ -87,6 +99,7 @@ struct WorkspaceProvider: AppIntentTimelineProvider {
         return WorkspaceEntry(date: date, workspace: workspace, goalID: goal?.id,
                        goalTitle: goal?.title ?? fallbackTitle,
                        activePhaseName: goal?.activePhaseName,
+                       phaseSummaries: goal?.phaseSummaries ?? [],
                        isCompletedGoal: goal?.completedAt != nil,
                        elapsedDays: goal?.elapsedDays(at: date))
     }

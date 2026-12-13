@@ -46,12 +46,14 @@ struct InterviewAlgorithmSolution: Identifiable, Equatable, Sendable {
     var name: String
     var note: String
     var code: String
+    var acmCode: String
 
-    init(id: String = UUID().uuidString, name: String, note: String = "", code: String = "") {
+    init(id: String = UUID().uuidString, name: String, note: String = "", code: String = "", acmCode: String = "") {
         self.id = id
         self.name = name
         self.note = note
         self.code = code
+        self.acmCode = acmCode
     }
 
     init?(raw: InterviewRecord) {
@@ -61,6 +63,7 @@ struct InterviewAlgorithmSolution: Identifiable, Equatable, Sendable {
         self.name = name
         self.note = raw.text("note")
         self.code = raw.text("code")
+        self.acmCode = raw.text("acm_code")
     }
 
     var record: InterviewRecord {
@@ -71,6 +74,8 @@ struct InterviewAlgorithmSolution: Identifiable, Equatable, Sendable {
         ]
         let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedNote.isEmpty { out["note"] = .string(trimmedNote) }
+        let trimmedACM = acmCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedACM.isEmpty { out["acm_code"] = .string(acmCode) }
         return out
     }
 }
@@ -94,8 +99,30 @@ struct InterviewQuestion: Identifiable, Sendable {
         return Int(value)
     }
     var codetopLabel: String { codetopRank.map { "CodeTop #\($0)" } ?? "" }
+    var hot100Rank: Int? {
+        guard isAlgorithm, let value = raw["hot100_rank"]?.number,
+              value.isFinite, value > 0, value <= Double(Int32.max), value.rounded(.towardZero) == value else { return nil }
+        return Int(value)
+    }
+    var hot100Group: String { raw.text("hot100_group").importTrimmed }
+    var hot100Label: String { hot100Rank.map { "Hot 100 #\($0)" } ?? "" }
+    var isInCodeTop: Bool { isAlgorithm && codetopRank != nil }
+    var isInHot100: Bool { isAlgorithm && hot100Rank != nil }
     var leetcodeID: String { raw.text("leetcode_id").importTrimmed }
     var difficulty: String { raw.text("difficulty").importTrimmed }
+    var leetcodeSlug: String {
+        let direct = raw.text("slug").importTrimmed
+        if !direct.isEmpty { return direct }
+        let external = raw.text("external_url").importTrimmed
+        guard let url = URL(string: external),
+              let host = url.host?.lowercased(),
+              host.contains("leetcode.cn") || host.contains("leetcode.com") else { return "" }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        if let idx = parts.firstIndex(of: "problems"), idx + 1 < parts.count {
+            return parts[idx + 1]
+        }
+        return ""
+    }
     var leetcodeURL: String {
         let external = raw.text("external_url").importTrimmed
         if !external.isEmpty { return external }

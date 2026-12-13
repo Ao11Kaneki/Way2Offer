@@ -15,8 +15,8 @@ struct GoalPhasesSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             FormHeading(title: store.text("目标状态管理", "Goal phases"))
-            Text(store.text("为目标创建不同阶段（如“学习中”“实习中”）。仅当前状态及通用待办会计入每日达标与结转，其他阶段待办仍可随时打卡并计入对应学习天数。",
-                            "Create phases for this goal (e.g. Studying, Internship). Only current-phase and general tasks count toward daily achievement and carryover; other phases remain recordable."))
+            Text(store.text("仅当前状态与通用待办计入每日达标与结转。",
+                            "Only current-phase and general tasks count toward daily achievement and carryover."))
                 .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -42,7 +42,7 @@ struct GoalPhasesSheet: View {
             Divider()
 
             if store.goalPhases.isEmpty {
-                Text(store.text("尚未创建状态，当前所有待办按默认规则生效。", "No phases yet. All tasks follow default rules."))
+                Text(store.text("尚未创建状态", "No phases yet"))
                     .font(.system(size: 12.5)).foregroundStyle(DQStyle.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             } else {

@@ -27,13 +27,13 @@ struct InterviewZeroBankOnboardingCard: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("从 0 建立你的专属题库").font(.system(size: 16, weight: .semibold))
-                Text("Way2Offer 本身定位为本地知识库与练习工具，开源版不含私人题库。推荐按「先建项目 → 再建/联动八股」的顺序，把建库、批量优化及软件个性化拓展交给外部 Coding Agent：")
-                    .font(.system(size: 12)).foregroundStyle(DQStyle.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("推荐顺序：登记项目 → 生成或导入题库")
+                    .font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
             }
             stepRow(
                 number: "1",
-                title: "先登记项目，用 Agent 从源码生成项目文档与题库",
-                detail: "登记项目名称、本地源码目录与可选学习文档，选择项目领域后一键复制阶段 1 测绘指令，或打开完整建库工作台分步执行 1/2/3 阶段。"
+                title: "登记项目并从源码生成题库",
+                detail: "登记源码目录，一键复制指令交给外部 Agent 生成项目文档与题库。"
             ) {
                 HStack(spacing: 8) {
                     Button("登记项目…") { registeringProject = true }.buttonStyle(DQButtonStyle(prominent: true))
@@ -68,8 +68,8 @@ struct InterviewZeroBankOnboardingCard: View {
             Divider()
             stepRow(
                 number: "2",
-                title: "建立八股题库（自动联动项目实战）或导入面经/存量笔记",
-                detail: "用外部 Agent 按目标岗位从 0 生成高频八股（命中已登记项目技术点时自动补上真实项目落点），或导入面经、存量八股与已有项目文档。"
+                title: "建立八股题库或导入面经",
+                detail: "按目标岗位生成高频八股，或直接导入面经与存量笔记。"
             ) {
                 HStack(spacing: 8) {
                     Button("复制从 0 生成八股指令") {
@@ -81,8 +81,8 @@ struct InterviewZeroBankOnboardingCard: View {
             Divider()
             stepRow(
                 number: "3",
-                title: "先加载 6 题示例库体验完整流程",
-                detail: "载入虚构示例项目与经典八股/算法题，立即体验模拟面试、AI 评分、每日背诵与 Obsidian 同步。"
+                title: "加载 6 题示例库体验",
+                detail: "载入示例项目与八股/算法题，快速体验练习与复盘流程。"
             ) {
                 Button("加载示例题库（6 题）") { store.perform { try store.loadDemoBank() } }.buttonStyle(DQButtonStyle())
             }
@@ -133,8 +133,6 @@ struct InterviewProjectRegistrationSheet: View {
                 Spacer()
                 Button { dismiss() } label: { Image(systemName: "xmark") }.buttonStyle(DQIconButtonStyle())
             }
-            Text("登记后，你可以一键复制建库指令交给 Agent（未登记文档时会默认一起生成全景学习文档），也可以在导入面经时勾选该项目做源码取证。")
-                .font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
             if let error {
                 FieldError(message: error)
             }
@@ -147,7 +145,7 @@ struct InterviewProjectRegistrationSheet: View {
                 TextField("例如：OF", text: $prefix).dqInput()
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("本地源码目录（可选，用于 Agent 源码建库与导入核验）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                Text("本地源码目录（可选）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                 HStack(spacing: 8) {
                     TextField("/path/to/your/project", text: $sourceRoot).dqInput()
                     Button("选择目录…") { chooseSourceFolder() }.buttonStyle(DQButtonStyle())
@@ -161,7 +159,7 @@ struct InterviewProjectRegistrationSheet: View {
                 }
                 HStack(spacing: 8) {
                     Button("选择文档…") { chooseDocFiles() }.buttonStyle(DQButtonStyle())
-                    Text(selectedDocURLs.isEmpty ? "未选择文档（可稍后补登或让 Agent 生成）" : "已选择 \(selectedDocURLs.count) 份 Markdown")
+                    Text(selectedDocURLs.isEmpty ? "未选择文档" : "已选择 \(selectedDocURLs.count) 份 Markdown")
                         .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                     Spacer()
                 }
@@ -183,8 +181,8 @@ struct InterviewProjectRegistrationSheet: View {
                         }
                     }
                 }
-                Text("关联本地文档后，同步至 Obsidian 时会单向生成至 `02_项目文档/`，自动把文中题号转为可点击双链，并在背诵清单顶部提供入口；绝不改动你的原文件。")
-                    .font(.system(size: 11)).foregroundStyle(DQStyle.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("仅单向同步，不改动原文件。")
+                    .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
             }
             HStack {
                 Spacer()
@@ -275,6 +273,7 @@ struct InterviewAgentWorkspaceSheet: View {
     @State private var copiedSkillID: String?
     @State private var localNotice: String?
     @State private var localError: String?
+    @State private var pendingDeleteProject: (id: String, name: String)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -306,7 +305,6 @@ struct InterviewAgentWorkspaceSheet: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    agentPositioningBanner
                     switch activeTab {
                     case .project:
                         promptSection
@@ -353,6 +351,27 @@ struct InterviewAgentWorkspaceSheet: View {
         .onChange(of: selectedProjectID) { _, newValue in
             bootstrapMode = store.defaultBootstrapMode(projectID: newValue)
         }
+        .confirmationDialog(
+            "移除项目「\(pendingDeleteProject?.name ?? "")」？",
+            isPresented: Binding(get: { pendingDeleteProject != nil }, set: { if !$0 { pendingDeleteProject = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("确认移除", role: .destructive) {
+                guard let target = pendingDeleteProject else { return }
+                runAction {
+                    try store.deleteProject(id: target.id)
+                    if selectedProjectID == target.id { selectedProjectID = nil }
+                    showNotice("已移除项目「\(target.name)」。")
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            if let target = pendingDeleteProject {
+                let qCount = store.questions.filter { $0.section == "项目" && $0.project == target.id }.count
+                let dCount = store.projectDocs(for: target.id).count
+                Text("将同时删除关联的 \(qCount) 道项目题与 \(dCount) 份项目文档登记，并清理相关引用。此操作无法撤销。")
+            }
+        }
         .sheet(isPresented: $registeringProject) {
             InterviewProjectRegistrationSheet(store: store)
         }
@@ -367,26 +386,6 @@ struct InterviewAgentWorkspaceSheet: View {
         panel.allowedContentTypes = [UTType(filenameExtension: "md"), UTType(filenameExtension: "markdown"), .plainText].compactMap { $0 }
         panel.message = message
         return panel
-    }
-
-    private var agentPositioningBanner: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "sparkles.rectangle.stack")
-                .font(.system(size: 14))
-                .foregroundStyle(DQStyle.accent)
-                .padding(.top, 2)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Way2Offer 定位为本地知识库与练习工具").font(.system(size: 13, weight: .semibold))
-                Text("题库批量优化、八股联动项目实战、面经深度导入，以及对开源软件本身的个性化功能拓展，均推荐在外部 Coding Agent（Claude Code / Cursor / Codex / Antigravity）中完成；改完资料库后回软件点「刷新」即可生效。")
-                    .font(.system(size: 12))
-                    .foregroundStyle(DQStyle.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DQStyle.soft.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(DQStyle.accent.opacity(0.22)))
     }
 
     private var knowledgeBankSection: some View {
@@ -524,11 +523,7 @@ struct InterviewAgentWorkspaceSheet: View {
                                         Button("重新定位本地源码目录…") { relocateProjectSource(id: id, name: project.text("name")) }
                                         Divider()
                                         Button("移除此项目及关联题/文档", role: .destructive) {
-                                            runAction {
-                                                try store.deleteProject(id: id)
-                                                if selectedProjectID == id { selectedProjectID = nil }
-                                                showNotice("已移除项目「\(project.text("name"))」。")
-                                            }
+                                            pendingDeleteProject = (id: id, name: project.text("name"))
                                         }
                                     }
                             }
@@ -538,7 +533,7 @@ struct InterviewAgentWorkspaceSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("项目领域（自动匹配专精建库规则）").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                Text("项目领域").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(InterviewProjectDomain.allCases) { domain in
@@ -558,7 +553,7 @@ struct InterviewAgentWorkspaceSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("执行阶段（推荐分 3 步给外部 Agent 执行，质量最稳）").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                Text("执行阶段").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                 DQSegmented(
                     selection: $bootstrapOptions.stage,
                     options: InterviewBootstrapStage.allCases.map { ($0, $0.title) },
@@ -692,11 +687,11 @@ struct InterviewAgentWorkspaceSheet: View {
             }
 
             if store.projects.isEmpty {
-                Text("请先在上方「登记项目…」，之后即可关联各项目的 Markdown 学习文档。")
+                Text("请先登记项目。")
                     .font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
             } else if filteredProjectDocs.isEmpty {
-                Text("当前未登记项目文档（不登记不影响题库与练习）。点右上角「添加文档…」关联现有 Markdown，或直接复制上方「文档 + 题库」指令让 Agent 从源码生成。")
-                    .font(.system(size: 12)).foregroundStyle(DQStyle.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("暂无项目文档，可点右上角「添加文档…」关联，或用上方指令生成。")
+                    .font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
             } else {
                 VStack(spacing: 8) {
                     ForEach(filteredProjectDocs) { doc in
@@ -855,18 +850,6 @@ struct InterviewAgentWorkspaceSheet: View {
                     }
                 }
             }
-
-            Divider()
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "wrench.and.screwdriver")
-                    .font(.system(size: 12))
-                    .foregroundStyle(DQStyle.secondary)
-                    .padding(.top, 2)
-                Text("需要个性化拓展软件功能（如调整界面、评分口径或同步结构）？直接用外部 Coding Agent 打开开源仓库源码即可二次开发；本地资料库与软件源码完全独立，修改或重装不会丢失题库数据。")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(DQStyle.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -906,7 +889,7 @@ struct InterviewAgentWorkspaceSheet: View {
                         copiedSkillID = skill.id
                     }
                 } label: {
-                    Image(systemName: copied ? "checkmark" : "document.on.document")
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
                         .font(.system(size: 11))
                 }
                 .buttonStyle(DQIconButtonStyle(active: copied))
