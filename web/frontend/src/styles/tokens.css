@@ -1,0 +1,50 @@
+/* Way2Offer 1:1 Design System Tokens
+ * Light: Cool silver paper | Dark: Midnight ocean blue
+ * Exact hex parity with macos/Sources/Way2Offer/UI/Components/DesignSystem.swift
+ */
+
+:root {
+  color-scheme: light;
+  --dq-accent: #165a9e;
+  --dq-accent-fill: #165a9e;
+  --dq-goal-title: #165a9e;
+  --dq-success: #1d7a6c;
+  --dq-danger: #b84a52;
+  --dq-warning: #8f6a3e;
+  --dq-rest: #5b6799;
+  --dq-ink: #111c2e;
+  --dq-secondary: #55657d;
+  --dq-canvas: #f5f7fa;
+  --dq-surface: #ffffff;
+  --dq-line: #dde4ee;
+  --dq-soft: #e8f2fc;
+  --dq-hover: #eff3f8;
+  --dq-track: #ebf0f5;
+  --dq-shadow: rgba(0, 0, 0, 0.05);
+  --dq-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  --dq-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  --dq-toast-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+}
+
+html.dark {
+  color-scheme: dark;
+  --dq-accent: #5eb7f2;
+  --dq-accent-fill: #246db8;
+  --dq-goal-title: #8cd3ff;
+  --dq-success: #4cc3ae;
+  --dq-danger: #df7a82;
+  --dq-warning: #c9a270;
+  --dq-rest: #8e9cd4;
+  --dq-ink: #edf3fa;
+  --dq-secondary: #8ea2be;
+  --dq-canvas: #0d1524;
+  --dq-surface: #141f33;
+  --dq-line: #243552;
+  --dq-soft: #173254;
+  --dq-hover: #1c2a42;
+  --dq-track: #09101c;
+  --dq-shadow: rgba(0, 0, 0, 0.24);
+  --dq-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+  --dq-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --dq-toast-shadow: 0 6px 24px rgba(0, 0, 0, 0.42);
+}

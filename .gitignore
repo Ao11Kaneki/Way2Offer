@@ -80,7 +80,8 @@ web/frontend/node_modules/
 web/frontend/dist/
 web/backend/bin/
 web/backend/dist/
-web/backend/internal/httpapi/dist/
+web/backend/internal/httpapi/dist/*
+!web/backend/internal/httpapi/dist/.gitkeep
 web/data/
 web/obsidian/
 *.tsbuildinfo

@@ -1,0 +1,96 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+@theme inline {
+  --color-dq-accent: var(--dq-accent);
+  --color-dq-accent-fill: var(--dq-accent-fill);
+  --color-dq-goal-title: var(--dq-goal-title);
+  --color-dq-success: var(--dq-success);
+  --color-dq-danger: var(--dq-danger);
+  --color-dq-warning: var(--dq-warning);
+  --color-dq-rest: var(--dq-rest);
+  --color-dq-ink: var(--dq-ink);
+  --color-dq-secondary: var(--dq-secondary);
+  --color-dq-canvas: var(--dq-canvas);
+  --color-dq-surface: var(--dq-surface);
+  --color-dq-line: var(--dq-line);
+  --color-dq-soft: var(--dq-soft);
+  --color-dq-hover: var(--dq-hover);
+  --color-dq-track: var(--dq-track);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--dq-canvas);
+    color: var(--dq-ink);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow: hidden;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+}
+
+.dq-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.dq-card {
+  background-color: var(--dq-surface);
+  border: 1px solid var(--dq-line);
+  border-radius: 12px;
+  box-shadow: var(--dq-card-shadow);
+}
+
+.dq-input {
+  width: 100%;
+  font-size: 13px;
+  padding: 9px 10px;
+  background-color: var(--dq-surface);
+  color: var(--dq-ink);
+  border: 1px solid var(--dq-line);
+  border-radius: 9px;
+  outline: none;
+  transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
+}
+
+.dq-input:focus {
+  border-color: color-mix(in srgb, var(--dq-accent) 60%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--dq-accent) 40%, transparent);
+}
+
+.dq-input::placeholder {
+  color: color-mix(in srgb, var(--dq-secondary) 72%, transparent);
+}
+
+/* Subtle macOS-style overlay scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--dq-secondary) 28%, transparent);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--dq-secondary) 48%, transparent);
+}

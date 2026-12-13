@@ -1,0 +1,20 @@
+services:
+  way2offer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: way2offer-web:local
+    container_name: way2offer-web
+    restart: unless-stopped
+    ports:
+      - "${WAY2OFFER_HOST_PORT:-8080}:8080"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      WAY2OFFER_DATA_DIR: /data
+      # 可选：公网自部署时设置单密码访问保护；留空表示本机/内网免密直开
+      WAY2OFFER_ACCESS_TOKEN: ${WAY2OFFER_ACCESS_TOKEN:-}
+      # 可选：同时挂载下方 /obsidian 卷后启用自动同步
+      WAY2OFFER_OBSIDIAN_DIR: ${WAY2OFFER_OBSIDIAN_DIR:-}
+    volumes:
+      - ./data:/data
+      # - /path/to/your/ObsidianVault:/obsidian

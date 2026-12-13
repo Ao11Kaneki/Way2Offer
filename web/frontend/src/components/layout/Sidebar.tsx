@@ -1,0 +1,233 @@
+import type { ReactNode } from 'react'
+import { motion } from 'framer-motion'
+import {
+  BookOpen,
+  Crosshair,
+  Folder,
+  LayoutGrid,
+  MessageSquareMore,
+  Moon,
+  Plus,
+  SlidersHorizontal,
+  StickyNote,
+  Sun,
+} from 'lucide-react'
+import { BrandIcon, DQIconButton, DQ_SPRING, ProgressBar } from '@/components/dq'
+import { routeKey, useAppStore, useT, type Route } from '@/stores/useAppStore'
+
+export function Sidebar() {
+  const route = useAppStore((s) => s.route)
+  const setRoute = useAppStore((s) => s.setRoute)
+  const categories = useAppStore((s) => s.categories)
+  const undoneBaselineCount = useAppStore((s) => s.undoneBaselineCount)
+  const totalBaselineCount = useAppStore((s) => s.totalBaselineCount)
+  const todayProgress = useAppStore((s) => s.todayProgress)
+  const notesCount = useAppStore((s) => s.notesCount)
+  const showToast = useAppStore((s) => s.showToast)
+  const t = useT()
+
+  const doneCount = Math.max(0, totalBaselineCount - undoneBaselineCount)
+
+  return (
+    <aside className="flex h-full w-[180px] shrink-0 flex-col bg-dq-surface select-none">
+      <div className="flex flex-col items-center gap-[5px] pt-[32px] pb-[20px]">
+        <BrandIcon size={76} />
+        <span className="text-[15px] font-semibold tracking-[-0.5px] text-dq-ink">Way2Offer</span>
+      </div>
+
+      <nav className="flex flex-col gap-[2px]" aria-label="Main navigation">
+        <SidebarItem
+          title={t('学习目标', 'Goals')}
+          icon={<Crosshair className="h-[14px] w-[14px] stroke-[1.8]" />}
+          route={{ kind: 'goals' }}
+          shortcutHelp={t('学习目标 (⌘1)', 'Goals (⌘1)')}
+        />
+        <SidebarItem
+          title={t('每日任务', 'Daily tasks')}
+          icon={<LayoutGrid className="h-[14px] w-[14px] stroke-[1.8]" />}
+          route={{ kind: 'workspace' }}
+          count={undoneBaselineCount}
+          shortcutHelp={t('每日任务 (⌘2)', 'Daily tasks (⌘2)')}
+        />
+        <SidebarItem
+          title={t('模拟面试', 'Interview')}
+          icon={<MessageSquareMore className="h-[14px] w-[14px] stroke-[1.8]" />}
+          route={{ kind: 'interview' }}
+          shortcutHelp={t('模拟面试 (⌘3)', 'Interview (⌘3)')}
+        />
+        <SidebarItem
+          title={t('知识库', 'Library')}
+          icon={<BookOpen className="h-[14px] w-[14px] stroke-[1.8]" />}
+          route={{ kind: 'library' }}
+          shortcutHelp={t('资料库 (⌘4)', 'Library (⌘4)')}
+        />
+        <SidebarItem
+          title={t('便签', 'Notes')}
+          icon={<StickyNote className="h-[14px] w-[14px] stroke-[1.8]" />}
+          route={{ kind: 'notes' }}
+          count={notesCount}
+          shortcutHelp={t('便签 (⌘5)', 'Notes (⌘5)')}
+        />
+      </nav>
+
+      <div className="flex items-center justify-between pt-[24px] pr-[14px] pb-[7px] pl-[25px]">
+        <span className="text-[11px] font-semibold tracking-[0.6px] text-dq-secondary uppercase">
+          {t('待办集合', 'COLLECTIONS')}
+        </span>
+        <DQIconButton
+          onClick={() => showToast(t('待办集合将在 Step 2 接入工作区后启用', 'Collections unlock in Step 2'))}
+          title={t('新建集合 (⇧⌘N)', 'New collection (⇧⌘N)')}
+          aria-label={t('新建集合', 'New collection')}
+        >
+          <Plus className="h-[12px] w-[12px] stroke-[2.2]" />
+        </DQIconButton>
+      </div>
+
+      <div className="flex-1 overflow-y-auto">
+        <div className="flex flex-col gap-[2px]">
+          {categories.map((cat) => (
+            <SidebarItem
+              key={cat.id}
+              title={cat.name}
+              icon={<Folder className="h-[14px] w-[14px] stroke-[1.8]" />}
+              route={{ kind: 'category', id: cat.id }}
+              count={cat.count}
+            />
+          ))}
+        </div>
+      </div>
+
+      {route.kind !== 'workspace' && totalBaselineCount > 0 && (
+        <button
+          type="button"
+          onClick={() => setRoute({ kind: 'workspace' })}
+          title={t('返回工作台', 'Back to workspace')}
+          className="mx-[12px] mb-[12px] rounded-[9px] border border-dq-line bg-dq-canvas p-[10px] text-left shadow-[var(--dq-card-shadow)] transition-colors hover:bg-dq-hover cursor-pointer"
+        >
+          <div className="mb-[7px] flex items-center justify-between text-[12px] font-medium">
+            <span className="text-dq-ink">{t('今日进度', 'Today')}</span>
+            <span className="dq-tabular text-dq-secondary">
+              {doneCount}/{totalBaselineCount}
+            </span>
+          </div>
+          <ProgressBar
+            value={todayProgress}
+            tint={doneCount === totalBaselineCount ? 'var(--dq-success)' : 'var(--dq-accent)'}
+          />
+        </button>
+      )}
+
+      <div className="mx-[24px] mb-[10px] h-px bg-dq-line" />
+      <div className="px-[10px] pb-[6px]">
+        <AppearanceToggle />
+      </div>
+      <div className="pb-[16px]">
+        <SidebarItem
+          title={t('设置', 'Settings')}
+          icon={<SlidersHorizontal className="h-[14px] w-[14px] stroke-[1.8]" />}
+          route={{ kind: 'settings' }}
+          shortcutHelp={t('设置 (⌘,)', 'Settings (⌘,)')}
+        />
+      </div>
+    </aside>
+  )
+}
+
+function SidebarItem({
+  title,
+  icon,
+  route,
+  count,
+  shortcutHelp,
+}: {
+  title: string
+  icon: ReactNode
+  route: Route
+  count?: number
+  shortcutHelp?: string
+}) {
+  const current = useAppStore((s) => s.route)
+  const setRoute = useAppStore((s) => s.setRoute)
+  const selected = routeKey(current) === routeKey(route)
+
+  return (
+    <div className="px-[10px]">
+      <button
+        type="button"
+        onClick={() => setRoute(route)}
+        title={shortcutHelp ?? title}
+        aria-current={selected ? 'page' : undefined}
+        className={[
+          'flex w-full items-center gap-[10px] rounded-[8px] px-[11px] py-[8px] text-[13px] leading-none cursor-pointer transition-colors duration-120 ease-out',
+          selected
+            ? 'bg-dq-soft font-medium text-dq-accent'
+            : 'bg-transparent font-normal text-dq-ink hover:bg-dq-hover',
+        ].join(' ')}
+      >
+        <span className="flex w-[19px] shrink-0 items-center justify-center">{icon}</span>
+        <span className="min-w-0 flex-1 truncate text-left">{title}</span>
+        {typeof count === 'number' && count > 0 && (
+          <span
+            className={[
+              'dq-tabular shrink-0 rounded-full px-[6px] py-[2px] text-[11px] font-semibold leading-none',
+              selected
+                ? 'bg-[color-mix(in_srgb,var(--dq-accent)_14%,transparent)] text-dq-accent'
+                : 'bg-dq-line text-dq-ink',
+            ].join(' ')}
+          >
+            {count}
+          </span>
+        )}
+      </button>
+    </div>
+  )
+}
+
+function AppearanceToggle() {
+  const resolvedDark = useAppStore((s) => s.resolvedDark)
+  const setAppearance = useAppStore((s) => s.setAppearance)
+  const t = useT()
+
+  const options = [
+    { key: 'light' as const, title: t('浅色', 'Light'), active: !resolvedDark, Icon: Sun },
+    { key: 'dark' as const, title: t('深色', 'Dark'), active: resolvedDark, Icon: Moon },
+  ]
+
+  return (
+    <div
+      role="group"
+      aria-label={t('外观模式', 'Appearance')}
+      className="flex items-center gap-[2px] rounded-[8px] border border-dq-line/60 bg-dq-track p-[2px]"
+    >
+      {options.map(({ key, title, active, Icon }) => (
+        <button
+          key={key}
+          type="button"
+          aria-pressed={active}
+          onClick={() => void setAppearance(key)}
+          className="relative flex h-[24px] flex-1 items-center justify-center gap-[5px] rounded-[6px] cursor-pointer"
+        >
+          {active && (
+            <motion.span
+              layoutId="dq-appearance-pill"
+              transition={DQ_SPRING}
+              className="absolute inset-0 rounded-[6px] bg-dq-surface shadow-[var(--dq-pill-shadow)]"
+            />
+          )}
+          <Icon
+            className={`relative z-10 h-[11px] w-[11px] stroke-[2] ${
+              active ? 'text-dq-accent' : 'text-dq-secondary'
+            }`}
+          />
+          <span
+            className={`relative z-10 text-[12px] leading-none ${
+              active ? 'font-semibold text-dq-ink' : 'font-medium text-dq-secondary'
+            }`}
+          >
+            {title}
+          </span>
+        </button>
+      ))}
+    </div>
+  )
+}
