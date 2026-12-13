@@ -10,7 +10,7 @@ import (
 	"way2offer-web/internal/storage"
 )
 
-const AppVersion = "0.2.0-step2"
+const AppVersion = "0.3.0-step3"
 
 // Server exposes REST endpoints and serves the embedded React SPA.
 type Server struct {
@@ -81,6 +81,19 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/tasks/merge", s.requireAuth(s.handleMergeTasks))
 	s.mux.HandleFunc("DELETE /api/archive/tasks/{id}", s.requireAuth(s.handleDeleteArchivedTask))
 	s.mux.HandleFunc("DELETE /api/archive/records/{id}", s.requireAuth(s.handleDeleteLifecycleRecord))
+
+	// Leave, Rest, History, Backfill, Statistics
+	s.mux.HandleFunc("POST /api/leaves", s.requireAuth(s.handleAddLeave))
+	s.mux.HandleFunc("POST /api/leaves/cancel-day", s.requireAuth(s.handleCancelLeaveDay))
+	s.mux.HandleFunc("DELETE /api/leaves/{id}/remaining", s.requireAuth(s.handleCancelRemainingLeave))
+	s.mux.HandleFunc("POST /api/rest/today", s.requireAuth(s.handleTakeRestToday))
+	s.mux.HandleFunc("POST /api/rest/dismiss", s.requireAuth(s.handleDismissRestPrompt))
+	s.mux.HandleFunc("POST /api/rest", s.requireAuth(s.handleAddRest))
+	s.mux.HandleFunc("POST /api/rest/cancel-day", s.requireAuth(s.handleCancelRestDay))
+	s.mux.HandleFunc("GET /api/history/day", s.requireAuth(s.handleHistoryDay))
+	s.mux.HandleFunc("GET /api/history/summary", s.requireAuth(s.handleHistorySummary))
+	s.mux.HandleFunc("POST /api/history/backfill", s.requireAuth(s.handleBackfill))
+	s.mux.HandleFunc("POST /api/history/delete-record", s.requireAuth(s.handleDeleteHistoryRecord))
 
 	s.mux.Handle("/", s.spaHandler())
 }

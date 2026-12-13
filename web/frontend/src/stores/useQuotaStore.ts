@@ -18,6 +18,8 @@ export type QuotaSheet =
   | { kind: 'taskArchive' }
   | { kind: 'taskWork'; taskId: string; focus?: 'overview' | 'allocate' | 'mergeUnits' }
   | { kind: 'mergeTasks'; primaryId: string; secondaryId: string }
+  | { kind: 'leave'; startDay?: string }
+  | { kind: 'learningRecords'; goalId?: string | null; anchorDay?: string; selectedDay?: string | null }
 
 interface QuotaStoreState {
   workspace: WorkspaceSnapshot | null

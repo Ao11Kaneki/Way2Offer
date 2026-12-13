@@ -1,5 +1,11 @@
 import { ApiError } from '@/lib/api'
 import type {
+  BackfillNoteInput,
+  BackfillRowInput,
+  HistoryDayResponse,
+  HistoryPeriod,
+  HistorySummaryResponse,
+  LearningHistoryDay,
   TaskDraftInput,
   TaskLearningState,
   TaskMergeHistorySource,
@@ -16,7 +22,7 @@ function clientTZ(): string {
   }
 }
 
-async function reqWorkspace(path: string, method: string, body?: unknown): Promise<WorkspaceSnapshot> {
+async function reqJSON<T>(path: string, method: string, body?: unknown): Promise<T> {
   const tz = clientTZ()
   const res = await fetch(path, {
     method,
@@ -32,7 +38,12 @@ async function reqWorkspace(path: string, method: string, body?: unknown): Promi
   if (!res.ok) {
     throw new ApiError(res.status, data.error || `HTTP ${res.status}`)
   }
-  return data.workspace as WorkspaceSnapshot
+  return data as T
+}
+
+async function reqWorkspace(path: string, method: string, body?: unknown): Promise<WorkspaceSnapshot> {
+  const data = await reqJSON<{ workspace: WorkspaceSnapshot }>(path, method, body)
+  return data.workspace
 }
 
 export const quotaApi = {
@@ -90,4 +101,43 @@ export const quotaApi = {
     reqWorkspace('/api/tasks/merge', 'POST', { primaryID, secondaryID, draft, historySource }),
   deleteArchivedTask: (id: string) => reqWorkspace(`/api/archive/tasks/${id}`, 'DELETE'),
   deleteLifecycleRecord: (id: string) => reqWorkspace(`/api/archive/records/${id}`, 'DELETE'),
+
+  // Leave & Rest
+  addLeave: (startDay: string, days: number, reason: string, carryForward: boolean) =>
+    reqWorkspace('/api/leaves', 'POST', { startDay, days, reason, carryForward }),
+  cancelLeaveDay: (dayKey: string) => reqWorkspace('/api/leaves/cancel-day', 'POST', { dayKey }),
+  cancelRemainingLeave: (id: string) => reqWorkspace(`/api/leaves/${id}/remaining`, 'DELETE'),
+  takeRestToday: () => reqWorkspace('/api/rest/today', 'POST'),
+  dismissRestPrompt: () => reqWorkspace('/api/rest/dismiss', 'POST'),
+  addRest: (startDay: string, days: number) => reqWorkspace('/api/rest', 'POST', { startDay, days }),
+  cancelRestDay: (dayKey: string) => reqWorkspace('/api/rest/cancel-day', 'POST', { dayKey }),
+
+  // History, Backfill & Stats
+  getHistoryDay: (dayKey: string, goalId?: string | null) => {
+    const qs = new URLSearchParams({ day: dayKey })
+    if (goalId) qs.set('goalId', goalId)
+    return reqJSON<HistoryDayResponse>(`/api/history/day?${qs.toString()}`, 'GET')
+  },
+  getHistorySummary: (period: HistoryPeriod, anchorDay: string, goalId?: string | null) => {
+    const qs = new URLSearchParams({ period, anchor: anchorDay })
+    if (goalId) qs.set('goalId', goalId)
+    return reqJSON<HistorySummaryResponse>(`/api/history/summary?${qs.toString()}`, 'GET')
+  },
+  saveBackfill: (
+    dayKey: string,
+    rows: BackfillRowInput[],
+    notes: BackfillNoteInput[],
+    creditLegacyCarry: boolean,
+  ) =>
+    reqJSON<{ workspace: WorkspaceSnapshot; day: LearningHistoryDay }>('/api/history/backfill', 'POST', {
+      dayKey,
+      rows,
+      notes,
+      creditLegacyCarry,
+    }),
+  deleteHistoryRecord: (dayKey: string, taskID: string) =>
+    reqJSON<{ workspace: WorkspaceSnapshot; day: LearningHistoryDay }>('/api/history/delete-record', 'POST', {
+      dayKey,
+      taskID,
+    }),
 }

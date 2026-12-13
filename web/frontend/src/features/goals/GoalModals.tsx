@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle2, Play, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { Calendar, CheckCircle2, Play, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { DQButton, DQDialog, DQIconButton, DQInput, FieldError, FieldLabel } from '@/components/dq'
 import { quotaApi } from '@/lib/quotaApi'
-import { formatAppleDate } from '@/lib/quotaTypes'
+import { appleTimeToDate, formatAppleDate, formatLocalDayKey } from '@/lib/quotaTypes'
 import { useAppStore, useT } from '@/stores/useAppStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
 
@@ -130,6 +130,26 @@ export function GoalAndCategoryModals() {
       >
         {goalForJournal && (
           <div className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <DQButton
+                icon={<Calendar className="h-3.5 w-3.5" />}
+                onClick={() =>
+                  setSheet({
+                    kind: 'learningRecords',
+                    goalId: goalForJournal.id,
+                    anchorDay: goalForJournal.completedAt
+                      ? formatLocalDayKey(appleTimeToDate(goalForJournal.completedAt))
+                      : workspace?.currentDayKey,
+                    selectedDay: null,
+                  })
+                }
+              >
+                {t('学习记录', 'Learning records')}
+              </DQButton>
+              <span className="dq-tabular rounded-full bg-dq-soft px-3 py-1 text-[12px] font-medium text-dq-accent">
+                {t(`已学习 ${goalForJournal.studiedDays} 天`, `${goalForJournal.studiedDays} study days`)}
+              </span>
+            </div>
             <div className="flex gap-2">
               <DQInput
                 value={noteInput}

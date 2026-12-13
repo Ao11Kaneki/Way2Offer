@@ -5,6 +5,8 @@ import { AuthGate } from '@/components/layout/AuthGate'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { GoalAndCategoryModals } from '@/features/goals/GoalModals'
 import { GoalsView } from '@/features/goals/GoalsView'
+import { LearningRecordsModal } from '@/features/history/LearningRecordsModal'
+import { LeaveModal } from '@/features/leave/LeaveModal'
 import { SettingsPage } from '@/features/settings/SettingsPage'
 import { PlaceholderRoutePage } from '@/features/shell/ShellPages'
 import { TaskActionModals } from '@/features/tasks/TaskActionModals'
@@ -200,6 +202,8 @@ export function App() {
       <GoalAndCategoryModals />
       <TaskEditorModal />
       <TaskActionModals />
+      <LeaveModal />
+      <LearningRecordsModal />
       <DQToastHost />
     </div>
   )

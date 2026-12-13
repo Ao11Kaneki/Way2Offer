@@ -57,8 +57,13 @@ type WorkspaceSnapshot struct {
 	TodayStatus      quota.DayStatus             `json:"todayStatus"`
 	StatusCounts     quota.StatusCounts          `json:"statusCounts"`
 	LearningPeriod   quota.LearningPeriod        `json:"learningPeriod"`
-	TodayLeave       *quota.LeaveRecord          `json:"todayLeave,omitempty"`
-	IsRestToday      bool                        `json:"isRestToday"`
+	TodayLeave           *quota.LeaveRecord          `json:"todayLeave,omitempty"`
+	IsRestToday          bool                        `json:"isRestToday"`
+	History              map[string]quota.DayStatus  `json:"history"`
+	Leaves               []quota.LeaveRecord         `json:"leaves"`
+	RestDays             []string                    `json:"restDays"`
+	RestStreakDays       int                         `json:"restStreakDays"`
+	ShouldOfferRestToday bool                        `json:"shouldOfferRestToday"`
 }
 
 func clientLocation(r *http.Request) *time.Location {
@@ -174,28 +179,45 @@ func buildWorkspaceSnapshot(w quota.WorkspaceData, now time.Time, loc *time.Loca
 	if allNotes == nil {
 		allNotes = []quota.TaskNote{}
 	}
+	historyCopy := make(map[string]quota.DayStatus, len(w.History))
+	for k, v := range w.History {
+		historyCopy[k] = v
+	}
+	leaves := w.Leaves
+	if leaves == nil {
+		leaves = []quota.LeaveRecord{}
+	}
+	restDays := w.RestDays
+	if restDays == nil {
+		restDays = []string{}
+	}
 
 	return WorkspaceSnapshot{
-		CurrentDayKey:    quota.DayKey(w.CurrentDay.Time, loc),
-		Language:         w.Language,
-		SelectedGoalID:   w.SelectedGoalID,
-		Goals:            goals,
-		Categories:       cats,
-		Phases:           phases,
-		ActivePhaseID:    w.ActivePhaseID,
-		PhaseStats:       phaseStats,
-		Tasks:            tasks,
-		ArchivedTasks:    archived,
-		LifecycleRecords: lifecycles,
-		AllNotes:         allNotes,
-		BaselineDone:     done,
-		BaselineTotal:    len(base),
-		BaselineProgress: w.Progress(loc),
-		TodayStatus:      w.CurrentLearningRecord(loc).Status(),
-		StatusCounts:     w.StatusCounts(loc),
-		LearningPeriod:   w.LearningPeriodFor(createdAt, loc),
-		TodayLeave:       w.LeaveOn(w.CurrentDay.Time, loc),
-		IsRestToday:      w.IsRestDay(w.CurrentDay.Time, loc),
+		CurrentDayKey:        quota.DayKey(w.CurrentDay.Time, loc),
+		Language:             w.Language,
+		SelectedGoalID:       w.SelectedGoalID,
+		Goals:                goals,
+		Categories:           cats,
+		Phases:               phases,
+		ActivePhaseID:        w.ActivePhaseID,
+		PhaseStats:           phaseStats,
+		Tasks:                tasks,
+		ArchivedTasks:        archived,
+		LifecycleRecords:     lifecycles,
+		AllNotes:             allNotes,
+		BaselineDone:         done,
+		BaselineTotal:        len(base),
+		BaselineProgress:     w.Progress(loc),
+		TodayStatus:          w.CurrentLearningRecord(loc).Status(),
+		StatusCounts:         w.StatusCounts(loc),
+		LearningPeriod:       w.LearningPeriodFor(createdAt, loc),
+		TodayLeave:           w.LeaveOn(w.CurrentDay.Time, loc),
+		IsRestToday:          w.IsRestDay(w.CurrentDay.Time, loc),
+		History:              historyCopy,
+		Leaves:               leaves,
+		RestDays:             restDays,
+		RestStreakDays:       w.ConsecutiveQualifyingStudyDaysBeforeToday(loc),
+		ShouldOfferRestToday: w.ShouldOfferRestToday(loc),
 	}
 }
 

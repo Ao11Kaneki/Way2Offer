@@ -1,4 +1,9 @@
 import { Check, Coffee, Moon } from 'lucide-react'
+import {
+  dayRecordHasProgress,
+  dayTaskTotalTarget,
+  type LearningHistoryDay,
+} from '@/lib/quotaTypes'
 import { useAppStore, useT } from '@/stores/useAppStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
 
@@ -69,34 +74,88 @@ function CountItem({
   )
 }
 
-export function BaselineSummary() {
+export function BaselineSummary({ dayRecord = null }: { dayRecord?: LearningHistoryDay | null }) {
   const workspace = useQuotaStore((s) => s.workspace)
   const t = useT()
 
   if (!workspace) return null
-  const { baselineDone: done, baselineTotal: total, baselineProgress: progress, isRestToday, todayLeave } = workspace
-  const allDone = total > 0 && done === total
-  const percent = Math.round(progress * 100)
 
-  let tint = allDone ? 'var(--dq-success)' : 'var(--dq-accent)'
-  let subtitle =
-    total === 0
-      ? t('今日按需安排', 'Work as needed today')
-      : allDone
-        ? t('今日达标', 'Goal met today')
-        : t('今日基本量', "Today's baseline")
-  let iconKind: 'check' | 'leave' | 'rest' | 'percent' = allDone ? 'check' : 'percent'
+  let done = workspace.baselineDone
+  let total = workspace.baselineTotal
+  let progress = workspace.baselineProgress
+  let tint = 'var(--dq-accent)'
+  let subtitle = t('今日基本量', "Today's baseline")
+  let iconKind: 'check' | 'leave' | 'rest' | 'percent' = 'percent'
+  let tintSubtitle = false
 
-  if (todayLeave) {
-    tint = 'var(--dq-warning)'
-    subtitle = t('今日请假', 'On leave')
-    iconKind = 'leave'
-  } else if (isRestToday) {
-    tint = 'var(--dq-rest)'
-    subtitle = t('今日休息', 'Rest day')
-    iconKind = 'rest'
+  if (!dayRecord) {
+    const allDone = total > 0 && done === total
+    tint = allDone ? 'var(--dq-success)' : 'var(--dq-accent)'
+    subtitle =
+      total === 0
+        ? t('今日按需安排', 'Work as needed today')
+        : allDone
+          ? t('今日达标', 'Goal met today')
+          : t('今日基本量', "Today's baseline")
+    iconKind = allDone ? 'check' : 'percent'
+
+    if (workspace.todayLeave) {
+      tint = 'var(--dq-warning)'
+      subtitle = t('今日请假', 'On leave')
+      iconKind = 'leave'
+    } else if (workspace.isRestToday) {
+      tint = 'var(--dq-rest)'
+      subtitle = t('今日休息', 'Rest day')
+      iconKind = 'rest'
+    }
+    tintSubtitle = iconKind !== 'percent'
+  } else {
+    const rec = dayRecord.record
+    const required = (rec?.tasks ?? []).filter(
+      (r) => r.completionRequired !== false && (r.baseline > 0 || dayTaskTotalTarget(r) > 0),
+    )
+    total = required.length
+    done = required.filter(
+      (r) => rec != null && dayRecordHasProgress(rec, r) && r.completed >= dayTaskTotalTarget(r),
+    ).length
+    progress =
+      required.length === 0
+        ? 0
+        : required.reduce((sum, r) => {
+            if (!rec || !dayRecordHasProgress(rec, r)) return sum
+            return sum + Math.min(1, r.completed / Math.max(1, dayTaskTotalTarget(r)))
+          }, 0) / required.length
+
+    const st = dayRecord.status
+    if (st === 'extra') {
+      tint = 'var(--dq-success)'
+      subtitle = t('当日优秀', 'Excellent')
+      iconKind = 'check'
+    } else if (st === 'complete') {
+      tint = 'var(--dq-accent)'
+      subtitle = t('当日达标', 'Goal met')
+      iconKind = 'check'
+    } else if (st === 'missed') {
+      tint = 'var(--dq-danger)'
+      subtitle = t('当日未达标', 'Missed')
+      iconKind = 'percent'
+    } else if (st === 'leave') {
+      tint = 'var(--dq-warning)'
+      subtitle = t('当日请假', 'On leave')
+      iconKind = 'leave'
+    } else if (st === 'rest') {
+      tint = 'var(--dq-rest)'
+      subtitle = t('当日休息', 'Rest day')
+      iconKind = 'rest'
+    } else {
+      tint = 'var(--dq-secondary)'
+      subtitle = required.length === 0 ? t('当日按需安排', 'As needed') : t('历史记录', 'History')
+      iconKind = 'percent'
+    }
+    tintSubtitle = iconKind !== 'percent' || st === 'missed'
   }
 
+  const percent = Math.round(progress * 100)
   const r = 15
   const circ = 2 * Math.PI * r
   const offset = circ * (1 - Math.min(1, Math.max(0, progress)))
@@ -133,7 +192,7 @@ export function BaselineSummary() {
         </div>
         <div
           className="text-[11px]"
-          style={{ color: iconKind !== 'percent' ? tint : 'var(--dq-secondary)' }}
+          style={{ color: tintSubtitle ? tint : 'var(--dq-secondary)' }}
         >
           {subtitle}
         </div>

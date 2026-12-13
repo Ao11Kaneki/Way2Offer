@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { DQButton, DQCard, DQDialog, DQIconButton, DQInput, DQSegmented, EmptyState, PageHeader } from '@/components/dq'
 import { quotaApi } from '@/lib/quotaApi'
-import type { GoalSummary } from '@/lib/quotaTypes'
+import { appleTimeToDate, formatLocalDayKey, type GoalSummary } from '@/lib/quotaTypes'
 import { useAppStore, useT } from '@/stores/useAppStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
 
@@ -125,6 +125,24 @@ export function GoalsView() {
                             >
                               <Pencil className="h-3.5 w-3.5 text-dq-secondary" />
                               {t('编辑', 'Edit')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMenuGoalID(null)
+                                setSheet({
+                                  kind: 'learningRecords',
+                                  goalId: goal.id,
+                                  anchorDay: goal.completedAt
+                                    ? formatLocalDayKey(appleTimeToDate(goal.completedAt))
+                                    : workspace?.currentDayKey,
+                                  selectedDay: null,
+                                })
+                              }}
+                              className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-dq-ink hover:bg-dq-hover cursor-pointer"
+                            >
+                              <Calendar className="h-3.5 w-3.5 text-dq-secondary" />
+                              {t('学习记录', 'Learning records')}
                             </button>
                             {!goal.isComplete && (
                               <button

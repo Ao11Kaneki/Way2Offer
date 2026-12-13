@@ -77,8 +77,8 @@ interface EmptyStateProps {
   icon: ReactNode
   title: string
   subtitle?: string
-  button: string
-  onAction: () => void
+  button?: string
+  onAction?: () => void
 }
 
 export function EmptyState({ icon, title, subtitle, button, onAction }: EmptyStateProps) {
@@ -91,11 +91,13 @@ export function EmptyState({ icon, title, subtitle, button, onAction }: EmptySta
       {subtitle && (
         <p className="max-w-[280px] text-[12px] text-dq-secondary">{subtitle}</p>
       )}
-      <div className="pt-1.5">
-        <DQButton prominent icon={<Plus className="h-3.5 w-3.5" />} onClick={onAction}>
-          {button}
-        </DQButton>
-      </div>
+      {button && onAction && (
+        <div className="pt-1.5">
+          <DQButton prominent icon={<Plus className="h-3.5 w-3.5" />} onClick={onAction}>
+            {button}
+          </DQButton>
+        </div>
+      )}
     </div>
   )
 }

@@ -221,6 +221,109 @@ export interface WorkspaceSnapshot {
   learningPeriod: LearningPeriod
   todayLeave?: LeaveRecord | null
   isRestToday: boolean
+  history: Record<string, DayStatus>
+  leaves: LeaveRecord[]
+  restDays: string[]
+  restStreakDays: number
+  shouldOfferRestToday: boolean
+}
+
+export interface DayTaskRecord {
+  id: string
+  title: string
+  unit: TaskUnit
+  countUnit?: string | null
+  baseline: number
+  goal?: number | null
+  carryOver: number
+  completed: number
+  progressRecorded?: boolean | null
+  advanceSent?: number | null
+  advanceReceived?: number | null
+  completionRequired?: boolean | null
+  options?: TaskOption[]
+  optionProgress?: TaskOptionProgress[]
+}
+
+export interface DayLearningRecord {
+  date: number
+  tasks: DayTaskRecord[]
+  onLeave: boolean
+  skipFreshQuota: boolean
+  inferred: boolean
+  updatedAt?: number | null
+  originalStatus?: DayStatus | null
+  deletedTaskIDs?: string[]
+  onRest?: boolean | null
+}
+
+export interface LearningHistoryDay {
+  dayKey: string
+  date: number
+  status: DayStatus
+  record?: DayLearningRecord | null
+  notes: TaskNote[]
+  isToday: boolean
+  isInProgress: boolean
+  completedTasks: number
+  requiredTasks: number
+}
+
+export interface TaskLearningAmount {
+  taskID: string
+  title: string
+  unit: TaskUnit
+  countUnit?: string | null
+  completed: number
+  optionProgress: TaskOptionProgress[]
+}
+
+export type HistoryPeriod = 'week' | 'month' | 'year'
+
+export interface LearningHistorySummary {
+  period: HistoryPeriod
+  startDay: string
+  endDay: string
+  met: number
+  excellent: number
+  missed: number
+  leave: number
+  rest: number
+  noteCount: number
+  completedTasks: number
+  requiredTasks: number
+  days: LearningHistoryDay[]
+  learningAmounts: TaskLearningAmount[]
+}
+
+export interface HistoryDayResponse {
+  day: LearningHistoryDay
+  backfillTemplate: DayLearningRecord
+  leave?: LeaveRecord | null
+  isRest: boolean
+  canEdit: boolean
+}
+
+export interface HistorySummaryResponse {
+  summary: LearningHistorySummary
+  history: Record<string, DayStatus>
+  leaves: LeaveRecord[]
+  restDays: string[]
+  currentDayKey: string
+  todayStatus: DayStatus
+  canEdit: boolean
+}
+
+export interface BackfillRowInput {
+  taskID: string
+  completed: number | null
+  optionProgress?: TaskOptionProgress[]
+}
+
+export interface BackfillNoteInput {
+  taskID: string
+  title: string
+  content: string
 }
 
 export interface TaskDraftInput {
@@ -269,4 +372,68 @@ export function unitKeyOf(unit: TaskUnit, countUnit?: string | null): string {
   if (unit !== 'count') return `${unit}|`
   const cu = (countUnit ?? '').trim()
   return `count|${cu}`
+}
+
+export function formatLocalDayKey(d: Date): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+export function parseLocalDayKey(key: string): Date {
+  const [y, m, d] = key.split('-').map(Number)
+  if (!y || !m || !d) return new Date()
+  return new Date(y, m - 1, d)
+}
+
+export function addDaysLocal(key: string, delta: number): string {
+  const d = parseLocalDayKey(key)
+  d.setDate(d.getDate() + delta)
+  return formatLocalDayKey(d)
+}
+
+export function dayTaskTotalTarget(r: DayTaskRecord): number {
+  return Math.max(0, r.baseline - (r.advanceReceived ?? 0)) + r.carryOver
+}
+
+export function dayTaskTotalGoal(r: DayTaskRecord): number | null {
+  if (r.baseline <= 0 || r.goal == null) return null
+  return Math.max(0, r.goal - (r.advanceReceived ?? 0)) + r.carryOver
+}
+
+export function dayRecordHasProgress(rec: DayLearningRecord, row: DayTaskRecord): boolean {
+  if (row.progressRecorded != null) return row.progressRecorded
+  return !rec.inferred || row.completed > 0
+}
+
+export function statusForDay(
+  dayKey: string,
+  currentDayKey: string,
+  todayStatus: DayStatus,
+  history: Record<string, DayStatus>,
+  leaves: LeaveRecord[],
+  restDays: string[],
+): DayStatus {
+  if (dayKey === currentDayKey) return todayStatus
+  const target = parseLocalDayKey(dayKey)
+  for (const lv of leaves) {
+    const start = appleTimeToDate(lv.start)
+    const s = new Date(start.getFullYear(), start.getMonth(), start.getDate())
+    const e = new Date(s.getFullYear(), s.getMonth(), s.getDate() + lv.days)
+    if (target >= s && target < e) return 'leave'
+  }
+  if (restDays.includes(dayKey)) return 'rest'
+  return history[dayKey] ?? 'neutral'
+}
+
+export function leaveForDay(dayKey: string, leaves: LeaveRecord[]): LeaveRecord | null {
+  const target = parseLocalDayKey(dayKey)
+  for (const lv of leaves) {
+    const start = appleTimeToDate(lv.start)
+    const s = new Date(start.getFullYear(), start.getMonth(), start.getDate())
+    const e = new Date(s.getFullYear(), s.getMonth(), s.getDate() + lv.days)
+    if (target >= s && target < e) return lv
+  }
+  return null
 }
