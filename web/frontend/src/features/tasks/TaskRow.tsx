@@ -4,32 +4,34 @@ import { CSS } from '@dnd-kit/utilities'
 import {
   ArrowDown,
   ArrowDownRight,
+  ArrowDownToLine,
   ArrowUp,
   ArrowUpRight,
   ArrowUpToLine,
-  ArrowDownToLine,
   BarChart3,
   Calendar,
   Check,
+  Crosshair,
   FastForward,
   FilePenLine,
   Folder,
   GitMerge,
   GripVertical,
+  MinusCircle,
   MoreHorizontal,
   PauseCircle,
   Pencil,
-  Plus,
   Repeat,
   Star,
   StickyNote,
   Trash2,
 } from 'lucide-react'
-import { DQIconButton, ProgressBar } from '@/components/dq'
+import { DQButton, DQDialog, DQIconButton, ProgressBar } from '@/components/dq'
 import { quotaApi } from '@/lib/quotaApi'
 import { appleTimeToDate, formatUnitLabel, type TaskView } from '@/lib/quotaTypes'
 import { useAppStore, useT } from '@/stores/useAppStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
+import { ProgressPopover, TaskOptionAccumulatedStrip, TaskOptionsBar } from './TaskRowWidgets'
 
 interface TaskRowProps {
   task: TaskView
@@ -53,9 +55,10 @@ export function TaskRow({
   const t = useT()
 
   const [editingProgress, setEditingProgress] = useState(false)
-  const [progressInput, setProgressInput] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
 
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: task.id,
@@ -63,13 +66,16 @@ export function TaskRow({
   })
 
   useEffect(() => {
-    if (!menuOpen) return
+    if (!menuOpen && !editingProgress) return
     const onDoc = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false)
+      if (menuOpen && menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false)
+      if (editingProgress && popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+        setEditingProgress(false)
+      }
     }
     document.addEventListener('mousedown', onDoc)
     return () => document.removeEventListener('mousedown', onDoc)
-  }, [menuOpen])
+  }, [menuOpen, editingProgress])
 
   const unit = formatUnitLabel(task.unit, task.countUnit, language)
   const step = task.unit === 'minutes' ? 5 : 1
@@ -87,318 +93,315 @@ export function TaskRow({
       ? 'var(--dq-success)'
       : 'var(--dq-accent)'
 
-  const selectedOption =
-    task.options?.find((o) => o.id === task.selectedOptionID) ?? task.options?.[0] ?? null
+  const totals = task.accumulatedWork.totalsByUnit ?? []
+  const accumulatedLabel =
+    totals.length > 0
+      ? totals.map((x) => `${x.total} ${formatUnitLabel(x.unit, x.countUnit, language)}`).join(' · ')
+      : `0 ${unit}`
+
+  const hasOptionsSection =
+    (task.options ?? []).length > 0 ||
+    (task.accumulatedWork.optionBreakdowns ?? []).some((b) => (b.items ?? []).some((i) => i.total > 0))
   const optionProgress = (task.options ?? [])
     .map((o) => ({ title: o.title, count: task.optionCompleted?.[o.id] ?? 0 }))
     .filter((o) => o.count > 0)
 
   const otherActiveTasks = (workspace?.tasks ?? []).filter((other) => other.id !== task.id)
   const idxInVisible = visibleIds.indexOf(task.id)
+  const quickAddLabel = task.unit === 'count' ? '+1' : t('+5 分钟', '+5 min')
 
-  const commitProgress = async () => {
-    setEditingProgress(false)
-    const parsed = parseInt(progressInput.trim(), 10)
-    if (!Number.isNaN(parsed) && parsed >= 0) {
-      await run(() => quotaApi.setProgress(task.id, parsed))
-    }
-  }
+  // Partial progress gauge ring math inside 20x20 checkbox (radius 6.5, padding 3px)
+  const ringR = 6.2
+  const ringCirc = 2 * Math.PI * ringR
+  const ringOffset = ringCirc * (1 - Math.min(1, Math.max(0, task.progress)))
 
   return (
-    <div
-      ref={setNodeRef}
-      style={{
-        transform: CSS.Transform.toString(transform),
-        transition,
-        opacity: isDragging ? 0.65 : isSubdued ? 0.82 : 1,
-      }}
-      className={[
-        'group relative flex items-center gap-3 rounded-[12px] px-[14px] transition-all duration-120',
-        isOffPhase
-          ? 'min-h-[54px] py-[4px] border border-dashed border-dq-line bg-dq-surface/65 hover:border-solid hover:bg-dq-surface'
-          : 'min-h-[62px] py-[6px] border border-dq-line bg-dq-surface shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:shadow-[0_2px_6px_rgba(0,0,0,0.07)]',
-      ].join(' ')}
-    >
-      {/* Left accent edge when done */}
-      {task.isDone && (
-        <span
-          className="absolute left-[1px] top-[14px] bottom-[14px] w-[3px] rounded-full"
-          style={{ backgroundColor: barTint }}
-        />
-      )}
-
-      {sortable && (
-        <button
-          type="button"
-          {...attributes}
-          {...listeners}
-          aria-label={t('拖动排序', 'Drag to reorder')}
-          className="-ml-1.5 flex h-6 w-4 shrink-0 items-center justify-center text-dq-secondary/45 opacity-0 transition-opacity group-hover:opacity-100 cursor-grab active:cursor-grabbing"
-        >
-          <GripVertical className="h-3.5 w-3.5" />
-        </button>
-      )}
-
-      {/* Completion Checkbox */}
-      <button
-        type="button"
-        disabled={!task.isActionable}
-        onClick={() => void run(() => quotaApi.toggleComplete(task.id))}
-        title={task.isDone ? t('取消完成', 'Mark incomplete') : t('一键完成基本量', 'Complete baseline')}
+    <>
+      <div
+        ref={setNodeRef}
+        style={{
+          transform: CSS.Transform.toString(transform),
+          transition,
+          opacity: isDragging ? 0.65 : isSubdued ? 0.82 : 1,
+        }}
         className={[
-          'flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full border-[1.75px] transition-all cursor-pointer disabled:opacity-40',
-          task.isDone
-            ? 'border-transparent text-white'
-            : 'border-dq-line bg-transparent hover:border-dq-accent',
+          'group relative flex items-center gap-3 rounded-[12px] px-[14px] transition-all duration-150',
+          isOffPhase
+            ? 'min-h-[54px] py-[4px] border border-dashed border-dq-line bg-dq-surface/55 hover:border-solid hover:border-[color-mix(in_srgb,var(--dq-accent)_22%,transparent)] hover:bg-dq-surface/92'
+            : 'min-h-[62px] py-[5px] border border-dq-line bg-dq-surface shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-[color-mix(in_srgb,var(--dq-accent)_22%,transparent)] hover:shadow-[0_2px_6px_rgba(0,0,0,0.07)]',
         ].join(' ')}
-        style={task.isDone ? { backgroundColor: barTint } : undefined}
       >
-        {task.isDone && <Check className="h-3 w-3 stroke-[3]" />}
-      </button>
+        {/* Left 3px accent edge marking completed rows */}
+        {task.isDone && (
+          <span
+            className="absolute left-[1px] top-[14px] bottom-[14px] w-[3px] rounded-full"
+            style={{ backgroundColor: barTint }}
+          />
+        )}
 
-      {/* Title & Metadata */}
-      <div className="min-w-0 flex-1 space-y-[4px]">
-        <div className="flex items-center gap-1.5">
+        {sortable && (
           <button
             type="button"
-            onClick={() => setSheet({ kind: 'editTask', taskId: task.id })}
-            title={t(`编辑待办：${task.title}`, `Edit task: ${task.title}`)}
-            className={[
-              'truncate text-left cursor-pointer hover:underline',
-              isOffPhase ? 'text-[13px] font-medium' : 'text-[14px] font-semibold',
-              task.isDone || isSubdued ? 'text-dq-secondary' : 'text-dq-ink',
-              task.isDone ? 'line-through decoration-dq-secondary/50' : '',
-            ].join(' ')}
+            {...attributes}
+            {...listeners}
+            aria-label={t('拖动排序', 'Drag to reorder')}
+            className="-ml-2 flex h-6 w-3.5 shrink-0 items-center justify-center text-dq-secondary/40 opacity-0 transition-opacity group-hover:opacity-100 cursor-grab active:cursor-grabbing"
           >
-            {task.title}
+            <GripVertical className="h-3.5 w-3.5" />
           </button>
-          {task.goalMet && (
-            <Star
-              className="h-3.5 w-3.5 shrink-0 fill-dq-success text-dq-success"
-              aria-label={t('已达成目标量', 'Goal reached')}
-            />
-          )}
-        </div>
+        )}
 
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-dq-secondary">
-          <span className="inline-flex items-center gap-1">
-            <Folder className="h-[10px] w-[10px]" />
-            {catName}
-          </span>
-          <span>·</span>
-          <span className="inline-flex items-center gap-1">
-            {task.daily ? <Repeat className="h-[10px] w-[10px]" /> : <Calendar className="h-[10px] w-[10px]" />}
-            {task.daily
-              ? t('每天', 'Daily')
-              : appleTimeToDate(task.scheduledDate).toLocaleDateString(language === 'en' ? 'en-US' : 'zh-CN', {
-                  month: 'short',
-                  day: 'numeric',
-                })}
-          </span>
-          {isOffPhase ? (
-            <span className="rounded-full bg-dq-soft/80 px-1.5 py-[1px] text-[10.5px]">
-              {assignedPhaseNames
-                ? t(`${assignedPhaseNames} · 免结转`, `${assignedPhaseNames} · No carryover`)
-                : t('其他阶段 · 免结转', 'Other phase · No carryover')}
-            </span>
-          ) : !task.isRequired ? (
-            <span className="rounded-full bg-dq-canvas px-1.5 py-[1px] text-[10.5px]">
-              {t('按需完成', 'Optional')}
-            </span>
-          ) : null}
-          {task.carryOver > 0 && (
-            <span className="dq-tabular rounded-full bg-dq-soft px-1.5 py-[1px] text-dq-accent">
-              {t(`结转 +${task.carryOver} ${unit}`, `+${task.carryOver} ${unit} carried`)}
-            </span>
-          )}
-          {(task.activeAdvance ?? 0) > 0 && (
-            <span className="dq-tabular inline-flex items-center gap-0.5 text-dq-success">
-              <ArrowDownRight className="h-3 w-3" />
-              {t(`昨日预付 ${task.activeAdvance} ${unit}`, `Prepaid ${task.activeAdvance} ${unit}`)}
-            </span>
-          )}
-          {(task.advanceSent ?? 0) > 0 && (
-            <span className="dq-tabular inline-flex items-center gap-0.5 text-dq-success">
-              <ArrowUpRight className="h-3 w-3" />
-              {t(`明日预付 ${task.advanceSent} ${unit}`, `Tomorrow +${task.advanceSent} ${unit}`)}
-            </span>
-          )}
-          {optionProgress.length > 0 && (
-            <span className="dq-tabular rounded-full bg-dq-soft px-1.5 py-[1px] text-dq-accent">
-              {optionProgress.map((o) => `${o.title} ${o.count}`).join(' · ')}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Inline Options Picker */}
-      {selectedOption && task.options && task.options.length > 0 && (
-        <select
-          value={selectedOption.id}
-          onChange={(e) => void run(() => quotaApi.selectOption(task.id, e.target.value))}
-          aria-label={t('执行方式', 'Execution option')}
-          className="max-w-[132px] truncate rounded-[7px] border border-dq-line bg-dq-canvas px-2 py-1 text-[11.5px] font-medium text-dq-ink outline-none focus:border-dq-accent cursor-pointer"
+        {/* Exact macOS 20x20 Checkbox with inner partial-progress gauge arc */}
+        <button
+          type="button"
+          disabled={!task.isActionable}
+          onClick={() => void run(() => quotaApi.toggleComplete(task.id))}
+          title={task.isDone ? t('撤销完成', 'Mark incomplete') : t('一键完成', 'Mark complete')}
+          className="relative flex h-[28px] w-[28px] -mx-1 shrink-0 items-center justify-center cursor-pointer disabled:opacity-40"
         >
-          {task.options.map((opt) => (
-            <option key={opt.id} value={opt.id}>
-              {opt.title}
-            </option>
-          ))}
-        </select>
-      )}
-
-      {/* Progress Column */}
-      <div className="w-[114px] shrink-0 space-y-1 text-right">
-        {editingProgress ? (
-          <input
-            autoFocus
-            type="number"
-            min={0}
-            max={1000000}
-            value={progressInput}
-            onChange={(e) => setProgressInput(e.target.value)}
-            onBlur={() => void commitProgress()}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void commitProgress()
-              if (e.key === 'Escape') setEditingProgress(false)
+          <span
+            className="relative flex h-[20px] w-[20px] items-center justify-center rounded-full border-[1.5px] transition-colors"
+            style={{
+              borderColor: task.isDone
+                ? barTint
+                : 'color-mix(in srgb, var(--dq-secondary) 48%, transparent)',
+              backgroundColor: task.isDone ? barTint : 'transparent',
             }}
-            className="dq-input dq-tabular h-6 w-20 px-1.5 py-0 text-right text-[12px]"
-          />
-        ) : (
+          >
+            {task.isDone ? (
+              <Check className="h-[11px] w-[11px] text-white stroke-[3]" />
+            ) : task.progress > 0 ? (
+              <svg className="h-[18px] w-[18px] -rotate-90" viewBox="0 0 18 18">
+                <circle
+                  cx="9"
+                  cy="9"
+                  r={ringR}
+                  fill="none"
+                  stroke="var(--dq-accent)"
+                  strokeOpacity={0.72}
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeDasharray={ringCirc}
+                  strokeDashoffset={ringOffset}
+                />
+              </svg>
+            ) : null}
+          </span>
+        </button>
+
+        {/* Title & Compact Metadata Line */}
+        <div className="min-w-0 flex-1 space-y-[5px]">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSheet({ kind: 'editTask', taskId: task.id })}
+              title={t(`编辑待办：${task.title}`, `Edit task: ${task.title}`)}
+              className={[
+                'truncate text-left cursor-pointer hover:underline',
+                isOffPhase ? 'text-[13px] font-medium' : 'text-[14px] font-semibold',
+                task.isDone || isSubdued ? 'text-dq-secondary' : 'text-dq-ink',
+                task.isDone ? 'line-through decoration-dq-secondary/50' : '',
+              ].join(' ')}
+            >
+              {task.title}
+            </button>
+            {task.goalMet && (
+              <Star
+                className="h-3.5 w-3.5 shrink-0 fill-dq-success text-dq-success"
+                aria-label={t('已达成目标量', 'Goal reached')}
+              />
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-dq-secondary">
+            <span className="inline-flex items-center gap-[3px]">
+              <Folder className="h-[10px] w-[10px]" />
+              {catName}
+            </span>
+            <span>·</span>
+            <span className="inline-flex items-center gap-[3px]">
+              {task.daily ? <Repeat className="h-[10px] w-[10px]" /> : <Calendar className="h-[10px] w-[10px]" />}
+              {task.daily
+                ? t('每天', 'Daily')
+                : appleTimeToDate(task.scheduledDate).toLocaleDateString(language === 'en' ? 'en-US' : 'zh-CN', {
+                    month: 'short',
+                    day: 'numeric',
+                  })}
+            </span>
+            {isOffPhase ? (
+              <span className="rounded-full bg-dq-soft/80 px-[5px] py-[1px] text-[10.5px]">
+                {assignedPhaseNames
+                  ? t(`${assignedPhaseNames} · 免结转`, `${assignedPhaseNames} · No carryover`)
+                  : t('其他阶段 · 免结转', 'Other phase · No carryover')}
+              </span>
+            ) : !task.isRequired ? (
+              <span className="rounded-full bg-dq-canvas px-[5px] py-[1px] text-[10.5px]">
+                {t('按需完成', 'Optional')}
+              </span>
+            ) : null}
+            {task.carryOver > 0 && (
+              <span className="dq-tabular rounded-full bg-dq-soft px-[5px] py-[1px] text-dq-accent">
+                {t(`结转 +${task.carryOver} ${unit}`, `+${task.carryOver} ${unit} carried`)}
+              </span>
+            )}
+            {(task.activeAdvance ?? 0) > 0 && (
+              <span className="dq-tabular inline-flex items-center gap-0.5 text-dq-success">
+                <ArrowDownRight className="h-3 w-3" />
+                {t(`昨日预付 ${task.activeAdvance} ${unit}`, `Prepaid ${task.activeAdvance} ${unit}`)}
+              </span>
+            )}
+            {(task.advanceSent ?? 0) > 0 && (
+              <span className="dq-tabular inline-flex items-center gap-0.5 text-dq-success">
+                <ArrowUpRight className="h-3 w-3" />
+                {t(`明日预付 ${task.advanceSent} ${unit}`, `Tomorrow +${task.advanceSent} ${unit}`)}
+              </span>
+            )}
+            {optionProgress.length > 0 && (
+              <span className="dq-tabular rounded-full bg-dq-soft px-[5px] py-[1px] text-dq-accent">
+                {optionProgress.map((o) => `${o.title} ${o.count}`).join(' · ')}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Inline Option Dropdown + Colored-Dot Accumulated Strip */}
+        {hasOptionsSection && (
+          <div className="hidden shrink-0 flex-col items-end gap-1 sm:flex">
+            {(task.options ?? []).length > 0 && <TaskOptionsBar task={task} />}
+            <TaskOptionAccumulatedStrip
+              task={task}
+              onOpenOverview={() => setSheet({ kind: 'taskWork', taskId: task.id })}
+              onOpenAllocate={() => setSheet({ kind: 'taskWork', taskId: task.id, focus: 'allocate' })}
+            />
+          </div>
+        )}
+
+        {/* Exact 4-Line Progress Column (110px wide) + Rich Popover */}
+        <div ref={popoverRef} className="relative flex w-[110px] shrink-0 flex-col items-end gap-[2px]">
           <button
             type="button"
             disabled={!task.isActionable}
-            onClick={() => {
-              setProgressInput(String(task.completed))
-              setEditingProgress(true)
-            }}
-            title={t('点击输入具体完成量', 'Click to edit progress')}
-            className="dq-tabular text-[12px] font-semibold text-dq-ink hover:text-dq-accent cursor-pointer"
+            onClick={() => setEditingProgress((v) => !v)}
+            title={t('点击输入完成量', 'Click to enter progress')}
+            className="dq-tabular -mr-[7px] rounded-[6px] px-[7px] py-[2px] text-right transition-colors hover:bg-dq-hover cursor-pointer disabled:opacity-45"
           >
-            {task.completed}
-            <span className="font-normal text-dq-secondary">
+            <span className="text-[13px] font-semibold text-dq-ink">{task.completed}</span>
+            <span className="text-[11px] text-dq-secondary">
               {' / '}
-              {task.totalTarget}
-              {task.totalGoalTarget ? ` (${task.totalGoalTarget})` : ''} {unit}
+              {task.isActionable ? task.totalTarget : task.target} {unit}
             </span>
           </button>
-        )}
-        <ProgressBar value={task.progress} tint={barTint} />
-      </div>
 
-      {/* Quick +step Button */}
-      <button
-        type="button"
-        disabled={!task.isActionable}
-        onClick={() => void run(() => quotaApi.incrementTask(task.id))}
-        title={t(`+${step} ${unit}`, `+${step} ${unit}`)}
-        className="dq-tabular inline-flex h-[28px] min-w-[42px] shrink-0 items-center justify-center gap-0.5 rounded-[7px] border border-dq-line bg-dq-canvas px-2 text-[11.5px] font-semibold text-dq-ink transition-all hover:bg-dq-soft hover:text-dq-accent hover:border-[color-mix(in_srgb,var(--dq-accent)_35%,transparent)] active:scale-95 cursor-pointer disabled:opacity-40"
-      >
-        <Plus className="h-3 w-3 stroke-[2.5]" />
-        {step}
-      </button>
+          <ProgressBar value={task.progress} tint={barTint} />
 
-      {/* Note + More Menu */}
-      <div className="flex shrink-0 items-center gap-0.5">
-        <DQIconButton
-          active={hasNote}
-          onClick={() => setSheet({ kind: 'taskNote', taskId: task.id })}
-          title={hasNote ? t('查看今日备注', "View today's note") : t('添加学习备注', 'Add learning note')}
-        >
-          {hasNote ? <StickyNote className="h-3.5 w-3.5" /> : <FilePenLine className="h-3.5 w-3.5" />}
-        </DQIconButton>
-
-        <div ref={menuRef} className="relative">
-          <DQIconButton
-            onClick={() => setMenuOpen((v) => !v)}
-            title={t('更多操作', 'More actions')}
-            aria-label={t('更多操作', 'More actions')}
+          <button
+            type="button"
+            onClick={() => setSheet({ kind: 'taskWork', taskId: task.id })}
+            title={t('查看累积工作量明细', 'View accumulated work details')}
+            className="dq-tabular w-full truncate text-right text-[10px] font-medium text-dq-secondary hover:text-dq-ink cursor-pointer"
           >
-            <MoreHorizontal className="h-4 w-4" />
+            {t('累计', 'Total')} {accumulatedLabel}
+          </button>
+
+          {task.recommendedTarget != null && (
+            <div
+              className={`dq-tabular inline-flex items-center gap-[3px] text-[10px] font-medium ${
+                task.goalMet ? 'text-dq-success' : 'text-dq-secondary'
+              }`}
+            >
+              <Crosshair className="h-[9.5px] w-[9.5px]" />
+              <span>
+                {t('目标', 'Goal')} {task.isActionable ? (task.totalGoalTarget ?? task.recommendedTarget) : task.recommendedTarget} {unit}
+              </span>
+            </div>
+          )}
+
+          {editingProgress && <ProgressPopover task={task} onClose={() => setEditingProgress(false)} />}
+        </div>
+
+        {/* Exact macOS Signature QuickAddButton: 58x30 rounded-8 soft fill -> solid accent hover */}
+        <button
+          type="button"
+          disabled={!task.isActionable}
+          onClick={() => void run(() => quotaApi.incrementTask(task.id))}
+          title={t('快速增加完成量', 'Quickly add progress')}
+          className="dq-tabular flex h-[30px] w-[58px] shrink-0 items-center justify-center rounded-[8px] bg-dq-soft text-[11px] font-semibold text-dq-accent transition-all duration-120 hover:bg-dq-accent hover:text-white active:scale-[0.92] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          {quickAddLabel}
+        </button>
+
+        {/* Note & Ellipsis Actions */}
+        <div className="flex shrink-0 items-center gap-0">
+          <DQIconButton
+            active={hasNote}
+            onClick={() => setSheet({ kind: 'taskNote', taskId: task.id })}
+            title={hasNote ? t('查看今日备注', "View today's note") : t('添加学习备注', 'Add a learning note')}
+          >
+            {hasNote ? <StickyNote className="h-[13px] w-[13px]" /> : <FilePenLine className="h-[13px] w-[13px]" />}
           </DQIconButton>
 
-          {menuOpen && (
-            <div className="absolute right-0 top-full z-30 mt-1 w-48 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] shadow-xl">
-              <MenuBtn
-                icon={<Pencil className="h-3.5 w-3.5" />}
-                label={t('编辑待办', 'Edit task')}
-                onClick={() => {
-                  setMenuOpen(false)
-                  setSheet({ kind: 'editTask', taskId: task.id })
-                }}
-              />
-              <MenuBtn
-                icon={<BarChart3 className="h-3.5 w-3.5" />}
-                label={t('累积工作量', 'Accumulated work')}
-                onClick={() => {
-                  setMenuOpen(false)
-                  setSheet({ kind: 'taskWork', taskId: task.id })
-                }}
-              />
-              {task.daily && task.advanceLimit > 0 && (
+          <div ref={menuRef} className="relative">
+            <DQIconButton
+              onClick={() => setMenuOpen((v) => !v)}
+              title={t('更多操作', 'More actions')}
+              aria-label={t('更多操作', 'More actions')}
+            >
+              <MoreHorizontal className="h-3.5 w-3.5" />
+            </DQIconButton>
+
+            {menuOpen && (
+              <div className="absolute right-0 top-full z-30 mt-1 w-48 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] shadow-xl">
                 <MenuBtn
-                  icon={<FastForward className="h-3.5 w-3.5 text-dq-success" />}
-                  label={t(`延顺到明天 (可转 ${task.advanceLimit})`, `Advance to tomorrow (${task.advanceLimit})`)}
+                  icon={<Pencil className="h-3.5 w-3.5" />}
+                  label={t('编辑待办', 'Edit task')}
                   onClick={() => {
                     setMenuOpen(false)
-                    setSheet({ kind: 'advanceTask', taskId: task.id })
+                    setSheet({ kind: 'editTask', taskId: task.id })
                   }}
                 />
-              )}
-              {otherActiveTasks.length > 0 && (
                 <MenuBtn
-                  icon={<GitMerge className="h-3.5 w-3.5" />}
-                  label={t('合并其他待办…', 'Merge with task…')}
+                  icon={<BarChart3 className="h-3.5 w-3.5" />}
+                  label={t('累积工作量…', 'Accumulated work…')}
                   onClick={() => {
                     setMenuOpen(false)
-                    setSheet({ kind: 'mergeTasks', primaryId: task.id, secondaryId: otherActiveTasks[0].id })
+                    setSheet({ kind: 'taskWork', taskId: task.id })
                   }}
                 />
-              )}
-              {visibleIds.length > 1 && idxInVisible >= 0 && (
-                <>
-                  <div className="my-1 h-px bg-dq-line" />
+                <MenuBtn
+                  icon={<StickyNote className="h-3.5 w-3.5" />}
+                  label={t('学习备注…', 'Learning note…')}
+                  onClick={() => {
+                    setMenuOpen(false)
+                    setSheet({ kind: 'taskNote', taskId: task.id })
+                  }}
+                />
+                {task.isActionable && (
                   <MenuBtn
-                    icon={<ArrowUp className="h-3.5 w-3.5" />}
-                    label={t('上移', 'Move up')}
-                    disabled={idxInVisible === 0}
+                    icon={<MinusCircle className="h-3.5 w-3.5" />}
+                    label={t(`撤回 ${step} ${unit}`, `Undo ${step} ${unit}`)}
+                    disabled={task.completed === 0}
                     onClick={() => {
                       setMenuOpen(false)
-                      onMoveOrder(task.id, 'up')
+                      void run(() => quotaApi.setProgress(task.id, Math.max(0, task.completed - step)))
                     }}
                   />
+                )}
+                {task.daily && (
                   <MenuBtn
-                    icon={<ArrowDown className="h-3.5 w-3.5" />}
-                    label={t('下移', 'Move down')}
-                    disabled={idxInVisible === visibleIds.length - 1}
+                    icon={<FastForward className="h-3.5 w-3.5 text-dq-success" />}
+                    label={
+                      task.advanceLimit > 0
+                        ? t(`延顺到明天… (可转 ${task.advanceLimit})`, `Advance… (${task.advanceLimit})`)
+                        : t('延顺到明天…', 'Advance to tomorrow…')
+                    }
+                    disabled={task.advanceLimit === 0}
                     onClick={() => {
                       setMenuOpen(false)
-                      onMoveOrder(task.id, 'down')
+                      setSheet({ kind: 'advanceTask', taskId: task.id })
                     }}
                   />
-                  <MenuBtn
-                    icon={<ArrowUpToLine className="h-3.5 w-3.5" />}
-                    label={t('置顶', 'Move to top')}
-                    disabled={idxInVisible === 0}
-                    onClick={() => {
-                      setMenuOpen(false)
-                      onMoveOrder(task.id, 'top')
-                    }}
-                  />
-                  <MenuBtn
-                    icon={<ArrowDownToLine className="h-3.5 w-3.5" />}
-                    label={t('置底', 'Move to bottom')}
-                    disabled={idxInVisible === visibleIds.length - 1}
-                    onClick={() => {
-                      setMenuOpen(false)
-                      onMoveOrder(task.id, 'bottom')
-                    }}
-                  />
-                </>
-              )}
-              {task.daily && (
-                <>
-                  <div className="my-1 h-px bg-dq-line" />
+                )}
+                {task.daily && (
                   <MenuBtn
                     icon={<PauseCircle className="h-3.5 w-3.5" />}
                     label={t('结束重复待办…', 'Stop recurring task…')}
@@ -407,23 +410,100 @@ export function TaskRow({
                       setSheet({ kind: 'stopTask', taskId: task.id })
                     }}
                   />
-                </>
-              )}
-              <div className="my-1 h-px bg-dq-line" />
-              <MenuBtn
-                icon={<Trash2 className="h-3.5 w-3.5" />}
-                label={t('删除待办', 'Delete task')}
-                destructive
-                onClick={() => {
-                  setMenuOpen(false)
-                  void run(() => quotaApi.deleteTask(task.id), t('已删除待办', 'Task deleted'))
-                }}
-              />
-            </div>
-          )}
+                )}
+                {otherActiveTasks.length > 0 && (
+                  <MenuBtn
+                    icon={<GitMerge className="h-3.5 w-3.5" />}
+                    label={t('合并待办…', 'Merge task…')}
+                    onClick={() => {
+                      setMenuOpen(false)
+                      setSheet({ kind: 'mergeTasks', primaryId: task.id, secondaryId: otherActiveTasks[0].id })
+                    }}
+                  />
+                )}
+                {visibleIds.length > 1 && idxInVisible >= 0 && (
+                  <>
+                    <div className="my-1 h-px bg-dq-line" />
+                    <MenuBtn
+                      icon={<ArrowUp className="h-3.5 w-3.5" />}
+                      label={t('上移', 'Move up')}
+                      disabled={idxInVisible === 0}
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onMoveOrder(task.id, 'up')
+                      }}
+                    />
+                    <MenuBtn
+                      icon={<ArrowDown className="h-3.5 w-3.5" />}
+                      label={t('下移', 'Move down')}
+                      disabled={idxInVisible === visibleIds.length - 1}
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onMoveOrder(task.id, 'down')
+                      }}
+                    />
+                    <MenuBtn
+                      icon={<ArrowUpToLine className="h-3.5 w-3.5" />}
+                      label={t('置顶', 'Move to top')}
+                      disabled={idxInVisible === 0}
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onMoveOrder(task.id, 'top')
+                      }}
+                    />
+                    <MenuBtn
+                      icon={<ArrowDownToLine className="h-3.5 w-3.5" />}
+                      label={t('置底', 'Move to bottom')}
+                      disabled={idxInVisible === visibleIds.length - 1}
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onMoveOrder(task.id, 'bottom')
+                      }}
+                    />
+                  </>
+                )}
+                <div className="my-1 h-px bg-dq-line" />
+                <MenuBtn
+                  icon={<Trash2 className="h-3.5 w-3.5" />}
+                  label={t('删除待办', 'Delete task')}
+                  destructive
+                  onClick={() => {
+                    setMenuOpen(false)
+                    setConfirmDelete(true)
+                  }}
+                />
+              </div>
+            )}
+          </div>
         </div>
       </div>
-    </div>
+
+      <DQDialog
+        open={confirmDelete}
+        title={t(`删除「${task.title}」？`, `Delete "${task.title}"?`)}
+        onClose={() => setConfirmDelete(false)}
+        width={380}
+        footer={
+          <>
+            <DQButton onClick={() => setConfirmDelete(false)}>{t('取消', 'Cancel')}</DQButton>
+            <DQButton
+              prominent
+              destructive
+              onClick={async () => {
+                setConfirmDelete(false)
+                await run(() => quotaApi.deleteTask(task.id), t('已删除待办', 'Task deleted'))
+              }}
+            >
+              {t('删除', 'Delete')}
+            </DQButton>
+          </>
+        }
+      >
+        <p className="text-[13px] text-dq-secondary">
+          {t('该操作无法撤销，历史记录会保留。', "This can't be undone. Past history is kept.")}
+        </p>
+      </DQDialog>
+    </>
   )
 }
 

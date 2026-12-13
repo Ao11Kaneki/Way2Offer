@@ -5,14 +5,16 @@ import {
   Calendar,
   CheckCircle2,
   Crosshair,
+  Flag,
   ListChecks,
   MoreHorizontal,
   Pencil,
   Plus,
-  Settings2,
+  RotateCcw,
   Trash2,
+  X,
 } from 'lucide-react'
-import { DQButton, DQCard, DQDialog, DQIconButton, DQSegmented, EmptyState, PageHeader } from '@/components/dq'
+import { DQButton, DQCard, DQDialog, DQIconButton, DQInput, DQSegmented, EmptyState, PageHeader } from '@/components/dq'
 import { quotaApi } from '@/lib/quotaApi'
 import type { GoalSummary } from '@/lib/quotaTypes'
 import { useAppStore, useT } from '@/stores/useAppStore'
@@ -271,90 +273,305 @@ export function GoalsView() {
 }
 
 function GoalPhaseDashboardCard({ goal, isSelectedGoal }: { goal: GoalSummary; isSelectedGoal: boolean }) {
-  const setSheet = useQuotaStore((s) => s.setSheet)
   const run = useQuotaStore((s) => s.run)
+  const workspace = useQuotaStore((s) => s.workspace)
   const t = useT()
 
-  const activePhases = goal.phases.filter((p) => !p.endedAt)
+  const [adding, setAdding] = useState(false)
+  const [newName, setNewName] = useState('')
+  const [newNote, setNewNote] = useState('')
+  const [activateNew, setActivateNew] = useState(true)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editNote, setEditNote] = useState('')
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null)
+
+  const isEditable = isSelectedGoal && !goal.isComplete
+  const activePhases = goal.phases
+    .filter((p) => !p.endedAt)
+    .sort((a, b) => (a.id === goal.activePhaseID ? 0 : 1) - (b.id === goal.activePhaseID ? 0 : 1))
   const endedPhases = goal.phases.filter((p) => Boolean(p.endedAt))
+  const totals = isSelectedGoal ? workspace?.statusCounts : undefined
+
+  const createPhase = async () => {
+    if (!newName.trim()) return
+    const ok = await run(() => quotaApi.addPhase(newName, newNote || null, activateNew))
+    if (ok) {
+      setNewName('')
+      setNewNote('')
+      setAdding(false)
+    }
+  }
 
   return (
-    <DQCard className="space-y-3 p-4">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-[14px] font-semibold text-dq-ink">
-            {t(`目标阶段 · ${goal.title}`, `Goal Phases · ${goal.title}`)}
-          </h2>
-          <p className="text-[11.5px] text-dq-secondary">
-            {t(
-              '为不同阶段分组管理待办，非当前阶段的待办不会产生每日结转欠账。',
-              'Organize tasks by phase. Off-phase tasks never accrue daily carryover.',
+    <div className="space-y-3.5 rounded-[14px] border border-dq-line bg-dq-surface/65 p-[18px] shadow-[var(--dq-card-shadow)]">
+      {/* Header matching GoalPhaseDashboard.swift */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <h2 className="text-[15px] font-semibold text-dq-ink">
+              {t(`${goal.title} 学习状态`, `${goal.title} Phases`)}
+            </h2>
+            {!isEditable && !goal.isComplete && (
+              <span className="rounded-full bg-dq-soft px-2 py-0.5 text-[10.5px] text-dq-secondary">
+                {t('只读 · 切换为当前目标后可编辑', 'Read-only · Open goal to edit')}
+              </span>
             )}
-          </p>
+          </div>
+          <div className="dq-tabular flex flex-wrap items-center gap-2 text-[11.5px] text-dq-secondary">
+            <span className="text-dq-accent">
+              {t(`累计已学 ${goal.studiedDays} 天`, `${goal.studiedDays} study days`)}
+            </span>
+            {totals && (
+              <>
+                <span>·</span>
+                <span>
+                  {t(
+                    `达标 ${totals.met} · 优秀 ${totals.excellent} · 未达标 ${totals.missed}`,
+                    `Met ${totals.met} · Exc ${totals.excellent} · Missed ${totals.missed}`,
+                  )}
+                </span>
+              </>
+            )}
+          </div>
         </div>
-        {isSelectedGoal && !goal.isComplete && (
-          <DQButton icon={<Settings2 className="h-3.5 w-3.5" />} onClick={() => setSheet({ kind: 'managePhases' })}>
-            {t('管理阶段', 'Manage phases')}
+        {isEditable && (
+          <DQButton
+            prominent={!adding}
+            icon={adding ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+            onClick={() => setAdding((v) => !v)}
+          >
+            {adding ? t('收起', 'Close') : t('新建状态', 'New phase')}
           </DQButton>
         )}
       </div>
 
+      {/* Inline Add Bar */}
+      {adding && isEditable && (
+        <div className="flex flex-wrap items-center gap-2 rounded-[10px] border border-dq-line bg-dq-canvas p-3">
+          <DQInput
+            autoFocus
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && void createPhase()}
+            placeholder={t('输入自定义状态名（如：实习中、秋招冲刺）', 'Custom phase name (e.g. Internship)')}
+            className="min-w-[180px] flex-1"
+          />
+          <DQInput
+            value={newNote}
+            onChange={(e) => setNewNote(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && void createPhase()}
+            placeholder={t('备注（可选）', 'Note (optional)')}
+            className="!w-full sm:!w-[200px]"
+          />
+          <label className="inline-flex items-center gap-1.5 text-[12px] text-dq-secondary whitespace-nowrap cursor-pointer">
+            <input
+              type="checkbox"
+              checked={activateNew}
+              onChange={(e) => setActivateNew(e.target.checked)}
+              className="accent-dq-accent"
+            />
+            {t('立即切换', 'Activate now')}
+          </label>
+          <DQButton prominent disabled={!newName.trim()} onClick={() => void createPhase()}>
+            {t('添加', 'Add')}
+          </DQButton>
+        </div>
+      )}
+
       {goal.phases.length === 0 ? (
-        <div className="rounded-[10px] border border-dashed border-dq-line bg-dq-canvas/60 px-4 py-5 text-center text-[12px] text-dq-secondary">
-          {t('尚未设置阶段；所有待办均按统一每日目标结算。', 'No phases yet; all tasks settle under one unified schedule.')}
+        <div className="flex items-center gap-3 rounded-[10px] bg-dq-canvas/60 p-3.5">
+          <Flag className="h-[18px] w-[18px] shrink-0 text-dq-secondary" />
+          <div className="space-y-0.5">
+            <div className="text-[13px] font-medium text-dq-ink">{t('尚未设置阶段状态', 'No phases yet')}</div>
+            <div className="text-[11.5px] text-dq-secondary">
+              {t('按阶段划分待办，非当前阶段自动免结转。', 'Bind tasks to phases; off-phase tasks skip carryover.')}
+            </div>
+          </div>
         </div>
       ) : (
-        <div className="space-y-2.5">
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            {activePhases.map((p) => {
-              const isCurrent = p.id === goal.activePhaseID
-              const st = goal.phaseStats[p.id]
-              return (
-                <div
-                  key={p.id}
-                  className={`rounded-[11px] border p-3 ${
-                    isCurrent
-                      ? 'border-[color-mix(in_srgb,var(--dq-accent)_45%,transparent)] bg-[color-mix(in_srgb,var(--dq-accent)_8%,var(--dq-surface))]'
-                      : 'border-dq-line bg-dq-canvas/50'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      {isCurrent && <span className="h-2 w-2 rounded-full bg-dq-accent shrink-0" />}
-                      <span className="truncate text-[13px] font-semibold text-dq-ink">{p.name}</span>
-                      {p.note && <span className="truncate text-[11px] text-dq-secondary">· {p.note}</span>}
+        <div className="space-y-3">
+          {activePhases.length > 0 && (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {activePhases.map((p) => {
+                const isCurrent = p.id === goal.activePhaseID
+                const st = goal.phaseStats[p.id]
+                const isEditing = editingId === p.id
+                return (
+                  <div
+                    key={p.id}
+                    className="flex flex-col gap-3 rounded-[12px] p-[14px] shadow-[var(--dq-card-shadow)]"
+                    style={{
+                      backgroundColor: isCurrent
+                        ? 'color-mix(in srgb, var(--dq-soft) 65%, var(--dq-surface))'
+                        : 'var(--dq-surface)',
+                      border: isCurrent
+                        ? '1.2px solid color-mix(in srgb, var(--dq-accent) 45%, transparent)'
+                        : '1px solid var(--dq-line)',
+                    }}
+                  >
+                    {isEditing ? (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2">
+                          <DQInput value={editName} onChange={(e) => setEditName(e.target.value)} className="flex-1" />
+                          <DQButton
+                            prominent
+                            onClick={async () => {
+                              const ok = await run(() => quotaApi.updatePhase(p.id, editName, editNote || null))
+                              if (ok) setEditingId(null)
+                            }}
+                          >
+                            {t('保存', 'Save')}
+                          </DQButton>
+                          <DQButton onClick={() => setEditingId(null)}>{t('取消', 'Cancel')}</DQButton>
+                        </div>
+                        <DQInput
+                          value={editNote}
+                          onChange={(e) => setEditNote(e.target.value)}
+                          placeholder={t('备注（可选）', 'Note (optional)')}
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{
+                            backgroundColor: isCurrent
+                              ? 'var(--dq-accent)'
+                              : 'color-mix(in srgb, var(--dq-secondary) 45%, transparent)',
+                          }}
+                        />
+                        <span className="truncate text-[15px] font-semibold text-dq-ink">{p.name}</span>
+                        {p.note && <span className="truncate text-[11.5px] text-dq-secondary">{p.note}</span>}
+                        {isCurrent && (
+                          <span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--dq-accent)_14%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold text-dq-accent">
+                            {t('当前状态', 'Current')}
+                          </span>
+                        )}
+                        <span className="flex-1" />
+                        {isEditable && (
+                          <div className="relative flex items-center gap-1">
+                            {!isCurrent && (
+                              <DQButton prominent onClick={() => void run(() => quotaApi.activatePhase(p.id))}>
+                                {t('切换', 'Switch')}
+                              </DQButton>
+                            )}
+                            <DQIconButton onClick={() => setOpenMenuId(openMenuId === p.id ? null : p.id)}>
+                              <MoreHorizontal className="h-3.5 w-3.5" />
+                            </DQIconButton>
+                            {openMenuId === p.id && (
+                              <div className="absolute right-0 top-full z-20 mt-1 w-36 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] shadow-xl">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null)
+                                    setEditingId(p.id)
+                                    setEditName(p.name)
+                                    setEditNote(p.note ?? '')
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-dq-ink hover:bg-dq-hover cursor-pointer"
+                                >
+                                  <Pencil className="h-3.5 w-3.5 text-dq-secondary" />
+                                  {t('编辑名称与备注', 'Edit')}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null)
+                                    void run(() => quotaApi.endPhase(p.id))
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-dq-ink hover:bg-dq-hover cursor-pointer"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5 text-dq-secondary" />
+                                  {t('标记为已结束', 'End phase')}
+                                </button>
+                                <div className="my-1 h-px bg-dq-line" />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null)
+                                    void run(() => quotaApi.deletePhase(p.id))
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-dq-danger hover:bg-dq-hover cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  {t('删除状态', 'Delete')}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="dq-tabular flex items-center gap-3 text-[11.5px] text-dq-secondary">
+                      <span className="inline-flex items-center gap-1">
+                        <ListChecks className="h-3.5 w-3.5" />
+                        {t(
+                          `专属 ${st?.boundTaskCount ?? 0} 项 · 通用 ${st?.generalTaskCount ?? 0} 项`,
+                          `${st?.boundTaskCount ?? 0} bound · ${st?.generalTaskCount ?? 0} general`,
+                        )}
+                      </span>
                     </div>
-                    {isSelectedGoal && !goal.isComplete && !isCurrent && (
-                      <DQIconButton onClick={() => void run(() => quotaApi.activatePhase(p.id))}>
-                        {t('切换', 'Activate')}
+
+                    <div className="h-px bg-dq-line" />
+
+                    <div className="flex items-baseline gap-3.5">
+                      <div className="space-y-0.5">
+                        <div className="text-[10.5px] text-dq-secondary">{t('已学天数', 'Studied')}</div>
+                        <div className="dq-tabular text-[19px] font-semibold leading-none text-dq-accent">
+                          {st?.studiedDays ?? 0}
+                        </div>
+                      </div>
+                      <span className="flex-1" />
+                      <PhaseMetric label={t('达标', 'Met')} value={st?.met ?? 0} color="var(--dq-accent)" />
+                      <PhaseMetric label={t('优秀', 'Exc')} value={st?.excellent ?? 0} color="var(--dq-success)" />
+                      <PhaseMetric label={t('未达标', 'Miss')} value={st?.missed ?? 0} color="var(--dq-danger)" />
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+
+          {endedPhases.length > 0 && (
+            <div className="space-y-2 pt-0.5">
+              <div className="text-[11.5px] font-medium text-dq-secondary">{t('已结束状态', 'Ended phases')}</div>
+              <div className="flex flex-wrap gap-2">
+                {endedPhases.map((p) => (
+                  <div
+                    key={p.id}
+                    className="dq-tabular inline-flex items-center gap-2 rounded-[9px] border border-dq-line bg-dq-surface px-3 py-1.5 text-[11.5px] text-dq-secondary"
+                  >
+                    <CheckCircle2 className="h-3 w-3" />
+                    <span className="font-medium text-dq-ink">{p.name}</span>
+                    <span>{t(`已学 ${goal.phaseStats[p.id]?.studiedDays ?? 0} 天`, `${goal.phaseStats[p.id]?.studiedDays ?? 0}d`)}</span>
+                    {isEditable && (
+                      <DQIconButton
+                        onClick={() => void run(() => quotaApi.reopenPhase(p.id, true))}
+                        title={t('重新开启', 'Reopen')}
+                      >
+                        <RotateCcw className="h-3 w-3 text-dq-accent" />
                       </DQIconButton>
                     )}
                   </div>
-                  <div className="dq-tabular mt-2 flex flex-wrap gap-3 text-[11px] text-dq-secondary">
-                    <span>{t(`已学 ${st?.studiedDays ?? 0} 天`, `${st?.studiedDays ?? 0}d studied`)}</span>
-                    <span>{t(`达标 ${st?.met ?? 0}`, `Met ${st?.met ?? 0}`)}</span>
-                    <span>{t(`优秀 ${st?.excellent ?? 0}`, `Exc ${st?.excellent ?? 0}`)}</span>
-                    <span>{t(`专属 ${st?.boundTaskCount ?? 0} 项`, `${st?.boundTaskCount ?? 0} bound`)}</span>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-          {endedPhases.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {endedPhases.map((p) => (
-                <span
-                  key={p.id}
-                  className="dq-tabular inline-flex items-center gap-1.5 rounded-full border border-dq-line bg-dq-soft/50 px-2.5 py-1 text-[11px] text-dq-secondary"
-                >
-                  <CheckCircle2 className="h-3 w-3" />
-                  {p.name} · {t(`已学 ${goal.phaseStats[p.id]?.studiedDays ?? 0} 天`, `${goal.phaseStats[p.id]?.studiedDays ?? 0}d`)}
-                </span>
-              ))}
+                ))}
+              </div>
             </div>
           )}
         </div>
       )}
-    </DQCard>
+    </div>
+  )
+}
+
+function PhaseMetric({ label, value, color }: { label: string; value: number; color: string }) {
+  return (
+    <div className="space-y-0.5 text-right">
+      <div className="text-[10px] text-dq-secondary">{label}</div>
+      <div className="dq-tabular text-[14px] font-semibold leading-none" style={{ color }}>
+        {value}
+      </div>
+    </div>
   )
 }

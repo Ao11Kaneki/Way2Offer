@@ -1,6 +1,16 @@
 import { useEffect, useState } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
-import { DQButton, DQDialog, DQIconButton, DQInput, DQSegmented, FieldError, FieldLabel } from '@/components/dq'
+import { MinusCircle, Plus, X } from 'lucide-react'
+import {
+  DQButton,
+  DQDialog,
+  DQIconButton,
+  DQInput,
+  DQSegmented,
+  DQSwitch,
+  FieldError,
+  FieldLabel,
+  FormHeading,
+} from '@/components/dq'
 import { quotaApi } from '@/lib/quotaApi'
 import {
   appleTimeToDate,
@@ -41,19 +51,22 @@ export function TaskEditorModal() {
   const [daily, setDaily] = useState(true)
   const [scheduledDate, setScheduledDate] = useState(() => toDateInputValue(new Date()))
   const [categoryID, setCategoryID] = useState<string>('')
+  const [creatingCategory, setCreatingCategory] = useState(false)
+  const [newCategoryName, setNewCategoryName] = useState('')
   const [completionRequired, setCompletionRequired] = useState(true)
   const [phaseIDs, setPhaseIDs] = useState<string[]>([])
   const [useOptions, setUseOptions] = useState(false)
   const [options, setOptions] = useState<TaskOption[]>([])
   const [error, setError] = useState<string | null>(null)
 
-  // Unit conversion confirmation when editing a task whose history has other units
   const [pendingConversions, setPendingConversions] = useState<TaskWorkUnitTotal[] | null>(null)
   const [conversionValues, setConversionValues] = useState<Record<string, string>>({})
 
   useEffect(() => {
     if (!isOpen) return
     setError(null)
+    setCreatingCategory(false)
+    setNewCategoryName('')
     setPendingConversions(null)
     setConversionValues({})
     if (editingTask) {
@@ -101,14 +114,14 @@ export function TaskEditorModal() {
     }
     const parsedTarget = parseInt(target.trim(), 10)
     if (Number.isNaN(parsedTarget) || parsedTarget < 1 || parsedTarget > 100000) {
-      setError(t('基本量需为 1–100000 的整数', 'Baseline must be between 1 and 100,000'))
+      setError(t('基本量须大于 0，目标量不能低于基本量。', 'Baseline must be positive; goal must be at least the baseline.'))
       return null
     }
     let parsedGoal: number | null = null
     if (goalTarget.trim()) {
       const g = parseInt(goalTarget.trim(), 10)
       if (Number.isNaN(g) || g < parsedTarget || g > 100000) {
-        setError(t('目标量须大于或等于基本量', 'Goal target must be >= baseline'))
+        setError(t('基本量须大于 0，目标量不能低于基本量。', 'Baseline must be positive; goal must be at least the baseline.'))
         return null
       }
       parsedGoal = g
@@ -119,7 +132,7 @@ export function TaskEditorModal() {
         .map((o) => ({ ...o, title: o.title.trim() }))
         .filter((o) => o.title.length > 0)
       if (cleaned.length < 2 || cleaned.length > 8) {
-        setError(t('开启内部选项后需填写 2–8 个选项', 'Provide 2–8 options when enabled'))
+        setError(t('开启内部选项后需填写 2–8 个选项。', 'Provide 2–8 options when enabled.'))
         return null
       }
       normalizedOpts = cleaned
@@ -167,7 +180,10 @@ export function TaskEditorModal() {
               pendingConversions
                 ? pendingConversions.map((src) => ({
                     source: src,
-                    convertedTotal: Math.max(0, parseInt(conversionValues[unitKeyOf(src.unit, src.countUnit)] || '0', 10) || 0),
+                    convertedTotal: Math.max(
+                      0,
+                      parseInt(conversionValues[unitKeyOf(src.unit, src.countUnit)] || '0', 10) || 0,
+                    ),
                   }))
                 : undefined,
             ),
@@ -188,6 +204,8 @@ export function TaskEditorModal() {
       title={editingTask ? t('编辑待办', 'Edit task') : t('新建待办', 'New task')}
       onClose={() => setSheet(null)}
       width={600}
+      canvasBody
+      hideTitleBar
       footer={
         pendingConversions ? (
           <>
@@ -207,8 +225,9 @@ export function TaskEditorModal() {
       }
     >
       {pendingConversions ? (
-        <div className="space-y-3">
-          <p className="text-[12.5px] text-dq-secondary">
+        <div className="space-y-3 pt-1">
+          <FormHeading title={t('换算历史累计', 'Convert historical totals')} />
+          <p className="text-[12px] text-dq-secondary">
             {t(
               '该待办在其他计量单位下已有历史累计，请填写换算为新单位后的数量（填 0 表示从累计中舍弃，不影响原每日记录）：',
               'This task has historical work under other units. Enter converted amounts (0 discards from totals without altering daily history):',
@@ -217,7 +236,10 @@ export function TaskEditorModal() {
           {pendingConversions.map((src) => {
             const key = unitKeyOf(src.unit, src.countUnit)
             return (
-              <div key={key} className="flex items-center justify-between gap-3 rounded-[9px] border border-dq-line bg-dq-canvas/60 px-3 py-2">
+              <div
+                key={key}
+                className="flex items-center justify-between gap-3 rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2"
+              >
                 <span className="dq-tabular text-[12.5px] text-dq-ink">
                   {src.total} {formatUnitLabel(src.unit, src.countUnit, language)} →
                 </span>
@@ -239,218 +261,296 @@ export function TaskEditorModal() {
           })}
         </div>
       ) : (
-        <div className="space-y-3.5">
-          {error && <FieldError message={error} />}
-
-          <div className="space-y-1">
-            <FieldLabel title={t('待办名称', 'Task name')} />
-            <DQInput
-              autoFocus
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder={t('例如：LeetCode 刷题 / 八股背诵', 'e.g. LeetCode / System Design')}
-            />
+        <div className="space-y-3 pt-1">
+          <div className="flex items-center justify-between">
+            <FormHeading title={editingTask ? t('编辑待办', 'Edit task') : t('新建待办', 'New task')} />
+            <DQIconButton onClick={() => setSheet(null)} aria-label={t('关闭', 'Close')}>
+              <X className="h-3.5 w-3.5" />
+            </DQIconButton>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1">
-              <FieldLabel title={t('计量方式', 'Unit')} />
-              <div className="flex items-center gap-2">
-                <DQSegmented<TaskUnit>
-                  value={unit}
-                  onChange={(u) => {
-                    if (unitLocked) return
-                    setUnit(u)
-                    if (!editingTask) setTarget(u === 'minutes' ? '30' : '3')
-                  }}
-                  options={[
-                    { value: 'count', title: t('数量', 'Count') },
-                    { value: 'minutes', title: t('时长(分)', 'Minutes') },
-                  ]}
-                />
-                {unit === 'count' && (
-                  <DQInput
-                    value={countUnit}
-                    onChange={(e) => setCountUnit(e.target.value)}
-                    placeholder={t('单位(如道)', 'Unit')}
-                    maxLength={12}
-                    className="!w-24 !py-[5px] text-[12px]"
-                  />
-                )}
-              </div>
-              {unitLocked && (
-                <p className="text-[10.5px] text-dq-secondary">
-                  {t('已有今日进度/结转/预付时计量方式锁定', 'Locked while progress/carryover/advance exists')}
-                </p>
-              )}
-            </div>
+          <DQInput
+            autoFocus
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder={t('任务名称', 'Task name')}
+          />
 
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <FieldLabel title={t('基本量 *', 'Baseline *')} />
+          {/* Row 1: Measure & Schedule (exact fill: true side-by-side) */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-[7px]">
+              <FieldLabel title={t('计量', 'Measure')} />
+              <DQSegmented<TaskUnit>
+                fill
+                value={unit}
+                onChange={(u) => {
+                  if (unitLocked) return
+                  setUnit(u)
+                  if (!editingTask) setTarget(u === 'minutes' ? '30' : '3')
+                }}
+                options={[
+                  { value: 'count', title: t('数量', 'Count') },
+                  { value: 'minutes', title: t('时长', 'Time') },
+                ]}
+              />
+            </div>
+            <div className="space-y-[7px]">
+              <FieldLabel title={t('安排', 'Schedule')} />
+              <DQSegmented<'daily' | 'once'>
+                fill
+                value={daily ? 'daily' : 'once'}
+                onChange={(v) => setDaily(v === 'daily')}
+                options={[
+                  { value: 'daily', title: t('每天', 'Daily') },
+                  { value: 'once', title: t('指定日期', 'On a date') },
+                ]}
+              />
+            </div>
+          </div>
+
+          {/* Row 2: Baseline + custom unit inline & Goal target */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-[6px]">
+              <FieldLabel title={t('基本量 *', 'Baseline *')} />
+              <div className="flex items-center gap-1.5">
                 <DQInput
                   type="number"
                   min={1}
                   max={100000}
                   value={target}
                   onChange={(e) => setTarget(e.target.value)}
-                  className="dq-tabular"
+                  className="dq-tabular flex-1"
                 />
+                {unit === 'count' ? (
+                  <DQInput
+                    value={countUnit}
+                    onChange={(e) => setCountUnit(e.target.value)}
+                    placeholder={t('个', 'unit')}
+                    maxLength={12}
+                    className="!w-[64px] shrink-0 text-center text-[12px]"
+                  />
+                ) : (
+                  <span className="shrink-0 px-1 text-[12px] text-dq-secondary">{t('分钟', 'min')}</span>
+                )}
               </div>
-              <div className="space-y-1">
-                <FieldLabel title={t('目标量 (选填)', 'Goal (opt)')} />
+            </div>
+            <div className="space-y-[6px]">
+              <FieldLabel title={t('目标量', 'Goal')} />
+              <div className="flex items-center gap-1.5">
                 <DQInput
                   type="number"
                   min={1}
                   max={100000}
                   value={goalTarget}
                   onChange={(e) => setGoalTarget(e.target.value)}
-                  placeholder={t('优秀门槛', 'Excellent')}
-                  className="dq-tabular"
+                  placeholder={t('选填', 'Optional')}
+                  className="dq-tabular flex-1"
                 />
+                <span className="shrink-0 px-1 text-[12px] text-dq-secondary">
+                  {formatUnitLabel(unit, countUnit, language)}
+                </span>
               </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1">
-              <FieldLabel title={t('安排频率', 'Schedule')} />
-              <div className="flex items-center gap-2">
-                <DQSegmented<'daily' | 'once'>
-                  value={daily ? 'daily' : 'once'}
-                  onChange={(v) => setDaily(v === 'daily')}
-                  options={[
-                    { value: 'daily', title: t('每天重复', 'Daily') },
-                    { value: 'once', title: t('指定日期', 'One-time') },
-                  ]}
-                />
-                {!daily && (
-                  <DQInput
-                    type="date"
-                    value={scheduledDate}
-                    onChange={(e) => setScheduledDate(e.target.value)}
-                    className="!py-[5px] text-[12px]"
-                  />
-                )}
-              </div>
-            </div>
+          {error && <FieldError message={error} />}
 
-            <div className="space-y-1">
-              <FieldLabel title={t('所属集合', 'Collection')} />
-              <select
-                value={categoryID}
-                onChange={(e) => setCategoryID(e.target.value)}
-                className="dq-input !py-[7px] text-[12.5px]"
+          {/* Row 3: Collection picker + inline quick add + date picker */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <FieldLabel title={t('集合', 'Collection')} />
+            <select
+              value={categoryID}
+              onChange={(e) => setCategoryID(e.target.value)}
+              className="dq-input !w-auto min-w-[140px] max-w-[180px] !py-[6px] text-[12.5px]"
+            >
+              <option value="">{t('未分类', 'Uncategorized')}</option>
+              {(workspace?.categories ?? []).map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <DQIconButton
+              active={creatingCategory}
+              onClick={() => setCreatingCategory((v) => !v)}
+              title={t('新建集合', 'New collection')}
+            >
+              {creatingCategory ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+            </DQIconButton>
+            <span className="flex-1" />
+            {!daily && (
+              <DQInput
+                type="date"
+                value={scheduledDate}
+                onChange={(e) => setScheduledDate(e.target.value)}
+                className="!w-auto !py-[5px] text-[12px]"
+              />
+            )}
+          </div>
+
+          {creatingCategory && (
+            <div className="flex items-center gap-2">
+              <DQInput
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+                placeholder={t('集合名称', 'Collection name')}
+                className="!py-[6px]"
+              />
+              <DQButton
+                disabled={!newCategoryName.trim()}
+                onClick={async () => {
+                  const name = newCategoryName.trim()
+                  if (!name) return
+                  const ok = await run(() => quotaApi.addCategory(name))
+                  if (ok) {
+                    const created = useQuotaStore.getState().workspace?.categories.find((c) => c.name === name)
+                    if (created) setCategoryID(created.id)
+                    setNewCategoryName('')
+                    setCreatingCategory(false)
+                  }
+                }}
               >
-                <option value="">{t('未分类', 'Uncategorized')}</option>
-                {(workspace?.categories ?? []).map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {(workspace?.phases ?? []).length > 0 && (
-            <div className="space-y-1.5">
-              <FieldLabel title={t('归属阶段（不选表示全阶段生效）', 'Assigned phases (none = all phases)')} />
-              <div className="flex flex-wrap gap-1.5">
-                {(workspace?.phases ?? []).map((p) => {
-                  const selected = phaseIDs.includes(p.id)
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => togglePhase(p.id)}
-                      className={[
-                        'rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors cursor-pointer',
-                        selected
-                          ? 'border-dq-accent/50 bg-dq-soft text-dq-accent'
-                          : 'border-dq-line bg-dq-surface text-dq-secondary hover:text-dq-ink',
-                      ].join(' ')}
-                    >
-                      {p.name}
-                    </button>
-                  )
-                })}
-              </div>
+                {t('添加', 'Add')}
+              </DQButton>
             </div>
           )}
 
-          {/* Side-by-side: Required toggle + Internal options (matching macOS 600x560 layout) */}
-          <div className="grid grid-cols-1 gap-3 border-t border-dq-line pt-3 sm:grid-cols-2">
-            <label className="flex items-start gap-2.5 rounded-[10px] border border-dq-line bg-dq-canvas/50 p-3 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={completionRequired}
-                onChange={(e) => setCompletionRequired(e.target.checked)}
-                className="mt-0.5 h-4 w-4 accent-dq-accent"
-              />
-              <div>
-                <div className="text-[12.5px] font-medium text-dq-ink">{t('计入每日达标', 'Count toward daily goal')}</div>
-                <div className="text-[11px] text-dq-secondary">
-                  {t('关闭后为按需完成，未完成不产生结转欠账。', 'Turn off for optional tasks with no carryover debt.')}
+          <div className="h-px bg-dq-line" />
+
+          {/* Exact macOS Side-by-Side Two Columns: Required + Phases | Internal Options */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {/* Left column */}
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-medium text-dq-ink">
+                    {t('计入每日达标', 'Count toward daily achievement')}
+                  </span>
+                  <DQSwitch
+                    checked={completionRequired}
+                    onChange={setCompletionRequired}
+                    ariaLabel={t('计入每日达标', 'Count toward daily achievement')}
+                  />
                 </div>
+                <p className="text-[11px] leading-relaxed text-dq-secondary">
+                  {completionRequired
+                    ? t('基本量参与达标，未完成部分自动结转。', 'The baseline counts toward daily achievement. Unfinished work carries over.')
+                    : t('按需完成，不影响达标，不新增结转。已有结转和学习记录保留。', 'Work as needed without affecting achievement or adding carryover.')}
+                </p>
               </div>
-            </label>
 
-            <div className="space-y-2 rounded-[10px] border border-dq-line bg-dq-canvas/50 p-3">
-              <label className="flex items-center justify-between cursor-pointer">
-                <span className="text-[12.5px] font-medium text-dq-ink">{t('内部选项', 'Internal options')}</span>
-                <input
-                  type="checkbox"
-                  checked={useOptions}
-                  onChange={(e) => {
-                    const next = e.target.checked
-                    setUseOptions(next)
-                    if (next && options.length < 2) {
-                      setOptions([
-                        { id: crypto.randomUUID().toUpperCase(), title: '', action: 'none' },
-                        { id: crypto.randomUUID().toUpperCase(), title: '', action: 'none' },
-                      ])
-                    }
-                  }}
-                  className="h-4 w-4 accent-dq-accent"
-                />
-              </label>
-
-              {useOptions && (
-                <div className="max-h-[140px] space-y-1.5 overflow-y-auto pr-0.5">
-                  {options.map((opt, idx) => (
-                    <div key={opt.id} className="flex items-center gap-1.5">
-                      <DQInput
-                        value={opt.title}
-                        onChange={(e) =>
-                          setOptions((list) =>
-                            list.map((item, i) => (i === idx ? { ...item, title: e.target.value } : item)),
-                          )
-                        }
-                        placeholder={t(`选项 ${idx + 1}`, `Option ${idx + 1}`)}
-                        className="!py-1 text-[12px]"
-                      />
-                      {options.length > 2 && (
-                        <DQIconButton onClick={() => setOptions((list) => list.filter((_, i) => i !== idx))}>
-                          <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
-                        </DQIconButton>
-                      )}
-                    </div>
-                  ))}
-                  {options.length < 8 && (
+              {(workspace?.phases ?? []).length > 0 && (
+                <div className="space-y-1.5">
+                  <FieldLabel title={t('所属状态', 'Applicable phases')} />
+                  <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
+                      onClick={() => setPhaseIDs([])}
+                      className={[
+                        'rounded-full border px-2.5 py-1 text-[11px] transition-colors cursor-pointer',
+                        phaseIDs.length === 0
+                          ? 'border-[color-mix(in_srgb,var(--dq-accent)_45%,transparent)] bg-[color-mix(in_srgb,var(--dq-accent)_12%,transparent)] font-semibold text-dq-accent'
+                          : 'border-dq-line bg-dq-surface text-dq-secondary hover:text-dq-ink',
+                      ].join(' ')}
+                    >
+                      {t('全部通用', 'All phases')}
+                    </button>
+                    {(workspace?.phases ?? []).map((p) => {
+                      const sel = phaseIDs.includes(p.id)
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => togglePhase(p.id)}
+                          className={[
+                            'rounded-full border px-2.5 py-1 text-[11px] transition-colors cursor-pointer',
+                            sel
+                              ? 'border-[color-mix(in_srgb,var(--dq-accent)_45%,transparent)] bg-[color-mix(in_srgb,var(--dq-accent)_12%,transparent)] font-semibold text-dq-accent'
+                              : 'border-dq-line bg-dq-surface text-dq-secondary hover:text-dq-ink',
+                          ].join(' ')}
+                        >
+                          {p.name}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <p className="text-[10.5px] text-dq-secondary">
+                    {t('仅在所选状态下计入达标与结转；不选则在所有状态生效。', 'Counts toward achievement only in selected phases.')}
+                  </p>
+                </div>
+              )}
+
+              {editingTask && (
+                <p className="text-[11px] text-dq-secondary">
+                  {t('在原待办上编辑，保留累计、学习记录和备注。', 'Update this task and keep its totals, learning records, and notes.')}
+                </p>
+              )}
+            </div>
+
+            {/* Right column: Internal Options */}
+            <div className="space-y-2.5">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-medium text-dq-ink">{t('内部选项', 'Task options')}</span>
+                  <DQSwitch
+                    checked={useOptions}
+                    onChange={(next) => {
+                      setUseOptions(next)
+                      if (next && options.length < 2) {
+                        setOptions([
+                          { id: crypto.randomUUID().toUpperCase(), title: '', action: 'none' },
+                          { id: crypto.randomUUID().toUpperCase(), title: '', action: 'none' },
+                        ])
+                      }
+                    }}
+                    ariaLabel={t('内部选项', 'Task options')}
+                  />
+                </div>
+                <p className="text-[11px] leading-relaxed text-dq-secondary">
+                  {t('提供多种执行方式，共用完成进度。', 'Different ways to work, sharing the same progress.')}
+                </p>
+              </div>
+
+              {useOptions && (
+                <div className="space-y-2">
+                  <div className="max-h-[155px] space-y-2 overflow-y-auto p-[1px]">
+                    {options.map((opt, idx) => (
+                      <div key={opt.id} className="flex items-center gap-1.5">
+                        <DQInput
+                          value={opt.title}
+                          onChange={(e) =>
+                            setOptions((list) =>
+                              list.map((item, i) => (i === idx ? { ...item, title: e.target.value } : item)),
+                            )
+                          }
+                          placeholder={idx < 2 ? t(`选项 ${idx + 1}`, `Option ${idx + 1}`) : t('选项名称', 'Option name')}
+                          className="!py-[7px] text-[12.5px]"
+                        />
+                        <DQIconButton
+                          disabled={options.length <= 2}
+                          onClick={() => setOptions((list) => list.filter((_, i) => i !== idx))}
+                          title={t('移除选项', 'Remove option')}
+                        >
+                          <MinusCircle className="h-3.5 w-3.5" />
+                        </DQIconButton>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <DQButton
+                      disabled={options.length >= 8}
+                      icon={<Plus className="h-3.5 w-3.5" />}
                       onClick={() =>
                         setOptions((list) => [
                           ...list,
                           { id: crypto.randomUUID().toUpperCase(), title: '', action: 'none' },
                         ])
                       }
-                      className="inline-flex items-center gap-1 text-[11.5px] font-medium text-dq-accent hover:underline cursor-pointer"
                     >
-                      <Plus className="h-3 w-3" />
                       {t('添加选项', 'Add option')}
-                    </button>
-                  )}
+                    </DQButton>
+                    <span className="dq-tabular text-[11px] text-dq-secondary">{options.length} / 8</span>
+                  </div>
                 </div>
               )}
             </div>

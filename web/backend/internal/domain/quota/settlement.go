@@ -374,7 +374,7 @@ type TaskAccumulatedWork struct {
 }
 
 func (w *WorkspaceData) AccumulatedWorkFor(taskID string, loc *time.Location) TaskAccumulatedWork {
-	var days []TaskWorkDay
+	days := make([]TaskWorkDay, 0)
 	for _, rec := range w.DayRecords {
 		if SameDay(rec.Date.Time, w.CurrentDay.Time, loc) {
 			continue
@@ -561,7 +561,7 @@ func computeOptionBreakdowns(replayed []TaskWorkDay, currentOpts []TaskOption, a
 		return "legacy:" + strings.ToLower(norm), nil, norm
 	}
 
-	var out []TaskOptionUnitBreakdown
+	out := make([]TaskOptionUnitBreakdown, 0, len(groups))
 	for unitID, rows := range groups {
 		first := rows[0]
 		cu := NormalizedCountUnit(first.Unit, first.CountUnit)
@@ -639,7 +639,7 @@ func computeOptionBreakdowns(replayed []TaskWorkDay, currentOpts []TaskOption, a
 				}
 			}
 		}
-		var items []TaskOptionBreakdownItem
+		items := make([]TaskOptionBreakdownItem, 0, len(currentOpts)+len(legacyOrder))
 		allocTotal := 0
 		for _, o := range currentOpts {
 			k := "id:" + o.ID
