@@ -2,6 +2,7 @@ import { Globe, HardDrive, Palette, ShieldCheck } from 'lucide-react'
 import { DQButton, DQCard, DQSegmented, PageHeader } from '@/components/dq'
 import { useAppStore, useT } from '@/stores/useAppStore'
 import type { AppearanceMode, AppLanguage } from '@/lib/api'
+import { AISettingsPanel } from './AISettingsPanel'
 
 export function SettingsPage() {
   const language = useAppStore((s) => s.language)
@@ -20,8 +21,10 @@ export function SettingsPage() {
       <div className="max-w-[664px] space-y-[22px] px-[22px] py-[16px]">
         <PageHeader
           title={t('设置', 'Settings')}
-          subtitle={t('通用、外观、存储与自部署状态', 'General, appearance, storage and server status')}
+          subtitle={t('通用、外观、AI 模型服务商与自部署状态', 'General, appearance, AI providers and server status')}
         />
+
+        <AISettingsPanel />
 
         <DQCard className="divide-y divide-dq-line text-[13px]">
           <div className="flex items-center justify-between gap-4 p-[18px]">

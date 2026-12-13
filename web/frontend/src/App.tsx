@@ -6,13 +6,13 @@ import { Sidebar } from '@/components/layout/Sidebar'
 import { GoalAndCategoryModals } from '@/features/goals/GoalModals'
 import { GoalsView } from '@/features/goals/GoalsView'
 import { LearningRecordsModal } from '@/features/history/LearningRecordsModal'
+import { InterviewView } from '@/features/interview/InterviewView'
 import { LeaveModal } from '@/features/leave/LeaveModal'
 import { LibraryView } from '@/features/library/LibraryView'
 import { QuickNoteAgentPromptModal } from '@/features/notes/QuickNoteAgentPromptModal'
 import { QuickNoteFloatingHost } from '@/features/notes/QuickNoteFloatingHost'
 import { QuickNotesView } from '@/features/notes/QuickNotesView'
 import { SettingsPage } from '@/features/settings/SettingsPage'
-import { PlaceholderRoutePage } from '@/features/shell/ShellPages'
 import { TaskActionModals } from '@/features/tasks/TaskActionModals'
 import { TaskEditorModal } from '@/features/tasks/TaskEditorModal'
 import { TaskListView } from '@/features/tasks/TaskListView'
@@ -189,7 +189,7 @@ export function App() {
 
           {(visited.interview || route.kind === 'interview') && (
             <KeepAlivePane visible={route.kind === 'interview'}>
-              <PlaceholderRoutePage kind="interview" />
+              <InterviewView />
             </KeepAlivePane>
           )}
 

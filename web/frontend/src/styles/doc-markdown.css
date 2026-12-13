@@ -36,6 +36,9 @@
   line-height: 1.66;
 }
 
+.w2o-doc-root.w2o-compact > :first-child { margin-top: 0; }
+.w2o-doc-root.w2o-compact > :last-child { margin-bottom: 0; }
+
 .w2o-doc-root h1,
 .w2o-doc-root h2,
 .w2o-doc-root h3,

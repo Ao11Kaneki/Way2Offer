@@ -11,10 +11,12 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Sparkles,
   Terminal,
   Trash2,
 } from 'lucide-react'
 import { DQButton, DQCard, DQIconButton, DQInput, DQTextarea } from '@/components/dq'
+import { interviewApi } from '@/lib/interviewApi'
 import { libraryApi } from '@/lib/libraryApi'
 import { questionLeetCodeSlug, type AlgorithmSolution, type BankQuestion } from '@/lib/libraryTypes'
 import { useAppStore } from '@/stores/useAppStore'
@@ -42,6 +44,7 @@ export function AlgorithmNotesSection({ question, readOnly = false }: AlgorithmN
   const [showACM, setShowACM] = useState(false)
   const [hideCode, setHideCode] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [genACM, setGenACM] = useState(false)
 
   const [editing, setEditing] = useState<{ mode: 'add' | 'edit'; solId?: string } | null>(null)
   const [draftName, setDraftName] = useState('')
@@ -353,9 +356,40 @@ export function AlgorithmNotesSection({ question, readOnly = false }: AlgorithmN
               </button>
             ) : showACM && !activeSol.acm_code?.trim() ? (
               <div className="flex flex-col items-center gap-2 rounded-[9px] border border-dashed border-dq-line bg-dq-canvas/50 py-6 text-[12px] text-dq-secondary">
-                <span>尚未填写此解法的 ACM 完整代码（Step 5 还将支持 AI 一键生成）。</span>
+                <span>尚未填写此解法的 ACM 完整代码。</span>
                 {!readOnly && (
-                  <DQButton onClick={() => startEdit(activeSol)}>手动填写 ACM 代码</DQButton>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <DQButton
+                      prominent
+                      disabled={genACM || !activeSol.code.trim()}
+                      icon={<Sparkles className="h-3.5 w-3.5" />}
+                      onClick={async () => {
+                        setGenACM(true)
+                        try {
+                          const res = await interviewApi.generateACMCode({
+                            title: question.title,
+                            methodName: activeSol.name,
+                            coreCode: activeSol.code,
+                            description: descHtml ? descHtml.replace(/<[^>]+>/g, ' ').slice(0, 1500) : '',
+                          })
+                          const nextList = solutions.map((s) =>
+                            s.id === activeSol.id ? { ...s, acm_code: res.acmCode } : s,
+                          )
+                          await run(
+                            () => libraryApi.updateQuestion(question.id, { solutions: nextList }),
+                            'AI 已生成并保存 ACM 代码',
+                          )
+                        } catch (e) {
+                          showToast(e instanceof Error ? e.message : '生成 ACM 代码失败', 'failure')
+                        } finally {
+                          setGenACM(false)
+                        }
+                      }}
+                    >
+                      {genACM ? 'AI 生成中…' : 'AI 生成 ACM 代码'}
+                    </DQButton>
+                    <DQButton onClick={() => startEdit(activeSol)}>手动填写 ACM 代码</DQButton>
+                  </div>
                 )}
               </div>
             ) : (

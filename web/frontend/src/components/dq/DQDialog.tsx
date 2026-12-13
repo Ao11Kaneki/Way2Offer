@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { X } from 'lucide-react'
 import { DQIconButton } from './DQButton'
@@ -37,7 +38,7 @@ export function DQDialog({
     return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
 
-  return (
+  const content = (
     <AnimatePresence>
       {open && (
         <div className="fixed inset-0 z-[90] flex items-center justify-center p-4">
@@ -82,4 +83,6 @@ export function DQDialog({
       )}
     </AnimatePresence>
   )
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content
 }

@@ -7,14 +7,16 @@ import (
 	"path"
 	"strings"
 
+	"way2offer-web/internal/ai"
 	"way2offer-web/internal/storage"
 )
 
-const AppVersion = "0.4.0-step4"
+const AppVersion = "0.5.0-step5"
 
 // Server exposes REST endpoints and serves the embedded React SPA.
 type Server struct {
 	store       *storage.Store
+	secrets     *ai.SecretStore
 	accessToken string
 	mux         *http.ServeMux
 }
@@ -22,6 +24,7 @@ type Server struct {
 func NewServer(store *storage.Store, accessToken string) (*Server, error) {
 	s := &Server{
 		store:       store,
+		secrets:     ai.NewSecretStore(store.DataDir),
 		accessToken: strings.TrimSpace(accessToken),
 		mux:         http.NewServeMux(),
 	}
@@ -137,6 +140,42 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/library/algorithms/hot100/toggle", s.requireAuth(s.handleToggleHot100))
 	s.mux.HandleFunc("POST /api/library/algorithms/hot100/refresh", s.requireAuth(s.handleRefreshHot100))
 	s.mux.HandleFunc("GET /api/library/algorithms/leetcode/{slug}", s.requireAuth(s.handleGetLeetCodeDescription))
+
+	// AI Multi-Provider Proxy & Encrypted Secrets
+	s.mux.HandleFunc("GET /api/ai/profiles", s.requireAuth(s.handleGetAIProfiles))
+	s.mux.HandleFunc("POST /api/ai/profiles", s.requireAuth(s.handleCreateAIProfile))
+	s.mux.HandleFunc("PUT /api/ai/profiles/{id}", s.requireAuth(s.handleUpdateAIProfile))
+	s.mux.HandleFunc("POST /api/ai/profiles/{id}/activate", s.requireAuth(s.handleActivateAIProfile))
+	s.mux.HandleFunc("DELETE /api/ai/profiles/{id}", s.requireAuth(s.handleDeleteAIProfile))
+	s.mux.HandleFunc("POST /api/ai/profiles/{id}/models", s.requireAuth(s.handleFetchAIModels))
+	s.mux.HandleFunc("POST /api/ai/profiles/{id}/test", s.requireAuth(s.handleTestAIProfile))
+	s.mux.HandleFunc("POST /api/ai/generate-acm", s.requireAuth(s.handleGenerateACMCode))
+
+	// Mock Interview Center, Direct Memorization, JDs, Free AI SSE & External Receipts
+	s.mux.HandleFunc("GET /api/interview/overview", s.requireAuth(s.handleGetInterviewOverview))
+	s.mux.HandleFunc("PUT /api/interview/config", s.requireAuth(s.handleUpdateCoachConfig))
+	s.mux.HandleFunc("POST /api/interview/jds", s.requireAuth(s.handleCreateJD))
+	s.mux.HandleFunc("PUT /api/interview/jds/{id}", s.requireAuth(s.handleUpdateJD))
+	s.mux.HandleFunc("DELETE /api/interview/jds/{id}", s.requireAuth(s.handleDeleteJD))
+	s.mux.HandleFunc("DELETE /api/interview/plans/{id}", s.requireAuth(s.handleDeletePlan))
+
+	s.mux.HandleFunc("POST /api/interview/sessions", s.requireAuth(s.handleStartBankSession))
+	s.mux.HandleFunc("POST /api/interview/sessions/{id}/answer", s.requireAuth(s.handleAnswerBankSession))
+	s.mux.HandleFunc("POST /api/interview/sessions/{id}/next", s.requireAuth(s.handleNextBankQuestion))
+	s.mux.HandleFunc("POST /api/interview/sessions/{id}/followup", s.requireAuth(s.handleAddBankFollowup))
+	s.mux.HandleFunc("POST /api/interview/sessions/{id}/finish", s.requireAuth(s.handleFinishBankSession))
+	s.mux.HandleFunc("DELETE /api/interview/sessions/{id}", s.requireAuth(s.handleDeleteBankSession))
+
+	s.mux.HandleFunc("POST /api/interview/memorizations", s.requireAuth(s.handleCreateMemorization))
+	s.mux.HandleFunc("DELETE /api/interview/memorizations/{id}", s.requireAuth(s.handleDeleteMemorization))
+
+	s.mux.HandleFunc("POST /api/interview/free/prompt", s.requireAuth(s.handleBuildFreePrompt))
+	s.mux.HandleFunc("POST /api/interview/free/sessions", s.requireAuth(s.handleCreateFreeSession))
+	s.mux.HandleFunc("POST /api/interview/free/sessions/{id}/stream", s.requireAuth(s.handleStreamFreeSession))
+	s.mux.HandleFunc("POST /api/interview/free/sessions/{id}/mastered", s.requireAuth(s.handleSetFreeQuestionMastered))
+	s.mux.HandleFunc("DELETE /api/interview/free/sessions/{id}", s.requireAuth(s.handleDeleteFreeSession))
+	s.mux.HandleFunc("POST /api/interview/external/preview-receipt", s.requireAuth(s.handlePreviewExternalReceipt))
+	s.mux.HandleFunc("POST /api/interview/external/import-receipt", s.requireAuth(s.handleImportExternalReceipt))
 
 	s.mux.Handle("/", s.spaHandler())
 }

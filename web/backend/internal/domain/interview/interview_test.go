@@ -1,0 +1,89 @@
+package interview
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"way2offer-web/internal/domain/library"
+)
+
+func TestSpacedRepetitionDueAndMakePlan(t *testing.T) {
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, loc)
+	twoDaysAgo := now.AddDate(0, 0, -2).Format(time.RFC3339)
+
+	// Interval progression: 85 -> step 1 (3d), 90 -> step 2 (7d), 50 -> step 0 (1d)
+	s85, s90, s50 := 85, 90, 50
+	if got := Interval([]PracticeRecord{{ReviewScore: &s85}}); got != 3 {
+		t.Fatalf("expected 3d after one >=80, got %d", got)
+	}
+	if got := Interval([]PracticeRecord{{ReviewScore: &s85}, {ReviewScore: &s90}}); got != 7 {
+		t.Fatalf("expected 7d after two >=80, got %d", got)
+	}
+	if got := Interval([]PracticeRecord{{ReviewScore: &s85}, {ReviewScore: &s50}}); got != 1 {
+		t.Fatalf("expected 1d after <60, got %d", got)
+	}
+
+	bank := library.Record{
+		"memorization_bank_ids": []any{"OF-001", "BG-001", "BG-002", "BG-003"},
+		"questions": []any{
+			map[string]any{"id": "OF-001", "section": "项目", "project_id": "p1", "title": "防超卖", "answer": "Lua+CAS", "priority": "重点高频"},
+			map[string]any{"id": "BG-001", "section": "八股", "topic": "Redis/缓存", "title": "缓存三大问题", "answer": "穿透击穿雪崩"},
+			map[string]any{"id": "BG-002", "section": "八股", "topic": "Redis/持久化", "title": "RDB与AOF", "answer": "快照与日志"},
+			map[string]any{"id": "BG-003", "section": "八股", "topic": "MySQL/锁", "title": "MVCC", "answer": "ReadView"},
+		},
+	}
+	sessions := []library.Record{
+		{
+			"session_id": "s1",
+			"status":     "finished",
+			"events": []any{
+				map[string]any{"event_id": "Q001", "question_id": "BG-001", "disposition": "answered", "score": float64(50), "asked_at": twoDaysAgo},
+			},
+		},
+	}
+
+	due := DueQuestions(bank, sessions, now, loc)
+	if len(due) != 1 || due[0].QuestionID != "BG-001" {
+		t.Fatalf("expected BG-001 due (score 50 -> 1d interval, asked 2d ago), got %+v", due)
+	}
+
+	plan := MakePlan(bank, sessions, PlanOptions{
+		Role:           "后端工程师",
+		Total:          4,
+		ReviewLimit:    2,
+		PracticalRatio: 0.5,
+	}, now, loc)
+	if len(plan.Items) != 4 || len(plan.Reviews) != 1 || plan.Items[0] != "OF-001" {
+		t.Fatalf("expected OF-001 first (项目 before 八股) and 1 review, got %+v", plan)
+	}
+}
+
+func TestGradePacketAndReceiptParser(t *testing.T) {
+	rawGrade := "```json\n{\"grades\":[{\"event_id\":\"Q001\",\"score\":88,\"feedback\":\"要点完整\",\"missed\":[\"未提边界\"],\"improved\":\"先说结论再补充边界\"}],\"summary\":\"整体扎实\"}\n```"
+	pkt, err := ParseAndValidateGradePacket(rawGrade, []string{"Q001"})
+	if err != nil || pkt.Grades[0].Score != 88 || pkt.Summary != "整体扎实" {
+		t.Fatalf("grade parse failed: %+v err=%v", pkt, err)
+	}
+
+	// Receipt with 10-point auto-scaling (7.5 -> 75, 8 -> 80) + trailing block stripping
+	rawReceipt := "## 模拟面试复盘报告\n\n综合表现不错。\n\n### 导入回执\n```way2offer-receipt\n{\"company\":\"字节跳动\",\"role\":\"后端\",\"round\":\"一面\",\"overall_score\":78,\"jd_match_score\":82,\"hire_recommendation\":\"推荐\",\"summary\":\"基础扎实\",\"questions\":[{\"title\":\"Redis 持久化\",\"topic\":\"八股\",\"score\":7.5,\"missed\":[\"AOF重写机制\"]}]}\n```"
+	parsed := ParseReceipt(rawReceipt)
+	if parsed.Format != "way2offerReceipt" || parsed.Company != "字节跳动" {
+		t.Fatalf("unexpected receipt parse: %+v", parsed)
+	}
+	if len(parsed.Summary.Questions) != 1 || *parsed.Summary.Questions[0].Score != 75 {
+		t.Fatalf("expected 10-point auto-scaled score 75, got %+v", parsed.Summary.Questions)
+	}
+	if strings.Contains(parsed.CleanMarkdown, "way2offer-receipt") {
+		t.Fatalf("expected receipt block stripped, got %q", parsed.CleanMarkdown)
+	}
+
+	// Markdown fallback without JSON block
+	mdOnly := "## 模拟面试复盘报告\n综合得分：84/100｜JD匹配度：90/100｜录用倾向：强烈推荐"
+	p2 := ParseReceipt(mdOnly)
+	if p2.Format != "markdownReport" || *p2.Summary.OverallScore != 84 || p2.Summary.HireRecommendation != "强烈推荐" {
+		t.Fatalf("markdown fallback failed: %+v", p2)
+	}
+}
