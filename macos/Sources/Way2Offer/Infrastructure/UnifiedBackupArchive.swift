@@ -93,7 +93,7 @@ enum UnifiedBackupArchive {
         interviewRoot: URL?,
         preferences: UnifiedBackupPreferences?,
         options: UnifiedBackupOptions = .full,
-        appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+        appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
     ) throws -> UnifiedBackupManifest {
         let fm = FileManager.default
         let staging = fm.temporaryDirectory.appendingPathComponent("Way2Offer-Export-\(UUID().uuidString)", isDirectory: true)

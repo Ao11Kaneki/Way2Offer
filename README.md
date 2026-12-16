@@ -2,7 +2,7 @@
   <img src="web/frontend/public/way2offer-icon.png" width="96" alt="Way2Offer 图标">
 </p>
 
-<h1 align="center">Way2Offer</h1>
+<h1 align="center">Way2Offer v1.0</h1>
 
 <p align="center"><strong>把做过的项目讲清楚，把面试中卡住的问题带回每天的练习。</strong></p>
 
