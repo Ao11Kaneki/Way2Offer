@@ -15,6 +15,8 @@ import (
 )
 
 type importBundleRequest struct {
+	WorkflowVersion   *int             `json:"workflow_version"`
+	Source            library.Record   `json:"source"`
 	DryRun            bool             `json:"dryRun"`
 	DuplicateStrategy string           `json:"duplicateStrategy"` // "skip" | "update" | "create"
 	AddToMemorization bool             `json:"addToMemorization"`
@@ -25,21 +27,25 @@ type importBundleRequest struct {
 }
 
 type importQuestionPreview struct {
-	Index            int      `json:"index"`
-	Title            string   `json:"title"`
-	Section          string   `json:"section"`
-	Topic            string   `json:"topic"`
-	Action           string   `json:"action"` // "add" | "update" | "skip" | "invalid"
-	MatchedID        string   `json:"matchedId,omitempty"`
-	MatchedDisplayID string   `json:"matchedDisplayId,omitempty"`
-	MatchedTitle     string   `json:"matchedTitle,omitempty"`
-	Score            float64  `json:"score,omitempty"`
-	Reason           string   `json:"reason,omitempty"`
+	Index            int     `json:"index"`
+	Title            string  `json:"title"`
+	Section          string  `json:"section"`
+	Topic            string  `json:"topic"`
+	Action           string  `json:"action"` // "add" | "update" | "skip" | "invalid"
+	MatchedID        string  `json:"matchedId,omitempty"`
+	MatchedDisplayID string  `json:"matchedDisplayId,omitempty"`
+	MatchedTitle     string  `json:"matchedTitle,omitempty"`
+	Score            float64 `json:"score,omitempty"`
+	Reason           string  `json:"reason,omitempty"`
 }
 
 func (s *Server) handleImportBundle(w http.ResponseWriter, r *http.Request) {
 	var req importBundleRequest
 	if !decodeBody(w, r, &req) {
+		return
+	}
+	if req.WorkflowVersion != nil || req.Source != nil {
+		writeJSON(w, 400, map[string]string{"error": "标准面经包请通过「导入面经」使用资料库 tools/library.py 预览并核验，不能按旧格式导入"})
 		return
 	}
 	strategy := strings.TrimSpace(req.DuplicateStrategy)
@@ -104,15 +110,15 @@ func (s *Server) handleImportBundle(w http.ResponseWriter, r *http.Request) {
 
 	if req.DryRun {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"dryRun":             true,
-			"addCount":           addCount,
-			"updateCount":        updateCount,
-			"skipCount":          skipCount,
-			"invalidCount":       invalidCount,
-			"projectsCount":      len(req.Projects),
-			"experiencesCount":   len(req.Experiences),
-			"hasPersonalReview":  len(req.PersonalInterview) > 0,
-			"previews":           previews,
+			"dryRun":            true,
+			"addCount":          addCount,
+			"updateCount":       updateCount,
+			"skipCount":         skipCount,
+			"invalidCount":      invalidCount,
+			"projectsCount":     len(req.Projects),
+			"experiencesCount":  len(req.Experiences),
+			"hasPersonalReview": len(req.PersonalInterview) > 0,
+			"previews":          previews,
 		})
 		return
 	}
@@ -193,7 +199,37 @@ func (s *Server) handleImportBundle(w http.ResponseWriter, r *http.Request) {
 						if ans := strings.TrimSpace(rawQ.Str("answer")); ans != "" {
 							qs[qi]["answer"] = ans
 						}
-						if fups := rawQ.Strings("follow_ups"); len(fups) > 0 {
+						if rawFups, ok := rawQ["followups"].([]any); ok && len(rawFups) > 0 {
+							if merge, _ := rawQ["merge_followups"].(bool); merge {
+								existing, _ := qs[qi]["followups"].([]any)
+								merged := append([]any{}, existing...)
+								seen := map[string]bool{}
+								for _, item := range merged {
+									if fm, ok := item.(map[string]any); ok {
+										if qText, ok := fm["q"].(string); ok {
+											seen[strings.ToLower(strings.TrimSpace(qText))] = true
+										}
+									}
+								}
+								for _, item := range rawFups {
+									if fm, ok := item.(map[string]any); ok {
+										if qText, ok := fm["q"].(string); ok {
+											key := strings.ToLower(strings.TrimSpace(qText))
+											if key != "" && seen[key] {
+												continue
+											}
+											if key != "" {
+												seen[key] = true
+											}
+										}
+									}
+									merged = append(merged, item)
+								}
+								qs[qi]["followups"] = merged
+							} else {
+								qs[qi]["followups"] = rawFups
+							}
+						} else if fups := rawQ.Strings("follow_ups"); len(fups) > 0 {
 							qs[qi]["follow_ups"] = toStrAnySlice(fups)
 						}
 						qs[qi]["updated_at"] = nowISO
@@ -204,6 +240,7 @@ func (s *Server) handleImportBundle(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			cp := rawQ.Clone()
+			delete(cp, "merge_followups")
 			sec := strings.TrimSpace(cp.StrFallback("section", "八股"))
 			cp["section"] = sec
 			cp["topic"] = strings.TrimSpace(cp.StrFallback("topic", "综合"))

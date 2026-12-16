@@ -173,7 +173,7 @@ struct InterviewQuestion: Identifiable, Sendable {
         !isDeprecated && (isAlgorithm ? !solutions.isEmpty : !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
     var followups: [(question: String, answer: String)] {
-        guard isScopedEntity else { return [] }
+        guard !isAlgorithm else { return [] }
         return (raw["followups"]?.list ?? []).compactMap { value in
             let q = value.text.isEmpty ? value.object.text("q") : value.text
             return q.isEmpty ? nil : (q, value.object.text("a"))
@@ -368,28 +368,66 @@ enum InterviewClock {
     }
 }
 
-struct PersonalInterviewItem: Equatable, Hashable, Sendable {
+struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
+    var id: String
     var rawQuestion: String
     var questionID: String
+    var linkedQuestionIDs: [String]
+    var projectIDs: [String]
+    var experienceIDs: [String]
     var note: String
 
-    init(rawQuestion: String, questionID: String, note: String = "") {
+    init(
+        id: String = UUID().uuidString,
+        rawQuestion: String,
+        questionID: String = "",
+        linkedQuestionIDs: [String]? = nil,
+        projectIDs: [String] = [],
+        experienceIDs: [String] = [],
+        note: String = ""
+    ) {
+        self.id = id
         self.rawQuestion = rawQuestion
-        self.questionID = questionID
+        var links = (linkedQuestionIDs ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let single = questionID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !single.isEmpty && !links.contains(single) { links.insert(single, at: 0) }
+        var dedupLinks: [String] = []
+        for qid in links where !dedupLinks.contains(qid) { dedupLinks.append(qid) }
+        self.linkedQuestionIDs = dedupLinks
+        self.questionID = dedupLinks.first ?? ""
+        self.projectIDs = Array(NSOrderedSet(array: projectIDs.filter { !$0.isEmpty })) as? [String] ?? projectIDs
+        self.experienceIDs = Array(NSOrderedSet(array: experienceIDs.filter { !$0.isEmpty })) as? [String] ?? experienceIDs
         self.note = note
     }
 
     init(raw: InterviewRecord) {
-        rawQuestion = raw.text("raw_question")
-        questionID = raw.text("question_id")
-        note = raw.text("note")
+        let rawID = raw.text("id")
+        let rq = raw.text("raw_question")
+        let qid = raw.text("question_id")
+        let links = raw.strings("linked_question_ids")
+        let pids = raw.strings("project_ids")
+        let eids = raw.strings("experience_ids")
+        let noteText = raw.text("note")
+        self.init(
+            id: rawID.isEmpty ? UUID().uuidString : rawID,
+            rawQuestion: rq,
+            questionID: qid,
+            linkedQuestionIDs: links.isEmpty ? nil : links,
+            projectIDs: pids,
+            experienceIDs: eids,
+            note: noteText
+        )
     }
 
     var record: InterviewRecord {
         var out: InterviewRecord = [
+            "id": .string(id),
             "raw_question": .string(rawQuestion),
-            "question_id": .string(questionID)
+            "question_id": .string(linkedQuestionIDs.first ?? "")
         ]
+        if !linkedQuestionIDs.isEmpty { out["linked_question_ids"] = .strings(linkedQuestionIDs) }
+        if !projectIDs.isEmpty { out["project_ids"] = .strings(projectIDs) }
+        if !experienceIDs.isEmpty { out["experience_ids"] = .strings(experienceIDs) }
         if !note.isEmpty { out["note"] = .string(note) }
         return out
     }
@@ -405,6 +443,9 @@ struct PersonalInterview: Identifiable, Equatable, Sendable {
     var date: String { raw.text("date").isEmpty ? raw.text("interview_date") : raw.text("date") }
     var result: String { raw.text("result") }
     var projectIDs: [String] { raw.strings("project_ids") }
+    var experienceIDs: [String] { raw.strings("experience_ids") }
+    var projectReviewStatus: String { raw.text("project_review_status").isEmpty ? "confirmed" : raw.text("project_review_status") }
+    var needsProjectReview: Bool { projectReviewStatus == "pending" }
     var notes: String { raw.text("notes") }
     var rawText: String { raw.text("raw_text") }
     var createdAt: String { raw.text("created_at") }

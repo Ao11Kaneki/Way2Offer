@@ -1,16 +1,7 @@
+import { copyText } from './interviewExport'
+import { InterviewSetupModal } from './InterviewSetupModal'
 import { useEffect, useMemo, useState } from 'react'
-import {
-  Check,
-  Copy,
-  Download,
-  FileText,
-  Pencil,
-  Play,
-  Plus,
-  Search,
-  Sparkles,
-  Trash2,
-} from 'lucide-react'
+import { Check, Copy, Download, FileText, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
 import {
   DQButton,
   DQCard,
@@ -36,278 +27,19 @@ export function InterviewModals() {
   return (
     <>
       {modal.kind === 'setup' && (
-        <InterviewSetupModal initialMode={modal.initialMode} onClose={() => setModal(null)} />
-      )}
-      {modal.kind === 'plans' && <SavedPlansModal onClose={() => setModal(null)} />}
-      {modal.kind === 'jds' && <JobDescriptionsModal onClose={() => setModal(null)} />}
-      {modal.kind === 'freeSetup' && (
-        <FreeAndExternalSetupModal
+        <InterviewSetupModal
+          initialMode={modal.initialMode}
+          initialSource={modal.initialSource}
           preselectedJdId={modal.preselectedJdId}
           onClose={() => setModal(null)}
         />
       )}
+      {modal.kind === 'jds' && <JobDescriptionsModal onClose={() => setModal(null)} />}
+      {modal.kind === 'freeSetup' && (
+        <FreeAndExternalSetupModal preselectedJdId={modal.preselectedJdId} onClose={() => setModal(null)} />
+      )}
       {modal.kind === 'importReceipt' && <ExternalReceiptImportModal onClose={() => setModal(null)} />}
     </>
-  )
-}
-
-function InterviewSetupModal({
-  initialMode,
-  onClose,
-}: {
-  initialMode: 'interview' | 'memorization'
-  onClose: () => void
-}) {
-  const overview = useInterviewStore((s) => s.overview)
-  const run = useInterviewStore((s) => s.run)
-  const setActiveBankSessionId = useInterviewStore((s) => s.setActiveBankSessionId)
-  const openHistoryItem = useInterviewStore((s) => s.openHistoryItem)
-  const snapshot = useLibraryStore((s) => s.snapshot)
-
-  const [mode, setMode] = useState<'interview' | 'memorization'>(initialMode)
-  const [role, setRole] = useState(String(overview?.config.default_role || '后端工程师'))
-  const [planSource, setPlanSource] = useState<'daily' | 'plan'>('daily')
-  const [planId, setPlanId] = useState(overview?.plans[0]?.id ?? '')
-  const [sections, setSections] = useState<string[]>(
-    initialMode === 'memorization' ? ['实习/正职', '项目', '八股', '算法'] : ['实习/正职', '项目', '八股'],
-  )
-  const [total, setTotal] = useState(String(overview?.config.questions_per_session || 12))
-  const [reviewLimit, setReviewLimit] = useState('4')
-  const [ratioPct, setRatioPct] = useState('50')
-
-  const sectionOpts = mode === 'memorization' ? ['实习/正职', '项目', '八股', '算法'] : ['实习/正职', '项目', '八股']
-  const toggleSection = (s: string) =>
-    setSections((prev) => (prev.includes(s) ? prev.filter((x) => x !== s) : [...prev, s]))
-
-  const handleStart = async () => {
-    const tNum = Math.max(1, Math.min(100, parseInt(total, 10) || 12))
-    const rNum = Math.max(0, Math.min(100, parseInt(reviewLimit, 10) || 0))
-    const ratio = Math.max(0, Math.min(100, parseInt(ratioPct, 10) || 50)) / 100
-    const activeSections = sections.filter((s) => sectionOpts.includes(s))
-
-    if (mode === 'memorization') {
-      const ov = await run(
-        () =>
-          interviewApi.createMemorization({
-            role,
-            planId: planSource === 'plan' ? planId : '',
-            sections: activeSections,
-            total: tNum,
-            reviewLimit: rNum,
-            practicalRatio: ratio,
-          }),
-        '已生成当日背诵清单',
-      )
-      if (ov?.memorizationId) {
-        onClose()
-        openHistoryItem(`mem:${ov.memorizationId}`)
-      }
-      return
-    }
-
-    const ov = await run(
-      () =>
-        interviewApi.startBankSession({
-          role,
-          mode: planSource,
-          planId: planSource === 'plan' ? planId : '',
-          sections: activeSections,
-          total: tNum,
-          reviewLimit: rNum,
-          practicalRatio: ratio,
-          savePlan: true,
-        }),
-      '模拟面试已开始',
-    )
-    if (ov?.sessionId) {
-      onClose()
-      setActiveBankSessionId(ov.sessionId)
-    }
-  }
-
-  return (
-    <DQDialog
-      open
-      title={mode === 'interview' ? '配置知识库模拟面试' : '生成直接背诵清单'}
-      onClose={onClose}
-      width={540}
-      canvasBody
-      footer={
-        <>
-          <DQButton onClick={onClose}>取消</DQButton>
-          <DQButton prominent icon={<Play className="h-3.5 w-3.5" />} onClick={() => void handleStart()}>
-            {mode === 'interview' ? '开始模拟面试' : '生成背诵清单'}
-          </DQButton>
-        </>
-      }
-    >
-      <div className="space-y-4">
-        <DQSegmented<'interview' | 'memorization'>
-          fill
-          value={mode}
-          onChange={setMode}
-          options={[
-            { value: 'interview', title: '知识库面试' },
-            { value: 'memorization', title: '直接背诵' },
-          ]}
-        />
-
-        <div className="rounded-[10px] border border-dq-line bg-dq-soft/55 px-3 py-2 text-[12px] text-dq-accent">
-          {(snapshot?.bank.memorization_bank_ids?.length ?? 0) > 0
-            ? `当前优先从背诵题库（${snapshot?.bank.memorization_bank_ids.length} 题）出题`
-            : `背诵题库为空，将从全部已准备题库（${snapshot?.bank.questions.length ?? 0} 题）出题`}
-        </div>
-
-        <div>
-          <FieldLabel>目标岗位</FieldLabel>
-          <DQInput value={role} onChange={(e) => setRole(e.target.value)} placeholder="后端工程师" />
-        </div>
-
-        {(overview?.plans?.length ?? 0) > 0 && (
-          <div className="space-y-2">
-            <FieldLabel>出卷方式</FieldLabel>
-            <DQSegmented<'daily' | 'plan'>
-              value={planSource}
-              onChange={setPlanSource}
-              options={[
-                { value: 'daily', title: '每日智能出卷' },
-                { value: 'plan', title: '使用已存试卷' },
-              ]}
-            />
-            {planSource === 'plan' && (
-              <select
-                value={planId}
-                onChange={(e) => setPlanId(e.target.value)}
-                className="w-full rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2 text-[12.5px] text-dq-ink outline-none"
-              >
-                {(overview?.plans ?? []).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
-        )}
-
-        {planSource === 'daily' && (
-          <>
-            <div>
-              <FieldLabel>考察板块</FieldLabel>
-              <div className="flex flex-wrap gap-1.5">
-                {sectionOpts.map((sec) => {
-                  const on = sections.includes(sec)
-                  return (
-                    <button
-                      key={sec}
-                      type="button"
-                      onClick={() => toggleSection(sec)}
-                      className={`rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer transition-colors ${
-                        on
-                          ? 'bg-dq-accent-fill text-white'
-                          : 'border border-dq-line bg-dq-surface text-dq-ink hover:bg-dq-hover'
-                      }`}
-                    >
-                      {sec}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2.5">
-              <div>
-                <FieldLabel>目标题量</FieldLabel>
-                <DQInput
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={total}
-                  onChange={(e) => setTotal(e.target.value)}
-                  className="dq-tabular"
-                />
-              </div>
-              <div>
-                <FieldLabel>到期复述上限</FieldLabel>
-                <DQInput
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={reviewLimit}
-                  onChange={(e) => setReviewLimit(e.target.value)}
-                  className="dq-tabular"
-                />
-              </div>
-              <div>
-                <FieldLabel>项目/经历占比 %</FieldLabel>
-                <DQInput
-                  type="number"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={ratioPct}
-                  onChange={(e) => setRatioPct(e.target.value)}
-                  className="dq-tabular"
-                />
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-    </DQDialog>
-  )
-}
-
-function SavedPlansModal({ onClose }: { onClose: () => void }) {
-  const overview = useInterviewStore((s) => s.overview)
-  const run = useInterviewStore((s) => s.run)
-  const setActiveBankSessionId = useInterviewStore((s) => s.setActiveBankSessionId)
-  const plans = overview?.plans ?? []
-
-  return (
-    <DQDialog open title={`已存试卷（${plans.length}）`} onClose={onClose} width={500} canvasBody>
-      {plans.length === 0 ? (
-        <div className="py-10 text-center text-[13px] text-dq-secondary">
-          暂无已存试卷，发起每日模拟面试时会自动保存试卷。
-        </div>
-      ) : (
-        <div className="space-y-2">
-          {plans.map((p) => (
-            <DQCard key={p.id} radius={10} className="flex items-center justify-between gap-2 p-3">
-              <div className="min-w-0">
-                <div className="truncate text-[13px] font-semibold text-dq-ink">{p.title}</div>
-                <div className="dq-tabular text-[11px] text-dq-secondary">
-                  {p.items.length} 题 · 复述 {p.reviews.length} 题
-                </div>
-              </div>
-              <div className="flex items-center gap-1">
-                <DQButton
-                  prominent
-                  onClick={async () => {
-                    const ov = await run(
-                      () => interviewApi.startBankSession({ mode: 'plan', planId: p.id }),
-                      '已按此试卷开始模拟面试',
-                    )
-                    if (ov?.sessionId) {
-                      onClose()
-                      setActiveBankSessionId(ov.sessionId)
-                    }
-                  }}
-                >
-                  开考
-                </DQButton>
-                <DQIconButton
-                  onClick={() => void run(() => interviewApi.deletePlan(p.id), '已删除试卷')}
-                  title="删除试卷"
-                >
-                  <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
-                </DQIconButton>
-              </div>
-            </DQCard>
-          ))}
-        </div>
-      )}
-    </DQDialog>
   )
 }
 
@@ -339,14 +71,11 @@ function JobDescriptionsModal({ onClose }: { onClose: () => void }) {
     )
   }, [jds, query])
 
-  const activeJD: JobDescription | null =
-    jds.find((j) => j.id === selectedId) ?? filtered[0] ?? null
+  const activeJD: JobDescription | null = jds.find((j) => j.id === selectedId) ?? filtered[0] ?? null
 
   const linkedSessions = (jd: JobDescription) =>
     freeSessions.filter(
-      (s) =>
-        s.jobDescriptionID === jd.id ||
-        (jd.company && s.companyName === jd.company && s.role === jd.role),
+      (s) => s.jobDescriptionID === jd.id || (jd.company && s.companyName === jd.company && s.role === jd.role),
     )
 
   const startNew = () => {
@@ -367,10 +96,7 @@ function JobDescriptionsModal({ onClose }: { onClose: () => void }) {
     if (!role.trim() || !content.trim()) return
     const ov =
       editing === 'edit' && activeJD
-        ? await run(
-            () => interviewApi.updateJD(activeJD.id, { company, role, content }),
-            '已更新岗位 JD',
-          )
+        ? await run(() => interviewApi.updateJD(activeJD.id, { company, role, content }), '已更新岗位 JD')
         : await run(() => interviewApi.createJD({ company, role, content }), '已保存岗位 JD')
     if (ov) {
       if (ov.savedJdId) setSelectedId(ov.savedJdId)
@@ -418,8 +144,12 @@ function JobDescriptionsModal({ onClose }: { onClose: () => void }) {
                     }`}
                   >
                     <div className="truncate text-[13px] font-semibold">{jdDisplayTitle(jd)}</div>
-                    <div className={`dq-tabular mt-0.5 flex items-center justify-between text-[10.5px] ${sel ? 'text-white/80' : 'text-dq-secondary'}`}>
-                      <span>{jd.content.length} 字 · {jd.updatedAt.slice(0, 10)}</span>
+                    <div
+                      className={`dq-tabular mt-0.5 flex items-center justify-between text-[10.5px] ${sel ? 'text-white/80' : 'text-dq-secondary'}`}
+                    >
+                      <span>
+                        {jd.content.length} 字 · {jd.updatedAt.slice(0, 10)}
+                      </span>
                       {count > 0 && <span>{count} 场面试</span>}
                     </div>
                   </button>
@@ -438,12 +168,20 @@ function JobDescriptionsModal({ onClose }: { onClose: () => void }) {
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <FieldLabel>目标公司（选填）</FieldLabel>
-                  <DQInput value={company} onChange={(e) => setCompany(e.target.value)} placeholder="如：字节跳动" />
+                  <FieldLabel>目标公司（可选）</FieldLabel>
+                  <DQInput
+                    value={company}
+                    onChange={(e) => setCompany(e.target.value)}
+                    placeholder="如：字节跳动"
+                  />
                 </div>
                 <div>
                   <FieldLabel>目标岗位</FieldLabel>
-                  <DQInput value={role} onChange={(e) => setRole(e.target.value)} placeholder="如：后端研发工程师" />
+                  <DQInput
+                    value={role}
+                    onChange={(e) => setRole(e.target.value)}
+                    placeholder="如：后端研发工程师"
+                  />
                 </div>
               </div>
               <div className="flex flex-1 flex-col">
@@ -486,6 +224,19 @@ function JobDescriptionsModal({ onClose }: { onClose: () => void }) {
                     编辑
                   </DQButton>
                   <DQButton
+                    icon={<FileText className="h-3.5 w-3.5" />}
+                    onClick={() =>
+                      setModal({
+                        kind: 'setup',
+                        initialMode: 'memorization',
+                        initialSource: 'jd',
+                        preselectedJdId: activeJD.id,
+                      })
+                    }
+                  >
+                    背诵试卷
+                  </DQButton>
+                  <DQButton
                     prominent
                     icon={<Sparkles className="h-3.5 w-3.5" />}
                     onClick={() => setModal({ kind: 'freeSetup', preselectedJdId: activeJD.id })}
@@ -493,7 +244,10 @@ function JobDescriptionsModal({ onClose }: { onClose: () => void }) {
                     用此 JD 开始自由面试
                   </DQButton>
                   <DQIconButton
-                    onClick={() => void run(() => interviewApi.deleteJD(activeJD.id), '已删除 JD')}
+                    onClick={() => {
+                      if (confirm('删除该岗位 JD？'))
+                        void run(() => interviewApi.deleteJD(activeJD.id), '已删除 JD')
+                    }}
                     title="删除 JD"
                   >
                     <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
@@ -564,12 +318,13 @@ function FreeAndExternalSetupModal({
   const [company, setCompany] = useState(initialJD?.company ?? '')
   const [role, setRole] = useState(initialJD?.role ?? String(overview?.config.default_role || '后端工程师'))
   const [round, setRound] = useState('firstRound')
-  const [topics, setTopics] = useState<string[]>(['project', 'fundamentals', 'systemDesign'])
+  const [topics, setTopics] = useState<string[]>(['project', 'fundamentals'])
   const [qCount, setQCount] = useState(8)
   const [followupDepth, setFollowupDepth] = useState('standard')
   const [feedbackMode, setFeedbackMode] = useState('endSummary')
   const [pressureVerify, setPressureVerify] = useState(false)
-  const [resumeId, setResumeId] = useState(resumes[0]?.id ?? '')
+  const readable = resumes.filter((r) => ['md', 'markdown', 'txt'].includes(r.file_extension.toLowerCase()))
+  const [resumeId, setResumeId] = useState(readable[0]?.id ?? '')
   const [jdId, setJdId] = useState(initialJD?.id ?? '')
   const [jdText, setJdText] = useState(initialJD?.content ?? '')
   const [projectIds, setProjectIds] = useState<string[]>(projects.map((p) => p.id))
@@ -577,10 +332,20 @@ function FreeAndExternalSetupModal({
 
   const [prompt, setPrompt] = useState('')
   const [copied, setCopied] = useState(false)
+  const [jdManagerOpen, setJdManagerOpen] = useState(false)
 
-  const hasModel = (aiProfiles?.profiles?.length ?? 0) > 0
+  const [profileId, setProfileId] = useState(aiProfiles?.activeID || aiProfiles?.profiles[0]?.id || '')
+  const profile = aiProfiles?.profiles.find((p) => p.id === profileId)
+  const hasModel = !!profile?.model.trim() && !!profile?.endpoint.trim()
+  const [testing, setTesting] = useState(false)
+  const [testMessage, setTestMessage] = useState('')
+  const [starting, setStarting] = useState(false)
+  const [promptError, setPromptError] = useState('')
+  const [resumeSource, setResumeSource] = useState<'inApp' | 'manualUpload'>('inApp')
 
   useEffect(() => {
+    let cancelled = false
+    setPrompt('')
     const timer = window.setTimeout(() => {
       interviewApi
         .buildFreePrompt({
@@ -592,33 +357,73 @@ function FreeAndExternalSetupModal({
           followupDepth,
           feedbackMode,
           pressureVerify,
-          resumeId,
-          jobDescriptionId: jdId,
+          resumeId: resumeSource === 'inApp' ? resumeId : '',
+          jobDescriptionId: jdId === 'manual' ? '' : jdId,
           jobDescription: jdText,
           projectIds,
           experienceIds,
         })
-        .then((res) => setPrompt(res.prompt))
-        .catch(() => {})
+        .then((res) => {
+          if (!cancelled) {
+            setPrompt(res.prompt)
+            setPromptError('')
+          }
+        })
+        .catch((e) => {
+          if (!cancelled) {
+            setPrompt('')
+            setPromptError(e instanceof Error ? e.message : '无法生成提示词')
+          }
+        })
     }, 180)
-    return () => window.clearTimeout(timer)
-  }, [company, role, round, topics, qCount, followupDepth, feedbackMode, pressureVerify, resumeId, jdId, jdText, projectIds, experienceIds])
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [
+    company,
+    role,
+    round,
+    topics,
+    qCount,
+    followupDepth,
+    feedbackMode,
+    pressureVerify,
+    resumeId,
+    jdId,
+    jdText,
+    projectIds,
+    experienceIds,
+    resumeSource,
+  ])
 
   const toggle = (list: string[], id: string, setter: (v: string[]) => void) =>
     setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id])
 
   const handleCopyExternal = async () => {
     if (!prompt) return
-    await navigator.clipboard.writeText(prompt)
+    if (jdText.trim() && jdId === 'manual') {
+      const ov = await run(() => interviewApi.createJD({ company, role, content: jdText }))
+      if (!ov) return
+      setJdId(ov.savedJdId ?? 'manual')
+    }
+    if (!(await copyText(prompt, '已复制面试提示词'))) return
     setCopied(true)
-    showToast('已复制外部 AI 面试提示词（完成后可点「导入外部回执」）', 'success')
+
     window.setTimeout(() => setCopied(false), 1800)
   }
 
   const handleStartInApp = async () => {
+    if (starting) return
+    if (!topics.length) {
+      showToast('请至少选择一个面试内容', 'failure')
+      return
+    }
+    setStarting(true)
     const ov = await run(
       () =>
         interviewApi.createFreeSession({
+          profileId,
           company,
           role,
           round,
@@ -627,14 +432,15 @@ function FreeAndExternalSetupModal({
           followupDepth,
           feedbackMode,
           pressureVerify,
-          resumeId,
-          jobDescriptionId: jdId,
+          resumeId: resumeSource === 'inApp' ? resumeId : '',
+          jobDescriptionId: jdId === 'manual' ? '' : jdId,
           jobDescription: jdText,
           projectIds,
           experienceIds,
         }),
       '自由 AI 面试已开启',
     )
+    setStarting(false)
     if (ov?.freeSession?.id) {
       onClose()
       setActiveFreeSessionId(ov.freeSession.id)
@@ -642,18 +448,26 @@ function FreeAndExternalSetupModal({
   }
 
   return (
+    <>
     <DQDialog
       open
-      title="配置自由 AI 面试（直连流式 / 外部 AI 通用）"
+      title="自由 AI 模拟面试"
       onClose={onClose}
-      width={920}
+      width={900}
+      maxHeight="min(700px, 92dvh)"
       canvasBody
       footer={
-        <>
-          <DQButton icon={<Download className="h-3.5 w-3.5" />} onClick={() => setModal({ kind: 'importReceipt' })}>
+        <div className="flex w-full flex-wrap items-center gap-2">
+          <DQButton onClick={onClose}>关闭</DQButton>
+          <span className="flex-1" />
+          <DQButton
+            icon={<Download className="h-3.5 w-3.5" />}
+            onClick={() => setModal({ kind: 'importReceipt' })}
+          >
             导入外部回执
           </DQButton>
           <DQButton
+            disabled={!prompt || !!promptError || !topics.length}
             icon={copied ? <Check className="h-3.5 w-3.5 text-dq-success" /> : <Copy className="h-3.5 w-3.5" />}
             onClick={() => void handleCopyExternal()}
           >
@@ -661,23 +475,73 @@ function FreeAndExternalSetupModal({
           </DQButton>
           <DQButton
             prominent
-            disabled={!hasModel}
-            title={hasModel ? '使用当前默认 AI 模型流式对话' : '请先在「设置」中配置至少一个 AI 模型'}
+            disabled={!hasModel || !topics.length || starting || resumeSource === 'manualUpload'}
+            title={hasModel ? '使用所选模型流式对话' : '请先在「设置」中配置至少一个 AI 模型'}
             icon={<Sparkles className="h-3.5 w-3.5" />}
             onClick={() => void handleStartInApp()}
           >
-            {hasModel ? '在软件内开始面试' : '请先在设置中配置 AI 模型'}
+            在软件内开始面试
           </DQButton>
-        </>
+        </div>
       }
     >
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-[360px_1fr]">
+      <div className="grid gap-4 md:h-[min(536px,70dvh)] md:grid-cols-[minmax(320px,43%)_minmax(0,1fr)]">
         {/* Left Config */}
-        <div className="space-y-3">
+        <div className="min-w-0 min-h-0 space-y-3 md:overflow-y-auto md:pr-1">
+          <DQCard radius={10} className="space-y-2 p-3">
+            <div className="flex items-center justify-between text-[12px] text-dq-secondary">
+              软件内直连模型
+              <button
+                className="cursor-pointer text-dq-accent"
+                onClick={() => {
+                  onClose()
+                  useAppStore.getState().setRoute({ kind: 'settings' })
+                }}
+              >
+                管理模型配置…
+              </button>
+            </div>
+            <select
+              aria-label="面试模型"
+              value={profileId}
+              className="max-w-full rounded-md bg-dq-soft px-2 py-1 text-dq-accent"
+              onChange={(e) => {
+                setProfileId(e.target.value)
+                setTestMessage('')
+              }}
+            >
+              {!aiProfiles?.profiles.length && <option value="">尚未配置模型</option>}
+              {aiProfiles?.profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <div className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate text-[12px]">{profile?.model || '—'}</span>
+              <DQButton
+                disabled={!hasModel || testing}
+                onClick={async () => {
+                  setTesting(true)
+                  try {
+                    const result = await interviewApi.testAIProfile(profileId)
+                    setTestMessage('连接成功 · ' + result.latencyMs + ' ms')
+                  } catch (e) {
+                    setTestMessage(e instanceof Error ? e.message : '连接失败')
+                  } finally {
+                    setTesting(false)
+                  }
+                }}
+              >
+                {testing ? '测试中…' : '测试连接'}
+              </DQButton>
+            </div>
+            {testMessage && <div className="break-words text-[11px] text-dq-secondary">{testMessage}</div>}
+          </DQCard>
           <DQCard radius={10} className="space-y-2.5 p-3">
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <FieldLabel>目标公司（选填）</FieldLabel>
+                <FieldLabel>目标公司（可选）</FieldLabel>
                 <DQInput value={company} onChange={(e) => setCompany(e.target.value)} placeholder="字节跳动" />
               </div>
               <div>
@@ -687,48 +551,77 @@ function FreeAndExternalSetupModal({
             </div>
 
             <div>
+              <div className="flex items-center justify-between">
+                <FieldLabel>岗位 JD（可选）</FieldLabel>
+                <button type="button" className="text-[11px] text-dq-accent cursor-pointer" onClick={() => setJdManagerOpen(true)}>
+                  管理 JD…
+                </button>
+              </div>
+
+              <select
+                value={jdId}
+                onChange={(e) => {
+                  const id = e.target.value
+                  setJdId(id)
+                  const found = jds.find((j) => j.id === id)
+                  if (!found) setJdText('')
+                  if (found) {
+                    setJdText(found.content)
+                    if (found.company) setCompany(found.company)
+                    if (found.role) setRole(found.role)
+                  }
+                }}
+                className="mb-1.5 w-full rounded-[8px] border border-dq-line bg-dq-canvas px-2.5 py-1.5 text-[12px] text-dq-ink outline-none"
+              >
+                <option value="">不附加 JD</option>
+                <option value="manual">手动粘贴…</option>
+                {jds.map((j) => (
+                  <option key={j.id} value={j.id}>
+                    {jdDisplayTitle(j)}
+                  </option>
+                ))}
+              </select>
+              {jdId === 'manual' && (
+                <DQTextarea
+                  rows={3}
+                  value={jdText}
+                  onChange={(e) => {
+                    setJdText(e.target.value)
+                  }}
+                  placeholder="粘贴目标岗位 JD，面试官将做 JD × 简历交叉提问…"
+                />
+              )}
+            </div>
+
+            <div>
               <FieldLabel>面试轮次</FieldLabel>
               <DQSegmented
                 fill
                 value={round}
                 onChange={setRound}
                 options={[
-                  { value: 'firstRound', title: '一面' },
-                  { value: 'secondRound', title: '二面' },
-                  { value: 'pressure', title: '压力面' },
-                  { value: 'coaching', title: '引导' },
+                  { value: 'firstRound', title: '技术一面' },
+                  { value: 'secondRound', title: '技术二面' },
+                  { value: 'pressure', title: '压力深挖' },
+                  { value: 'coaching', title: '温和引导' },
                 ]}
               />
             </div>
 
-            <div>
-              <FieldLabel>考察模块</FieldLabel>
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  ['project', '项目深挖'],
-                  ['fundamentals', '八股基础'],
-                  ['systemDesign', '系统设计'],
-                  ['algorithm', '手撕算法'],
-                ].map(([k, label]) => {
-                  const on = topics.includes(k)
-                  return (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => toggle(topics, k, setTopics)}
-                      className={`rounded-full px-2.5 py-1 text-[11.5px] cursor-pointer ${
-                        on ? 'bg-dq-accent-fill text-white' : 'bg-dq-canvas text-dq-ink hover:bg-dq-hover'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  )
-                })}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[12px] text-dq-secondary">
+                题目数量
+                <input
+                  aria-label="自由面试题数"
+                  type="number"
+                  min={3}
+                  max={30}
+                  className="w-16 rounded-md bg-dq-canvas px-2 py-1 text-right text-dq-ink"
+                  value={qCount}
+                  onChange={(e) => setQCount(Number(e.target.value))}
+                  onBlur={() => setQCount(Math.min(30, Math.max(3, Math.round(qCount) || 8)))}
+                />
               </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-2">
-              <FieldLabel>总题数</FieldLabel>
               <div className="flex items-center gap-1">
                 {[5, 8, 12, 15].map((n) => (
                   <button
@@ -736,12 +629,39 @@ function FreeAndExternalSetupModal({
                     type="button"
                     onClick={() => setQCount(n)}
                     className={`dq-tabular rounded-full px-2.5 py-0.5 text-[11.5px] cursor-pointer ${
-                      qCount === n ? 'bg-dq-accent-fill text-white' : 'bg-dq-canvas text-dq-secondary hover:bg-dq-hover'
+                      qCount === n
+                        ? 'bg-dq-accent-fill text-white'
+                        : 'bg-dq-canvas text-dq-secondary hover:bg-dq-hover'
                     }`}
                   >
                     {n} 题
                   </button>
                 ))}
+              </div>
+            </div>
+
+            <div>
+              <FieldLabel>面试内容（至少 1 项）</FieldLabel>
+              <div className="grid grid-cols-2 gap-1.5">
+                {[
+                  ['project', '项目深挖'],
+                  ['fundamentals', '八股基础'],
+                  ['systemDesign', '场景与系统设计'],
+                  ['algorithm', '手撕算法'],
+                ].map(([k, label]) => {
+                  const on = topics.includes(k)
+                  return (
+                    <label key={k} className="flex items-center gap-1.5 text-[12px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        className="size-3.5 accent-dq-accent"
+                        checked={on}
+                        onChange={() => toggle(topics, k, setTopics)}
+                      />
+                      {label}
+                    </label>
+                  )
+                })}
               </div>
             </div>
 
@@ -772,62 +692,36 @@ function FreeAndExternalSetupModal({
             </div>
 
             <div className="flex items-center justify-between pt-0.5">
-              <span className="text-[12px] text-dq-secondary">开启压力验真（反问压测细节）</span>
+              <span className="text-[12px] text-dq-secondary">开启压力验真</span>
               <DQSwitch checked={pressureVerify} onChange={setPressureVerify} />
             </div>
           </DQCard>
 
           <DQCard radius={10} className="space-y-2.5 p-3">
             <div>
-              <FieldLabel>关联个人简历（可选）</FieldLabel>
+              <FieldLabel>简历来源</FieldLabel>
+              <DQSegmented
+                fill
+                value={resumeSource}
+                onChange={setResumeSource}
+                options={[
+                  { value: 'inApp', title: '软件内简历' },
+                  { value: 'manualUpload', title: '自行上传给外部 AI' },
+                ]}
+              />
               <select
+                disabled={resumeSource === 'manualUpload'}
                 value={resumeId}
                 onChange={(e) => setResumeId(e.target.value)}
                 className="w-full rounded-[8px] border border-dq-line bg-dq-canvas px-2.5 py-1.5 text-[12px] text-dq-ink outline-none"
               >
                 <option value="">不附带简历</option>
                 {resumes.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.title} ({r.file_extension.toUpperCase()})
+                  <option disabled={!readable.includes(r)} key={r.id} value={r.id}>
+                    {r.title} ({r.file_extension.toUpperCase()}){!readable.includes(r) && ' · 需外部上传'}
                   </option>
                 ))}
               </select>
-            </div>
-
-            <div>
-              <FieldLabel>关联岗位 JD（可选）</FieldLabel>
-              {jds.length > 0 && (
-                <select
-                  value={jdId}
-                  onChange={(e) => {
-                    const id = e.target.value
-                    setJdId(id)
-                    const found = jds.find((j) => j.id === id)
-                    if (found) {
-                      setJdText(found.content)
-                      if (found.company) setCompany(found.company)
-                      if (found.role) setRole(found.role)
-                    }
-                  }}
-                  className="mb-1.5 w-full rounded-[8px] border border-dq-line bg-dq-canvas px-2.5 py-1.5 text-[12px] text-dq-ink outline-none"
-                >
-                  <option value="">手动粘贴或留空…</option>
-                  {jds.map((j) => (
-                    <option key={j.id} value={j.id}>
-                      {jdDisplayTitle(j)}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <DQTextarea
-                rows={3}
-                value={jdText}
-                onChange={(e) => {
-                  setJdText(e.target.value)
-                  setJdId('')
-                }}
-                placeholder="粘贴目标岗位 JD，面试官将做 JD × 简历交叉提问…"
-              />
             </div>
 
             {projects.length > 0 && (
@@ -879,17 +773,19 @@ function FreeAndExternalSetupModal({
         </div>
 
         {/* Right Live Prompt Preview */}
-        <div className="flex min-h-[460px] flex-col rounded-[10px] border border-dq-line bg-dq-surface p-3">
+        <div className="flex min-w-0 min-h-0 flex-col rounded-[10px] border border-dq-line bg-dq-surface p-3">
           <div className="mb-2 flex items-center justify-between gap-3 text-[12px] font-semibold text-dq-secondary">
-            <span className="min-w-0 truncate">系统面试指令预览（含 way2offer-receipt 自动回执协议）</span>
+            <span className="min-w-0 truncate">实时提示词预览</span>
             <span className="dq-tabular shrink-0 whitespace-nowrap text-[11px]">{prompt.length} 字</span>
           </div>
-          <pre className="min-h-0 flex-1 overflow-auto rounded-[8px] bg-dq-canvas p-3 font-mono text-[11.5px] leading-[1.6] text-dq-ink whitespace-pre-wrap">
-            {prompt}
+          <pre className="min-h-48 md:min-h-0 max-h-[55vh] md:max-h-none flex-1 overflow-auto break-words rounded-[8px] bg-dq-canvas p-3 font-sans text-[12px] leading-[1.6] text-dq-ink whitespace-pre-wrap">
+            {promptError || prompt}
           </pre>
         </div>
       </div>
     </DQDialog>
+    {jdManagerOpen && <JobDescriptionsModal onClose={() => setJdManagerOpen(false)} />}
+    </>
   )
 }
 
@@ -909,6 +805,7 @@ function ExternalReceiptImportModal({ onClose }: { onClose: () => void }) {
   const [parsed, setParsed] = useState<ParsedReceipt | null>(null)
 
   useEffect(() => {
+    let cancelled = false
     if (!rawText.trim()) {
       setParsed(null)
       return
@@ -917,6 +814,7 @@ function ExternalReceiptImportModal({ onClose }: { onClose: () => void }) {
       interviewApi
         .previewExternalReceipt(rawText)
         .then((res) => {
+          if (cancelled) return
           setParsed(res.parsed)
           if (res.parsed.company && !company.trim()) setCompany(res.parsed.company)
           if (res.parsed.role) setRole(res.parsed.role)
@@ -925,7 +823,10 @@ function ExternalReceiptImportModal({ onClose }: { onClose: () => void }) {
         })
         .catch(() => {})
     }, 220)
-    return () => window.clearTimeout(timer)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
   }, [rawText])
 
   const handleImport = async () => {
@@ -959,7 +860,12 @@ function ExternalReceiptImportModal({ onClose }: { onClose: () => void }) {
       footer={
         <>
           <DQButton onClick={onClose}>取消</DQButton>
-          <DQButton prominent disabled={!rawText.trim()} icon={<FileText className="h-3.5 w-3.5" />} onClick={() => void handleImport()}>
+          <DQButton
+            prominent
+            disabled={!rawText.trim()}
+            icon={<FileText className="h-3.5 w-3.5" />}
+            onClick={() => void handleImport()}
+          >
             导入到历史复盘
           </DQButton>
         </>
@@ -976,7 +882,9 @@ function ExternalReceiptImportModal({ onClose }: { onClose: () => void }) {
                   type="button"
                   onClick={() => setProviderName(p)}
                   className={`rounded-full px-2.5 py-0.5 text-[11.5px] cursor-pointer ${
-                    providerName === p ? 'bg-dq-accent-fill text-white' : 'bg-dq-canvas text-dq-ink hover:bg-dq-hover'
+                    providerName === p
+                      ? 'bg-dq-accent-fill text-white'
+                      : 'bg-dq-canvas text-dq-ink hover:bg-dq-hover'
                   }`}
                 >
                   {p}
@@ -1035,6 +943,15 @@ function ExternalReceiptImportModal({ onClose }: { onClose: () => void }) {
                 <span>JD 匹配：{parsed.summary.jdMatchScore ?? '—'}</span>
                 <span>录用倾向：{parsed.summary.hireRecommendation || '—'}</span>
                 <span>逐题复盘：{(parsed.summary.questions ?? []).length} 题</span>
+                <span>
+                  追问答案：
+                  {(parsed.summary.questions ?? []).reduce(
+                    (sum, q) =>
+                      sum + (q.followUpAnswers?.filter((f) => f.answer?.trim()).length ?? 0),
+                    0,
+                  )}{' '}
+                  条
+                </span>
               </div>
               {parsed.summary.summary && (
                 <div className="text-[11.5px] text-dq-secondary line-clamp-2">{parsed.summary.summary}</div>

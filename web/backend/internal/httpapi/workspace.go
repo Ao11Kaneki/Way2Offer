@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"time"
 
 	"way2offer-web/internal/domain/quota"
@@ -235,9 +236,9 @@ func (s *Server) respondWorkspace(w http.ResponseWriter, r *http.Request, mutate
 	var data quota.WorkspaceData
 	var err error
 	if mutate == nil {
-		data, err = s.store.LoadWorkspace(now, loc)
+		data, err = s.mutateWorkspaceSynced(now, loc, nil)
 	} else {
-		data, err = s.store.MutateWorkspace(now, loc, func(ws *quota.WorkspaceData) error {
+		data, err = s.mutateWorkspaceSynced(now, loc, func(ws *quota.WorkspaceData) error {
 			return mutate(ws, now, loc)
 		})
 	}
@@ -245,8 +246,13 @@ func (s *Server) respondWorkspace(w http.ResponseWriter, r *http.Request, mutate
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
+	rev := s.events.CurrentRevision()
+	if mutate != nil {
+		rev = s.events.Publish([]string{"tasks", "history"}, nil)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"workspace": buildWorkspaceSnapshot(data, now, loc),
+		"revision":  strconv.FormatUint(rev, 10),
 	})
 }
 

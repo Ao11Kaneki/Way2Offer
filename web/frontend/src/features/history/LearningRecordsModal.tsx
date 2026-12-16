@@ -86,21 +86,29 @@ export function LearningRecordsModal() {
   }, [isOpen, goalId, period, anchorDay, refreshTick, workspace])
 
   useEffect(() => {
+    setDayData(null)
+    setConfirmDeleteRow(null)
+  }, [goalId, selectedDay])
+
+  useEffect(() => {
     if (!isOpen || !goalId || !selectedDay) {
       setDayData(null)
       return
     }
     let cancelled = false
+    const requestedDay = selectedDay
     quotaApi
-      .getHistoryDay(selectedDay, goalId)
+      .getHistoryDay(requestedDay, goalId)
       .then((res) => {
-        if (!cancelled) setDayData(res)
+        if (!cancelled && res.day.dayKey === requestedDay) setDayData(res)
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!cancelled) setDayData(null)
+      })
     return () => {
       cancelled = true
     }
-  }, [isOpen, goalId, selectedDay, refreshTick, workspace])
+  }, [isOpen, goalId, selectedDay, refreshTick, workspace?.currentDayKey])
 
   if (!isOpen || !workspace) return null
 
@@ -109,9 +117,23 @@ export function LearningRecordsModal() {
 
   const shiftAnchor = (delta: number) => {
     const d = parseLocalDayKey(anchorDay)
-    if (period === 'week') d.setDate(d.getDate() + delta * 7)
-    else if (period === 'month') d.setMonth(d.getMonth() + delta)
-    else d.setFullYear(d.getFullYear() + delta)
+    if (period === 'week') {
+      d.setDate(d.getDate() + delta * 7)
+    } else if (period === 'month') {
+      const origDay = d.getDate()
+      d.setDate(1)
+      d.setMonth(d.getMonth() + delta)
+      const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()
+      d.setDate(Math.min(origDay, lastDay))
+    } else {
+      const origDay = d.getDate()
+      const origMonth = d.getMonth()
+      d.setDate(1)
+      d.setFullYear(d.getFullYear() + delta)
+      d.setMonth(origMonth)
+      const lastDay = new Date(d.getFullYear(), origMonth + 1, 0).getDate()
+      d.setDate(Math.min(origDay, lastDay))
+    }
     setAnchorDay(formatLocalDayKey(d))
   }
 
@@ -146,7 +168,7 @@ export function LearningRecordsModal() {
         open={isOpen}
         title={headerTitle}
         onClose={() => setSheet(null)}
-        width={520}
+        width={backfilling ? 740 : 520}
         maxHeight="86vh"
         canvasBody
         hideTitleBar
@@ -191,9 +213,11 @@ export function LearningRecordsModal() {
           </div>
 
           {/* Body: Backfill / Day Details / Calendar & Stats */}
-          {backfilling && selectedDay && dayData ? (
+          {backfilling && selectedDay && dayData && dayData.day.dayKey === selectedDay ? (
             <BackfillEditor
               dayKey={selectedDay}
+              currentDayKey={currentDayKey}
+              onChangeDay={(nextDay) => setSelectedDay(nextDay)}
               template={dayData.backfillTemplate}
               existingNotes={dayData.day.notes}
               onCancel={() => setBackfilling(false)}
@@ -202,7 +226,7 @@ export function LearningRecordsModal() {
                 setRefreshTick((n) => n + 1)
               }}
             />
-          ) : selectedDay && dayData ? (
+          ) : selectedDay && dayData && dayData.day.dayKey === selectedDay ? (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -435,20 +459,20 @@ export function LearningRecordsModal() {
                     {(
                       [
                         [summaryData.summary.met, t('达标', 'Met'), 'complete'],
-                        [summaryData.summary.excellent, t('优秀', 'Exc'), 'extra'],
-                        [summaryData.summary.missed, t('未达标', 'Miss'), 'missed'],
+                        [summaryData.summary.excellent, t('优秀', 'Excellent'), 'extra'],
+                        [summaryData.summary.missed, t('未达标', 'Missed'), 'missed'],
                         [summaryData.summary.leave, t('请假', 'Leave'), 'leave'],
                         [summaryData.summary.rest, t('休息', 'Rest'), 'rest'],
                       ] as Array<[number, string, DayStatus]>
                     ).map(([val, label, st]) => (
-                      <DQCard key={st} radius={10} className="flex flex-col items-start px-2.5 py-2.5">
+                      <DQCard key={st} radius={10} className="flex flex-wrap items-baseline gap-1.5 px-2.5 py-2.5">
                         <span
                           className="dq-tabular text-[22px] font-semibold leading-none"
                           style={{ color: dayStatusColor(st) }}
                         >
                           {val}
                         </span>
-                        <span className="mt-1 text-[11px] text-dq-secondary truncate">{label}</span>
+                        <span className="text-[11px] text-dq-secondary truncate">{label}</span>
                       </DQCard>
                     ))}
                   </div>

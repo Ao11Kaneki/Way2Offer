@@ -9,13 +9,10 @@ struct InterviewMemorizationReview: View {
     @State private var expanded = Set<String>()
     var body: some View {
         let questions = list.questions
+        let jdMatches = list.jdMatches
         LazyVStack(alignment: .leading, spacing: 22) {
             HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("当日背诵清单").font(.system(size: 22, weight: .medium))
-                    Text("\(list.createdAt.isEmpty ? list.day : String(list.createdAt.prefix(16)).replacingOccurrences(of: "T", with: " ")) · \(questions.count) 题")
-                        .font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
-                }
+                Text(list.displayTitle).font(.system(size: 22, weight: .medium))
                 Spacer()
                 Button(action: delete) { Image(systemName: "trash") }
                     .buttonStyle(DQIconButtonStyle()).help("删除记录")
@@ -37,11 +34,47 @@ struct InterviewMemorizationReview: View {
                     }
                 } label: { Image(systemName: "folder") }.buttonStyle(DQIconButtonStyle()).help("查看清单文件")
             }
+            if list.isJDTargeted {
+                VStack(alignment: .leading, spacing: 10) {
+                    if !list.jdSummary.isEmpty {
+                        Text(list.jdSummary)
+                            .font(.system(size: 13)).foregroundStyle(DQStyle.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !list.jdRequirements.isEmpty {
+                        Text("JD 核心考察：\(list.jdRequirements.joined(separator: " · "))")
+                            .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !list.jdGaps.isEmpty {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11)).foregroundStyle(DQStyle.warning)
+                                .padding(.top, 2)
+                            Text("知识库未覆盖盲区（未凑数）：\(list.jdGaps.joined(separator: "、"))")
+                                .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .dqCard(radius: 10)
+            }
             ForEach(questions) { q in
                 Divider()
                 VStack(alignment: .leading, spacing: 12) {
                     Text("\(q.displayID) · \(q.section) · \(q.topic)").font(.system(size: 11, weight: .medium)).foregroundStyle(DQStyle.accent)
                     Text(q.title).font(.system(size: 16, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                    if let match = jdMatches[q.id] {
+                        let reqPart = match.requirement.isEmpty ? "" : "命中「\(match.requirement)」 · "
+                        Text("相关性 \(match.score) · \(reqPart)\(match.reason)")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(DQStyle.accent)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(DQStyle.soft.opacity(0.75), in: RoundedRectangle(cornerRadius: 8))
+                    }
                     if q.isAlgorithm {
                         if !q.algorithmMetaLabel.isEmpty {
                             Text(q.algorithmMetaLabel)

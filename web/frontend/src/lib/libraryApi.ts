@@ -1,3 +1,4 @@
+import { recordKnownRevision } from './syncEvents'
 import type {
   BankQuestion,
   CodeTopCatalog,
@@ -15,10 +16,21 @@ async function req<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+  if (typeof data?.revision === 'string') recordKnownRevision(data.revision)
   return data as T
 }
 
+export type AgentWorkspace = { root: string; skills: Record<string, string>; pending: boolean; outdated: boolean }
 export const libraryApi = {
+  packet: (input: {
+    action: 'preview' | 'commit' | 'finalize'
+    packet?: string
+    previewToken?: string
+    personal?: boolean
+    projectIDs?: string[]
+    experienceIDs?: string[]
+  }) => req<{ message: string; previewToken?: string }>('/api/library/packet', 'POST', input),
+  agentWorkspace: (update = false) => req<AgentWorkspace>('/api/library/agent', update ? 'PUT' : 'POST'),
   getSnapshot: () => req<LibrarySnapshot>('/api/library'),
   checkDuplicates: (title: string, excludeId = '') => {
     const qs = new URLSearchParams({ title })
@@ -47,12 +59,27 @@ export const libraryApi = {
   createExperience: (payload: {
     name: string
     kind: string
+    workspaceRoot?: string
+    team?: string
+    ownership?: string
+    confidentiality?: string
+    techStack?: string
     company?: string
     role?: string
     period?: string
     prefix?: string
   }) => req<LibrarySnapshot>('/api/library/experiences', 'POST', payload),
 
+  initializeExperienceWorkspace: (path: string) =>
+    req<{ message: string }>('/api/library/experience-workspace', 'POST', { path }),
+  setDocOptions: (kind: 'project' | 'experience', linkQuestions: boolean) =>
+    req<LibrarySnapshot>('/api/library/doc-options/' + kind, 'PUT', { linkQuestions }),
+  linkDoc: (kind: 'project' | 'experience', entityID: string, sourcePath: string, id?: string) =>
+    req<LibrarySnapshot>('/api/library/doc-link/' + kind, 'POST', { entityID, sourcePath, id }),
+  relocateEntity: (kind: 'project' | 'experience', id: string, path: string) =>
+    req<LibrarySnapshot>('/api/library/entities/' + kind + '/' + encodeURIComponent(id), 'PUT', { path }),
+  removeEntity: (kind: 'project' | 'experience', id: string) =>
+    req<LibrarySnapshot>('/api/library/entities/' + kind + '/' + encodeURIComponent(id), 'DELETE'),
   // Panoramic Docs
   getDoc: (kind: 'project' | 'experience', id: string) =>
     req<{ doc: unknown; content: string; missing: boolean; assetBase: string }>(
@@ -100,10 +127,25 @@ export const libraryApi = {
   renameResume: (id: string, title: string) =>
     req<LibrarySnapshot>(`/api/library/resumes/${encodeURIComponent(id)}`, 'PATCH', { title }),
   reorderResumes: (ids: string[]) => req<LibrarySnapshot>('/api/library/resumes/reorder', 'PUT', { ids }),
-  deleteResume: (id: string) =>
-    req<LibrarySnapshot>(`/api/library/resumes/${encodeURIComponent(id)}`, 'DELETE'),
+  deleteResume: (id: string) => req<LibrarySnapshot>(`/api/library/resumes/${encodeURIComponent(id)}`, 'DELETE'),
 
   // Personal Interviews
+  extractPersonalInterview: (rawText: string, useAi = false) =>
+    req<{ items: PersonalInterviewItem[]; usedAi: boolean }>('/api/library/personal-interviews/extract', 'POST', {
+      rawText,
+      useAi,
+    }),
+  rematchPersonalInterview: (items: PersonalInterviewItem[]) =>
+    req<{ items: PersonalInterviewItem[] }>('/api/library/personal-interviews/rematch', 'POST', { items }),
+  generatePersonalAnswer: (payload: {
+    rawQuestion: string
+    existingDraft?: string
+    company?: string
+    role?: string
+    round?: string
+    projectIds?: string[]
+    experienceIds?: string[]
+  }) => req<{ answer: string }>('/api/library/personal-interviews/generate-answer', 'POST', payload),
   createPersonalInterview: (payload: {
     company: string
     role?: string
@@ -112,18 +154,20 @@ export const libraryApi = {
     result?: string
     notes?: string
     rawText?: string
+    projectReviewStatus?: 'pending' | 'confirmed'
     items?: PersonalInterviewItem[]
   }) => req<LibrarySnapshot>('/api/library/personal-interviews', 'POST', payload),
   updatePersonalInterview: (
     id: string,
     payload: {
-      company: string
+      company?: string
       role?: string
       round?: string
       date?: string
       result?: string
       notes?: string
       rawText?: string
+      projectReviewStatus?: 'pending' | 'confirmed'
       items?: PersonalInterviewItem[]
     },
   ) => req<LibrarySnapshot>(`/api/library/personal-interviews/${encodeURIComponent(id)}`, 'PUT', payload),
@@ -131,8 +175,7 @@ export const libraryApi = {
     req<LibrarySnapshot>(`/api/library/personal-interviews/${encodeURIComponent(id)}`, 'DELETE'),
 
   // Algorithms
-  applyCodeTop: (topN: number) =>
-    req<LibrarySnapshot>('/api/library/algorithms/codetop/apply', 'POST', { topN }),
+  applyCodeTop: (topN: number) => req<LibrarySnapshot>('/api/library/algorithms/codetop/apply', 'POST', { topN }),
   refreshCodeTop: (companyId?: number, companyName?: string) =>
     req<LibrarySnapshot & { catalog?: CodeTopCatalog }>('/api/library/algorithms/codetop/refresh', 'POST', {
       companyId: companyId ?? 0,

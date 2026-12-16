@@ -1,551 +1,1062 @@
-import { useMemo, useRef, useState } from 'react'
-import { Check, Copy, FileJson, FileText, ImagePlus, Sparkles, Upload } from 'lucide-react'
-import {
-  DQButton,
-  DQCard,
-  DQDialog,
-  DQInput,
-  DQSegmented,
-  DQSwitch,
-  DQTextarea,
-  FieldLabel,
-} from '@/components/dq'
-import {
-  backupApi,
-  type ImportBundlePreviewResponse,
-} from '@/lib/backupApi'
-import { useAppStore } from '@/stores/useAppStore'
+import { useEffect, useState } from 'react'
+import { Check, Copy, ChevronDown, ChevronUp, Download, FolderOpen, Trash2, Plus } from 'lucide-react'
+import { DQDialog, DQButton, DQCard, DQSegmented, DQInput, DQSwitch, FieldLabel } from '@/components/dq'
+import type { LibrarySnapshot } from '@/lib/libraryTypes'
+import { libraryApi, type AgentWorkspace } from '@/lib/libraryApi'
 import { useLibraryStore } from '@/stores/useLibraryStore'
+import { useAppStore } from '@/stores/useAppStore'
+import { MarkdownRenderer } from './MarkdownRenderer'
+import { copyText } from '../interview/interviewExport'
+import { CopyDocumentsModal, NewProjectModal, NewExperienceModal } from './EntityRegistration'
+import { ManualImport } from './ManualImport'
+import {
+  defaults,
+  importDefaults,
+  knowledgeDefaults,
+  promptFor,
+  domains,
+  stages,
+  type Scenario,
+} from './agentPrompts'
 
-type WorkbenchTab = 'json' | 'markdown' | 'prompt'
-type PromptScenario = 'interview' | 'project' | 'experience' | 'existingBank'
-
-const SAMPLE_BUNDLE = JSON.stringify(
-  {
-    questions: [
-      {
-        title: 'Redis 缓存穿透、缓存击穿与缓存雪崩的成因与治理方案',
-        section: '八股',
-        topic: 'Redis',
-        answer:
-          '**1. 缓存穿透**：查询不存在的 key 直达 DB。方案：布隆过滤器拦截 + 缓存空值（短 TTL）。\n**2. 缓存击穿**：热点 key 过期瞬间大量并发回源。方案：互斥锁（SETNX）重建或逻辑过期异步刷新。\n**3. 缓存雪崩**：大面积 key 同刻失效或节点宕机。方案：TTL 加随机抖动 + 多级缓存 + 集群高可用与限流降级。',
-        follow_ups: ['布隆过滤器误判率如何估算？删除元素怎么办？', '逻辑过期如何避免返回过旧数据？'],
-      },
-    ],
-    personal_interview: {
-      company: '示例公司',
-      position: '后端研发工程师',
-      round: '技术一面',
-      result: '待定',
-      summary: '重点考察高并发缓存与项目防超卖设计。',
-    },
-  },
-  null,
-  2,
-)
-
-export function ImportWorkbenchModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const snapshot = useLibraryStore((s) => s.snapshot)
-  const applySnapshot = useLibraryStore((s) => s.applySnapshot)
-  const openTab = useLibraryStore((s) => s.openTab)
-  const setRoute = useAppStore((s) => s.setRoute)
-  const showToast = useAppStore((s) => s.showToast)
-
-  const [tab, setTab] = useState<WorkbenchTab>('json')
-
-  // Tab 1: JSON Bundle Import
-  const jsonFileRef = useRef<HTMLInputElement>(null)
-  const [jsonText, setJsonText] = useState('')
-  const [dupStrategy, setDupStrategy] = useState<'skip' | 'update' | 'create'>('skip')
-  const [addToMemo, setAddToMemo] = useState(true)
-  const [preview, setPreview] = useState<ImportBundlePreviewResponse | null>(null)
-  const [jsonErr, setJsonErr] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  // Tab 2: Bulk Markdown + Companion Assets Upload
-  const projects = snapshot?.bank.projects ?? []
-  const experiences = snapshot?.bank.experiences ?? []
-  const [docKind, setDocKind] = useState<'project' | 'experience'>('project')
-  const [entityId, setEntityId] = useState(projects[0]?.id ?? '')
-  const [docTitle, setDocTitle] = useState('')
-  const [mdFile, setMdFile] = useState<File | null>(null)
-  const [assetFiles, setAssetFiles] = useState<File[]>([])
-  const mdInputRef = useRef<HTMLInputElement>(null)
-  const assetsInputRef = useRef<HTMLInputElement>(null)
-
-  // Tab 3: AI Prompt Generator
-  const [scenario, setScenario] = useState<PromptScenario>('interview')
-  const [selectedProjIds, setSelectedProjIds] = useState<string[]>(projects.map((p) => p.id))
-  const [selectedExpIds, setSelectedExpIds] = useState<string[]>(experiences.map((e) => e.id))
-  const [copiedPrompt, setCopiedPrompt] = useState(false)
-
-  const activeEntities = docKind === 'project' ? projects : experiences
-  const resolvedEntityId = activeEntities.some((e) => e.id === entityId) ? entityId : activeEntities[0]?.id ?? ''
-
-  const generatedPrompt = useMemo(() => {
-    const pNames = projects.filter((p) => selectedProjIds.includes(p.id)).map((p) => `${p.name}（id: ${p.id}, 前缀: ${p.prefix || 'P'}）`)
-    const eNames = experiences.filter((e) => selectedExpIds.includes(e.id)).map((e) => `${e.name}（id: ${e.id}, 前缀: ${e.prefix || 'E'}）`)
-    const entityBlock = [
-      pNames.length ? `- 已登记项目：${pNames.join('、')}` : '',
-      eNames.length ? `- 已登记实习/正职：${eNames.join('、')}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n')
-
-    const goalMap: Record<PromptScenario, string> = {
-      interview: '请将我接下来粘贴的面经逐题拆解、去重并提炼为可直接导入 Way2Offer Web 端的 JSON 导入包（包含 questions 与可选 personal_interview）。',
-      project: '请阅读我提供的项目源码，提炼核心架构决策、高并发/数据一致性边界与追问链路，输出可直接导入 Way2Offer Web 端的项目题库 JSON 导入包（section 填 "项目"，project_id 对应下方 id）。',
-      experience: '请基于我提供的实习/正职工作复盘素材（注意脱敏），按 STAR + 技术方案权衡提炼面试题与追问，输出可直接导入 Way2Offer Web 端的 JSON 导入包（section 填 "实习/正职"，experience_id 对应下方 id）。',
-      existingBank: '请将我粘贴的存量学习笔记整理为结构清晰的面试问答，尽量保留原笔记正确要点并补全边界条件与追问，输出可直接导入 Way2Offer Web 端的 JSON 导入包。',
-    }
-    return `# Way2Offer Web 独立建库 / 面经导入指令\n\n${goalMap[scenario]}\n${entityBlock ? `\n## 关联档案\n${entityBlock}\n` : ''}\n## 输出格式（严格输出单个 JSON 代码块，可直接粘贴进 Way2Offer「导入题库 JSON」）\n\n\`\`\`json\n{\n  "questions": [\n    {\n      "title": "明确的一句话面试题干",\n      "section": "项目 | 实习/正职 | 八股 | 算法",\n      "topic": "如 Redis / MySQL / Go / 分布式 / 项目模块",\n      "project_id": "项目题填写对应 id，其他可省略",\n      "experience_id": "经历题填写对应 id，其他可省略",\n      "answer": "结论先行 + 关键原理 + 量化指标/边界条件（支持 Markdown 与 LaTeX）",\n      "follow_ups": ["追问 1", "追问 2"]\n    }\n  ],\n  "personal_interview": {\n    "company": "公司名（若为个人面经填写，否则省略）",\n    "position": "岗位",\n    "round": "技术一面",\n    "result": "通过 / 挂 / 待定",\n    "summary": "整场考察重点与失分复盘"\n  }\n}\n\`\`\`\n\n请先等待我发送原始素材，或直接解析我附在下方的内容。`
-  }, [scenario, projects, experiences, selectedProjIds, selectedExpIds])
-
-  const parseBundle = (): Record<string, unknown> | null => {
-    const cleaned = jsonText
-      .trim()
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/i, '')
-      .trim()
-    if (!cleaned) {
-      setJsonErr('请先粘贴或上传 JSON 导入包')
-      return null
-    }
-    try {
-      const obj = JSON.parse(cleaned)
-      if (!obj || typeof obj !== 'object') {
-        setJsonErr('JSON 根节点必须是对象（包含 questions 等字段）')
-        return null
-      }
-      setJsonErr(null)
-      return obj as Record<string, unknown>
-    } catch (e) {
-      setJsonErr(`JSON 解析失败：${e instanceof Error ? e.message : String(e)}`)
-      return null
-    }
-  }
-
-  const handlePreviewJSON = async () => {
-    const obj = parseBundle()
-    if (!obj) return
-    setBusy(true)
-    try {
-      const res = await backupApi.importBundlePreview({
-        ...obj,
-        duplicateStrategy: dupStrategy,
-        addToMemorization: addToMemo,
-      })
-      setPreview(res)
-    } catch (e) {
-      setJsonErr(e instanceof Error ? e.message : '预览校验失败')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const handleCommitJSON = async () => {
-    const obj = parseBundle()
-    if (!obj) return
-    setBusy(true)
-    try {
-      const res = await backupApi.importBundleCommit({
-        ...obj,
-        duplicateStrategy: dupStrategy,
-        addToMemorization: addToMemo,
-      })
-      applySnapshot(res.snapshot)
-      showToast(
-        `入库成功：新增 ${res.added} 题${res.updated ? ` · 更新 ${res.updated} 题` : ''}${res.skipped ? ` · 跳过重复 ${res.skipped} 题` : ''}`,
-        'success',
-      )
-      setPreview(null)
-      setJsonText('')
-      onClose()
-      setRoute({ kind: 'library' })
-    } catch (e) {
-      setJsonErr(e instanceof Error ? e.message : '入库失败')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const handleUploadMarkdown = async () => {
-    if (!mdFile || !resolvedEntityId) return
-    setBusy(true)
-    try {
-      const res = await backupApi.importMarkdownBundle({
-        kind: docKind,
-        entityId: resolvedEntityId,
-        title: docTitle,
-        markdown: mdFile,
-        assets: assetFiles,
-      })
-      applySnapshot(res.snapshot)
-      showToast(`已上传全景文档「${res.title}」（含 ${res.assetCount} 个配图资源）`, 'success')
-      setMdFile(null)
-      setAssetFiles([])
-      setDocTitle('')
-      onClose()
-      setRoute({ kind: 'library' })
-      openTab({ kind: docKind === 'project' ? 'projectDoc' : 'experienceDoc', id: res.docId }, { newTab: true })
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : '上传文档失败', 'failure')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const toggleId = (list: string[], id: string, setter: (v: string[]) => void) =>
-    setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id])
-
+function Select({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string
+  value: string
+  options: Record<string, string>
+  onChange: (v: string) => void
+}) {
   return (
-    <DQDialog
-      open={open}
-      title="建库与面经导入工作台"
-      onClose={onClose}
-      width={880}
-      canvasBody
-      footer={
-        tab === 'json' ? (
-          <>
-            <DQButton onClick={onClose}>关闭</DQButton>
-            <DQButton disabled={busy || !jsonText.trim()} onClick={() => void handlePreviewJSON()}>
-              {busy ? '校验中…' : '预览与去重校验'}
-            </DQButton>
-            <DQButton
-              prominent
-              disabled={busy || !jsonText.trim()}
-              icon={<Upload className="h-3.5 w-3.5" />}
-              onClick={() => void handleCommitJSON()}
+    <label className="block min-w-0">
+      <FieldLabel>{label}</FieldLabel>
+      <select
+        aria-label={label}
+        className="w-full rounded-lg border border-dq-line bg-dq-surface p-2 text-[13px]"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {Object.entries(options).map(([v, t]) => (
+          <option key={v} value={v}>
+            {t}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+function Count({
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  change,
+}: {
+  label: string
+  value: number
+  min: number
+  max: number
+  step?: number
+  change: (v: number) => void
+}) {
+  return (
+    <div className="inline-flex items-center gap-2 text-[12px]">
+      <span className="text-dq-secondary">{label}</span>
+      <span className="font-semibold tabular-nums">{value} 题</span>
+      <span className="flex flex-col overflow-hidden rounded-[5px] bg-dq-hover">
+        <button
+          aria-label={label + '增加'}
+          disabled={value >= max}
+          onClick={() => change(Math.min(max, value + step))}
+          className="disabled:opacity-30"
+        >
+          <ChevronUp className="h-3 w-5" />
+        </button>
+        <button
+          aria-label={label + '减少'}
+          disabled={value <= min}
+          onClick={() => change(Math.max(min, value - step))}
+          className="disabled:opacity-30"
+        >
+          <ChevronDown className="h-3 w-5" />
+        </button>
+      </span>
+    </div>
+  )
+}
+function Pills({
+  value,
+  options,
+  onChange,
+  onContextMenu,
+}: {
+  value: string
+  options: Record<string, string>
+  onChange: (id: string) => void
+  onContextMenu?: (id: string) => void
+}) {
+  return (
+    <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+      {Object.entries(options).map(([id, label]) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={value === id}
+          onClick={() => onChange(id)}
+          onContextMenu={
+            id && onContextMenu
+              ? (event) => {
+                  event.preventDefault()
+                  onContextMenu(id)
+                }
+              : undefined
+          }
+          className={
+            'shrink-0 rounded-full border px-[9px] py-[4px] text-[12px] leading-[1.25] ' +
+            (value === id
+              ? 'border-dq-accent/40 bg-dq-soft font-semibold text-dq-accent'
+              : 'border-dq-line bg-dq-canvas font-medium text-dq-secondary')
+          }
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+function Toggle({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string
+  checked: boolean
+  onChange: (v: boolean) => void
+}) {
+  return (
+    <div className="flex items-center gap-2 text-[12px]">
+      <span>{label}</span>
+      <DQSwitch ariaLabel={label} checked={checked} onChange={onChange} />
+    </div>
+  )
+}
+
+function defaultDocumentMode(snapshot: LibrarySnapshot | null, kind: 'project' | 'experience', id = '') {
+  const entities = kind === 'project' ? snapshot?.bank.projects : snapshot?.bank.experiences
+  const docs = kind === 'project' ? snapshot?.projectDocs : snapshot?.experienceDocs
+  const targets = entities?.filter((entity) => !id || id === entity.id) ?? []
+  return targets.length &&
+    targets.every((entity) =>
+      docs?.some((doc) => ('project_id' in doc ? doc.project_id : doc.experience_id) === entity.id),
+    )
+    ? '仅题库'
+    : '文档 + 题库'
+}
+
+export function ImportWorkbenchModal({
+  open,
+  onClose,
+  initialScenario = 'interview',
+  personal = false,
+}: {
+  open: boolean
+  onClose: () => void
+  initialScenario?: 'project' | 'experience' | 'interview' | 'existingBank'
+  personal?: boolean
+}) {
+  const snapshot = useLibraryStore((s) => s.snapshot)
+  const load = useLibraryStore((s) => s.load)
+  const bootstrap = initialScenario === 'project' || initialScenario === 'experience'
+  const [tab, setTab] = useState<Scenario>(initialScenario === 'existingBank' ? 'bulk' : initialScenario)
+  const projectSettings = useState(() => ({ ...defaults(), mode: defaultDocumentMode(snapshot, 'project') }))
+  const experienceSettings = useState(defaults(true))
+  const [b, setB] = tab === 'experience' ? experienceSettings : projectSettings
+  const interviewOptions = useState(importDefaults)
+  const bulkOptions = useState(importDefaults)
+  const refactorOptions = useState(importDefaults)
+  const [i, setI] = tab === 'bulk' ? bulkOptions : tab === 'refactor' ? refactorOptions : interviewOptions
+  const [k, setK] = useState({
+    ...knowledgeDefaults,
+    generate: !snapshot?.bank.questions.some((q) => q.section === '八股'),
+  })
+  const [mine, setMine] = useState(personal)
+  const [preview, setPreview] = useState(false)
+  const [workspace, setWorkspace] = useState<AgentWorkspace | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [register, setRegister] = useState<'project' | 'experience' | null>(null)
+  const [manual, setManual] = useState(false)
+  const [copyTarget, setCopyTarget] = useState<{ kind: 'project' | 'experience'; id: string } | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [link, setLink] = useState<null | { entity: string; id?: string }>(null)
+  const [linkPath, setLinkPath] = useState('')
+  const [relocate, setRelocate] = useState(false)
+  const [manageEntity, setManageEntity] = useState('')
+  const [removeEntity, setRemoveEntity] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const run = useLibraryStore((s) => s.run)
+  const [rootVisible, setRootVisible] = useState(false)
+  async function finalize() {
+    setBusy(true)
+    try {
+      const res = await libraryApi.packet({ action: 'finalize' })
+      useAppStore.getState().showToast(res.message, 'success')
+      await refresh()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '核验未通过')
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function refresh(update = false) {
+    setBusy(true)
+    setError('')
+    try {
+      setWorkspace(await libraryApi.agentWorkspace(update))
+      await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '加载失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+  useEffect(() => {
+    if (open) void refresh()
+  }, [open])
+  if (!open || !snapshot) return null
+  const { bank } = snapshot
+  const prompt = promptFor(snapshot, tab, b, i, k, mine)
+  const entities = tab === 'experience' ? bank.experiences : bank.projects
+  const docs = tab === 'experience' ? snapshot.experienceDocs : snapshot.projectDocs
+
+  const title = bootstrap ? '建库内置 Skill' : '导入面经与资料'
+  function choose(t: Scenario) {
+    setTab(t)
+    setManageEntity('')
+    setPreview(false)
+    setCopied(false)
+  }
+  async function copy() {
+    if (await copyText(prompt)) {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1800)
+    }
+  }
+  const ids = (items: { id: string; name: string; prefix?: string }[], label: string) => {
+    const selected = items.filter((item) => i.ids.includes(item.id))
+    return (
+      <div className="space-y-2">
+        <div className="flex items-center gap-2 text-[12px] text-dq-secondary">
+          <span>{label}</span>
+          <span className="ml-auto">{selected.length ? `已选 ${selected.length} 项` : '未选择'}</span>
+          {!!selected.length && (
+            <button
+              className="text-dq-accent"
+              onClick={() =>
+                setI({
+                  ...i,
+                  ids: i.ids.filter((id) => !items.some((item) => item.id === id)),
+                })
+              }
             >
-              确认入库
-            </DQButton>
-          </>
-        ) : tab === 'markdown' ? (
-          <>
-            <DQButton onClick={onClose}>关闭</DQButton>
-            <DQButton
-              prominent
-              disabled={busy || !mdFile || !resolvedEntityId}
-              icon={<Upload className="h-3.5 w-3.5" />}
-              onClick={() => void handleUploadMarkdown()}
-            >
-              {busy ? '上传中…' : '上传文档并打开'}
-            </DQButton>
-          </>
-        ) : (
-          <>
-            <DQButton onClick={onClose}>关闭</DQButton>
-            <DQButton
-              prominent
-              icon={copiedPrompt ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              onClick={async () => {
-                await navigator.clipboard.writeText(generatedPrompt)
-                setCopiedPrompt(true)
-                showToast('已复制建库/面经导入 Prompt，可将 AI 输出粘贴到「导入 JSON」', 'success')
-                window.setTimeout(() => setCopiedPrompt(false), 1800)
-              }}
-            >
-              {copiedPrompt ? '已复制 Prompt' : '复制 AI 导入指令'}
-            </DQButton>
-          </>
-        )
-      }
-    >
-      <div className="space-y-4">
-        <DQSegmented<WorkbenchTab>
-          value={tab}
-          onChange={setTab}
-          fill
-          options={[
-            { value: 'json', title: '导入题库 / 面经 JSON' },
-            { value: 'markdown', title: '上传全景文档与配图' },
-            { value: 'prompt', title: 'AI 建库 Prompt 助手' },
-          ]}
-        />
-
-        {tab === 'json' && (
-          <div className="space-y-3">
-            <DQCard radius={10} className="flex flex-wrap items-center justify-between gap-3 p-3 text-[12px]">
-              <div className="flex flex-wrap items-center gap-2">
-                <DQButton
-                  icon={<FileJson className="h-3.5 w-3.5" />}
-                  onClick={() => jsonFileRef.current?.click()}
-                >
-                  选择导入包 .json
-                </DQButton>
-                <input
-                  ref={jsonFileRef}
-                  type="file"
-                  accept=".json,application/json"
-                  className="hidden"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0]
-                    if (!f) return
-                    setJsonText(await f.text())
-                    setPreview(null)
-                    setJsonErr(null)
-                    e.target.value = ''
-                  }}
-                />
-                <DQButton
-                  onClick={() => {
-                    setJsonText(SAMPLE_BUNDLE)
-                    setPreview(null)
-                    setJsonErr(null)
-                  }}
-                >
-                  载入示例模板
-                </DQButton>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-dq-secondary">重复题处理</span>
-                  <select
-                    value={dupStrategy}
-                    onChange={(e) => {
-                      setDupStrategy(e.target.value as 'skip' | 'update' | 'create')
-                      setPreview(null)
-                    }}
-                    className="rounded-[7px] border border-dq-line bg-dq-canvas px-2 py-1 text-[12px] text-dq-ink outline-none"
-                  >
-                    <option value="skip">跳过重复</option>
-                    <option value="update">覆盖更新答案</option>
-                    <option value="create">强制新建</option>
-                  </select>
-                </div>
-                <label className="flex items-center gap-1.5 text-dq-ink">
-                  <DQSwitch checked={addToMemo} onChange={setAddToMemo} />
-                  <span>加入背诵题库</span>
-                </label>
-              </div>
-            </DQCard>
-
-            <div>
-              <FieldLabel>粘贴 JSON 导入包（支持直接粘贴 AI 输出的 ```json``` 代码块）</FieldLabel>
-              <DQTextarea
-                rows={10}
-                value={jsonText}
-                onChange={(e) => {
-                  setJsonText(e.target.value)
-                  setPreview(null)
-                }}
-                placeholder='{"questions": [{"title": "...", "section": "八股", "topic": "Redis", "answer": "..."}]}'
-                className="font-mono text-[12px]"
-              />
-            </div>
-
-            {jsonErr && (
-              <div className="rounded-[9px] border border-dq-danger/30 bg-dq-danger/10 px-3 py-2 text-[12px] text-dq-danger">
-                {jsonErr}
-              </div>
-            )}
-
-            {preview && (
-              <DQCard radius={10} className="space-y-2 p-3 text-[12px]">
-                <div className="dq-tabular flex flex-wrap items-center gap-3 font-medium">
-                  <span className="text-dq-success">新增 {preview.addCount} 题</span>
-                  <span className="text-dq-accent">更新 {preview.updateCount} 题</span>
-                  <span className="text-dq-secondary">跳过重复 {preview.skipCount} 题</span>
-                  {preview.invalidCount > 0 && (
-                    <span className="text-dq-danger">无效 {preview.invalidCount} 条</span>
-                  )}
-                  {preview.hasPersonalReview && (
-                    <span className="rounded-full bg-dq-soft px-2 py-0.5 text-[11px] text-dq-accent">
-                      含 1 条个人面经归档
-                    </span>
-                  )}
-                </div>
-                <div className="max-h-[180px] space-y-1 overflow-y-auto">
-                  {preview.previews.map((p) => (
-                    <div
-                      key={p.index}
-                      className="flex items-center justify-between gap-2 rounded-[7px] bg-dq-canvas px-2.5 py-1.5"
-                    >
-                      <div className="min-w-0 flex-1 truncate text-dq-ink">
-                        <span className="mr-1.5 text-dq-secondary">#{p.index}</span>
-                        {p.title || p.reason}
-                      </div>
-                      <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
-                          p.action === 'add'
-                            ? 'bg-dq-success/15 text-dq-success'
-                            : p.action === 'update'
-                              ? 'bg-dq-soft text-dq-accent'
-                              : p.action === 'skip'
-                                ? 'bg-dq-warning/15 text-dq-warning'
-                                : 'bg-dq-danger/15 text-dq-danger'
-                        }`}
-                      >
-                        {p.action === 'add'
-                          ? '新增'
-                          : p.action === 'update'
-                            ? `更新 ${p.matchedDisplayId}`
-                            : p.action === 'skip'
-                              ? `重复跳过 (${p.matchedDisplayId})`
-                              : '无效'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </DQCard>
-            )}
+              清空
+            </button>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {items.map((item) => {
+            const active = i.ids.includes(item.id)
+            return (
+              <button
+                type="button"
+                key={item.id}
+                aria-pressed={active}
+                className={
+                  'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[12px] ' +
+                  (active
+                    ? 'border-dq-accent/40 bg-dq-soft text-dq-accent'
+                    : 'border-dq-line bg-dq-canvas text-dq-secondary')
+                }
+                onClick={() =>
+                  setI({ ...i, ids: active ? i.ids.filter((id) => id !== item.id) : [...i.ids, item.id] })
+                }
+              >
+                {active && <Check className="size-3" />}
+                {item.name}
+                {item.prefix ? '（' + item.prefix + '）' : ''}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+  const promptActions = (
+    <>
+      {' '}
+      <div className="flex flex-wrap items-center gap-2">
+        <DQButton
+          prominent
+          disabled={!workspace || busy || workspace.pending}
+          onClick={() => void copy()}
+          icon={<Copy className="size-3.5" />}
+        >
+          {(copied ? '已复制' : '一键复制') +
+            (bootstrap
+              ? '「' +
+                (tab === 'knowledge'
+                  ? k.generate
+                    ? '从 0 生成岗位八股'
+                    : '优化已有八股 · 联动项目'
+                  : b.stage) +
+                '」'
+              : '') +
+            '指令'}
+        </DQButton>
+        <span className="flex-1" />
+        <button
+          className="inline-flex items-center gap-2 text-[12px] text-dq-secondary"
+          onClick={() => setPreview(!preview)}
+        >
+          {preview ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+          {preview ? '收起指令原文' : '预览指令原文'}
+        </button>
+      </div>
+      {preview && (
+        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-dq-line bg-dq-surface p-3 text-[12px] leading-relaxed">
+          {prompt}
+        </pre>
+      )}
+    </>
+  )
+  return (
+    <>
+      <DQDialog
+        open={!manual && !copyTarget && !register && !link && !relocate && !removeEntity}
+        title={title}
+        workspace
+        navigation={
+          <div className="overflow-x-auto">
+            <DQSegmented
+              value={tab}
+              onChange={choose}
+              fill
+              options={(bootstrap
+                ? [
+                    ['project', '项目建库'],
+                    ['experience', '实习/正职建库'],
+                    ['knowledge', '八股建库'],
+                  ]
+                : [
+                    ['interview', '导入面经'],
+                    ['bulk', '批量导入存量题库'],
+                    ['refactor', '改造已有学习文档'],
+                  ]
+              ).map(([value, title]) => ({ value: value as Scenario, title }))}
+            />
           </div>
-        )}
-
-        {tab === 'markdown' && (
-          <DQCard radius={10} className="space-y-3.5 p-4 text-[12.5px]">
-            <p className="text-[12px] text-dq-secondary">
-              上传 Markdown 全景学习文档及配套 SVG / PNG / JPG 架构图，系统将自动存入资料库 `_assets` 并重写相对图片路径，实现开箱即渲染。
-            </p>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <FieldLabel>文档类型</FieldLabel>
-                <DQSegmented<'project' | 'experience'>
-                  value={docKind}
-                  onChange={setDocKind}
+        }
+        onClose={onClose}
+        width={bootstrap ? 720 : 680}
+        maxHeight={bootstrap ? 'min(660px,94dvh)' : 'min(680px,94dvh)'}
+        canvasBody
+        footer={
+          <div className="flex w-full flex-wrap gap-2">
+            <DQButton onClick={() => setRootVisible(!rootVisible)}>打开资料库</DQButton>
+            <DQButton disabled={busy} onClick={() => void refresh()}>
+              刷新题库
+            </DQButton>
+            <span className="flex-1" />
+            {!bootstrap && <DQButton onClick={() => setManual(true)}>手动上传…</DQButton>}
+            <DQButton onClick={onClose}>关闭</DQButton>
+          </div>
+        }
+      >
+        <div className="space-y-3.5 text-dq-ink">
+          {rootVisible && (
+            <DQCard className="flex items-center gap-2 p-3">
+              <code className="min-w-0 flex-1 break-all text-[11px]">{snapshot.libraryDir}</code>
+              <DQButton onClick={() => void copyText(snapshot.libraryDir)}>复制路径</DQButton>
+            </DQCard>
+          )}
+          {error && (
+            <div role="alert" className="text-[13px] text-dq-danger">
+              {error}
+            </div>
+          )}
+          {workspace?.pending && (
+            <div
+              role="status"
+              className="rounded-lg border border-dq-warning/40 bg-dq-warning/10 p-3 text-[12px] text-dq-warning"
+            >
+              待核验期间暂停题库编辑。
+              <DQButton disabled={busy} onClick={() => void finalize()}>
+                已核对，完成核验
+              </DQButton>
+            </div>
+          )}
+          {workspace?.outdated && (
+            <div className="flex flex-wrap items-center gap-3 text-[12px] text-dq-warning">
+              内置规则有新版本
+              <DQButton disabled={busy || workspace.pending} onClick={() => void refresh(true)}>
+                更新规则模板
+              </DQButton>
+            </div>
+          )}
+          {!bootstrap && (
+            <div className="space-y-2">
+              <h3 className="text-[14px] font-semibold">1. 在资料库目录建立外部 Agent 工作区</h3>
+              <div className="flex gap-2 rounded-lg border border-dq-line bg-dq-surface p-3">
+                <code className="min-w-0 flex-1 break-all text-[12px]">
+                  {workspace?.root || snapshot.libraryDir}
+                </code>
+                <DQButton
+                  title="复制资料库路径"
+                  onClick={() => void copyText(workspace?.root || snapshot.libraryDir)}
+                >
+                  <Copy className="size-3.5" />
+                </DQButton>
+              </div>
+            </div>
+          )}
+          {(tab === 'project' || tab === 'experience') && (
+            <>
+              <DQCard radius={12} className="space-y-3 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold text-[14px]">
+                    {tab === 'project' ? '项目源码建库' : '实习/正职建库'}
+                  </h3>
+                  <DQButton onClick={() => setRegister(tab)}>
+                    {tab === 'project' ? '登记项目…' : '登记实习/正职…'}
+                  </DQButton>
+                </div>
+                {!!entities.length && (
+                  <div className="relative flex items-center gap-1.5">
+                    <Pills
+                      value={b.id}
+                      onContextMenu={(id) => setManageEntity(id)}
+                      onChange={(id) => {
+                        setManageEntity('')
+                        setB({
+                          ...b,
+                          id,
+                          mode: tab === 'project' ? defaultDocumentMode(snapshot, tab, id) : b.mode,
+                        })
+                      }}
+                      options={{
+                        '': tab === 'project' ? '全部项目' : '全部经历',
+                        ...Object.fromEntries(
+                          entities.map((e) => [e.id, e.prefix ? e.name + ' · ' + e.prefix : e.name]),
+                        ),
+                      }}
+                    />
+                    {!!b.id && (
+                      <button
+                        type="button"
+                        aria-expanded={!!manageEntity}
+                        title={tab === 'project' ? '管理项目' : '管理经历'}
+                        aria-label={tab === 'project' ? '管理项目' : '管理经历'}
+                        className="rounded-md px-2 text-dq-secondary hover:bg-dq-hover"
+                        onClick={() => setManageEntity(manageEntity ? '' : b.id)}
+                      >
+                        ⋯
+                      </button>
+                    )}
+                    {!!manageEntity && (
+                      <div className="absolute top-full z-20 mt-1 min-w-48 rounded-lg border border-dq-line bg-dq-surface p-1 shadow-xl">
+                        <div className="px-2 py-1 text-[11px] text-dq-secondary">
+                          {entities.find((e) => e.id === manageEntity)?.name}
+                        </div>
+                        <button
+                          type="button"
+                          className="block w-full rounded px-2 py-1.5 text-left text-[12px] hover:bg-dq-hover"
+                          onClick={() => {
+                            setLinkPath(
+                              String(
+                                entities.find((e) => e.id === manageEntity)?.[
+                                  tab === 'project' ? 'source_root' : 'workspace_root'
+                                ] || '',
+                              ),
+                            )
+                            setRelocate(true)
+                          }}
+                        >
+                          重新定位{tab === 'project' ? '本地源码' : '工作区'}目录…
+                        </button>
+                        <button
+                          type="button"
+                          className="block w-full rounded px-2 py-1.5 text-left text-[12px] text-dq-danger hover:bg-dq-hover"
+                          onClick={() => setRemoveEntity(true)}
+                        >
+                          删除{tab === 'project' ? '项目' : '经历'}…
+                        </button>
+                        <button
+                          type="button"
+                          className="block w-full rounded px-2 py-1.5 text-left text-[12px] text-dq-secondary hover:bg-dq-hover"
+                          onClick={() => setManageEntity('')}
+                        >
+                          关闭菜单
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  <div className="text-[11px] text-dq-secondary">
+                    {tab === 'project' ? '项目领域' : '领域与题型配比'}
+                  </div>
+                  <Pills value={b.domain} options={domains} onChange={(domain) => setB({ ...b, domain })} />
+                  {tab === 'experience' && (
+                    <DQSegmented
+                      fill
+                      value={b.mix}
+                      onChange={(mix) => setB({ ...b, mix })}
+                      options={['实战均衡', '技术深挖', '业务与推进'].map((v) => ({ value: v, title: v }))}
+                    />
+                  )}
+                </div>
+                <div className="space-y-1.5">
+                  <div className="text-[11px] text-dq-secondary">执行阶段</div>
+                  <div className="overflow-x-auto">
+                    <DQSegmented
+                      fill
+                      value={b.stage}
+                      onChange={(stage) => setB({ ...b, stage })}
+                      options={stages.map((v) => ({ value: v, title: v }))}
+                    />
+                  </div>
+                </div>
+                {b.stage === stages[3] && (
+                  <DQSegmented
+                    fill
+                    value={b.mode}
+                    onChange={(mode) => setB({ ...b, mode })}
+                    options={['文档 + 题库', '仅题库', '仅文档'].map((v) => ({ value: v, title: v }))}
+                  />
+                )}
+                <div className="flex flex-wrap items-center gap-3.5">
+                  {b.stage !== stages[1] && (
+                    <Count
+                      label="目标题量"
+                      value={b.count}
+                      min={5}
+                      max={30}
+                      change={(count) => setB({ ...b, count })}
+                    />
+                  )}
+                  {tab === 'experience' && (
+                    <Toggle
+                      label="核对简历防穿帮"
+                      checked={b.resume}
+                      onChange={(resume) => setB({ ...b, resume })}
+                    />
+                  )}
+                  {(b.stage === stages[1] || (b.stage === stages[3] && b.mode !== '仅题库')) && (
+                    <Toggle label="生成动画 SVG" checked={b.svg} onChange={(svg) => setB({ ...b, svg })} />
+                  )}
+                </div>
+                <DQInput
+                  aria-label="补充考察重点"
+                  placeholder={
+                    tab === 'project'
+                      ? '补充考察重点（可选，如：重点梳理 Agent 调度与容错恢复）'
+                      : '补充考察重点（可选，如：重点挖异步批处理重构与线上 OOM 排障）'
+                  }
+                  value={b.focus}
+                  onChange={(e) => setB({ ...b, focus: e.target.value })}
+                />
+                {promptActions}
+              </DQCard>
+            </>
+          )}
+          {tab === 'knowledge' && (
+            <DQCard radius={12} className="space-y-3 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-semibold text-[14px]">八股建库与项目实战联动</h3>
+                <span className="text-[11px] text-dq-secondary">
+                  {bank.projects.length
+                    ? `可联动 ${b.id ? 1 : bank.projects.length} 个已登记项目`
+                    : '尚未登记项目（仅通用八股）'}
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <DQSegmented
                   fill
+                  value={k.generate ? 'new' : 'optimize'}
+                  onChange={(v) => setK({ ...k, generate: v === 'new' })}
                   options={[
-                    { value: 'project', title: '项目全景文档' },
-                    { value: 'experience', title: '实习/正职全景文档' },
+                    { value: 'optimize', title: '优化已有八股 · 联动项目' },
+                    { value: 'new', title: '从 0 生成岗位八股' },
                   ]}
                 />
               </div>
-              <div>
-                <FieldLabel>{docKind === 'project' ? '关联项目' : '关联实习/正职'}</FieldLabel>
-                <select
-                  value={resolvedEntityId}
-                  onChange={(e) => setEntityId(e.target.value)}
-                  className="dq-input"
-                >
-                  {activeEntities.length === 0 ? (
-                    <option value="">请先在知识库新建对应项目/经历</option>
-                  ) : (
-                    activeEntities.map((e) => (
-                      <option key={e.id} value={e.id}>
-                        {e.name}
-                      </option>
-                    ))
-                  )}
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <FieldLabel>文档标题（留空默认取文件名）</FieldLabel>
-              <DQInput
-                value={docTitle}
-                onChange={(e) => setDocTitle(e.target.value)}
-                placeholder="如：OrderFlow 高并发架构全景复盘"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="rounded-[10px] border border-dashed border-dq-line bg-dq-canvas p-3.5 space-y-2">
-                <div className="flex items-center gap-2 font-medium text-dq-ink">
-                  <FileText className="h-4 w-4 text-dq-accent" />
-                  <span>Markdown 主文档（必选）</span>
+              {k.generate ? (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <DQInput
+                    className="min-w-48 flex-1"
+                    aria-label="目标岗位"
+                    value={k.role}
+                    placeholder="目标岗位 / 方向"
+                    onChange={(e) => setK({ ...k, role: e.target.value })}
+                  />
+                  <Count
+                    label="目标题量"
+                    value={k.count}
+                    min={10}
+                    max={80}
+                    step={5}
+                    change={(count) => setK({ ...k, count })}
+                  />
                 </div>
-                <DQButton onClick={() => mdInputRef.current?.click()}>
-                  {mdFile ? `已选：${mdFile.name}` : '选择 .md 文件…'}
-                </DQButton>
-                <input
-                  ref={mdInputRef}
-                  type="file"
-                  accept=".md,.markdown,text/markdown"
-                  className="hidden"
-                  onChange={(e) => setMdFile(e.target.files?.[0] ?? null)}
-                />
-              </div>
-
-              <div className="rounded-[10px] border border-dashed border-dq-line bg-dq-canvas p-3.5 space-y-2">
-                <div className="flex items-center gap-2 font-medium text-dq-ink">
-                  <ImagePlus className="h-4 w-4 text-dq-accent" />
-                  <span>配套配图 / SVG（可多选）</span>
-                </div>
-                <DQButton onClick={() => assetsInputRef.current?.click()}>
-                  {assetFiles.length > 0 ? `已选 ${assetFiles.length} 个配图` : '选择图片 / SVG…'}
-                </DQButton>
-                <input
-                  ref={assetsInputRef}
-                  type="file"
-                  multiple
-                  accept=".svg,.png,.jpg,.jpeg,.webp,.gif,image/*"
-                  className="hidden"
-                  onChange={(e) => setAssetFiles(Array.from(e.target.files ?? []))}
-                />
-              </div>
-            </div>
-          </DQCard>
-        )}
-
-        {tab === 'prompt' && (
-          <div className="space-y-3">
-            <DQCard radius={10} className="space-y-3 p-3.5">
-              <div className="flex items-center gap-2 text-[12px] text-dq-secondary">
-                <Sparkles className="h-3.5 w-3.5 text-dq-accent" />
-                <span>生成给 Claude Code / Cursor / Codex / ChatGPT 的建库指令，拿到 JSON 后直接切到第一个标签页一键入库。</span>
-              </div>
-              <DQSegmented<PromptScenario>
-                value={scenario}
-                onChange={setScenario}
-                fill
-                options={[
-                  { value: 'interview', title: '导入面经' },
-                  { value: 'project', title: '项目源码建库' },
-                  { value: 'experience', title: '实习/正职复盘' },
-                  { value: 'existingBank', title: '整理存量笔记' },
-                ]}
-              />
-              {projects.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
-                  <span className="text-dq-secondary">关联项目：</span>
-                  {projects.map((p) => {
-                    const on = selectedProjIds.includes(p.id)
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => toggleId(selectedProjIds, p.id, setSelectedProjIds)}
-                        className={`rounded-full px-2.5 py-0.5 cursor-pointer ${
-                          on ? 'bg-dq-accent-fill text-white' : 'bg-dq-canvas text-dq-ink'
-                        }`}
-                      >
-                        {p.name}
-                      </button>
-                    )
-                  })}
+              ) : (
+                <div className="flex flex-wrap items-center gap-4">
+                  <Toggle
+                    label="仅优化背诵题库中的八股"
+                    checked={k.memo}
+                    onChange={(memo) => setK({ ...k, memo })}
+                  />
+                  <Toggle label="跳过已优化题目" checked={k.skip} onChange={(skip) => setK({ ...k, skip })} />
                 </div>
               )}
-              {experiences.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
-                  <span className="text-dq-secondary">关联经历：</span>
-                  {experiences.map((e) => {
-                    const on = selectedExpIds.includes(e.id)
-                    return (
-                      <button
-                        key={e.id}
-                        type="button"
-                        onClick={() => toggleId(selectedExpIds, e.id, setSelectedExpIds)}
-                        className={`rounded-full px-2.5 py-0.5 cursor-pointer ${
-                          on ? 'bg-dq-accent-fill text-white' : 'bg-dq-canvas text-dq-ink'
-                        }`}
-                      >
-                        {e.name}
-                      </button>
-                    )
-                  })}
+              <DQInput
+                aria-label="补充联动重点"
+                value={k.focus}
+                placeholder="补充联动重点或指定重写题号"
+                onChange={(e) => setK({ ...k, focus: e.target.value })}
+              />
+              {promptActions}
+            </DQCard>
+          )}
+          {(tab === 'interview' || tab === 'bulk') && (
+            <DQCard radius={10} className="space-y-4 p-3">
+              {tab === 'interview' && (
+                <DQSegmented
+                  fill
+                  value={mine ? 'personal' : 'others'}
+                  onChange={(v) => {
+                    setMine(v === 'personal')
+                    setCopied(false)
+                  }}
+                  options={[
+                    { value: 'others', title: '他人面经（通用八股）' },
+                    { value: 'personal', title: '我的真实面经' },
+                  ]}
+                />
+              )}
+              {tab === 'interview' && mine && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-dq-accent/25 bg-dq-soft/65 p-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-[12.5px] font-semibold text-dq-ink">
+                      个人面经独立保留 · 仅关联知识库已有题
+                    </div>
+                    <div className="text-[11px] text-dq-secondary">
+                      导入后先提取全部题目，再由你逐题标记关联的项目并关联知识库题（不新建题库题，被关联题最高优先级置顶）。
+                    </div>
+                  </div>
+                  <DQButton
+                    prominent
+                    onClick={() => {
+                      useLibraryStore.getState().setModal({ kind: 'newPersonalInterview' })
+                    }}
+                  >
+                    软件内导入个人面经
+                  </DQButton>
+                </div>
+              )}
+              {tab === 'bulk' && (
+                <>
+                  {!!bank.projects.length && ids(bank.projects, '涉及项目（留空自动识别）')}
+                  {!!bank.experiences.length && ids(bank.experiences, '涉及实习/正职（可多选）')}
+                </>
+              )}
+              {(tab === 'bulk' || !mine) && (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-dq-line pt-3">
+                  {tab === 'interview' ? (
+                    <Toggle
+                      label="先给我看匹配预览，批准后再入库"
+                      checked={i.preview}
+                      onChange={(preview) => setI({ ...i, preview })}
+                    />
+                  ) : (
+                    <Toggle
+                      label="尽量保留原笔记正确内容"
+                      checked={i.preserve}
+                      onChange={(preserve) => setI({ ...i, preserve })}
+                    />
+                  )}
+                  {!!(bank.projects.length + bank.experiences.length) && (
+                    <Toggle
+                      label={tab === 'interview' ? '八股答案自动联动项目与实习/正职实战' : '八股联动已登记实战'}
+                      checked={i.link}
+                      onChange={(link) => setI({ ...i, link })}
+                    />
+                  )}
+                  {tab === 'bulk' && (
+                    <div className="ml-auto">
+                      <Count
+                        label="单批上限"
+                        min={10}
+                        max={40}
+                        step={5}
+                        value={i.batch}
+                        change={(batch) => setI({ ...i, batch })}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
             </DQCard>
-
-            <pre className="max-h-[300px] overflow-auto rounded-[10px] border border-dq-line bg-dq-surface p-3.5 font-mono text-[11.5px] leading-[1.6] text-dq-ink whitespace-pre-wrap">
-              {generatedPrompt}
-            </pre>
+          )}
+          {tab === 'refactor' && (
+            <DQCard radius={10} className="space-y-4 p-3">
+              <Select
+                label="目标项目"
+                value={i.project}
+                onChange={(project) => setI({ ...i, project })}
+                options={{ '': '自动识别', ...Object.fromEntries(bank.projects.map((p) => [p.id, p.name])) }}
+              />
+              <Toggle
+                label="缺失考点一并补入题库"
+                checked={i.missing}
+                onChange={(missing) => setI({ ...i, missing })}
+              />
+              <Toggle label="补充手写动画 SVG" checked={i.svg} onChange={(svg) => setI({ ...i, svg })} />
+            </DQCard>
+          )}
+          {!bootstrap && (
+            <h3 className="font-semibold text-[14px]">
+              2. 复制指令并附上{tab === 'interview' ? '面经' : tab === 'bulk' ? '存量笔记' : '学习文档'}
+            </h3>
+          )}
+          {!bootstrap && (
+            <div className="flex items-start gap-2">
+              <pre className="min-w-0 flex-1 whitespace-pre-wrap break-words rounded-md border border-dq-line bg-dq-hover px-2.5 py-2 font-sans text-[12px] leading-relaxed text-dq-secondary">
+                {prompt}
+              </pre>
+              <DQButton
+                title={copied ? '已复制导入指令' : '复制导入指令'}
+                aria-label={copied ? '已复制导入指令' : '复制导入指令'}
+                disabled={!workspace || busy || workspace.pending}
+                onClick={() => void copy()}
+              >
+                {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+              </DQButton>
+            </div>
+          )}
+          {(tab === 'project' || tab === 'experience') && (
+            <DQCard className="space-y-3 p-4">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h3 className="text-[14px] font-semibold">
+                  {tab === 'project' ? '项目文档' : '实习/正职文档'}
+                </h3>
+                <span className="flex-1" />
+                <Toggle
+                  label="题号转双链"
+                  checked={
+                    (tab === 'project'
+                      ? snapshot.projectDocsLinkQuestions
+                      : snapshot.experienceDocsLinkQuestions) !== false
+                  }
+                  onChange={(v) => void run(() => libraryApi.setDocOptions(tab, v))}
+                />
+                {!!entities.length && (
+                  <details className="relative">
+                    <summary className="flex cursor-pointer list-none items-center gap-1 text-[12px] text-dq-accent">
+                      <Plus className="size-3.5" />
+                      添加文档…
+                      <ChevronDown className="size-3" />
+                    </summary>
+                    <div className="absolute right-0 z-20 mt-2 w-60 rounded-lg border border-dq-line bg-dq-surface p-2 shadow-xl">
+                      {entities
+                        .filter((e) => !b.id || e.id === b.id)
+                        .map((e) => (
+                          <div key={e.id}>
+                            <div className="px-2 py-1 text-[11px] text-dq-secondary">{e.name}</div>
+                            <button
+                              className="block w-full rounded p-2 text-left text-[12px] hover:bg-dq-hover"
+                              onClick={() => {
+                                setLinkPath('')
+                                setLink({ entity: e.id })
+                              }}
+                            >
+                              关联本地源文件（不复制）
+                            </button>
+                            <button
+                              className="block w-full rounded p-2 text-left text-[12px] hover:bg-dq-hover"
+                              onClick={() => setCopyTarget({ kind: tab, id: e.id })}
+                            >
+                              复制到资料库本地管理
+                            </button>
+                          </div>
+                        ))}
+                    </div>
+                  </details>
+                )}
+              </div>
+              {docs
+                .filter((d) => !b.id || ('project_id' in d ? d.project_id : d.experience_id) === b.id)
+                .map((d) => {
+                  const file = snapshot.docFiles?.[tab + '/' + d.id]
+                  const missing = file?.available === false
+                  return (
+                    <div
+                      key={d.id}
+                      className="flex items-center gap-2 rounded-[10px] border border-dq-line bg-dq-canvas px-3 py-[9px]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            className="truncate text-[13px] font-medium text-dq-ink"
+                            onClick={() => {
+                              onClose()
+                              useAppStore.getState().setRoute({ kind: 'library' })
+                              useLibraryStore
+                                .getState()
+                                .openTab(
+                                  { kind: tab === 'project' ? 'projectDoc' : 'experienceDoc', id: d.id },
+                                  { newTab: true },
+                                )
+                            }}
+                          >
+                            {d.title}
+                          </button>
+                          <span className="shrink-0 rounded-full bg-dq-soft px-1.5 py-0.5 text-[10px] font-medium text-dq-accent">
+                            {
+                              entities.find(
+                                (e) => e.id === ('project_id' in d ? d.project_id : d.experience_id),
+                              )?.name
+                            }
+                          </span>
+                          <span className="shrink-0 rounded-full bg-dq-track px-1.5 py-0.5 text-[10px] text-dq-secondary">
+                            {d.mode === 'linked' ? '关联源文件' : '本地副本'}
+                          </span>
+                          {missing && (
+                            <span className="shrink-0 rounded-full bg-dq-warning/10 px-1.5 py-0.5 text-[10px] text-dq-warning">
+                              源文件缺失
+                            </span>
+                          )}
+                        </div>
+                        {(file?.path || d.source_path || d.stored_file) && (
+                          <div
+                            className="truncate font-mono text-[10px] text-dq-secondary"
+                            title={file?.path}
+                          >
+                            {file?.path || d.source_path || d.stored_file}
+                          </div>
+                        )}
+                      </div>
+                      {missing ? (
+                        <DQButton
+                          onClick={() => {
+                            setLinkPath(d.source_path || '')
+                            setLink({ entity: 'project_id' in d ? d.project_id : d.experience_id, id: d.id })
+                          }}
+                        >
+                          重新定位…
+                        </DQButton>
+                      ) : file?.path ? (
+                        <DQButton
+                          title="复制文件路径"
+                          aria-label="复制文件路径"
+                          className="!border-0 !bg-transparent !px-1.5 !shadow-none"
+                          onClick={async () => {
+                            if (await copyText(file.path))
+                              useAppStore.getState().showToast('已复制文件路径', 'success')
+                          }}
+                        >
+                          <FolderOpen className="size-3.5" />
+                        </DQButton>
+                      ) : null}
+                      <DQButton
+                        title="从登记清单移除"
+                        className="!border-0 !bg-transparent !px-1.5 !shadow-none"
+                        onClick={() => {
+                          if (window.confirm('从登记清单移除「' + d.title + '」？源文件不会改动。'))
+                            void run(() => libraryApi.deleteDoc(tab, d.id))
+                        }}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </DQButton>
+                    </div>
+                  )
+                })}
+              {!docs.some((d) => !b.id || ('project_id' in d ? d.project_id : d.experience_id) === b.id) && (
+                <p className="text-[12px] text-dq-secondary">
+                  {entities.length
+                    ? '暂无文档，可点右上角「添加文档…」关联，或用上方指令生成。'
+                    : '请先登记项目或经历。'}
+                </p>
+              )}
+            </DQCard>
+          )}
+          {bootstrap && (
+            <DQCard radius={12} className="space-y-2 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[14px] font-semibold">内置 Skills</h3>
+                <div className="flex items-center gap-2">
+                  <DQButton disabled={busy || workspace?.pending} onClick={() => void refresh(true)}>
+                    更新内置规则
+                  </DQButton>
+                  <a
+                    className="inline-flex items-center gap-1.5 text-[12px] text-dq-accent"
+                    href="/api/library/agent/skills"
+                    download
+                    title="解压后放入 Agent 的 skills 目录"
+                  >
+                    <Download className="size-3.5" />
+                    下载 Skills
+                  </a>
+                </div>
+              </div>
+              {Object.entries(workspace?.skills ?? {}).map(([name, content]) => (
+                <details key={name} className="border-t border-dq-line py-2 text-[13px]">
+                  <summary className="cursor-pointer">{name}</summary>
+                  <div className="mt-2">
+                    <div className="flex items-center gap-3">
+                      <DQButton onClick={() => void copyText(content)}>复制 Skill 原文</DQButton>
+                      <a
+                        className="text-[12px] text-dq-accent"
+                        href={`/api/library/agent/skills?skill=${encodeURIComponent(name)}`}
+                        download
+                      >
+                        下载 Skill
+                      </a>
+                    </div>
+                    <div className="mt-3">
+                      <MarkdownRenderer markdown={content} compact />
+                    </div>
+                  </div>
+                </details>
+              ))}
+            </DQCard>
+          )}
+        </div>
+      </DQDialog>
+      {(link || relocate) && (
+        <DQDialog
+          open
+          title={relocate ? '重新定位目录' : link?.id ? '重新定位源文件' : '关联本地源文件'}
+          onClose={() => {
+            setLink(null)
+            setRelocate(false)
+          }}
+          width={520}
+          footer={
+            <>
+              <DQButton
+                onClick={() => {
+                  setLink(null)
+                  setRelocate(false)
+                }}
+              >
+                取消
+              </DQButton>
+              <DQButton
+                prominent
+                disabled={!linkPath.trim()}
+                onClick={async () => {
+                  if (tab !== 'project' && tab !== 'experience') return
+                  const ok = await run(() =>
+                    relocate
+                      ? libraryApi.relocateEntity(tab, manageEntity, linkPath)
+                      : libraryApi.linkDoc(tab, link!.entity, linkPath, link!.id),
+                  )
+                  if (ok) {
+                    setLink(null)
+                    setRelocate(false)
+                    setManageEntity('')
+                  }
+                }}
+              >
+                确认
+              </DQButton>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <FieldLabel>服务端{relocate ? '目录' : 'Markdown 文件'}绝对路径</FieldLabel>
+            <DQInput
+              autoFocus
+              aria-label="服务端路径"
+              value={linkPath}
+              onChange={(e) => setLinkPath(e.target.value)}
+            />
           </div>
-        )}
-      </div>
-    </DQDialog>
+        </DQDialog>
+      )}
+      {removeEntity && (tab === 'project' || tab === 'experience') && (
+        <DQDialog
+          workspace
+          fitContent
+          canvasBody
+          open
+          title={tab === 'project' ? '删除项目' : '删除经历'}
+          onClose={() => {
+            if (!removing) setRemoveEntity(false)
+          }}
+          footer={
+            <>
+              <DQButton disabled={removing} onClick={() => setRemoveEntity(false)}>
+                取消
+              </DQButton>
+              <DQButton
+                destructive
+                disabled={removing}
+                onClick={async () => {
+                  setRemoving(true)
+                  const result = await run(
+                    () => libraryApi.removeEntity(tab, manageEntity),
+                    '已移除登记及关联题目',
+                  )
+                  setRemoving(false)
+                  if (!result) return
+                  if (b.id === manageEntity) setB({ ...b, id: '', mode: '文档 + 题库' })
+                  setRemoveEntity(false)
+                  setManageEntity('')
+                }}
+              >
+                {removing ? '正在删除…' : '删除'}
+              </DQButton>
+            </>
+          }
+        >
+          <p className="text-[13px] text-dq-secondary">
+            将删除「{entities.find((e) => e.id === manageEntity)?.name}」及其关联的
+            {
+              bank.questions.filter((q) =>
+                tab === 'project'
+                  ? q.section === '项目' && q.project_id === manageEntity
+                  : q.section === '实习/正职' && q.experience_id === manageEntity,
+              ).length
+            }
+            道题、
+            {docs.filter((d) => ('project_id' in d ? d.project_id : d.experience_id) === manageEntity).length}
+            份文档登记，并清理相关引用。源文件和本地副本会保留。
+          </p>
+        </DQDialog>
+      )}
+      {register === 'project' && <NewProjectModal onClose={() => setRegister(null)} />}
+      {register === 'experience' && <NewExperienceModal onClose={() => setRegister(null)} />}
+      {copyTarget && (
+        <CopyDocumentsModal
+          kind={copyTarget.kind}
+          entityId={copyTarget.id}
+          onClose={() => setCopyTarget(null)}
+        />
+      )}
+      {manual && (
+        <ManualImport
+          personal={mine && tab === 'interview'}
+          selected={tab === 'interview' && mine ? i.ids : []}
+          refresh={refresh}
+          onDocumentOpened={onClose}
+          onClose={() => setManual(false)}
+        />
+      )}
+    </>
   )
 }

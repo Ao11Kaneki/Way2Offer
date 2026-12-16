@@ -356,6 +356,11 @@ func MakePlan(bank library.Record, sessions []library.Record, opt PlanOptions, n
 		eligSet[q.Str("id")] = true
 	}
 
+	if opt.NewCount == nil {
+		opt.ReviewLimit = min(opt.ReviewLimit, opt.Total)
+	} else {
+		opt.ReviewLimit = min(opt.ReviewLimit, 200)
+	}
 	// 1. Due review questions up to ReviewLimit
 	var reviewIDs []string
 	if opt.ReviewLimit > 0 {
@@ -376,7 +381,7 @@ func MakePlan(bank library.Record, sessions []library.Record, opt PlanOptions, n
 	// 2. Fresh pool (plus recycled practiced if AllowRecycle)
 	needNew := opt.Total - len(reviewIDs)
 	if opt.NewCount != nil {
-		needNew = *opt.NewCount
+		needNew = min(100, *opt.NewCount)
 	}
 	if needNew < 0 {
 		needNew = 0
@@ -398,6 +403,10 @@ func MakePlan(bank library.Record, sessions []library.Record, opt PlanOptions, n
 		ai, aj := opt.AvoidIDs[fresh[i].Str("id")], opt.AvoidIDs[fresh[j].Str("id")]
 		if ai != aj {
 			return !ai
+		}
+		psi, psj := library.PersonalSeenCount(fresh[i]), library.PersonalSeenCount(fresh[j])
+		if psi != psj {
+			return psi > psj
 		}
 		pi, pj := fresh[i].Str("priority") != "", fresh[j].Str("priority") != ""
 		if pi != pj {
@@ -707,9 +716,9 @@ func BuildExternalPrompt(cfg ExternalPromptConfig) string {
 # 终局复盘报告（面试结束或收到「提前结束」时输出）
 请使用标题 ` + "`## 模拟面试复盘报告`" + `，依次包含：
 1. 综合评估：综合得分：XX/100｜JD匹配度：XX/100｜录用倾向：强烈推荐/推荐/待定/不推荐
-2. 逐题复盘：指出答对的点、遗漏点与参考答案
+2. 逐题复盘：指出答对的点、遗漏点、主问题标准答案（3–6 句）以及每条追问的标准答案（每条 2–4 句可直接背诵）
 3. Top 3 薄弱点与改进建议
-4. 在报告末尾附带一个严格合法 JSON 的导入回执代码块（用于 Way2Offer 自动解析）：
+4. 在报告末尾附带一个严格合法 JSON 的导入回执代码块（用于 Way2Offer 自动解析，每条追问都必须在 ` + "`follow_up_answers`" + ` 中给出对应标准答案）：
 ` + "```way2offer-receipt" + `
 {
   "company": "` + strings.TrimSpace(cfg.Company) + `",
@@ -728,10 +737,14 @@ func BuildExternalPrompt(cfg ExternalPromptConfig) string {
       "topic": "项目深挖",
       "score": 80,
       "asked_question": "实际提出的主问题",
-      "follow_ups": ["追问1"],
+      "follow_ups": ["追问1", "追问2"],
+      "follow_up_answers": [
+        {"question": "追问1", "answer": "追问1可直接背诵的标准答案（2-4句）"},
+        {"question": "追问2", "answer": "追问2可直接背诵的标准答案（2-4句）"}
+      ],
       "covered": ["答到的点"],
       "missed": ["遗漏或答错的点"],
-      "reference_answer": "3-6句标准参考答案",
+      "reference_answer": "主问题3-6句标准参考答案",
       "feedback": "1-2句简评"
     }
   ],
@@ -806,6 +819,7 @@ func NextUnplannedQuestion(bank library.Record, sessions []library.Record, activ
 	}
 	allowed := allowedQuestionSet(bank)
 	secFilter := activeSession.Strings("sections")
+	projects, experiences := activeSession.Strings("project_ids"), activeSession.Strings("experience_ids")
 	hist := ComputeHistory(sessions)
 	var candidates []library.Record
 	for _, q := range bank.Records("questions") {
@@ -819,6 +833,12 @@ func NextUnplannedQuestion(bank library.Record, sessions []library.Record, activ
 		if len(secFilter) > 0 && !slices.Contains(secFilter, q.Str("section")) {
 			continue
 		}
+		if q.Str("section") == "项目" && len(projects) > 0 && !slices.Contains(projects, q.Str("project_id")) {
+			continue
+		}
+		if q.Str("section") == "实习/正职" && len(experiences) > 0 && !slices.Contains(experiences, q.Str("experience_id")) {
+			continue
+		}
 		candidates = append(candidates, q)
 	}
 	if len(candidates) == 0 {
@@ -829,6 +849,10 @@ func NextUnplannedQuestion(bank library.Record, sessions []library.Record, activ
 		hj, okJ := hist[candidates[j].Str("id")]
 		if okI != okJ {
 			return !okI
+		}
+		psi, psj := library.PersonalSeenCount(candidates[i]), library.PersonalSeenCount(candidates[j])
+		if psi != psj {
+			return psi > psj
 		}
 		pi, pj := candidates[i].Str("priority") != "", candidates[j].Str("priority") != ""
 		if pi != pj {

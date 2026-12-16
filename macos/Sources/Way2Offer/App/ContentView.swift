@@ -3,8 +3,8 @@ import AppKit
 
 struct ContentView: View {
     @EnvironmentObject private var store: QuotaStore
-    @StateObject private var interview = InterviewStore()
-    @StateObject private var noteStore = QuickNoteStore()
+    @EnvironmentObject private var noteStore: QuickNoteStore
+    @EnvironmentObject private var interview: InterviewStore
     @StateObject private var noteWindows = QuickNoteWindowManager()
     @State private var dayMonitor = DayBoundaryMonitor()
     @State private var toast: DQToast?

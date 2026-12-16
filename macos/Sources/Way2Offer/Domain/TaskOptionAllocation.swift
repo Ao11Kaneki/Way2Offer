@@ -62,33 +62,47 @@ extension WorkspaceData {
         return true
     }
 
-    mutating func reconcileOptionAllocations(for taskID: UUID, preferredDeductions: [String: [UUID: Int]] = [:]) {
+    mutating func reconcileOptionAllocations(
+        for taskID: UUID,
+        preferredDeductions: [String: [UUID: Int]] = [:],
+        previousPools: [String: Int]? = nil
+    ) {
         guard var all = taskOptionAllocations, all.contains(where: { $0.taskID == taskID }) else { return }
+        let pools = Dictionary(uniqueKeysWithValues: accumulatedWork(for: taskID).optionBreakdowns.map { ($0.id, $0.unattributedPool) })
         if !preferredDeductions.isEmpty {
-            for idx in all.indices where all[idx].taskID == taskID {
-                if let delta = preferredDeductions[all[idx].unitKey]?[all[idx].optionID], delta > 0 {
-                    all[idx].amount = max(0, all[idx].amount - delta)
+            // Only deduct up to each unit's actual unattributed-pool shrinkage so backfilling new attributed work leaves manual allocations intact.
+            var budgetByUnit: [String: Int] = [:]
+            if let previousPools {
+                for unitKey in preferredDeductions.keys {
+                    budgetByUnit[unitKey] = max(0, (previousPools[unitKey] ?? 0) - (pools[unitKey] ?? 0))
                 }
+            }
+            for idx in all.indices where all[idx].taskID == taskID {
+                let unitKey = all[idx].unitKey
+                guard let delta = preferredDeductions[unitKey]?[all[idx].optionID], delta > 0 else { continue }
+                let budget = previousPools == nil ? delta : (budgetByUnit[unitKey] ?? 0)
+                let take = min(all[idx].amount, delta, budget)
+                guard take > 0 else { continue }
+                all[idx].amount -= take
+                if previousPools != nil { budgetByUnit[unitKey] = budget - take }
             }
             all.removeAll { $0.amount <= 0 }
         }
-        taskOptionAllocations = all.isEmpty ? nil : all
-        guard var current = taskOptionAllocations else { return }
-        let pools = Dictionary(uniqueKeysWithValues: accumulatedWork(for: taskID).optionBreakdowns.map { ($0.id, $0.unattributedPool) })
-        let unitKeys = Set(current.filter { $0.taskID == taskID }.map(\.unitKey))
+        guard !all.isEmpty else { taskOptionAllocations = nil; return }
+        let unitKeys = Set(all.filter { $0.taskID == taskID }.map(\.unitKey))
         for unitID in unitKeys {
             let pool = pools[unitID] ?? 0
-            let indices = current.indices.filter { current[$0].taskID == taskID && current[$0].unitKey == unitID }
-            var excess = indices.reduce(0) { $0 + current[$1].amount } - pool
+            let indices = all.indices.filter { all[$0].taskID == taskID && all[$0].unitKey == unitID }
+            var excess = indices.reduce(0) { $0 + all[$1].amount } - pool
             guard excess > 0 else { continue }
             for idx in indices.reversed() where excess > 0 {
-                let take = min(current[idx].amount, excess)
-                current[idx].amount -= take
+                let take = min(all[idx].amount, excess)
+                all[idx].amount -= take
                 excess -= take
             }
         }
-        current.removeAll { $0.amount <= 0 }
-        taskOptionAllocations = current.isEmpty ? nil : current
+        all.removeAll { $0.amount <= 0 }
+        taskOptionAllocations = all.isEmpty ? nil : all
     }
 
     mutating func reconcileOptionAllocationsForUpdatedOptions(for taskID: UUID, newOptions: [TaskOption]?) {

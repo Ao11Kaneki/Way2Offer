@@ -1,0 +1,54 @@
+{
+  "id": "free-2026-12-14-01",
+  "createdAt": "2026-12-14T04:00:00Z",
+  "finishedAt": "2026-12-14T04:20:00Z",
+  "role": "后端研发工程师",
+  "roundTitle": "一面",
+  "questionCount": 1,
+  "topicsSummary": "项目 + 八股",
+  "resumeTitle": "2026 后端简历",
+  "profileID": "prof-local-mac",
+  "providerName": "OpenAI",
+  "modelName": "demo-model",
+  "systemPrompt": "你是一位严谨的后端面试官。",
+  "messages": [
+    {"id": "EEEEEEEE-EEEE-4EEE-8EEE-EEEEEEEEEEE1", "role": "assistant", "content": "请介绍库存扣减方案。", "createdAt": "2026-12-14T04:00:00Z"},
+    {"id": "EEEEEEEE-EEEE-4EEE-8EEE-EEEEEEEEEEE2", "role": "user", "content": "先用 Redis Lua 预扣减，再落库校验。", "createdAt": "2026-12-14T04:01:00Z"}
+  ],
+  "active": false,
+  "companyName": "示例科技",
+  "jobDescriptionID": "jd-20261214-0001",
+  "jobDescription": "熟悉 Go、Redis、MySQL 与分布式系统设计。",
+  "source": "inApp",
+  "resultSummary": {
+    "overallScore": 85,
+    "jdMatchScore": 90,
+    "hireRecommendation": "建议通过",
+    "summary": "表达清晰",
+    "jdMatchedHighlights": ["高并发实践"],
+    "jdGapItems": ["压测数据可更具体"],
+    "questions": [
+      {
+        "id": "FFFFFFFF-FFFF-4FFF-8FFF-FFFFFFFFFFF1",
+        "title": "库存扣减方案",
+        "topic": "Redis",
+        "score": 85,
+        "askedQuestion": "请介绍库存扣减方案。",
+        "followUps": ["Redis 宕机如何兜底？"],
+        "followUpAnswers": [
+          {"question": "Redis 宕机如何兜底？", "answer": "Redis 不可用时短时降级直连 MySQL 条件更新并配合限流保护，恢复后通过异步对账脚本修正库存缓存。"}
+        ],
+        "coveredPoints": ["Lua 原子扣减"],
+        "answerSummary": "Redis Lua + MySQL 条件更新",
+        "feedback": "思路清楚",
+        "missed": ["超时重试幂等"],
+        "referenceAnswer": "Lua 预扣减配合幂等令牌与异步对账。",
+        "improved": "补充幂等键设计",
+        "mastered": false
+      }
+    ],
+    "weakNotes": [
+      {"id": "FFFFFFFF-FFFF-4FFF-8FFF-FFFFFFFFFFF2", "question": "幂等令牌设计", "keyPoints": "请求唯一键 + 状态机去重"}
+    ]
+  }
+}

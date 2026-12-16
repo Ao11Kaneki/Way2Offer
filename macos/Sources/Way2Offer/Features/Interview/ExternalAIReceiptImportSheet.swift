@@ -195,7 +195,7 @@ private extension ExternalAIReceiptImportSheet {
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DQStyle.line))
                 .overlay(alignment: .topLeading) {
                     if rawReceiptText.isEmpty {
-                        Text("粘贴外部 AI 结束面试后输出的《模拟面试复盘报告》、`way2offer-receipt` 代码块，或整段对话记录…\n\n软件会自动解析综合得分、JD 匹配度、每题提问/追问、答到与答错点及标准答案，低于及格线的题目自动汇入「到期与薄弱」。")
+                        Text("粘贴外部 AI 结束面试后输出的《模拟面试复盘报告》、`way2offer-receipt` 代码块，或整段对话记录…")
                             .font(.system(size: 12)).lineSpacing(5)
                             .foregroundStyle(DQStyle.secondary)
                             .padding(.horizontal, 15).padding(.vertical, 16)
@@ -230,12 +230,16 @@ private extension ExternalAIReceiptImportSheet {
             if let summary = result.summary {
                 let passScore = store.config.integer("pass_score", 60)
                 let qCount = summary.questions?.count ?? 0
+                let fupAnsCount = (summary.questions ?? []).reduce(0) { acc, q in
+                    acc + (q.followUpAnswers?.filter { !$0.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count ?? 0)
+                }
                 let wCount = summary.questions?.filter { ($0.score ?? 100) < passScore }.count ?? 0
                 let bits = [
                     summary.overallScore.map { "综合 \($0) 分" },
                     summary.jdMatchScore.map { "JD 匹配 \($0)%" },
                     summary.hireRecommendation,
                     qCount > 0 ? "逐题复盘 \(qCount) 题" : nil,
+                    fupAnsCount > 0 ? "追问答案 \(fupAnsCount) 条" : nil,
                     wCount > 0 ? "薄弱 \(wCount) 题（<\(passScore)分）" : nil
                 ].compactMap { $0 }
                 if !bits.isEmpty {

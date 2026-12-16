@@ -1,8 +1,7 @@
+import { CollapseIcon } from '@/components/dq/NavigationIcons'
 import { useEffect, useRef, useState } from 'react'
 import {
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
   ExternalLink,
   FileImage,
@@ -68,7 +67,7 @@ export function ResumeListColumn({ onCollapse }: { onCollapse: () => void }) {
         dragOver ? 'ring-2 ring-inset ring-dq-accent' : ''
       }`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dq-line bg-dq-surface/65 px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dq-line bg-dq-canvas px-3 py-2">
         <div className="flex items-baseline gap-1.5 whitespace-nowrap">
           <h2 className="text-[13px] font-semibold text-dq-ink">个人简历</h2>
           <span className="dq-tabular text-[11px] text-dq-secondary">{resumes.length} 份</span>
@@ -94,7 +93,7 @@ export function ResumeListColumn({ onCollapse }: { onCollapse: () => void }) {
             导入简历
           </DQButton>
           <DQIconButton onClick={onCollapse} title="折叠简历列表">
-            <ChevronLeft className="h-3.5 w-3.5" />
+            <CollapseIcon className="size-3" />
           </DQIconButton>
         </div>
       </div>
@@ -270,7 +269,7 @@ export function ResumeDetailColumn({ onCollapse }: { onCollapse: () => void }) {
   }
 
   return (
-    <div className="flex h-full flex-col bg-dq-surface">
+    <div className="flex h-full flex-col bg-dq-canvas">
       <div className="flex items-center justify-between gap-2 border-b border-dq-line px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <FileText className="h-4 w-4 shrink-0 text-dq-accent" />
@@ -298,7 +297,7 @@ export function ResumeDetailColumn({ onCollapse }: { onCollapse: () => void }) {
           </DQIconButton>
           {!focusDetail && (
             <DQIconButton onClick={onCollapse} title="折叠预览栏">
-              <ChevronRight className="h-3.5 w-3.5" />
+              <CollapseIcon className="size-3" />
             </DQIconButton>
           )}
         </div>

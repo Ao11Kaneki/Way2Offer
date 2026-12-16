@@ -259,8 +259,8 @@ struct TaskOptionAllocationTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = makeStore(folder: folder, now: day(-2))
 
-        let optA = TaskOption(title: "NexusAI")
-        let optB = TaskOption(title: "QuotaHub")
+        let optA = TaskOption(title: "AgentHub")
+        let optB = TaskOption(title: "OrderFlow")
         var draft = TaskDraft(); draft.title = "项目复习"; draft.amount = "1"; draft.countUnit = "个"
         store.addTask(draft, now: day(-2))
         let taskID = try #require(store.tasks.first?.id)
@@ -286,5 +286,63 @@ struct TaskOptionAllocationTests {
         #expect(breakdowns[0].remainingUnattributed == 7)
         // Second call with stale source fails cleanly
         #expect(!store.convertWorkUnits(taskID, conversions: [TaskWorkConversionInput(source: sources[0], convertedTotal: 7)], now: today))
+    }
+
+    @Test func backfillingEmptyOrAttributedDayDoesNotShrinkHistoricalAllocations() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = makeStore(folder: folder, now: day(-3))
+
+        var draft = TaskDraft(); draft.title = "算法练习"; draft.amount = "6"; draft.countUnit = "题"
+        store.addTask(draft, now: day(-3))
+        let taskID = try #require(store.tasks.first?.id)
+        store.setProgress(taskID, value: 30) // day -3: 30 unattributed
+
+        // Day -2: enable options and record 6 on 复习
+        store.advanceDay(to: day(-2))
+        let optReview = TaskOption(title: "复习")
+        let optSolve = TaskOption(title: "做题")
+        var edit = TaskDraft(task: store.tasks[0])
+        edit.optionsEnabled = true; edit.options = [optReview, optSolve]
+        #expect(store.updateTask(taskID, draft: edit, now: day(-2)))
+        store.setProgress(taskID, value: 6, optionID: optReview.id)
+
+        // Day -1: leave empty (0 completed)
+        store.advanceDay(to: day(-1))
+        // Today: manually allocate all 30 historical unattributed items to 做题
+        store.advanceDay(to: today)
+        #expect(store.setOptionAllocations(taskID, unit: .count, countUnit: "题",
+                                           allocations: [optSolve.id: 30], now: today))
+
+        // 1. Backfill empty day -1 with 做题=6 -> manual allocation must stay 30 (remainingUnattributed == 0)
+        #expect(store.supplementProgress(on: day(-1), amounts: [taskID: 6],
+                                         optionAmounts: [taskID: [optSolve.id: 6]], now: today))
+        let afterEmptyBackfill = try #require(store.accumulatedWork(for: taskID).optionBreakdowns.first)
+        #expect(afterEmptyBackfill.total == 42)
+        #expect(afterEmptyBackfill.unattributedPool == 30)
+        #expect(afterEmptyBackfill.allocatedTotal == 30)
+        #expect(afterEmptyBackfill.remainingUnattributed == 0)
+        #expect(afterEmptyBackfill.items.first(where: { $0.optionID == optSolve.id })?.total == 36)
+
+        // 2. Switch already-attributed day -2 from 复习=6 to 做题=6 -> manual allocation still stays 30
+        #expect(store.supplementProgress(on: day(-2), amounts: [taskID: 6],
+                                         optionAmounts: [taskID: [optSolve.id: 6]], now: today))
+        let afterSwitch = try #require(store.accumulatedWork(for: taskID).optionBreakdowns.first)
+        #expect(afterSwitch.allocatedTotal == 30)
+        #expect(afterSwitch.remainingUnattributed == 0)
+        #expect(afterSwitch.items.first(where: { $0.optionID == optSolve.id })?.total == 42)
+
+        // 3. Mixed edit on unattributed day -3 (30 -> 36 with 做题=36): pool drops 30->0, deducts 30 cleanly
+        let keyMinus3 = WorkspaceData.dayKey(day(-3))
+        var legacy = store.data
+        legacy.dayRecords?[keyMinus3]?.tasks[0].options = nil
+        try store.restoreWorkspaceData(legacy, now: today)
+        #expect(store.supplementProgress(on: day(-3), amounts: [taskID: 36],
+                                         optionAmounts: [taskID: [optSolve.id: 36]], now: today))
+        let afterMixed = try #require(store.accumulatedWork(for: taskID).optionBreakdowns.first)
+        #expect(afterMixed.unattributedPool == 0)
+        #expect(afterMixed.allocatedTotal == 0)
+        #expect(afterMixed.remainingUnattributed == 0)
+        #expect(afterMixed.items.first(where: { $0.optionID == optSolve.id })?.total == 48)
     }
 }

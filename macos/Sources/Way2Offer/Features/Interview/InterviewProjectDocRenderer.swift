@@ -292,7 +292,7 @@ extension InterviewProjectDocRenderer {
 extension InterviewProjectDocRenderer {
     private static func rewriteQuestionTokens(in line: String, questionDisplayIDs: Set<String>) -> String {
         guard !questionDisplayIDs.isEmpty else { return line }
-        // Match backtick-wrapped (`QH-001`, `K8S-001`) or standalone display IDs, skipping HTML tags.
+        // Match backtick-wrapped (`OF-001`, `K8S-001`) or standalone display IDs, skipping HTML tags.
         guard let regex = try? NSRegularExpression(pattern: #"`([A-Z][A-Z0-9]{0,15}-\d{1,6})`|(?<![A-Za-z0-9_/"'=-])([A-Z][A-Z0-9]{0,15}-\d{1,6})(?![A-Za-z0-9_-])"#) else {
             return line
         }
@@ -302,7 +302,7 @@ extension InterviewProjectDocRenderer {
 
         var result = line
         for match in matches.reversed() {
-            // Skip matches that appear inside an existing HTML tag (e.g. data-qid="QH-001")
+            // Skip matches that appear inside an existing HTML tag (e.g. data-qid="OF-001")
             let before = ns.substring(to: match.range.location)
             if let lastOpen = before.lastIndex(of: "<"),
                (before.lastIndex(of: ">").map { $0 < lastOpen } ?? true) {

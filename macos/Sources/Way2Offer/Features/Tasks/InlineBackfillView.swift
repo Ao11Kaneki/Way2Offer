@@ -224,9 +224,7 @@ struct InlineBackfillTaskRow: View {
 
             if let optDraft = draft.optionInputs[row.id], !optDraft.options.isEmpty {
                 optionPickerBar(optDraft)
-                    .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in
-                        min(148, max(88, width * 0.17))
-                    }
+                    .frame(maxWidth: 300, alignment: .trailing)
             }
 
             progressColumn
@@ -354,24 +352,22 @@ struct InlineBackfillTaskRow: View {
 
     private func optionPickerBar(_ optDraft: InlineBackfillDraft.OptionInputs) -> some View {
         let activeID = draft.activeOptionID(for: row)
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(optDraft.options) { option in
-                    let isSelected = option.id == activeID
-                    Button {
-                        draft.selectedOptions[row.id] = option.id
-                    } label: {
-                        Text(option.title)
-                            .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
-                            .lineLimit(1)
-                            .fixedSize()
-                            .padding(.horizontal, 7).padding(.vertical, 3)
-                            .foregroundStyle(isSelected ? DQStyle.accent : DQStyle.secondary)
-                            .background(Capsule().fill(isSelected ? DQStyle.soft : DQStyle.canvas))
-                            .overlay(Capsule().strokeBorder(isSelected ? DQStyle.accent.opacity(0.35) : DQStyle.line, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
+        return BackfillOptionFlowLayout(spacing: 4) {
+            ForEach(optDraft.options) { option in
+                let isSelected = option.id == activeID
+                Button {
+                    draft.selectedOptions[row.id] = option.id
+                } label: {
+                    Text(option.title)
+                        .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .foregroundStyle(isSelected ? DQStyle.accent : DQStyle.secondary)
+                        .background(Capsule().fill(isSelected ? DQStyle.soft : DQStyle.canvas))
+                        .overlay(Capsule().strokeBorder(isSelected ? DQStyle.accent.opacity(0.35) : DQStyle.line, lineWidth: 1))
                 }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -499,5 +495,60 @@ struct InlineBackfillTaskRow: View {
         }
         .padding(14)
         .frame(width: 280)
+    }
+}
+
+private struct BackfillOptionFlowLayout: Layout {
+    var spacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? .infinity
+        var rows: [(width: CGFloat, height: CGFloat)] = []
+        var curW: CGFloat = 0
+        var curH: CGFloat = 0
+        for sub in subviews {
+            let sz = sub.sizeThatFits(.unspecified)
+            if curW > 0 && curW + spacing + sz.width > maxW {
+                rows.append((curW, curH))
+                curW = sz.width
+                curH = sz.height
+            } else {
+                curW = curW > 0 ? curW + spacing + sz.width : sz.width
+                curH = max(curH, sz.height)
+            }
+        }
+        if curW > 0 { rows.append((curW, curH)) }
+        let totalW = rows.map(\.width).max() ?? 0
+        let totalH = rows.reduce(0) { $0 + $1.height } + max(0, CGFloat(rows.count - 1)) * spacing
+        return CGSize(width: min(totalW, maxW), height: totalH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var rows: [[(LayoutSubview, CGSize)]] = []
+        var curRow: [(LayoutSubview, CGSize)] = []
+        var curW: CGFloat = 0
+        for sub in subviews {
+            let sz = sub.sizeThatFits(.unspecified)
+            if curW > 0 && curW + spacing + sz.width > bounds.width {
+                rows.append(curRow)
+                curRow = [(sub, sz)]
+                curW = sz.width
+            } else {
+                curRow.append((sub, sz))
+                curW = curW > 0 ? curW + spacing + sz.width : sz.width
+            }
+        }
+        if !curRow.isEmpty { rows.append(curRow) }
+        var y = bounds.minY
+        for row in rows {
+            let rowW = row.reduce(0) { $0 + $1.1.width } + max(0, CGFloat(row.count - 1)) * spacing
+            let rowH = row.map(\.1.height).max() ?? 0
+            var x = bounds.maxX - rowW
+            for (sub, sz) in row {
+                sub.place(at: CGPoint(x: x, y: y + (rowH - sz.height) / 2), proposal: ProposedViewSize(sz))
+                x += sz.width + spacing
+            }
+            y += rowH + spacing
+        }
     }
 }

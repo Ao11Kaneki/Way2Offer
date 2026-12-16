@@ -1,12 +1,13 @@
+import { BooksIcon } from '@/components/dq/NavigationIcons'
 import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowUpRight,
-  BookOpen,
+  BookText,
+  GalleryVerticalEnd,
   Briefcase,
   ChevronRight,
-  Clock,
+  History,
   Download,
-  FileText,
   MessageSquareQuote,
   MessagesSquare,
   Play,
@@ -44,7 +45,7 @@ export function InterviewView() {
   const libSnapshot = useLibraryStore((s) => s.snapshot)
   const loadLib = useLibraryStore((s) => s.load)
   const setRoute = useAppStore((s) => s.setRoute)
-  const [workbenchOpen, setWorkbenchOpen] = useState(false)
+  const [workbench, setWorkbench] = useState<'project' | 'interview' | null>(null)
 
   useEffect(() => {
     if (!overview && !loading) void load()
@@ -52,11 +53,15 @@ export function InterviewView() {
   }, [overview, loading, load, libSnapshot, loadLib])
 
   const activeBankSession = useMemo(
-    () => (activeBankSessionId ? overview?.sessions.find((s) => s.session_id === activeBankSessionId) ?? null : null),
+    () =>
+      activeBankSessionId
+        ? (overview?.sessions.find((s) => s.status === 'active' && s.session_id === activeBankSessionId) ?? null)
+        : null,
     [overview?.sessions, activeBankSessionId],
   )
   const activeFreeSession = useMemo(
-    () => (activeFreeSessionId ? overview?.freeSessions.find((s) => s.id === activeFreeSessionId) ?? null : null),
+    () =>
+      activeFreeSessionId ? (overview?.freeSessions.find((s) => s.id === activeFreeSessionId) ?? null) : null,
     [overview?.freeSessions, activeFreeSessionId],
   )
 
@@ -65,7 +70,14 @@ export function InterviewView() {
 
   const recentRecords = useMemo(() => {
     if (!overview) return []
-    const items: Array<{ key: string; badge: string; title: string; meta: string; date: string; sortKey: string }> = []
+    const items: Array<{
+      key: string
+      badge: string
+      title: string
+      meta: string
+      date: string
+      sortKey: string
+    }> = []
     for (const s of overview.sessions) {
       if (s.status !== 'finished') continue
       const avg = bankSessionAverage(s)
@@ -92,11 +104,12 @@ export function InterviewView() {
       })
     }
     for (const m of overview.memorizations) {
+      const isJD = m.source_mode === 'jd'
       items.push({
         key: `mem:${m.memorization_id}`,
-        badge: '背诵',
-        title: `${m.role} 背诵清单`,
-        meta: `${(m.questions ?? []).length} 题`,
+        badge: isJD ? 'JD 背诵' : '背诵',
+        title: isJD ? m.jd_title || `${m.role} JD 试卷` : `${m.role} 背诵清单`,
+        meta: isJD ? `${(m.questions ?? []).length} 题 · JD 专项` : `${(m.questions ?? []).length} 题`,
         date: m.day.slice(5, 10),
         sortKey: m.created_at || m.day,
       })
@@ -104,38 +117,23 @@ export function InterviewView() {
     return items.sort((a, b) => b.sortKey.localeCompare(a.sortKey)).slice(0, 5)
   }, [overview])
 
-  if (activeBankSession) {
-    return (
-      <div className="relative h-full">
-        <BankSessionView session={activeBankSession} />
-        {busyLabel && <BusyOverlay label={busyLabel} />}
-      </div>
-    )
-  }
-
-  if (activeFreeSession) {
-    return (
-      <div className="relative h-full">
-        <FreeAISessionView initialSession={activeFreeSession} />
-        {busyLabel && <BusyOverlay label={busyLabel} />}
-      </div>
-    )
-  }
-
   const questionCount = libSnapshot?.bank.questions.length ?? 0
-  const memoCount = libSnapshot?.bank.memorization_bank_ids?.length ?? 0
-  const jdCount = overview?.jobDescriptions.length ?? 0
   const freeWeakCount = (overview?.weak ?? []).filter((w) => w.source !== 'bank').length
   const attentionCount = (overview?.due.length ?? 0) + freeWeakCount
+  const sections = (overview?.progress.sections ?? [])
+    .filter((s) => s.total > 0 || s.section !== '实习/正职')
+    .map((s) => ({ ...s, label: s.section === '实习/正职' ? s.section : s.section + '题' }))
+  const memoIds = new Set(libSnapshot?.bank.memorization_bank_ids)
+  const dueCount =
+    overview?.due.filter((item) => !overview.progress.usingMemorizationBank || memoIds.has(item.questionID))
+      .length ?? 0
   const overallRatio =
-    overview && overview.progress.total > 0
-      ? overview.progress.practiced / overview.progress.total
-      : 0
+    overview && overview.progress.total > 0 ? overview.progress.practiced / overview.progress.total : 0
 
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-dq-canvas">
       {/* Top Header matching macOS InterviewView.swift */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-dq-line bg-dq-surface/75 px-[22px] pt-[14px] pb-[12px]">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-dq-line px-[22px] pt-[16px] pb-[12px]">
         <DQSegmented<'practice' | 'history'>
           value={mainTab}
           onChange={setMainTab}
@@ -145,48 +143,63 @@ export function InterviewView() {
           ]}
         />
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center flex-wrap gap-2">
           <QuickNoteEntryButton />
           {mainTab === 'practice' && (
-            <>
-              <DQIconButton onClick={() => setModal({ kind: 'plans' })} title="已存试卷">
-                <FileText className="h-3.5 w-3.5" />
-                <span>已存试卷</span>
-              </DQIconButton>
-              <DQButton
-                prominent
-                icon={<Plus className="h-3.5 w-3.5" />}
-                onClick={() => setModal({ kind: 'setup', initialMode: 'interview' })}
-              >
-                新练习
-              </DQButton>
-            </>
+            <DQButton
+              prominent
+              icon={<Plus className="h-3.5 w-3.5" />}
+              onClick={() => setModal({ kind: 'setup', initialMode: 'interview' })}
+            >
+              新练习
+            </DQButton>
           )}
-          <DQIconButton disabled={loading} onClick={() => void load()} title="刷新">
+          <DQIconButton
+            disabled={loading}
+            onClick={() => {
+              void load()
+              void loadLib()
+            }}
+            title="刷新"
+          >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>刷新</span>
           </DQIconButton>
         </div>
       </div>
 
       {/* Main Content */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-[22px] py-[18px]">
+      <div
+        className={`min-h-0 flex-1 px-[22px] pt-[18px] pb-[22px] ${mainTab === 'practice' && (activeBankSession || activeFreeSession) ? 'overflow-hidden' : 'overflow-y-auto'}`}
+      >
+        {activeBankSession && (
+          <div hidden={mainTab !== 'practice'} className="h-full">
+            <BankSessionView key={activeBankSession.session_id} session={activeBankSession} />
+          </div>
+        )}
+        {activeFreeSession && (
+          <div hidden={mainTab !== 'practice'} className="h-full">
+            <FreeAISessionView key={activeFreeSession.id} initialSession={activeFreeSession} />
+          </div>
+        )}
         {!overview ? (
           <div className="flex h-full items-center justify-center text-[12.5px] text-dq-secondary">
             正在加载模拟面试中心…
           </div>
         ) : mainTab === 'history' ? (
-          <div className="mx-auto h-full max-w-[1080px]">
+          <div className="h-full">
             <InterviewReviewHub />
           </div>
-        ) : (
-          <div className="mx-auto max-w-[1080px] space-y-[14px]">
+        ) : activeBankSession || activeFreeSession ? null : (
+          <div className="flex min-h-full flex-col gap-[14px]">
             {/* Resume Banners */}
             {resumableBank && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-dq-accent/20 bg-[color-mix(in_srgb,var(--dq-soft)_60%,var(--dq-surface))] px-4 py-2.5">
                 <div className="flex items-center gap-2 text-[13px] text-dq-ink">
                   <span className="h-2 w-2 rounded-full bg-dq-success" />
                   <span>
-                    有一场进行中的知识库面试：<strong>{resumableBank.role}</strong>（第 {(resumableBank.events ?? []).length} 题）
+                    有一场进行中的知识库面试：<strong>{resumableBank.role}</strong>（第{' '}
+                    {(resumableBank.events ?? []).length} 题）
                   </span>
                 </div>
                 <DQButton
@@ -204,7 +217,8 @@ export function InterviewView() {
                 <div className="flex items-center gap-2 text-[13px] text-dq-ink">
                   <span className="h-2 w-2 rounded-full bg-dq-accent" />
                   <span>
-                    有一场暂存的自由 AI 面试：<strong>{resumableFree.role}</strong>（已对话 {Math.ceil(resumableFree.messages.length / 2)} 轮）
+                    有一场暂存的自由 AI 面试：<strong>{resumableFree.role}</strong>（已对话{' '}
+                    {Math.ceil(resumableFree.messages.length / 2)} 轮）
                   </span>
                 </div>
                 <DQButton
@@ -223,14 +237,7 @@ export function InterviewView() {
                 <div className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[11px] bg-dq-soft text-dq-accent">
                   <MessageSquareQuote className="h-[19px] w-[19px]" />
                 </div>
-                <div>
-                  <h1 className="text-[19px] font-semibold tracking-[-0.4px] text-dq-ink">
-                    把学过的，讲清楚。
-                  </h1>
-                  <div className="dq-tabular text-[11.5px] text-dq-secondary">
-                    背诵题库 {memoCount} 题 · 已存 {jdCount} 份岗位 JD
-                  </div>
-                </div>
+                <h1 className="text-[19px] font-semibold tracking-[-0.4px] text-dq-ink">把学过的，讲清楚。</h1>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -239,7 +246,7 @@ export function InterviewView() {
                   onClick={() => setRoute({ kind: 'library' })}
                   className="dq-tabular inline-flex items-center gap-1.5 rounded-full border border-dq-line bg-dq-canvas px-3 py-1.5 text-[12px] font-medium text-dq-ink hover:bg-dq-hover cursor-pointer"
                 >
-                  <BookOpen className="h-3.5 w-3.5 text-dq-secondary" />
+                  <BooksIcon className="h-3.5 w-3.5 text-dq-secondary" />
                   <span>{questionCount} 道题库</span>
                 </button>
                 <button
@@ -254,8 +261,10 @@ export function InterviewView() {
                       : 'border-dq-line bg-dq-canvas text-dq-secondary hover:bg-dq-hover'
                   }`}
                 >
-                  <Clock className="h-3.5 w-3.5" />
-                  <span>{attentionCount > 0 ? `${attentionCount} 道待巩固` : `${overview.due.length} 道到期复述`}</span>
+                  <History className="h-3.5 w-3.5" />
+                  <span>
+                    {attentionCount > 0 ? `${attentionCount} 道待巩固` : `${overview.due.length} 道到期复述`}
+                  </span>
                 </button>
               </div>
             </DQCard>
@@ -271,16 +280,16 @@ export function InterviewView() {
                 onClick={() => setModal({ kind: 'setup', initialMode: 'interview' })}
               />
               <PrimaryModeCard
-                icon={<Sparkles className="h-5 w-5" />}
+                icon={<GalleryVerticalEnd className="h-5 w-5" />}
                 title="自由 AI 面试"
                 subtitle="结合简历、JD 与项目依据直连或外部 AI 面试"
                 cta="配置并开始自由面试"
                 onClick={() => setModal({ kind: 'freeSetup' })}
               />
               <PrimaryModeCard
-                icon={<BookOpen className="h-5 w-5" />}
+                icon={<BookText className="h-5 w-5" />}
                 title="直接背诵"
-                subtitle="按配比或试卷生成背诵清单，快速过考点"
+                subtitle="按每日配比或岗位 JD 生成背诵清单"
                 cta="生成背诵清单"
                 disabled={questionCount === 0}
                 onClick={() => setModal({ kind: 'setup', initialMode: 'memorization' })}
@@ -291,9 +300,9 @@ export function InterviewView() {
             <div className="grid grid-cols-1 gap-[14px] md:grid-cols-3">
               <SecondaryModeCard
                 icon={<Download className="h-4 w-4" />}
-                title="导入外部回执"
-                subtitle="导入 ChatGPT / Claude / DeepSeek 复盘报告与薄弱题"
-                onClick={() => setModal({ kind: 'importReceipt' })}
+                title="导入面经"
+                subtitle="整理面经与存量题库，通过 Agent 核验入库"
+                onClick={() => setWorkbench('interview')}
               />
               <SecondaryModeCard
                 icon={<Briefcase className="h-4 w-4" />}
@@ -303,14 +312,14 @@ export function InterviewView() {
               />
               <SecondaryModeCard
                 icon={<Sparkles className="h-4 w-4" />}
-                title="建库与面经工作台"
-                subtitle="导入 JSON 题库/面经、批量上传全景文档与配图，或生成 AI 建库指令"
-                onClick={() => setWorkbenchOpen(true)}
+                title="建库内置 Skill"
+                subtitle="从项目源码或实习经历生成全景文档与题库"
+                onClick={() => setWorkbench('project')}
               />
             </div>
 
             {/* 2-Column Overview Panel */}
-            <div className="grid grid-cols-1 gap-[14px] md:grid-cols-2">
+            <div className="mt-auto grid grid-cols-1 gap-[14px] md:grid-cols-2">
               {/* Left: 背诵题库进度 */}
               <DQCard radius={11} className="space-y-3 p-[14px]">
                 <div className="flex items-center justify-between">
@@ -336,23 +345,29 @@ export function InterviewView() {
                   <ProgressBar value={overallRatio} height={5} />
                 </div>
 
-                <div className="rounded-[8px] bg-dq-canvas p-2.5 space-y-2">
-                  {overview.progress.sections
-                    .filter((s) => s.total > 0 || s.section !== '实习/正职')
-                    .map((sec) => {
-                      const r = sec.total > 0 ? sec.practiced / sec.total : 0
-                      return (
-                        <div key={sec.section} className="space-y-1">
-                          <div className="dq-tabular flex items-center justify-between text-[11.5px]">
-                            <span className="text-dq-secondary">{sec.section}</span>
-                            <span className="font-medium text-dq-ink">
-                              {sec.practiced} / {sec.total}
-                            </span>
-                          </div>
-                          <ProgressBar value={r} height={4} />
-                        </div>
-                      )
-                    })}
+                <div className="flex flex-wrap gap-1.5">
+                  {[...sections, { label: '到期复述', total: dueCount }].map((item) => (
+                    <div key={item.label} className="min-w-[60px] flex-1 rounded-[8px] bg-dq-canvas px-2 py-1.5">
+                      <div className="dq-tabular text-[15px] font-semibold text-dq-ink">{item.total}</div>
+                      <div className="text-[10px] text-dq-secondary">{item.label}</div>
+                    </div>
+                  ))}
+                </div>
+                <div className="space-y-1.5 rounded-[8px] bg-dq-canvas p-2">
+                  {sections.map((sec) => (
+                    <div
+                      key={sec.section}
+                      className="dq-tabular flex items-center gap-2 text-[11px] text-dq-secondary"
+                    >
+                      <span className="w-14">{sec.label}</span>
+                      <div className="flex-1">
+                        <ProgressBar value={sec.total ? sec.practiced / sec.total : 0} height={4} />
+                      </div>
+                      <span className="min-w-12 text-right">
+                        {sec.practiced}/{sec.total}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </DQCard>
 
@@ -403,9 +418,9 @@ export function InterviewView() {
         )}
       </div>
 
-      {busyLabel && <BusyOverlay label={busyLabel} />}
       <InterviewModals />
-      <ImportWorkbenchModal open={workbenchOpen} onClose={() => setWorkbenchOpen(false)} />
+      {busyLabel && <BusyOverlay label={busyLabel} />}
+      {workbench && <ImportWorkbenchModal open initialScenario={workbench} onClose={() => setWorkbench(null)} />}
     </div>
   )
 }
@@ -462,16 +477,16 @@ function SecondaryModeCard({
     <button
       type="button"
       onClick={onClick}
-      className="group flex min-h-[124px] flex-col justify-between rounded-[13px] border border-dq-line bg-dq-surface p-[18px] text-left shadow-[var(--dq-card-shadow)] transition-all hover:border-[color-mix(in_srgb,var(--dq-accent)_35%,transparent)] hover:bg-[color-mix(in_srgb,var(--dq-soft)_30%,var(--dq-surface))] cursor-pointer"
+      className="group flex min-h-[124px] flex-col gap-2 rounded-[13px] border border-dq-line bg-dq-surface p-[18px] text-left shadow-[var(--dq-card-shadow)] transition-all hover:border-[color-mix(in_srgb,var(--dq-accent)_35%,transparent)] hover:bg-[color-mix(in_srgb,var(--dq-soft)_30%,var(--dq-surface))] cursor-pointer"
     >
-      <div className="flex items-center justify-between">
+      <div className="flex items-center gap-2.5">
         <div className="flex h-[34px] w-[34px] items-center justify-center rounded-[9px] bg-dq-soft text-dq-accent">
           {icon}
         </div>
+        <span className="flex-1 text-[14px] font-semibold text-dq-ink">{title}</span>
         <ChevronRight className="h-4 w-4 text-dq-secondary group-hover:text-dq-accent" />
       </div>
       <div className="space-y-0.5">
-        <div className="text-[14px] font-semibold text-dq-ink">{title}</div>
         <div className="text-[11.5px] leading-relaxed text-dq-secondary">{subtitle}</div>
       </div>
     </button>

@@ -303,22 +303,48 @@ class LibraryToolTests(unittest.TestCase):
         self.assertEqual((self.root / 'data/bank.json').read_bytes(), before)
         self.assertFalse((self.root / 'data/.export-pending.json').exists())
 
-    def test_personal_interview_import_records_session_and_personal_seen_in(self):
+    def test_personal_interview_import_preserves_all_items_and_links_only(self):
+        # Seed one existing bank question first via normal (non-personal) import
         self.packet()
-        packet = self.read('packet.json')
-        packet['source'].update({'company': '字节跳动', 'role': '后端开发', 'round': '一面', 'interview_date': '2026-12-01', 'result': '通过', 'notes': '整体顺畅', 'is_personal': True})
-        self.write('packet.json', packet)
-        self.run_tool('import', str(self.root / 'packet.json'), '--personal')
+        self.run_tool('import', str(self.root / 'packet.json'))
+        self.run_tool('finalize')
+        bank_before = self.read('data/bank.json')
+        existing_id = bank_before['questions'][0]['id']
+        # Attempting to create a new bank question in --personal mode must fail
+        new_q_packet = self.read('packet.json')
+        new_q_packet['source'].update({'name': '2026-12-01 字节跳动 一面', 'is_personal': True})
+        self.write('bad-personal.json', new_q_packet)
+        self.run_tool('import', str(self.root / 'bad-personal.json'), '--personal', success=False)
+        # Valid personal packet preserves both linked & unlinked items without creating new bank questions
+        personal_packet = {
+            'workflow_version': 2,
+            'source': {
+                'name': '2026-12-01 字节跳动 一面', 'company': '字节跳动', 'role': '后端开发',
+                'round': '一面', 'interview_date': '2026-12-01', 'result': '通过',
+                'notes': '整体顺畅', 'is_personal': True, 'project_review_status': 'confirmed',
+                'raw_text': '1. 讲一下缓存穿透\n2. 聊一下你印象最深的线上故障'
+            },
+            'items': [
+                {'id': 'item-1', 'raw_question': '讲一下缓存穿透', 'linked_question_ids': [existing_id], 'note': '追问了布隆过滤器'},
+                {'id': 'item-2', 'raw_question': '聊一下你印象最深的线上故障', 'linked_question_ids': []}
+            ]
+        }
+        self.write('personal.json', personal_packet)
+        self.run_tool('import', str(self.root / 'personal.json'), '--personal')
         self.run_tool('finalize')
         bank = self.read('data/bank.json')
+        self.assertEqual(len(bank['questions']), len(bank_before['questions']))
         q = bank['questions'][0]
-        self.assertEqual(q['seen_in'], [packet['source']['name']])
-        self.assertEqual(q['personal_seen_in'], [packet['source']['name']])
+        self.assertIn(personal_packet['source']['name'], q['seen_in'])
+        self.assertEqual(q['personal_seen_in'], [personal_packet['source']['name']])
         self.assertEqual(len(bank['personal_interviews']), 1)
         iv = bank['personal_interviews'][0]
         self.assertEqual(iv['company'], '字节跳动')
         self.assertEqual(iv['role'], '后端开发')
-        self.assertEqual(iv['items'][0]['question_id'], q['id'])
+        self.assertEqual(len(iv['items']), 2)
+        self.assertEqual(iv['items'][0]['question_id'], existing_id)
+        self.assertEqual(iv['items'][1]['question_id'], '')
+        self.assertEqual(iv['items'][1]['raw_question'], '聊一下你印象最深的线上故障')
 
     def test_formal_import_requires_preview_of_exact_packet_and_bank(self):
         self.packet()
@@ -505,7 +531,7 @@ class LibraryToolTests(unittest.TestCase):
             'workflow_version': 2,
             'source': {
                 'name': '2026-12-09 某厂 一面', 'company': '某厂', 'role': '后端开发', 'round': '一面',
-                'interview_date': '2026-12-09', 'is_personal': True, 'raw_text': 'Q1\nQ2\nQ3'
+                'interview_date': '2026-12-09', 'raw_text': 'Q1\nQ2\nQ3'
             },
             'coverage': [
                 {'text': 'Q1', 'question_indexes': [0]},
@@ -516,16 +542,42 @@ class LibraryToolTests(unittest.TestCase):
         }
         self.write('multi.json', packet)
         # Missing p2 fails authorization
-        self.run_tool('import', str(self.root / 'multi.json'), '--personal', '--project-interview', 'p', '--experience-interview', 'exp1', success=False)
-        # Passing both projects (order independent preview_token) + experience succeeds
-        preview = self.run_tool('import', str(self.root / 'multi.json'), '--personal', '--project-interview', 'p2', '--project-interview', 'p', '--experience-interview', 'exp1', '--dry-run')
+        self.run_tool('import', str(self.root / 'multi.json'), '--project-interview', 'p', '--experience-interview', 'exp1', success=False)
+        # Passing both projects (order independent preview_token) + experience succeeds (non-personal bank creation)
+        preview = self.run_tool('import', str(self.root / 'multi.json'), '--project-interview', 'p2', '--project-interview', 'p', '--experience-interview', 'exp1', '--dry-run')
         token = preview.stdout.split('preview_token: ')[1].strip()
-        self.run_tool('import', str(self.root / 'multi.json'), '--personal', '--project-interview', 'p', '--project-interview', 'p2', '--experience-interview', 'exp1', '--preview-token', token)
+        self.run_tool('import', str(self.root / 'multi.json'), '--project-interview', 'p', '--project-interview', 'p2', '--experience-interview', 'exp1', '--preview-token', token)
         self.run_tool('finalize')
         updated = self.read('data/bank.json')
         self.assertEqual([q['id'] for q in updated['questions']], ['PJ-001', 'P2-001', 'SX-001'])
-        self.assertEqual(updated['personal_interviews'][0]['project_ids'], ['p', 'p2'])
-        self.assertEqual(updated['personal_interviews'][0]['experience_ids'], ['exp1'])
+        # Now link those existing project/experience questions from a personal interview using per-question project/experience tags
+        bad_personal = {
+            'workflow_version': 2,
+            'source': {'name': '2026-12-10 某厂 二面', 'company': '某厂', 'round': '二面', 'is_personal': True, 'raw_text': 'Q1\nQ2\nQ3'},
+            'items': [
+                {'raw_question': 'Q1', 'project_ids': [], 'linked_question_ids': ['PJ-001']},
+            ]
+        }
+        self.write('bad-pi-proj.json', bad_personal)
+        self.run_tool('import', str(self.root / 'bad-pi-proj.json'), '--personal', success=False)
+        good_personal = {
+            'workflow_version': 2,
+            'source': {'name': '2026-12-10 某厂 二面', 'company': '某厂', 'round': '二面', 'is_personal': True, 'raw_text': 'Q1\nQ2\nQ3'},
+            'items': [
+                {'raw_question': 'Q1', 'project_ids': ['p'], 'linked_question_ids': ['PJ-001']},
+                {'raw_question': 'Q2', 'project_ids': ['p2'], 'linked_question_ids': ['P2-001']},
+                {'raw_question': 'Q3', 'experience_ids': ['exp1'], 'linked_question_ids': ['SX-001']},
+            ]
+        }
+        self.write('good-pi-proj.json', good_personal)
+        self.run_tool('import', str(self.root / 'good-pi-proj.json'), '--personal')
+        self.run_tool('finalize')
+        final_bank = self.read('data/bank.json')
+        self.assertEqual(len(final_bank['questions']), 3)
+        self.assertEqual(final_bank['personal_interviews'][0]['project_ids'], ['p', 'p2'])
+        self.assertEqual(final_bank['personal_interviews'][0]['experience_ids'], ['exp1'])
+        self.assertEqual(final_bank['personal_interviews'][0]['items'][0]['project_ids'], ['p'])
+        self.assertEqual(final_bank['questions'][0]['personal_seen_in'], ['2026-12-10 某厂 二面'])
 
 
 class SkillInstallTests(unittest.TestCase):

@@ -4,15 +4,21 @@ import SwiftUI
 struct Way2OfferApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store: QuotaStore
+    @StateObject private var noteStore: QuickNoteStore
+    @StateObject private var interview: InterviewStore
+    @StateObject private var sync: SyncCoordinator
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
         _store = StateObject(wrappedValue: AppWorkspace.store)
+        _noteStore = StateObject(wrappedValue: AppWorkspace.noteStore)
+        _interview = StateObject(wrappedValue: AppWorkspace.interview)
+        _sync = StateObject(wrappedValue: AppWorkspace.sync)
     }
 
     var body: some Scene {
         Window("Way2Offer", id: MainWindowScene.id) {
-            ContentView().environmentObject(store)
+            ContentView().environmentObject(store).environmentObject(noteStore).environmentObject(interview).environmentObject(sync)
                 .modifier(MainWindowLifecycle(delegate: appDelegate))
                 .frame(minWidth: 760, minHeight: 560)
                 .tint(DQStyle.accent)
@@ -80,6 +86,7 @@ struct Way2OfferApp: App {
             if phase == .active {
                 store.importPendingWidgetActions()
                 store.advanceDay(to: Date())
+                sync.syncOnForeground()
             }
         }
     }

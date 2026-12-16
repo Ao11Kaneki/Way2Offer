@@ -1,4 +1,5 @@
 import { ApiError } from '@/lib/api'
+import { recordKnownRevision } from '@/lib/syncEvents'
 import type {
   BackfillNoteInput,
   BackfillRowInput,
@@ -41,8 +42,16 @@ async function reqJSON<T>(path: string, method: string, body?: unknown): Promise
   return data as T
 }
 
+function newOpID(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `web-${crypto.randomUUID()}`
+  }
+  return `web-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
+}
+
 async function reqWorkspace(path: string, method: string, body?: unknown): Promise<WorkspaceSnapshot> {
-  const data = await reqJSON<{ workspace: WorkspaceSnapshot }>(path, method, body)
+  const data = await reqJSON<{ workspace: WorkspaceSnapshot; revision?: string }>(path, method, body)
+  recordKnownRevision(data.revision)
   return data.workspace
 }
 
@@ -80,13 +89,15 @@ export const quotaApi = {
     reqWorkspace(`/api/tasks/${id}`, 'PATCH', { draft, workConversions }),
   deleteTask: (id: string) => reqWorkspace(`/api/tasks/${id}`, 'DELETE'),
   setProgress: (id: string, value: number, optionID?: string | null) =>
-    reqWorkspace(`/api/tasks/${id}/progress`, 'POST', { value, optionID }),
+    reqWorkspace(`/api/tasks/${id}/progress`, 'POST', { value, intent: 'set', opID: newOpID(), optionID }),
+  adjustProgress: (id: string, delta: number, optionID?: string | null) =>
+    reqWorkspace(`/api/tasks/${id}/progress`, 'POST', { delta, intent: 'add', opID: newOpID(), optionID }),
   setOptionProgress: (id: string, optionValues: Record<string, number>) =>
     reqWorkspace(`/api/tasks/${id}/option-progress`, 'POST', { optionValues }),
   selectOption: (id: string, optionID: string) =>
     reqWorkspace(`/api/tasks/${id}/select-option`, 'POST', { optionID }),
-  toggleComplete: (id: string) => reqWorkspace(`/api/tasks/${id}/toggle`, 'POST'),
-  incrementTask: (id: string) => reqWorkspace(`/api/tasks/${id}/increment`, 'POST'),
+  toggleComplete: (id: string) => reqWorkspace(`/api/tasks/${id}/toggle`, 'POST', { opID: newOpID() }),
+  incrementTask: (id: string) => reqWorkspace(`/api/tasks/${id}/increment`, 'POST', { opID: newOpID() }),
   advanceTask: (id: string, amount: number) => reqWorkspace(`/api/tasks/${id}/advance`, 'POST', { amount }),
   stopTask: (id: string, state: TaskLearningState) => reqWorkspace(`/api/tasks/${id}/stop`, 'POST', { state }),
   resumeTask: (id: string) => reqWorkspace(`/api/tasks/${id}/resume`, 'POST'),

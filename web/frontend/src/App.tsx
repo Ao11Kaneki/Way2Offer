@@ -16,8 +16,8 @@ import { SettingsPage } from '@/features/settings/SettingsPage'
 import { TaskActionModals } from '@/features/tasks/TaskActionModals'
 import { TaskEditorModal } from '@/features/tasks/TaskEditorModal'
 import { TaskListView } from '@/features/tasks/TaskListView'
-import { WidgetView } from '@/features/widget/WidgetView'
 import { quotaApi } from '@/lib/quotaApi'
+import { startRealtimeSyncBridge } from '@/lib/syncEvents'
 import { useAppStore } from '@/stores/useAppStore'
 import { useQuickNotesStore } from '@/stores/useQuickNotesStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
@@ -48,6 +48,7 @@ export function App() {
     if (!ready || (authRequired && !authenticated)) return
     void loadWorkspace()
     void loadQuickNotes()
+    return startRealtimeSyncBridge()
   }, [ready, authRequired, authenticated, loadWorkspace, loadQuickNotes])
 
   // Zero-polling day boundary monitor: single timer to next local midnight + visibilitychange/focus check
@@ -135,15 +136,6 @@ export function App() {
     )
   }
 
-  if (typeof window !== 'undefined' && window.location.pathname === '/widget') {
-    return (
-      <>
-        <WidgetView />
-        <DQToastHost />
-      </>
-    )
-  }
-
   const isTasksRoute = (route.kind === 'workspace' || route.kind === 'category') && hasActiveGoal
   const showGoalsFallback = (route.kind === 'workspace' || route.kind === 'category') && !hasActiveGoal && useQuotaStore.getState().workspace !== null
 
@@ -170,12 +162,12 @@ export function App() {
       )}
 
       {/* Main Content Stage with KeepAlive Panes (exact mirror of ContentView.swift) */}
-      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-dq-canvas">
+      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-dq-canvas md:pt-[33px]">
         <div className="flex items-center gap-2 border-b border-dq-line bg-dq-surface px-3 py-2 md:hidden">
           <DQIconButton onClick={() => setMobileSidebarOpen(true)} aria-label="Menu">
             <Menu className="h-4 w-4" />
           </DQIconButton>
-          <span className="text-[14px] font-semibold tracking-[-0.3px] text-dq-ink">Way2Offer</span>
+          <span className="dq-brand-name text-[14px] text-dq-ink">Way2Offer</span>
         </div>
 
         <div className="relative min-h-0 flex-1 overflow-hidden">

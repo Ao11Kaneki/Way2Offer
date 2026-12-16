@@ -31,8 +31,74 @@ enum InterviewSecret {
     private static let service = "Way2Offer.InterviewAI"
     private static let storedFlag = "interview.ai.keyStored"
     static let defaultAccount = "api-key"
-    private static let cacheLock = NSLock()
-    nonisolated(unsafe) private static var memoryCache: [String: String] = [:]
+    static let vaultAccount = "secrets.vault"
+
+    struct KeychainBackend: Sendable {
+        var read: @Sendable (_ service: String, _ account: String) -> (status: OSStatus, data: Data?)
+        var delete: @Sendable (_ service: String, _ account: String) -> OSStatus
+        var add: @Sendable (_ service: String, _ account: String, _ data: Data) -> OSStatus
+
+        static let live = KeychainBackend(
+            read: { service, account in
+                let query: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: service,
+                    kSecAttrAccount as String: account,
+                    kSecReturnData as String: true,
+                    kSecMatchLimit as String: kSecMatchLimitOne
+                ]
+                var value: CFTypeRef?
+                let status = SecItemCopyMatching(query as CFDictionary, &value)
+                return (status, value as? Data)
+            },
+            delete: { service, account in
+                let query: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: service,
+                    kSecAttrAccount as String: account
+                ]
+                return SecItemDelete(query as CFDictionary)
+            },
+            add: { service, account, data in
+                var add: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: service,
+                    kSecAttrAccount as String: account,
+                    kSecValueData as String: data,
+                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+                ]
+                var trusted: SecTrustedApplication?
+                var access: SecAccess?
+                if SecTrustedApplicationCreateFromPath(nil, &trusted) == errSecSuccess, let trusted,
+                   SecAccessCreate("Way2Offer 密钥保险库" as CFString, [trusted] as CFArray, &access) == errSecSuccess, let access {
+                    add[kSecAttrAccess as String] = access
+                }
+                return SecItemAdd(add as CFDictionary, nil)
+            }
+        )
+    }
+
+    private static let ioLock = NSRecursiveLock()
+    nonisolated(unsafe) private static var backend: KeychainBackend = .live
+    nonisolated(unsafe) private static var defaults: UserDefaults = .standard
+    nonisolated(unsafe) private static var vaultCache: [String: String] = [:]
+    nonisolated(unsafe) private static var vaultAttempted = false
+    nonisolated(unsafe) private static var vaultLoadFailed = false
+    nonisolated(unsafe) private static var legacyAttempted = Set<String>()
+
+    static func configureForTesting(backend: KeychainBackend, defaults: UserDefaults) {
+        ioLock.lock(); defer { ioLock.unlock() }
+        self.backend = backend
+        self.defaults = defaults
+        vaultCache = [:]
+        vaultAttempted = false
+        vaultLoadFailed = false
+        legacyAttempted = []
+    }
+
+    static func resetToLiveForTesting() {
+        configureForTesting(backend: .live, defaults: .standard)
+    }
 
     static func sanitize(_ raw: String) -> String {
         var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -46,39 +112,84 @@ enum InterviewSecret {
         account == defaultAccount ? storedFlag : "\(storedFlag).\(account)"
     }
 
-    /// Mirrored in defaults so the UI can show "saved" without touching the keychain,
-    /// where reading an item written by a previous unsigned build would prompt.
+    /// Mirrored in defaults so the UI can show "saved" without touching the keychain.
     static var hasStoredKey: Bool { hasStoredKey(account: defaultAccount) }
 
     static func hasStoredKey(account: String) -> Bool {
-        UserDefaults.standard.bool(forKey: flagKey(for: account))
+        ioLock.lock(); defer { ioLock.unlock() }
+        return defaults.bool(forKey: flagKey(for: account))
+    }
+
+    private static func loadVaultIfNeededLocked(forceRetry: Bool = false) {
+        if vaultAttempted && (!forceRetry || !vaultLoadFailed) { return }
+        let vaultFlag = defaults.bool(forKey: flagKey(for: vaultAccount))
+        if !vaultFlag && !forceRetry {
+            vaultAttempted = true
+            vaultLoadFailed = false
+            return
+        }
+        vaultAttempted = true
+        let (status, data) = backend.read(service, vaultAccount)
+        if status == errSecSuccess, let data,
+           let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
+            for (k, v) in decoded {
+                let clean = sanitize(v)
+                if !clean.isEmpty { vaultCache[k] = clean }
+            }
+            vaultLoadFailed = false
+        } else if status == errSecItemNotFound {
+            vaultLoadFailed = false
+            defaults.set(false, forKey: flagKey(for: vaultAccount))
+        } else {
+            vaultLoadFailed = vaultFlag
+        }
+    }
+
+    private static func persistVaultLocked() throws {
+        _ = backend.delete(service, vaultAccount)
+        if vaultCache.isEmpty {
+            defaults.set(false, forKey: flagKey(for: vaultAccount))
+            return
+        }
+        let data = try JSONEncoder().encode(vaultCache)
+        let status = backend.add(service, vaultAccount, data)
+        guard status == errSecSuccess else {
+            throw InterviewError.message("无法保存密钥保险库（\(status)）。")
+        }
+        defaults.set(true, forKey: flagKey(for: vaultAccount))
+    }
+
+    private static func hasOtherStoredAccountLocked(excluding account: String) -> Bool {
+        let excludedKey = flagKey(for: account)
+        let vaultKey = flagKey(for: vaultAccount)
+        for (key, value) in defaults.dictionaryRepresentation() {
+            guard key == storedFlag || key.hasPrefix(storedFlag + ".") else { continue }
+            guard key != excludedKey, key != vaultKey else { continue }
+            if (value as? Bool) == true { return true }
+        }
+        return false
     }
 
     static func load(account: String = defaultAccount) -> String {
-        cacheLock.lock()
-        if let cached = memoryCache[account], !cached.isEmpty {
-            cacheLock.unlock()
-            return cached
-        }
-        cacheLock.unlock()
+        ioLock.lock(); defer { ioLock.unlock() }
+        if let cached = vaultCache[account], !cached.isEmpty { return cached }
+        loadVaultIfNeededLocked()
+        if let cached = vaultCache[account], !cached.isEmpty { return cached }
 
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-            kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail
-        ]
-        var value: CFTypeRef?
-        if SecItemCopyMatching(query as CFDictionary, &value) == errSecSuccess,
-           let data = value as? Data,
-           let text = String(data: data, encoding: .utf8) {
+        // Migrate legacy per-account item at most once per session, skipping unsaved accounts.
+        let shouldProbeLegacy = defaults.bool(forKey: flagKey(for: account)) || account == defaultAccount
+        guard shouldProbeLegacy, !legacyAttempted.contains(account) else { return "" }
+        legacyAttempted.insert(account)
+
+        let (status, data) = backend.read(service, account)
+        if status == errSecSuccess, let data, let text = String(data: data, encoding: .utf8) {
             let clean = sanitize(text)
             if !clean.isEmpty {
-                cacheLock.lock()
-                memoryCache[account] = clean
-                cacheLock.unlock()
+                vaultCache[account] = clean
+                defaults.set(true, forKey: flagKey(for: account))
+                if !vaultLoadFailed, (try? persistVaultLocked()) != nil {
+                    _ = backend.delete(service, account)
+                }
                 return clean
             }
         }
@@ -86,48 +197,25 @@ enum InterviewSecret {
     }
 
     static func save(_ rawSecret: String, account: String = defaultAccount) throws {
+        ioLock.lock(); defer { ioLock.unlock() }
         let secret = sanitize(rawSecret)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
+        loadVaultIfNeededLocked(forceRetry: true)
+        if vaultLoadFailed && hasOtherStoredAccountLocked(excluding: account) {
+            throw InterviewError.message("当前钥匙串保险库尚未授权读取，无法安全合并保存；请在钥匙串弹窗中点击「始终允许」后重试。")
+        }
+        vaultLoadFailed = false
         if secret.isEmpty {
-            cacheLock.lock()
-            memoryCache.removeValue(forKey: account)
-            cacheLock.unlock()
-            UserDefaults.standard.set(false, forKey: flagKey(for: account))
-            let status = SecItemDelete(query as CFDictionary)
-            guard status == errSecSuccess || status == errSecItemNotFound else {
-                throw InterviewError.message("无法清除模型密钥（\(status)）。")
-            }
-            return
+            vaultCache.removeValue(forKey: account)
+            defaults.set(false, forKey: flagKey(for: account))
+        } else {
+            vaultCache[account] = secret
+            defaults.set(true, forKey: flagKey(for: account))
         }
-        let data = Data(secret.utf8)
-        var updateQuery = query
-        updateQuery[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
-        var status = SecItemUpdate(updateQuery as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if status != errSecSuccess {
-            // Re-create the item when missing or when an app update changed the ad-hoc signing ACL.
-            if status != errSecItemNotFound {
-                SecItemDelete(query as CFDictionary)
-            }
-            var add = query
-            add[kSecValueData as String] = data
-            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            var trusted: SecTrustedApplication?
-            var access: SecAccess?
-            if SecTrustedApplicationCreateFromPath(nil, &trusted) == errSecSuccess, let trusted,
-               SecAccessCreate("Way2Offer 模型密钥" as CFString, [trusted] as CFArray, &access) == errSecSuccess, let access {
-                add[kSecAttrAccess as String] = access
-            }
-            status = SecItemAdd(add as CFDictionary, nil)
+        try persistVaultLocked()
+        let delStatus = backend.delete(service, account)
+        if secret.isEmpty && delStatus != errSecSuccess && delStatus != errSecItemNotFound {
+            throw InterviewError.message("无法清除模型密钥（\(delStatus)）。")
         }
-        guard status == errSecSuccess else { throw InterviewError.message("无法保存模型密钥（\(status)）。") }
-        cacheLock.lock()
-        memoryCache[account] = secret
-        cacheLock.unlock()
-        UserDefaults.standard.set(true, forKey: flagKey(for: account))
     }
 }
 struct InterviewGrade: Codable, Sendable {

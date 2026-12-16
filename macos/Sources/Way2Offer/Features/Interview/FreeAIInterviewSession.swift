@@ -119,6 +119,16 @@ enum FreeAIInterviewSource: String, Codable, Equatable, Sendable {
     }
 }
 
+struct FreeAIInterviewFollowUpAnswer: Codable, Equatable, Sendable {
+    var question: String
+    var answer: String
+
+    init(question: String, answer: String) {
+        self.question = question
+        self.answer = answer
+    }
+}
+
 struct FreeAIInterviewQuestionReview: Codable, Equatable, Identifiable, Sendable {
     var id: String
     var title: String
@@ -126,6 +136,7 @@ struct FreeAIInterviewQuestionReview: Codable, Equatable, Identifiable, Sendable
     var score: Int?
     var askedQuestion: String? = nil
     var followUps: [String]? = nil
+    var followUpAnswers: [FreeAIInterviewFollowUpAnswer]? = nil
     var coveredPoints: [String]? = nil
     var answerSummary: String?
     var feedback: String?
@@ -140,6 +151,13 @@ struct FreeAIInterviewQuestionReview: Codable, Equatable, Identifiable, Sendable
         return nil
     }
 
+    var effectiveFollowUpItems: [FreeAIInterviewFollowUpAnswer] {
+        if let details = followUpAnswers, !details.isEmpty {
+            return details
+        }
+        return (followUps ?? []).map { FreeAIInterviewFollowUpAnswer(question: $0, answer: "") }
+    }
+
     var isMastered: Bool { mastered == true }
 
     init(
@@ -149,6 +167,7 @@ struct FreeAIInterviewQuestionReview: Codable, Equatable, Identifiable, Sendable
         score: Int? = nil,
         askedQuestion: String? = nil,
         followUps: [String]? = nil,
+        followUpAnswers: [FreeAIInterviewFollowUpAnswer]? = nil,
         coveredPoints: [String]? = nil,
         answerSummary: String? = nil,
         feedback: String? = nil,
@@ -163,6 +182,7 @@ struct FreeAIInterviewQuestionReview: Codable, Equatable, Identifiable, Sendable
         self.score = score
         self.askedQuestion = askedQuestion
         self.followUps = followUps
+        self.followUpAnswers = followUpAnswers
         self.coveredPoints = coveredPoints
         self.answerSummary = answerSummary
         self.feedback = feedback
@@ -331,8 +351,9 @@ struct FreeAIInterviewSession: Codable, Equatable, Identifiable, Sendable {
                 let topicText = q.topic.flatMap { $0.isEmpty ? nil : "[\($0)] " } ?? ""
                 parts.append("### \(idx + 1). \(topicText)\(q.title)\(scoreText)")
                 if let asked = q.askedQuestion, !asked.isEmpty { parts.append("- 面试官提问：\(asked)") }
-                if let fups = q.followUps, !fups.isEmpty {
-                    parts.append("- 面试官追问：" + fups.joined(separator: "；"))
+                let fupItems = q.effectiveFollowUpItems
+                if !fupItems.isEmpty {
+                    parts.append("- 面试官追问：" + fupItems.map(\.question).joined(separator: "；"))
                 }
                 if let covered = q.coveredPoints, !covered.isEmpty {
                     parts.append("- 答到的点：" + covered.joined(separator: "；"))
@@ -343,7 +364,10 @@ struct FreeAIInterviewSession: Codable, Equatable, Identifiable, Sendable {
                     parts.append("- 答错与遗漏：" + missed.joined(separator: "；"))
                 }
                 if let fb = q.feedback, !fb.isEmpty { parts.append("- 点评：\(fb)") }
-                if let ref = q.effectiveReferenceAnswer { parts.append("- 标准答案：\(ref)") }
+                if let ref = q.effectiveReferenceAnswer { parts.append("- 主问题标准答案：\(ref)") }
+                for (fIdx, fu) in fupItems.enumerated() where !fu.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    parts.append("- 追问 \(fIdx + 1)（\(fu.question)）标准答案：\(fu.answer)")
+                }
                 parts.append("")
             }
         }
@@ -441,6 +465,7 @@ extension InterviewStore {
         if let libraryRoot = root {
             do {
                 try InterviewJobDescriptions.save(jobDescriptions, to: libraryRoot)
+                onLibraryMutated?()
             } catch {
                 self.error = "保存岗位 JD 失败：\(error.localizedDescription)"
             }
@@ -452,6 +477,7 @@ extension InterviewStore {
         guard let libraryRoot = root else { throw InterviewError.message("资料库暂不可用。") }
         jobDescriptions.removeAll { $0.id == jd.id }
         try InterviewJobDescriptions.save(jobDescriptions, to: libraryRoot)
+        onLibraryMutated?()
     }
 
     func startFreeInterview(
@@ -514,6 +540,7 @@ extension InterviewStore {
         activeFreeSessionID = session.id
         showPractice = true
         publishWidgetSnapshot()
+        onLibraryMutated?()
         streamFreeInterviewReply(sessionID: session.id, client: client)
     }
 
@@ -577,6 +604,7 @@ extension InterviewStore {
         try FreeAIInterviewStorage.delete(id: session.id, from: libraryRoot)
         freeSessions.removeAll { $0.id == session.id }
         publishWidgetSnapshot()
+        onLibraryMutated?()
     }
 
     var pausedFreeSession: FreeAIInterviewSession? {
@@ -698,6 +726,7 @@ extension InterviewStore {
         freeSessions.sort { $0.createdAt > $1.createdAt }
         pendingHistoryItemID = "free:" + session.id
         publishWidgetSnapshot()
+        onLibraryMutated?()
         notice = "外部 AI 面试回执已导入到历史复盘。"
         return session
     }
@@ -755,6 +784,7 @@ extension InterviewStore {
         if let libraryRoot = root {
             do {
                 try FreeAIInterviewStorage.save(session, to: libraryRoot)
+                onLibraryMutated?()
             } catch {
                 self.error = "保存自由 AI 面试记录失败：\(error.localizedDescription)"
             }

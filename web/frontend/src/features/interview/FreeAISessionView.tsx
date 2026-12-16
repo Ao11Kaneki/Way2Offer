@@ -1,20 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  Briefcase,
-  CheckCircle2,
-  Copy,
-  Send,
-  Sparkles,
-  Square,
-} from 'lucide-react'
+import { Briefcase, CheckCircle2, Copy, Send, Sparkles, Square } from 'lucide-react'
 import { DQButton, DQCard, DQIconButton } from '@/components/dq'
 import { MarkdownRenderer } from '@/features/library/MarkdownRenderer'
 import { interviewApi } from '@/lib/interviewApi'
-import {
-  extractProgressTag,
-  stripReceiptFence,
-  type FreeSession,
-} from '@/lib/interviewTypes'
+import { extractProgressTag, stripReceiptFence, type FreeSession } from '@/lib/interviewTypes'
 import { useAppStore } from '@/stores/useAppStore'
 import { useInterviewStore } from '@/stores/useInterviewStore'
 
@@ -31,33 +20,51 @@ export function FreeAISessionView({ initialSession }: { initialSession: FreeSess
   const [err, setErr] = useState<string | null>(null)
   const [jdOpen, setJdOpen] = useState(false)
 
+  const pendingSendRef = useRef<{ message: string; messageId: string; markFinishedAfterReply: boolean } | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const startedRef = useRef<string | null>(null)
 
-  useEffect(() => {
-    setSession(initialSession)
-  }, [initialSession.id])
+  const newClientMsgID = () =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().toUpperCase()
+      : `LOCAL-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
 
-  const sendStream = async (message?: string, markFinishedAfterReply = false) => {
+  useEffect(() => {
+    if (!streaming && !pendingSendRef.current) {
+      setSession(initialSession)
+    }
+  }, [initialSession, streaming])
+
+  const sendStream = async (
+    message?: string,
+    markFinishedAfterReply = false,
+    existingMessageId?: string,
+  ) => {
     if (streaming) return
+    const trimmed = message?.trim() || ''
+    const messageId = trimmed ? (existingMessageId ?? newClientMsgID()) : ''
+    pendingSendRef.current = { message: trimmed, messageId, markFinishedAfterReply }
     setErr(null)
     setStreaming(true)
     setStreamDraft('')
 
-    if (message?.trim()) {
-      setSession((prev) => ({
-        ...prev,
-        messages: [
-          ...prev.messages,
-          {
-            id: `local-${Date.now()}`,
-            role: 'user',
-            content: message.trim(),
-            createdAt: new Date().toISOString(),
-          },
-        ],
-      }))
+    if (trimmed) {
+      setSession((prev) => {
+        if (prev.messages.some((m) => m.id === messageId)) return prev
+        return {
+          ...prev,
+          messages: [
+            ...prev.messages,
+            {
+              id: messageId,
+              role: 'user',
+              content: trimmed,
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        }
+      })
     }
 
     const ctrl = new AbortController()
@@ -65,10 +72,11 @@ export function FreeAISessionView({ initialSession }: { initialSession: FreeSess
     try {
       await interviewApi.streamFreeSession(
         session.id,
-        { message: message?.trim() || '', markFinishedAfterReply },
+        { message: trimmed, messageId: messageId || undefined, markFinishedAfterReply },
         {
           onDelta: (delta) => setStreamDraft((prev) => prev + delta),
           onDone: (updated) => {
+            pendingSendRef.current = null
             setSession(updated)
             setStreamDraft('')
             void loadOverview()
@@ -78,7 +86,8 @@ export function FreeAISessionView({ initialSession }: { initialSession: FreeSess
         ctrl.signal,
       )
     } catch (e) {
-      if ((e as Error).name !== 'AbortError') {
+      if ((e as Error).name === 'AbortError') setErr('已停止生成')
+      else {
         setErr(e instanceof Error ? e.message : '流式连接中断')
       }
     } finally {
@@ -99,9 +108,7 @@ export function FreeAISessionView({ initialSession }: { initialSession: FreeSess
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })
   }, [session.messages.length, streamDraft])
 
-  const displayTitle = session.companyName
-    ? `${session.companyName} · ${session.role}`
-    : session.role
+  const displayTitle = session.companyName ? `${session.companyName} · ${session.role}` : session.role
   const progressTag = extractProgressTag(session.messages)
 
   const copyTranscript = async () => {
@@ -115,8 +122,8 @@ export function FreeAISessionView({ initialSession }: { initialSession: FreeSess
   return (
     <div className="flex h-full flex-col overflow-hidden bg-dq-canvas">
       {/* Header Bar */}
-      <div className="relative flex items-center justify-between gap-3 border-b border-dq-line bg-dq-surface/85 px-5 py-2.5">
-        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+      <div className="relative flex flex-wrap items-center justify-between gap-3 border-b border-dq-line bg-dq-surface/85 px-5 py-2.5">
+        <div className="flex min-w-0 w-full md:flex-1 items-center gap-2 overflow-hidden">
           <span className={`h-2 w-2 shrink-0 rounded-full ${session.active ? 'bg-dq-accent' : 'bg-dq-success'}`} />
           <span className="shrink-0 whitespace-nowrap rounded-full bg-dq-soft px-2 py-0.5 text-[11px] font-semibold text-dq-accent">
             自由 AI 面试
@@ -143,7 +150,9 @@ export function FreeAISessionView({ initialSession }: { initialSession: FreeSess
             <DQButton
               disabled={streaming}
               icon={<Sparkles className="h-3.5 w-3.5 text-dq-accent" />}
-              onClick={() => void sendStream('提前结束', true)}
+              onClick={() => {
+                if (window.confirm('确定提前结束并生成复盘？')) void sendStream('提前结束', true)
+              }}
             >
               提前结束并复盘
             </DQButton>
@@ -154,7 +163,7 @@ export function FreeAISessionView({ initialSession }: { initialSession: FreeSess
         </div>
 
         {jdOpen && session.jobDescription && (
-          <div className="absolute left-5 top-full z-40 mt-1.5 max-h-[320px] w-[420px] overflow-y-auto rounded-[12px] border border-dq-line bg-dq-surface p-3.5 text-[12px] leading-relaxed text-dq-ink shadow-2xl whitespace-pre-wrap">
+          <div className="absolute left-5 top-full z-40 mt-1.5 max-h-[320px] w-[min(420px,80vw)] overflow-y-auto rounded-[12px] border border-dq-line bg-dq-surface p-3.5 text-[12px] leading-relaxed text-dq-ink shadow-2xl whitespace-pre-wrap">
             {session.jobDescription}
           </div>
         )}
@@ -203,7 +212,14 @@ export function FreeAISessionView({ initialSession }: { initialSession: FreeSess
           {err && (
             <div className="flex items-center justify-between gap-2 rounded-[10px] border border-dq-warning/40 bg-dq-warning/10 px-3.5 py-2.5 text-[12.5px] text-dq-warning">
               <span>{err}</span>
-              <DQButton onClick={() => void sendStream('', false)}>重试</DQButton>
+              <DQButton
+                onClick={() => {
+                  const p = pendingSendRef.current
+                  void sendStream(p?.message ?? '', p?.markFinishedAfterReply ?? false, p?.messageId || undefined)
+                }}
+              >
+                重试
+              </DQButton>
             </div>
           )}
         </div>

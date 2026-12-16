@@ -1,10 +1,15 @@
 package httpapi
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"way2offer-web/internal/domain/quota"
+	"way2offer-web/internal/syncengine"
 )
 
 func (s *Server) handleAddPhase(w http.ResponseWriter, r *http.Request) {
@@ -192,21 +197,145 @@ func (s *Server) handleDeleteTask(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type progressIntentReq struct {
+	Value      int     `json:"value"`
+	Delta      *int    `json:"delta,omitempty"`
+	Intent     string  `json:"intent,omitempty"` // "add" | "set" | "complete" | "undo"
+	OpID       string  `json:"opID,omitempty"`
+	TargetOpID string  `json:"targetOpID,omitempty"`
+	Completed  *bool   `json:"completed,omitempty"`
+	OptionID   *string `json:"optionID,omitempty"`
+	Day        string  `json:"day,omitempty"`
+	TimeZone   string  `json:"timeZone,omitempty"`
+}
+
+func decodeOptionalBody(r *http.Request, dst any) {
+	if r.Body == nil {
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil || len(strings.TrimSpace(string(raw))) == 0 {
+		return
+	}
+	_ = json.Unmarshal(raw, dst)
+}
+
+func (s *Server) respondTaskProgressIntent(w http.ResponseWriter, r *http.Request, taskID string, op syncengine.Operation, fallback func(*quota.WorkspaceData, *time.Location) error) {
+	now := time.Now()
+	loc := clientLocation(r)
+	if !s.syncMgr.IsActive() {
+		s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, l *time.Location) error {
+			return fallback(ws, l)
+		})
+		return
+	}
+	// Resolve current goalID and day under store read, then commit explicit intent through SyncManager WAL.
+	curWS, err := s.store.LoadWorkspace(now, loc)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	if op.GoalID == "" && curWS.SelectedGoalID != nil {
+		op.GoalID = strings.ToLower(*curWS.SelectedGoalID)
+	}
+	if op.Day == "" {
+		op.Day = quota.DayKey(curWS.CurrentDay.Time, loc)
+	}
+	if op.TimeZone == "" {
+		op.TimeZone = loc.String()
+	}
+	if op.OpID == "" {
+		op.OpID = "web-" + strings.ToLower(quota.NewUUID())
+	}
+	op.UID = strings.ToLower(taskID)
+
+	var commitErr error
+	_ = s.store.WithWriteLock(func() error {
+		_, commitErr = s.syncMgr.CommitTaskIntent(op)
+		return nil
+	})
+	if commitErr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": commitErr.Error()})
+		return
+	}
+	updated, err := s.store.LoadWorkspace(now, loc)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	rev := s.events.Publish([]string{"tasks", "history"}, []string{taskID})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"workspace": buildWorkspaceSnapshot(updated, now, loc),
+		"revision":  strconv.FormatUint(rev, 10),
+	})
+}
+
 func (s *Server) handleSetProgress(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	var req struct {
-		Value    int     `json:"value"`
-		OptionID *string `json:"optionID,omitempty"`
-	}
+	var req progressIntentReq
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, loc *time.Location) error {
-		if !ws.SetProgress(id, req.Value, req.OptionID, loc) {
-			return errMsg("更新进度失败")
+	optStr := ""
+	if req.OptionID != nil {
+		optStr = strings.ToLower(*req.OptionID)
+	}
+	switch req.Intent {
+	case "add":
+		delta := 0
+		if req.Delta != nil {
+			delta = *req.Delta
 		}
-		return nil
-	})
+		op := syncengine.Operation{
+			OpID: req.OpID, Kind: syncengine.OpTaskProgressAdd, Delta: delta, OptionID: optStr, Day: req.Day, TimeZone: req.TimeZone,
+		}
+		s.respondTaskProgressIntent(w, r, id, op, func(ws *quota.WorkspaceData, loc *time.Location) error {
+			for _, t := range ws.Tasks {
+				if t.ID == id {
+					if !ws.SetProgress(id, max(0, t.Completed+delta), req.OptionID, loc) {
+						return errMsg("更新进度失败")
+					}
+					return nil
+				}
+			}
+			return errMsg("未找到对应待办")
+		})
+	case "undo":
+		op := syncengine.Operation{
+			OpID: req.OpID, Kind: syncengine.OpTaskProgressUndo, TargetOpID: req.TargetOpID, Day: req.Day, TimeZone: req.TimeZone,
+		}
+		s.respondTaskProgressIntent(w, r, id, op, func(ws *quota.WorkspaceData, loc *time.Location) error {
+			if !ws.SetProgress(id, req.Value, req.OptionID, loc) {
+				return errMsg("撤销进度失败")
+			}
+			return nil
+		})
+	case "complete":
+		done := true
+		if req.Completed != nil {
+			done = *req.Completed
+		}
+		op := syncengine.Operation{
+			OpID: req.OpID, Kind: syncengine.OpTaskCompleteSet, Completed: &done, Day: req.Day, TimeZone: req.TimeZone,
+		}
+		s.respondTaskProgressIntent(w, r, id, op, func(ws *quota.WorkspaceData, loc *time.Location) error {
+			if !ws.SetComplete(id, done, loc) {
+				return errMsg("更新完成状态失败")
+			}
+			return nil
+		})
+	default:
+		v := req.Value
+		op := syncengine.Operation{
+			OpID: req.OpID, Kind: syncengine.OpTaskProgressSet, Value: &v, OptionID: optStr, Day: req.Day, TimeZone: req.TimeZone,
+		}
+		s.respondTaskProgressIntent(w, r, id, op, func(ws *quota.WorkspaceData, loc *time.Location) error {
+			if !ws.SetProgress(id, req.Value, req.OptionID, loc) {
+				return errMsg("更新进度失败")
+			}
+			return nil
+		})
+	}
 }
 
 func (s *Server) handleSetOptionProgress(w http.ResponseWriter, r *http.Request) {
@@ -241,8 +370,27 @@ func (s *Server) handleSelectTaskOption(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleToggleComplete(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, loc *time.Location) error {
-		if !ws.ToggleComplete(id, loc) {
+	var req progressIntentReq
+	decodeOptionalBody(r, &req)
+	now := time.Now()
+	loc := clientLocation(r)
+	curWS, _ := s.store.LoadWorkspace(now, loc)
+	wantDone := true
+	if req.Completed != nil {
+		wantDone = *req.Completed
+	} else {
+		for _, t := range curWS.Tasks {
+			if t.ID == id {
+				wantDone = !t.IsDone()
+				break
+			}
+		}
+	}
+	op := syncengine.Operation{
+		OpID: req.OpID, Kind: syncengine.OpTaskCompleteSet, Completed: &wantDone, Day: req.Day, TimeZone: req.TimeZone,
+	}
+	s.respondTaskProgressIntent(w, r, id, op, func(ws *quota.WorkspaceData, loc *time.Location) error {
+		if !ws.SetComplete(id, wantDone, loc) {
 			return errMsg("切换完成状态失败")
 		}
 		return nil
@@ -251,7 +399,30 @@ func (s *Server) handleToggleComplete(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleIncrementTask(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, loc *time.Location) error {
+	var req progressIntentReq
+	decodeOptionalBody(r, &req)
+	now := time.Now()
+	loc := clientLocation(r)
+	curWS, _ := s.store.LoadWorkspace(now, loc)
+	delta := 1
+	if req.Delta != nil {
+		delta = *req.Delta
+	} else {
+		for _, t := range curWS.Tasks {
+			if t.ID == id {
+				delta = t.Unit.IncrementStep()
+				break
+			}
+		}
+	}
+	optStr := ""
+	if req.OptionID != nil {
+		optStr = strings.ToLower(*req.OptionID)
+	}
+	op := syncengine.Operation{
+		OpID: req.OpID, Kind: syncengine.OpTaskProgressAdd, Delta: delta, OptionID: optStr, Day: req.Day, TimeZone: req.TimeZone,
+	}
+	s.respondTaskProgressIntent(w, r, id, op, func(ws *quota.WorkspaceData, loc *time.Location) error {
 		if !ws.IncrementProgress(id, loc) {
 			return errMsg("增加进度失败")
 		}

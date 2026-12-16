@@ -41,18 +41,34 @@ function savePersistedWindows(wins: FloatingNoteWindow[]) {
   }
 }
 
+export function clampFloatingWindow(win: FloatingNoteWindow, vw: number, vh: number): FloatingNoteWindow {
+  const margin = vw < 480 ? 8 : 16
+  const maxW = Math.max(240, vw - margin * 2)
+  const maxH = Math.max(220, vh - margin * 2)
+  const width = Math.min(Math.max(260, win.width), maxW)
+  const height = Math.min(Math.max(220, win.height), maxH)
+  const effW = win.collapsed ? Math.min(Math.max(220, width), maxW) : width
+  const effH = win.collapsed ? 40 : height
+  const x = Math.max(margin, Math.min(Math.max(margin, vw - effW - margin), win.x))
+  const y = Math.max(margin, Math.min(Math.max(margin, vh - effH - margin), win.y))
+  return { ...win, x, y, width, height }
+}
+
 interface QuickNotesStoreState {
   notes: QuickNote[]
   todayKey: string
   todayCount: number
   loading: boolean
+  saveStatus: Record<string, 'saving' | 'error'>
   floatingWindows: FloatingNoteWindow[]
   topZ: number
   agentPrompt: AgentPromptRequest | null
 
-  load: () => Promise<void>
+  load: () => Promise<boolean>
+  applyList: (res: { notes: QuickNote[]; todayKey: string; todayCount: number }) => void
   createNote: (payload?: { title?: string; content?: string; dayKey?: string }) => Promise<QuickNote | null>
   updateNoteLocalAndSave: (id: string, patch: { title?: string; content?: string; dayKey?: string }) => void
+  retrySaveNote: (id: string) => Promise<void>
   deleteNote: (id: string) => Promise<void>
   batchDelete: (ids: string[]) => Promise<void>
 
@@ -60,35 +76,125 @@ interface QuickNotesStoreState {
   closeFloating: (noteId: string) => void
   focusFloating: (noteId: string) => void
   updateFloating: (noteId: string, patch: Partial<FloatingNoteWindow>) => void
+  clampAllFloating: () => void
   openAgentPrompt: (req: AgentPromptRequest | null) => void
 }
 
 const saveTimers = new Map<string, number>()
+const dirtyNoteIds = new Set<string>()
+let lifecycleHooksInstalled = false
 
-export const useQuickNotesStore = create<QuickNotesStoreState>((set, get) => ({
+export const useQuickNotesStore = create<QuickNotesStoreState>((set, get) => {
+  const persistNote = async (id: string, showErrorToast: boolean) => {
+    const latest = get().notes.find((n) => n.id === id)
+    if (!latest) {
+      dirtyNoteIds.delete(id)
+      return
+    }
+    const snapUpdatedAt = latest.updatedAt
+    set((s) => ({ saveStatus: { ...s.saveStatus, [id]: 'saving' } }))
+    try {
+      const res = await quickNotesApi.update(id, {
+        title: latest.title,
+        content: latest.content,
+        dayKey: latest.dayKey,
+      })
+      const current = get().notes.find((n) => n.id === id)
+      if (!current || current.updatedAt === snapUpdatedAt) {
+        dirtyNoteIds.delete(id)
+        set((s) => {
+          const nextStatus = { ...s.saveStatus }
+          delete nextStatus[id]
+          return { todayKey: res.todayKey, todayCount: res.todayCount, saveStatus: nextStatus }
+        })
+      } else {
+        set({ todayKey: res.todayKey, todayCount: res.todayCount })
+      }
+    } catch {
+      dirtyNoteIds.add(id)
+      const prevErr = get().saveStatus[id] === 'error'
+      set((s) => ({ saveStatus: { ...s.saveStatus, [id]: 'error' } }))
+      if (showErrorToast && !prevErr) {
+        useAppStore.getState().showToast('便签保存失败，请检查网络或点击重试', 'failure')
+      }
+    }
+  }
+
+  if (typeof window !== 'undefined' && !lifecycleHooksInstalled) {
+    lifecycleHooksInstalled = true
+    window.addEventListener('pagehide', () => {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'
+      for (const id of Array.from(dirtyNoteIds)) {
+        const timer = saveTimers.get(id)
+        if (timer) {
+          window.clearTimeout(timer)
+          saveTimers.delete(id)
+        }
+        const latest = useQuickNotesStore.getState().notes.find((n) => n.id === id)
+        if (!latest) continue
+        try {
+          void fetch(`/api/quick-notes/${encodeURIComponent(id)}`, {
+            method: 'PATCH',
+            credentials: 'same-origin',
+            keepalive: true,
+            headers: { 'Content-Type': 'application/json', 'X-Client-TZ': tz },
+            body: JSON.stringify({ title: latest.title, content: latest.content, dayKey: latest.dayKey }),
+          })
+        } catch {
+          // best-effort flush on unload
+        }
+      }
+    })
+    window.addEventListener('online', () => {
+      for (const id of Array.from(dirtyNoteIds)) {
+        if (!saveTimers.has(id)) {
+          void persistNote(id, false)
+        }
+      }
+    })
+  }
+
+  return {
   notes: [],
   todayKey: '',
   todayCount: 0,
   loading: false,
+  saveStatus: {},
   floatingWindows: loadPersistedWindows(),
   topZ: 60,
   agentPrompt: null,
+
+  applyList: (res) => {
+    const prevNotes = get().notes
+    const mergedNotes = res.notes.map((n) => {
+      if (!dirtyNoteIds.has(n.id)) return n
+      return prevNotes.find((p) => p.id === n.id) ?? n
+    })
+    const validIds = new Set(mergedNotes.map((n) => n.id))
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1200
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800
+    const wins = get()
+      .floatingWindows.filter((w) => validIds.has(w.noteId))
+      .map((w) => clampFloatingWindow(w, vw, vh))
+    savePersistedWindows(wins)
+    set({
+      notes: mergedNotes,
+      todayKey: res.todayKey,
+      todayCount: res.todayCount,
+      floatingWindows: wins,
+    })
+    useAppStore.setState({ notesCount: mergedNotes.length })
+  },
 
   load: async () => {
     set({ loading: true })
     try {
       const res = await quickNotesApi.list()
-      const validIds = new Set(res.notes.map((n) => n.id))
-      const wins = get().floatingWindows.filter((w) => validIds.has(w.noteId))
-      savePersistedWindows(wins)
-      set({
-        notes: res.notes,
-        todayKey: res.todayKey,
-        todayCount: res.todayCount,
-        floatingWindows: wins,
-      })
+      get().applyList(res)
+      return true
     } catch (err) {
       useAppStore.getState().showToast(err instanceof Error ? err.message : '加载便签失败', 'failure')
+      return false
     } finally {
       set({ loading: false })
     }
@@ -98,6 +204,7 @@ export const useQuickNotesStore = create<QuickNotesStoreState>((set, get) => ({
     try {
       const res = await quickNotesApi.create(payload)
       set({ notes: res.notes, todayKey: res.todayKey, todayCount: res.todayCount })
+      useAppStore.setState({ notesCount: res.notes.length })
       return res.note ?? res.notes[0] ?? null
     } catch (err) {
       useAppStore.getState().showToast(err instanceof Error ? err.message : '新建便签失败', 'failure')
@@ -107,30 +214,31 @@ export const useQuickNotesStore = create<QuickNotesStoreState>((set, get) => ({
 
   updateNoteLocalAndSave: (id, patch) => {
     const nowIso = new Date().toISOString()
+    dirtyNoteIds.add(id)
     set((s) => ({
       notes: s.notes.map((n) => (n.id === id ? { ...n, ...patch, updatedAt: nowIso } : n)),
+      saveStatus: { ...s.saveStatus, [id]: 'saving' },
     }))
     const prev = saveTimers.get(id)
     if (prev) window.clearTimeout(prev)
-    const timer = window.setTimeout(async () => {
+    const timer = window.setTimeout(() => {
       saveTimers.delete(id)
-      const latest = get().notes.find((n) => n.id === id)
-      if (!latest) return
-      try {
-        const res = await quickNotesApi.update(id, {
-          title: latest.title,
-          content: latest.content,
-          dayKey: latest.dayKey,
-        })
-        set({ todayKey: res.todayKey, todayCount: res.todayCount })
-      } catch {
-        // silent retry on next edit
-      }
+      void persistNote(id, true)
     }, 280)
     saveTimers.set(id, timer)
   },
 
+  retrySaveNote: async (id) => {
+    const prev = saveTimers.get(id)
+    if (prev) {
+      window.clearTimeout(prev)
+      saveTimers.delete(id)
+    }
+    await persistNote(id, true)
+  },
+
   deleteNote: async (id) => {
+    dirtyNoteIds.delete(id)
     const prev = saveTimers.get(id)
     if (prev) {
       window.clearTimeout(prev)
@@ -141,6 +249,7 @@ export const useQuickNotesStore = create<QuickNotesStoreState>((set, get) => ({
       const wins = get().floatingWindows.filter((w) => w.noteId !== id)
       savePersistedWindows(wins)
       set({ notes: res.notes, todayKey: res.todayKey, todayCount: res.todayCount, floatingWindows: wins })
+      useAppStore.setState({ notesCount: res.notes.length })
     } catch (err) {
       useAppStore.getState().showToast(err instanceof Error ? err.message : '删除便签失败', 'failure')
     }
@@ -154,6 +263,7 @@ export const useQuickNotesStore = create<QuickNotesStoreState>((set, get) => ({
       const wins = get().floatingWindows.filter((w) => !del.has(w.noteId))
       savePersistedWindows(wins)
       set({ notes: res.notes, todayKey: res.todayKey, todayCount: res.todayCount, floatingWindows: wins })
+      useAppStore.setState({ notesCount: res.notes.length })
       useAppStore.getState().showToast(`已删除 ${ids.length} 条便签`, 'success')
     } catch (err) {
       useAppStore.getState().showToast(err instanceof Error ? err.message : '批量删除失败', 'failure')
@@ -163,27 +273,31 @@ export const useQuickNotesStore = create<QuickNotesStoreState>((set, get) => ({
   openFloating: (noteId) => {
     const { floatingWindows, topZ } = get()
     const nextZ = topZ + 1
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1200
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800
     const existing = floatingWindows.find((w) => w.noteId === noteId)
     if (existing) {
       const next = floatingWindows.map((w) =>
-        w.noteId === noteId ? { ...w, collapsed: false, zIndex: nextZ } : w,
+        w.noteId === noteId ? clampFloatingWindow({ ...w, collapsed: false, zIndex: nextZ }, vw, vh) : w,
       )
       savePersistedWindows(next)
       set({ floatingWindows: next, topZ: nextZ })
       return
     }
     const offset = (floatingWindows.length * 28) % 140
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 1200
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 800
-    const win: FloatingNoteWindow = {
-      noteId,
-      x: Math.max(24, Math.min(vw - 420, Math.round(vw / 2 + 100 + offset))),
-      y: Math.max(24, Math.min(vh - 410, Math.round(vh / 2 - 180 + offset))),
-      width: 400,
-      height: 390,
-      collapsed: false,
-      zIndex: nextZ,
-    }
+    const win = clampFloatingWindow(
+      {
+        noteId,
+        x: Math.round(vw / 2 + 100 + offset),
+        y: Math.round(vh / 2 - 180 + offset),
+        width: 400,
+        height: 390,
+        collapsed: false,
+        zIndex: nextZ,
+      },
+      vw,
+      vh,
+    )
     const next = [...floatingWindows, win]
     savePersistedWindows(next)
     set({ floatingWindows: next, topZ: nextZ })
@@ -203,10 +317,24 @@ export const useQuickNotesStore = create<QuickNotesStoreState>((set, get) => ({
   },
 
   updateFloating: (noteId, patch) => {
-    const next = get().floatingWindows.map((w) => (w.noteId === noteId ? { ...w, ...patch } : w))
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1200
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800
+    const next = get().floatingWindows.map((w) =>
+      w.noteId === noteId ? clampFloatingWindow({ ...w, ...patch }, vw, vh) : w,
+    )
+    savePersistedWindows(next)
+    set({ floatingWindows: next })
+  },
+
+  clampAllFloating: () => {
+    const { floatingWindows } = get()
+    if (floatingWindows.length === 0 || typeof window === 'undefined') return
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const next = floatingWindows.map((w) => clampFloatingWindow(w, vw, vh))
     savePersistedWindows(next)
     set({ floatingWindows: next })
   },
 
   openAgentPrompt: (agentPrompt) => set({ agentPrompt }),
-}))
+}})

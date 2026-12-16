@@ -160,6 +160,24 @@ def validate(bank):
         selected = bank["memorization_bank_ids"]
         if not isinstance(selected, list) or any(not isinstance(i, str) or i not in ids for i in selected) or len(set(selected)) != len(selected):
             raise ValueError("memorization_bank_ids 必须是不重复且存在的题号数组，由用户在软件内维护")
+    if "personal_interviews" in bank:
+        if not isinstance(bank["personal_interviews"], list):
+            raise ValueError("personal_interviews 必须是数组")
+        for pi in bank["personal_interviews"]:
+            if not isinstance(pi, dict):
+                raise ValueError("personal_interviews 条目必须是对象")
+            status = pi.get("project_review_status")
+            if status is not None and status not in ("pending", "confirmed"):
+                raise ValueError("personal_interviews.project_review_status 只能为 pending 或 confirmed")
+            if "items" in pi:
+                if not isinstance(pi["items"], list):
+                    raise ValueError("personal_interviews.items 必须是数组")
+                for entry in pi["items"]:
+                    if not isinstance(entry, dict):
+                        raise ValueError("personal_interviews.items 条目必须是对象")
+                    for list_key in ("linked_question_ids", "project_ids", "experience_ids"):
+                        if list_key in entry and (not isinstance(entry[list_key], list) or any(not isinstance(v, str) for v in entry[list_key])):
+                            raise ValueError("personal_interviews.items." + list_key + " 必须是字符串数组")
     return bank
 
 
@@ -361,11 +379,19 @@ def complete(question, require_summary=False, catalog=None):
         if field in question and (not isinstance(question[field], list) or any(not isinstance(x, str) for x in question[field])):
             raise ValueError(field + " 必须是字符串数组")
     followups = question.get("followups", [])
+    if followups is None:
+        followups = []
+    if not isinstance(followups, list):
+        raise ValueError("followups 必须是追问数组")
+    valid_followup = lambda f: isinstance(f, dict) and all(isinstance(f.get(k), str) and f[k].strip() for k in ("q", "a"))
     if question.get("section") in ("项目", "实习/正职"):
-        if len(followups) < 2 or any(not isinstance(f, dict) or any(not isinstance(f.get(k), str) or not f[k].strip() for k in ("q", "a")) for f in followups):
+        if len(followups) < 2 or any(not valid_followup(f) for f in followups):
             raise ValueError("项目与实习/正职题至少需要两条 q/a 追问")
+    elif question.get("section") == "八股":
+        if any(not valid_followup(f) for f in followups):
+            raise ValueError("八股题追问每条都必须包含非空 q 与 a")
     elif followups:
-        raise ValueError("非项目/经历题不要配置追问")
+        raise ValueError("该题型不要配置追问")
     if "memorization_answer" in question and not isinstance(question["memorization_answer"], str):
         raise ValueError("memorization_answer 必须是字符串")
 
@@ -453,6 +479,19 @@ def check_import_reviews(change, bank):
         if not path.resolve().is_relative_to((ROOT / "面经/导入记录").resolve()) or digest(path.read_bytes()) != reference["sha256"]:
             raise ValueError("导入审查记录缺失或被修改，请重新预览导入")
         record = read(path)
+        if record.get("source", {}).get("is_personal") and isinstance(record.get("personal_items"), list):
+            if not record["personal_items"]:
+                raise ValueError(record["source"]["name"] + "：个人面经题目列表为空，不能 finalize")
+            for pitem in record["personal_items"]:
+                linked = list(pitem.get("linked_question_ids") or [])
+                if pitem.get("question_id") and pitem["question_id"] not in linked:
+                    linked.append(pitem["question_id"])
+                for qid in linked:
+                    if qid not in lookup:
+                        raise ValueError(qid + "：个人面经关联题号不存在")
+            for qid in record.get("question_ids", []):
+                reviewed.add(qid)
+            continue
         check_coverage(record["coverage"], len(record["reviews"]), record["source"]["raw_text"])
         if any(not e["question_indexes"] for e in record["coverage"]):
             raise ValueError(record["source"]["name"] + "：仍有原问题待处理，不能 finalize")
@@ -487,6 +526,226 @@ def normalize_scope_ids(raw, flag_name):
     return result
 
 
+def reconcile_personal_seen_in(bank, source_name, linked_ids, previous_linked_ids=None):
+    source_name = str(source_name or "").strip()
+    if not source_name:
+        return
+    still_linked_by_others = set()
+    for iv in bank.get("personal_interviews", []):
+        if not isinstance(iv, dict) or iv.get("source_name") != source_name:
+            continue
+        for entry in iv.get("items", []):
+            if not isinstance(entry, dict):
+                continue
+            for qid in entry.get("linked_question_ids") or []:
+                if isinstance(qid, str) and qid:
+                    still_linked_by_others.add(qid)
+            qid = entry.get("question_id")
+            if isinstance(qid, str) and qid:
+                still_linked_by_others.add(qid)
+    active_ids = set(linked_ids) | still_linked_by_others
+    for q in bank.get("questions", []):
+        if q.get("section") == "算法":
+            for field in ("seen_in", "archived_seen_in", "frequency_reset_at", "method_summary", "personal_seen_in"):
+                q.pop(field, None)
+            continue
+        qid = q["id"]
+        p_seen = list(q.get("personal_seen_in") or [])
+        had_personal = source_name in p_seen
+        if qid in active_ids:
+            q["personal_seen_in"] = list(dict.fromkeys([*p_seen, source_name]))
+            q["seen_in"] = list(dict.fromkeys([*(q.get("seen_in") or []), source_name]))
+        elif had_personal:
+            next_p = [s for s in p_seen if s != source_name]
+            if next_p:
+                q["personal_seen_in"] = next_p
+            else:
+                q.pop("personal_seen_in", None)
+            q["seen_in"] = [s for s in (q.get("seen_in") or []) if s != source_name]
+
+
+def import_personal_packet(
+    original, bank, packet_bytes, packet, source, name, raw,
+    dry_run, preview_token, project_interviews, experience_interviews,
+    project_ids, experience_ids,
+):
+    project_interview_set = set(project_interviews)
+    experience_interview_set = set(experience_interviews)
+    raw_items = packet.get("items")
+    lookup = {q["id"]: q for q in bank["questions"]}
+    if raw_items is None:
+        legacy_qs = packet.get("questions") or []
+        legacy_cov = packet.get("coverage") or []
+        if not isinstance(legacy_qs, list) or not legacy_qs:
+            raise ValueError("个人面经导入包需要非空 items 数组（所有提取问题单独保留，仅关联知识库已有题）")
+        for item in legacy_qs:
+            if not isinstance(item, dict) or not item.get("id") or item["id"] not in lookup:
+                raise ValueError("个人面经采用独立保留 + 仅关联知识库已有题模式，禁止新建题库题；请使用 items[] 并仅关联已有题号")
+            if any(k in item for k in ("answer", "memorization_answer", "key_points", "boundaries", "followups", "solutions")):
+                raise ValueError("个人面经仅做关联知识库已有题并累计个人面经次数，禁止在个人面经导入中改写题库答案")
+        raw_items = []
+        if isinstance(legacy_cov, list) and legacy_cov:
+            for idx, cov in enumerate(legacy_cov):
+                if not isinstance(cov, dict) or not str(cov.get("text") or "").strip():
+                    continue
+                qids = [legacy_qs[i]["id"] for i in (cov.get("question_indexes") or []) if isinstance(i, int) and 0 <= i < len(legacy_qs)]
+                raw_items.append({"id": f"item-{idx + 1}", "raw_question": str(cov["text"]).strip(), "linked_question_ids": qids, "note": str(cov.get("reason") or "").strip()})
+        else:
+            for idx, lq in enumerate(legacy_qs):
+                raw_items.append({"id": f"item-{idx + 1}", "raw_question": str(lq.get("title") or lookup[lq["id"]]["title"]).strip(), "linked_question_ids": [lq["id"]]})
+    if not isinstance(raw_items, list) or not raw_items:
+        raise ValueError("个人面经导入包需要非空 items 数组")
+    if packet.get("questions"):
+        for item in packet["questions"]:
+            if not isinstance(item, dict) or not item.get("id") or item["id"] not in lookup:
+                raise ValueError("个人面经采用独立保留 + 仅关联知识库已有题模式，禁止新建题库题")
+    review_status = str(source.get("project_review_status") or "confirmed").strip()
+    if review_status not in ("pending", "confirmed"):
+        raise ValueError("source.project_review_status 只能为 pending 或 confirmed")
+    normalized_items = []
+    all_linked_ids = []
+    all_item_projects = list(project_interviews)
+    all_item_experiences = list(experience_interviews)
+    for idx, entry in enumerate(raw_items):
+        if not isinstance(entry, dict):
+            raise ValueError("items 条目必须是对象")
+        rq = str(entry.get("raw_question") or entry.get("question") or "").strip()
+        if not rq:
+            raise ValueError(f"items[{idx}] 缺少 raw_question 原问题文本")
+        item_pids = []
+        for pid in (entry.get("project_ids") or []):
+            if not isinstance(pid, str) or pid not in project_ids:
+                raise ValueError(f"items[{idx}] 包含未登记的项目 id：{pid}")
+            if pid not in item_pids:
+                item_pids.append(pid)
+        item_eids = []
+        for eid in (entry.get("experience_ids") or []):
+            if not isinstance(eid, str) or eid not in experience_ids:
+                raise ValueError(f"items[{idx}] 包含未登记的实习/正职 id：{eid}")
+            if eid not in item_eids:
+                item_eids.append(eid)
+        linked = []
+        raw_linked = entry.get("linked_question_ids")
+        if raw_linked is not None:
+            if not isinstance(raw_linked, list):
+                raise ValueError(f"items[{idx}].linked_question_ids 必须是字符串数组")
+            for qid in raw_linked:
+                if isinstance(qid, str) and qid.strip() and qid.strip() not in linked:
+                    linked.append(qid.strip())
+        single_qid = str(entry.get("question_id") or "").strip()
+        if single_qid and single_qid not in linked:
+            linked.insert(0, single_qid)
+        for qid in linked:
+            if qid not in lookup:
+                raise ValueError(f"items[{idx}] 关联了不存在的知识库题号：{qid}（个人面经只能关联已有题）")
+            q = lookup[qid]
+            if q.get("section") == "项目":
+                qpid = q.get("project_id")
+                if qpid not in item_pids and qpid not in project_interview_set:
+                    raise ValueError(f"关联项目题 {qid} 前，须先由用户在对应题目的 project_ids 中标记项目 {qpid}（或传 --project-interview {qpid}）")
+                if qpid and qpid not in item_pids:
+                    item_pids.append(qpid)
+            elif q.get("section") == "实习/正职":
+                qeid = q.get("experience_id")
+                if qeid not in item_eids and qeid not in experience_interview_set:
+                    raise ValueError(f"关联实习/正职题 {qid} 前，须先由用户在对应题目的 experience_ids 中标记经历 {qeid}（或传 --experience-interview {qeid}）")
+                if qeid and qeid not in item_eids:
+                    item_eids.append(qeid)
+            if qid not in all_linked_ids:
+                all_linked_ids.append(qid)
+        for pid in item_pids:
+            if pid not in all_item_projects:
+                all_item_projects.append(pid)
+        for eid in item_eids:
+            if eid not in all_item_experiences:
+                all_item_experiences.append(eid)
+        item_out = {
+            "id": str(entry.get("id") or f"item-{idx + 1}").strip() or f"item-{idx + 1}",
+            "raw_question": rq,
+            "question_id": linked[0] if linked else "",
+        }
+        if linked:
+            item_out["linked_question_ids"] = linked
+        if item_pids:
+            item_out["project_ids"] = item_pids
+        if item_eids:
+            item_out["experience_ids"] = item_eids
+        note = str(entry.get("note") or "").strip()
+        if note:
+            item_out["note"] = note
+        normalized_items.append(item_out)
+    source = {
+        **source,
+        "is_personal": True,
+        "project_review_status": review_status,
+        **({"project_interview_id": all_item_projects[0]} if len(all_item_projects) == 1 else {}),
+        **({"project_interview_ids": all_item_projects} if all_item_projects else {}),
+        **({"experience_interview_id": all_item_experiences[0]} if len(all_item_experiences) == 1 else {}),
+        **({"experience_interview_ids": all_item_experiences} if all_item_experiences else {}),
+    }
+    scope = (
+        (b"\x00proj:" + ",".join(sorted(project_interviews)).encode("utf-8") if project_interviews else b"")
+        + (b"\x00exp:" + ",".join(sorted(experience_interviews)).encode("utf-8") if experience_interviews else b"")
+        + b"\x00personal"
+    )
+    token = digest(original + b"\x00" + packet_bytes + scope)
+    if not dry_run and preview_token != token:
+        raise ValueError("缺少有效 preview_token 或预览后题库/导入包已变化，请重新执行 import --dry-run")
+    interviews = bank.setdefault("personal_interviews", [])
+    existing_idx = next((i for i, iv in enumerate(interviews) if isinstance(iv, dict) and iv.get("source_name") == name), None)
+    now_stamp = dt.datetime.now().strftime("%Y-%m-%d-%H%M%S")
+    iv_entry = dict(interviews[existing_idx]) if existing_idx is not None else {
+        "id": f"PI-{now_stamp}",
+        "source_name": name,
+        "created_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+    }
+    iv_entry["company"] = str(source.get("company") or "").strip()
+    iv_entry["role"] = str(source.get("role") or "").strip()
+    iv_entry["round"] = str(source.get("round") or "").strip()
+    iv_entry["date"] = str(source.get("interview_date") or source.get("date") or "").strip()
+    iv_entry["result"] = str(source.get("result") or "待结果").strip() or "待结果"
+    iv_entry["project_ids"] = all_item_projects
+    iv_entry["experience_ids"] = all_item_experiences
+    iv_entry["project_review_status"] = review_status
+    iv_entry["notes"] = str(source.get("notes") or "").strip()
+    iv_entry["raw_text"] = raw
+    iv_entry["items"] = normalized_items
+    if existing_idx is not None:
+        interviews[existing_idx] = iv_entry
+    else:
+        interviews.append(iv_entry)
+    reconcile_personal_seen_in(bank, name, all_linked_ids)
+    validate(bank)
+    print(f"个人面经保留：{len(normalized_items)} 题；关联知识库题号：{', '.join(all_linked_ids) or '无'}（不新建题库题）")
+    safe = re.sub(r'[/\\:\x00-\x1f]', '-', name)[:120]
+    source_path = ROOT / "面经/原文" / (safe + ".md")
+    pending_path = ROOT / "data/.export-pending.json"
+    previous = read(pending_path) if pending_path.exists() else {}
+    in_pending = name in (previous.get("import_reviews") or {})
+    if source_path.exists() and source_path.read_text(encoding="utf-8") != raw and not in_pending:
+        raise ValueError("同一来源已有不同原文，请确认场次名称，未覆盖")
+    if dry_run:
+        print("预览通过，未写入文件。")
+        print("preview_token:", token)
+        return
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    if BANK.read_bytes() != original:
+        raise ValueError("题库被另一进程修改，请重新读取后再导入")
+    backup = ROOT / "data/backups" / ("bank-" + stamp + ".json")
+    write(backup, json.loads(original))
+    prune_backups(ROOT / "data/backups", keep=30)
+    record_path = ROOT / "面经/导入记录" / (stamp + ".json")
+    write(record_path, {"workflow_version": 2, "source": source, "new": [], "question_ids": all_linked_ids, "personal_items": normalized_items, "coverage": [], "reviews": []})
+    references = {**previous.get("import_reviews", {}), name: {"path": str(record_path.relative_to(ROOT)), "sha256": digest(record_path.read_bytes())}}
+    updated_lookup = {q["id"]: q for q in bank["questions"]}
+    hashes = {**previous.get("question_hashes", {}), **{i: question_digest(updated_lookup[i]) for i in all_linked_ids if i in updated_lookup}}
+    source_path.parent.mkdir(parents=True, exist_ok=True)
+    source_path.write_text(raw, encoding="utf-8")
+    write(BANK, bank)
+    write(pending_path, {**previous, "at": stamp, "reason": "个人面经导入待核验", "question_ids": list(dict.fromkeys(previous.get("question_ids", []))), "import_reviews": references, "question_hashes": hashes})
+    print("已导入个人面经并备份。核验完成后运行 finalize，再到软件刷新。")
+
+
 def import_packet(path, dry_run, preview_token=None, project_interview=None, personal=False, experience_interview=None):
     original = BANK.read_bytes()
     bank = validate(json.loads(original))
@@ -500,9 +759,6 @@ def import_packet(path, dry_run, preview_token=None, project_interview=None, per
     name, raw = source.get("name"), source.get("raw_text")
     if not isinstance(name, str) or not name.strip() or not isinstance(raw, str) or not raw.strip():
         raise ValueError("source.name 和 source.raw_text 必须保留来源和原文")
-    if not isinstance(packet.get("questions"), list) or not packet["questions"]:
-        raise ValueError("导入包需要非空 questions 数组")
-    check_coverage(packet.get("coverage"), len(packet["questions"]), raw)
     project_ids = {project["id"] for project in bank["projects"]}
     experience_ids = {exp["id"] for exp in bank.get("experiences", []) if isinstance(exp, dict) and exp.get("id")}
     project_interviews = normalize_scope_ids(project_interview, "--project-interview")
@@ -528,18 +784,25 @@ def import_packet(path, dry_run, preview_token=None, project_interview=None, per
         if not isinstance(declared, list) or not all(isinstance(x, str) and x.strip() for x in declared) or set(declared) != experience_interview_set:
             raise ValueError("导入包声明的实习/正职归属与 --experience-interview 不一致")
     is_personal = bool(personal or source.get("is_personal"))
+    if is_personal:
+        return import_personal_packet(
+            original, bank, packet_bytes, packet, source, name, raw,
+            dry_run, preview_token, project_interviews, experience_interviews,
+            project_ids, experience_ids,
+        )
+    if not isinstance(packet.get("questions"), list) or not packet["questions"]:
+        raise ValueError("导入包需要非空 questions 数组")
+    check_coverage(packet.get("coverage"), len(packet["questions"]), raw)
     source = {
         **source,
         "project_interview_id": project_interviews[0] if len(project_interviews) == 1 else None,
         **({"project_interview_ids": project_interviews} if project_interviews else {}),
         **({"experience_interview_id": experience_interviews[0]} if len(experience_interviews) == 1 else {}),
         **({"experience_interview_ids": experience_interviews} if experience_interviews else {}),
-        **({"is_personal": True} if is_personal else {}),
     }
     scope = (
         (b"\x00proj:" + ",".join(sorted(project_interviews)).encode("utf-8") if project_interviews else b"")
         + (b"\x00exp:" + ",".join(sorted(experience_interviews)).encode("utf-8") if experience_interviews else b"")
-        + (b"\x00personal" if is_personal else b"")
     )
     token = digest(original + b"\x00" + packet_bytes + scope)
     if not dry_run and preview_token != token:
@@ -597,11 +860,18 @@ def import_packet(path, dry_run, preview_token=None, project_interview=None, per
             updated = copy.deepcopy(q)
             for field in (*answer_fields, *algorithm_fields, "topic", "priority"):
                 if field in item:
-                    if field == "followups" and item.get("merge_followups") is True and isinstance(q.get("followups"), list):
-                        merged = list(q["followups"])
+                    if field == "followups" and item.get("merge_followups") is True:
+                        existing = q.get("followups") if isinstance(q.get("followups"), list) else []
+                        merged = list(existing)
+                        seen_fq = {norm(x["q"] if isinstance(x, dict) else x) for x in merged if (isinstance(x, dict) and isinstance(x.get("q"), str)) or isinstance(x, str)}
                         for fu in item["followups"]:
+                            key = norm(fu["q"]) if isinstance(fu, dict) and isinstance(fu.get("q"), str) else (norm(fu) if isinstance(fu, str) else "")
+                            if key and key in seen_fq:
+                                continue
                             if fu not in merged:
                                 merged.append(fu)
+                                if key:
+                                    seen_fq.add(key)
                         updated["followups"] = merged
                     else:
                         updated[field] = item[field]
@@ -620,14 +890,15 @@ def import_packet(path, dry_run, preview_token=None, project_interview=None, per
             elif "memorization_answer" in item:
                 require_text(item["memorization_answer"], "memorization_answer")
                 summary_changes.append(q["id"])
+            added_followup_qs = {norm(fu["q"]) for fu in item.get("followups", []) if isinstance(fu, dict) and isinstance(fu.get("q"), str)}
             aliases = [*q.get("aliases", []), *item.get("aliases", [])]
-            if item.get("title") and item["title"] != q["title"]:
+            if item.get("title") and item["title"] != q["title"] and norm(item["title"]) not in added_followup_qs:
                 aliases.append(item["title"])
             updated["aliases"] = list(dict.fromkeys(aliases))
             q.clear(); q.update(updated)
         else:
             q = copy.deepcopy(item)
-            for field in ("review", "seen_in", "archived_seen_in", "frequency_reset_at"):
+            for field in ("review", "seen_in", "archived_seen_in", "frequency_reset_at", "merge_followups"):
                 q.pop(field, None)
             if q.get("section") == "项目":
                 if q.get("project_id") not in projects:
@@ -772,7 +1043,8 @@ def run(args):
     if args.command == "search":
         for q in bank["questions"]:
             display = q["id"].rsplit("-", 1)[0] + f"-{int(q['display_number']):03d}" if "display_number" in q else q["id"]
-            if args.keyword.casefold() in " ".join([q["id"], display, q["title"], q.get("topic", ""), q.get("algorithm_set", ""), *q.get("aliases", [])]).casefold():
+            followup_texts = [f["q"] if isinstance(f, dict) else f for f in q.get("followups", []) if (isinstance(f, dict) and isinstance(f.get("q"), str)) or isinstance(f, str)]
+            if args.keyword.casefold() in " ".join([q["id"], display, q["title"], q.get("topic", ""), q.get("algorithm_set", ""), *q.get("aliases", []), *followup_texts]).casefold():
                 print(q["id"], "（展示编号 " + display + "）" if display != q["id"] else "", q["section"], q["title"])
     elif args.command == "import":
         import_packet(args.packet, args.dry_run, args.preview_token, args.project_interview, args.personal, args.experience_interview)

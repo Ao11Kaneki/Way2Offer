@@ -132,13 +132,15 @@ func (r Record) Clone() Record {
 
 // ProjectDoc mirrors macOS InterviewProjectDoc (data/project-docs.json).
 type ProjectDoc struct {
-	ID         string  `json:"id"`
-	ProjectID  string  `json:"project_id"`
-	Title      string  `json:"title"`
-	Mode       string  `json:"mode"` // "copied" | "linked"
-	SourcePath *string `json:"source_path,omitempty"`
-	StoredFile *string `json:"stored_file,omitempty"`
-	AddedAt    string  `json:"added_at"`
+	ID           string  `json:"id"`
+	ProjectID    string  `json:"project_id"`
+	Title        string  `json:"title"`
+	Mode         string  `json:"mode"` // "copied" | "linked"
+	SourcePath   *string `json:"source_path,omitempty"`
+	StoredFile   *string `json:"stored_file,omitempty"`
+	AddedAt      string  `json:"added_at"`
+	UpdatedAt    string  `json:"updated_at,omitempty"`
+	SourceCommit string  `json:"source_commit,omitempty"`
 }
 
 type ProjectDocsRegistry struct {
@@ -156,6 +158,7 @@ type ExperienceDoc struct {
 	SourcePath   *string `json:"source_path,omitempty"`
 	StoredFile   *string `json:"stored_file,omitempty"`
 	AddedAt      string  `json:"added_at"`
+	UpdatedAt    string  `json:"updated_at,omitempty"`
 }
 
 type ExperienceDocsRegistry struct {
@@ -233,4 +236,14 @@ type Hot100Catalog struct {
 	Source    string        `json:"source"`
 	UpdatedAt string        `json:"updated_at"`
 	Questions []Hot100Entry `json:"questions"`
+}
+
+func TechStack(raw string) []string {
+	values := []string{}
+	for _, v := range strings.FieldsFunc(raw, func(r rune) bool { return strings.ContainsRune(",，/、", r) }) {
+		if t := strings.TrimSpace(v); t != "" {
+			values = append(values, t)
+		}
+	}
+	return values
 }

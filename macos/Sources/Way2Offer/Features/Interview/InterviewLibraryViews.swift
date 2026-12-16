@@ -182,6 +182,7 @@ struct InterviewBankView: View {
     @State private var memorizationSection = "全部"
     @State private var selected: String?
     @State private var selectedPersonalInterviewID: String?
+    @State private var showPersonalImport = false
     @State private var selectedResumeID: String?
     @State private var collapsedGroups = Set<String>()
     @State private var guide = false
@@ -280,6 +281,7 @@ struct InterviewBankView: View {
         let fields = [q.displayID, q.title, q.topic, q.algorithmSet, q.codetopLabel, q.hot100Label, q.hot100Group, q.leetcodeID, q.difficulty, q.answer, q.memorizationAnswer]
             + q.solutions.flatMap { [$0.name, $0.note] }
             + q.raw.strings("aliases")
+            + q.followups.flatMap { [$0.question, $0.answer] }
         return fields.joined(separator: " ").localizedCaseInsensitiveContains(search)
     }
 
@@ -374,7 +376,7 @@ struct InterviewBankView: View {
                                     questionsByID: lookup,
                                     selectedID: $selectedPersonalInterviewID,
                                     search: $search,
-                                    openImport: { guide = true },
+                                    openImport: { showPersonalImport = true },
                                     onCollapse: canCollapseMiddle ? { listCollapsed = true } : nil
                                 )
                             } right: {
@@ -451,7 +453,15 @@ struct InterviewBankView: View {
             )
             .frame(width: 0, height: 0)
         )
-        .sheet(isPresented: $guide) { InterviewImportGuide(store: store) }
+        .sheet(isPresented: $guide) {
+            InterviewImportGuide(store: store, openPersonalImport: { showPersonalImport = true })
+        }
+        .sheet(isPresented: $showPersonalImport) {
+            PersonalInterviewImportSheet(store: store) { created in
+                scope = .personalInterviews
+                selectedPersonalInterviewID = created.id
+            }
+        }
         .sheet(isPresented: $agentWorkspace) { InterviewAgentWorkspaceSheet(store: store) }
         .sheet(isPresented: $managingTopics) { InterviewTopicManager(store: store) }
         .sheet(isPresented: $creatingQuestion) {
@@ -1908,14 +1918,14 @@ private enum InterviewHistoryItem: Identifiable {
         switch self {
         case .session: "知识库"
         case .freeSession(let session): session.effectiveSource.shortTag
-        case .memorization: "背诵"
+        case .memorization(let list): list.isJDTargeted ? "JD 背诵" : "背诵"
         }
     }
     var title: String {
         switch self {
         case .session(let session): session.role
         case .freeSession(let session): session.displayTitle
-        case .memorization: "直接背诵"
+        case .memorization(let list): list.isJDTargeted ? list.jdTitle : "直接背诵"
         }
     }
     var subtitle: String {
@@ -1926,7 +1936,8 @@ private enum InterviewHistoryItem: Identifiable {
             return "\(session.events.count) 题 · \(avg)"
         case .freeSession(let session):
             return session.compactMetricsSubtitle
-        case .memorization(let list): return "\(list.questions.count) 题"
+        case .memorization(let list):
+            return list.isJDTargeted ? "\(list.questions.count) 题 · JD 专项" : "\(list.questions.count) 题"
         }
     }
 }
@@ -2268,7 +2279,15 @@ struct InterviewHistoryView: View {
                             if !e.raw.text("feedback").isEmpty { Text(e.raw.text("feedback")).font(.system(size: 12)).lineSpacing(4) }
                             ForEach(e.raw.strings("missed"), id: \.self) { Text("· " + $0).font(.system(size: 12)).foregroundStyle(DQStyle.secondary) }
                             if !e.raw.text("improved").isEmpty { Text("可以这样说\n" + e.raw.text("improved")).font(.system(size: 12)).lineSpacing(5) }
-                            if let q {
+                            let followupRef = e.isFollowup ? e.raw.text("reference_answer").trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                            if !followupRef.isEmpty {
+                                let key = s.id + "." + e.id
+                                DisclosureGroup("追问参考答案", isExpanded: Binding(get: { expandedReferences.contains(key) }, set: { if $0 { expandedReferences.insert(key) } else { expandedReferences.remove(key) } })) {
+                                    if expandedReferences.contains(key) {
+                                        InterviewMarkdownView(text: followupRef, fontSize: 13.5).padding(.top, 8)
+                                    }
+                                }.font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                            } else if let q {
                                 let key = s.id + "." + e.id
                                 DisclosureGroup("参考答案与边界", isExpanded: Binding(get: { expandedReferences.contains(key) }, set: { if $0 { expandedReferences.insert(key) } else { expandedReferences.remove(key) } })) {
                                     if expandedReferences.contains(key) { InterviewQuestionDetail(question: q, tag: store.tag).padding(.top, 12) }
@@ -2311,7 +2330,8 @@ struct FreeAIQuestionReviewBlock: View {
                 }
             }
 
-            if (question.askedQuestion?.isEmpty == false) || !(question.followUps?.isEmpty ?? true) {
+            let fupItems = question.effectiveFollowUpItems
+            if (question.askedQuestion?.isEmpty == false) || !fupItems.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     if let asked = question.askedQuestion, !asked.isEmpty {
                         Text("面试官提问")
@@ -2322,15 +2342,15 @@ struct FreeAIQuestionReviewBlock: View {
                             .foregroundStyle(DQStyle.ink)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if let fups = question.followUps, !fups.isEmpty {
+                    if !fupItems.isEmpty {
                         Text("追问")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(DQStyle.secondary)
                             .padding(.top, question.askedQuestion?.isEmpty == false ? 2 : 0)
-                        ForEach(Array(fups.enumerated()), id: \.offset) { idx, item in
+                        ForEach(Array(fupItems.enumerated()), id: \.offset) { idx, item in
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Text("\(idx + 1).").font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.secondary).monospacedDigit()
-                                Text(item).font(.system(size: 12.5)).lineSpacing(4).foregroundStyle(DQStyle.secondary)
+                                Text(item.question).font(.system(size: 12.5)).lineSpacing(4).foregroundStyle(DQStyle.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -2381,19 +2401,57 @@ struct FreeAIQuestionReviewBlock: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if let ref = question.effectiveReferenceAnswer {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("标准答案").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(DQStyle.accent)
-                        Spacer()
-                        if let onCopyAnswer {
-                            Button("复制") { onCopyAnswer(ref) }
-                                .font(.system(size: 11))
-                                .buttonStyle(.plain)
-                                .foregroundStyle(DQStyle.accent)
+            let answeredFollowUps = fupItems.enumerated().filter { !$0.element.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if question.effectiveReferenceAnswer != nil || !answeredFollowUps.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let ref = question.effectiveReferenceAnswer {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(answeredFollowUps.isEmpty ? "标准答案" : "主问题标准答案")
+                                    .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(DQStyle.accent)
+                                Spacer()
+                                if let onCopyAnswer {
+                                    Button("复制") { onCopyAnswer(ref) }
+                                        .font(.system(size: 11))
+                                        .buttonStyle(.plain)
+                                        .foregroundStyle(DQStyle.accent)
+                                }
+                            }
+                            InterviewMarkdownView(text: ref, fontSize: 13.5)
                         }
                     }
-                    InterviewMarkdownView(text: ref, fontSize: 13.5)
+                    if !answeredFollowUps.isEmpty {
+                        if question.effectiveReferenceAnswer != nil {
+                            Divider().overlay(DQStyle.line)
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("追问标准答案")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(DQStyle.accent)
+                            ForEach(answeredFollowUps, id: \.offset) { idx, fu in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Text("追问 \(idx + 1) · \(fu.question)")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(DQStyle.ink)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        Spacer(minLength: 6)
+                                        if let onCopyAnswer {
+                                            Button("复制") { onCopyAnswer(fu.answer) }
+                                                .font(.system(size: 10.5))
+                                                .buttonStyle(.plain)
+                                                .foregroundStyle(DQStyle.accent)
+                                        }
+                                    }
+                                    InterviewMarkdownView(text: fu.answer, fontSize: 13)
+                                }
+                                .padding(9)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(DQStyle.canvas.opacity(0.85), in: RoundedRectangle(cornerRadius: 7))
+                                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(DQStyle.line.opacity(0.75)))
+                            }
+                        }
+                    }
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)

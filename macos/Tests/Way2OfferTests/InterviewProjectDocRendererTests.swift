@@ -16,10 +16,10 @@ final class InterviewProjectDocRendererTests: XCTestCase {
         title: test
         ---
         - [[#旅程一：身份与目录|旅程一]]
-        > 📌 **面试呼应 `QH-001`**
+        > 📌 **面试呼应 `OF-001`**
         ```mermaid
         flowchart TD
-          A["QH-001"] --> B
+          A["OF-001"] --> B
         ```
         ![动画示意图](./assets/demo.svg)
         """
@@ -27,14 +27,14 @@ final class InterviewProjectDocRendererTests: XCTestCase {
         let result = InterviewProjectDocRenderer.preprocessMarkdown(
             md,
             sourceDirectory: dir,
-            questionDisplayIDs: ["QH-001"]
+            questionDisplayIDs: ["OF-001"]
         )
 
         XCTAssertFalse(result.contains("title: test"), "YAML frontmatter should be stripped")
         XCTAssertTrue(result.contains("class=\"doc-anchor\""), "Obsidian heading link should become doc-anchor")
         XCTAssertTrue(result.contains("data-heading=\"旅程一：身份与目录\""))
-        XCTAssertTrue(result.contains("class=\"q-link\" href=\"way2offer://question/QH-001\""), "Question token should become clickable pill")
-        XCTAssertTrue(result.contains("A[\"QH-001\"] --> B"), "Mermaid code fence must stay untouched")
+        XCTAssertTrue(result.contains("class=\"q-link\" href=\"way2offer://question/OF-001\""), "Question token should become clickable pill")
+        XCTAssertTrue(result.contains("A[\"OF-001\"] --> B"), "Mermaid code fence must stay untouched")
         XCTAssertTrue(result.contains("data:image/svg+xml;base64,"), "Local SVG should be embedded as base64 data URI")
         XCTAssertFalse(result.contains("data-animated-src="), "Static SVG should not generate dual data URIs")
     }

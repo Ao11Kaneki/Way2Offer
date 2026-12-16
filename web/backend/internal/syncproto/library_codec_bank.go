@@ -1,0 +1,143 @@
+package syncproto
+
+import "fmt"
+
+func canonicalizeBank(m FieldManifest, raw []byte) (map[string]any, error) {
+	obj, err := decodeJSONObject(raw)
+	if err != nil {
+		return nil, fmt.Errorf("decode bank.json: %w", err)
+	}
+	biz, err := m.ValidateAndFilterObject("Bank", "bank", obj)
+	if err != nil {
+		return nil, err
+	}
+	if v, ok := biz["memorization_bank_ids"]; ok {
+		biz["memorization_bank_ids"] = sortStringList(v, false)
+	}
+	if err := canonicalizeList(m, biz, "projects", "BankProject", "bank", func(p map[string]any, path string) error {
+		return normISOKeys(p, path, "last_synced_at")
+	}); err != nil {
+		return nil, err
+	}
+	if err := canonicalizeList(m, biz, "experiences", "BankExperience", "bank", func(e map[string]any, path string) error {
+		return normISOKeys(e, path, "last_synced_at")
+	}); err != nil {
+		return nil, err
+	}
+	if err := canonicalizeList(m, biz, "questions", "BankQuestion", "bank", func(q map[string]any, path string) error {
+		return canonicalizeBankQuestion(m, q, path)
+	}); err != nil {
+		return nil, err
+	}
+	if err := canonicalizeList(m, biz, "personal_interviews", "PersonalInterview", "bank", func(pi map[string]any, path string) error {
+		if err := normISOKeys(pi, path, "created_at"); err != nil {
+			return err
+		}
+		return canonicalizeList(m, pi, "items", "PersonalInterviewItem", path, func(_ map[string]any, _ string) error {
+			return nil
+		})
+	}); err != nil {
+		return nil, err
+	}
+	return biz, nil
+}
+
+func canonicalizeBankQuestion(m FieldManifest, q map[string]any, path string) error {
+	if err := canonicalizeList(m, q, "solutions", "BankAlgorithmSolution", path, func(s map[string]any, _ string) error {
+		if id, ok := s["id"].(string); ok {
+			s["id"] = normUUID(id)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if fups, ok := q["followups"].([]any); ok {
+		res := make([]any, len(fups))
+		for i, item := range fups {
+			if fm, ok := item.(map[string]any); ok {
+				b, err := m.ValidateAndFilterObject("BankFollowup", fmt.Sprintf("%s.followups[%d]", path, i), fm)
+				if err != nil {
+					return err
+				}
+				res[i] = b
+			} else {
+				res[i] = item
+			}
+		}
+		q["followups"] = res
+	}
+	return nil
+}
+
+func canonicalizeProjectDocs(m FieldManifest, raw []byte) (map[string]any, error) {
+	obj, err := decodeJSONObject(raw)
+	if err != nil {
+		return nil, err
+	}
+	biz, err := m.ValidateAndFilterObject("ProjectDocsRegistry", "project-docs", obj)
+	if err != nil {
+		return nil, err
+	}
+	err = canonicalizeList(m, biz, "documents", "ProjectDoc", "project-docs", func(d map[string]any, p string) error {
+		return normISOKeys(d, p, "added_at", "updated_at")
+	})
+	return biz, err
+}
+
+func canonicalizeExperienceDocs(m FieldManifest, raw []byte) (map[string]any, error) {
+	obj, err := decodeJSONObject(raw)
+	if err != nil {
+		return nil, err
+	}
+	biz, err := m.ValidateAndFilterObject("ExperienceDocsRegistry", "experience-docs", obj)
+	if err != nil {
+		return nil, err
+	}
+	err = canonicalizeList(m, biz, "documents", "ExperienceDoc", "experience-docs", func(d map[string]any, p string) error {
+		return normISOKeys(d, p, "added_at", "updated_at")
+	})
+	return biz, err
+}
+
+func canonicalizeResumes(m FieldManifest, raw []byte) (map[string]any, error) {
+	obj, err := decodeJSONObject(raw)
+	if err != nil {
+		return nil, err
+	}
+	biz, err := m.ValidateAndFilterObject("ResumesRegistry", "resumes", obj)
+	if err != nil {
+		return nil, err
+	}
+	err = canonicalizeList(m, biz, "resumes", "Resume", "resumes", func(r map[string]any, p string) error {
+		return normISOKeys(r, p, "added_at")
+	})
+	return biz, err
+}
+
+func canonicalizeJobDescriptions(m FieldManifest, raw []byte) ([]any, error) {
+	v, err := decodeJSONValue(raw)
+	if err != nil {
+		return nil, err
+	}
+	arr, ok := v.([]any)
+	if !ok {
+		return nil, fmt.Errorf("job_descriptions.json: expected array")
+	}
+	out := make([]any, len(arr))
+	for i, item := range arr {
+		obj, ok := item.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("job_descriptions[%d]: expected object", i)
+		}
+		p := fmt.Sprintf("job_descriptions[%d]", i)
+		biz, err := m.ValidateAndFilterObject("JobDescription", p, obj)
+		if err != nil {
+			return nil, err
+		}
+		if err := normISOKeys(biz, p, "createdAt", "updatedAt"); err != nil {
+			return nil, err
+		}
+		out[i] = biz
+	}
+	return out, nil
+}

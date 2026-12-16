@@ -1,9 +1,9 @@
+import { CollapseIcon } from '@/components/dq/NavigationIcons'
 import { useEffect, useMemo, useState } from 'react'
 import {
   Bookmark,
   Building2,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   ChevronUp,
   ExternalLink,
@@ -57,7 +57,7 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
   const [hotMenuOpen, setHotMenuOpen] = useState(false)
   const [customTopN, setCustomTopN] = useState('100')
   const [refreshing, setRefreshing] = useState(false)
-  const [collapsedHotGroups, setCollapsedHotGroups] = useState<Record<string, boolean>>({})
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; q: BankQuestion } | null>(null)
 
   useEffect(() => {
@@ -78,6 +78,25 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
     if (!search.trim() || !bank) return 0
     return bank.questions.filter((q) => matchesQuestionSearch(q, search)).length
   }, [search, bank])
+
+  const groupedQuestions = useMemo(() => {
+    if (!snapshot || (scope.kind !== 'hot100' && scope.kind !== 'all')) return []
+    const labels = new Map(snapshot.groups.map((group) => [group.id, group.title]))
+    const groups = new Map<string, BankQuestion[]>()
+    for (const q of visibleQuestions) {
+      const id = scope.kind === 'hot100'
+        ? q.hot100_group?.trim() || q.topic?.trim() || '其他'
+        : groupIDOfQuestion(q, snapshot.bank.topic_catalog ?? {})
+      const items = groups.get(id) ?? []
+      items.push(q)
+      groups.set(id, items)
+    }
+    return Array.from(groups, ([id, items]) => {
+      if (scope.kind === 'hot100') items.sort((a, b) => (a.hot100_rank ?? 9999) - (b.hot100_rank ?? 9999))
+      const name = scope.kind === 'hot100' ? id : labels.get(id) || items[0].section
+      return { key: scope.kind + ':' + id, name, items }
+    })
+  }, [scope.kind, snapshot, visibleQuestions])
 
   if (!snapshot || !bank) return null
 
@@ -122,21 +141,6 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
   }
 
   // Hot 100 grouped list
-  const hot100Groups = useMemo(() => {
-    if (scope.kind !== 'hot100') return []
-    const map = new Map<string, BankQuestion[]>()
-    for (const q of visibleQuestions) {
-      const g = q.hot100_group?.trim() || q.topic?.trim() || '其他'
-      const list = map.get(g) ?? []
-      list.push(q)
-      map.set(g, list)
-    }
-    return Array.from(map.entries()).map(([name, items]) => ({
-      name,
-      items: items.sort((a, b) => (a.hot100_rank ?? 9999) - (b.hot100_rank ?? 9999)),
-    }))
-  }, [scope.kind, visibleQuestions])
-
   const renderRow = (q: BankQuestion, idx: number, showPos: number) => {
     const isSelected = activeTabKey === detailTabKey({ kind: 'question', id: q.id })
     const isAlgo = q.section === '算法'
@@ -177,7 +181,7 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
           setCtxMenu({ x: e.clientX, y: e.clientY, q })
         }}
         className={[
-          'group flex items-start gap-2 rounded-[8px] px-2.5 py-[7px] transition-colors cursor-pointer select-none',
+          'group flex items-start gap-2 border-b border-dq-line px-2.5 py-[10px] transition-colors cursor-pointer select-none',
           isSelected
             ? 'bg-dq-accent-fill text-white'
             : 'text-dq-ink hover:bg-dq-hover',
@@ -191,9 +195,9 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
           {showPos}
         </span>
         <div className="min-w-0 flex-1 space-y-0.5">
-          <div className="line-clamp-2 text-[13px] font-medium leading-[1.35]">{q.title}</div>
+          <div className="line-clamp-2 text-[13px] font-medium leading-[1.45]">{q.title}</div>
           <div
-            className={`dq-tabular truncate text-[11px] ${
+            className={`dq-tabular truncate text-[11.5px] leading-[1.35] ${
               isSelected ? 'text-white/80' : 'text-dq-secondary'
             }`}
           >
@@ -237,7 +241,7 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
   return (
     <div className="flex h-full flex-col bg-dq-canvas/60">
       {/* Middle List Header */}
-      <div className="space-y-2 border-b border-dq-line bg-dq-surface/65 px-3 py-2.5">
+      <div className="space-y-2 border-b border-dq-line bg-dq-canvas px-3 py-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-baseline gap-1.5">
             <h2 className="truncate text-[13px] font-semibold text-dq-ink">{scopeTitle}</h2>
@@ -246,7 +250,7 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
             </span>
           </div>
           <DQIconButton onClick={onCollapse} title="折叠题目列表">
-            <ChevronLeft className="h-3.5 w-3.5" />
+            <CollapseIcon className="size-3" />
           </DQIconButton>
         </div>
 
@@ -572,7 +576,7 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
       </div>
 
       {/* Scrollable Question List */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 space-y-0.5">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {visibleQuestions.length === 0 ? (
           <div className="flex flex-col items-center gap-2 py-12 text-center text-[12.5px] text-dq-secondary">
             <span>{search.trim() ? '当前分类下无匹配题目' : '暂无题目'}</span>
@@ -590,19 +594,19 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
               </DQButton>
             )}
           </div>
-        ) : scope.kind === 'hot100' ? (
+        ) : groupedQuestions.length > 0 ? (
           <div className="space-y-2">
-            {hot100Groups.map((grp) => {
-              const collapsed = Boolean(collapsedHotGroups[grp.name])
+            {groupedQuestions.map((grp) => {
+              const collapsed = Boolean(collapsedGroups[grp.key])
               const grpIds = grp.items.map((q) => q.id)
               const grpAllMemo = grpIds.every((id) => memoSet.has(id))
               return (
-                <div key={grp.name} className="space-y-0.5">
-                  <div className="flex items-center justify-between rounded-[7px] bg-dq-surface/70 px-2 py-1 text-[11.5px] font-semibold text-dq-secondary">
+                <div key={grp.key} className="space-y-0.5">
+                  <div className="flex items-center justify-between border-b border-dq-line bg-dq-surface/40 px-2 py-1.5 text-[11.5px] font-semibold text-dq-secondary">
                     <button
                       type="button"
                       onClick={() =>
-                        setCollapsedHotGroups((m) => ({ ...m, [grp.name]: !m[grp.name] }))
+                        setCollapsedGroups((m) => ({ ...m, [grp.key]: !m[grp.key] }))
                       }
                       className="flex flex-1 items-center gap-1 text-left cursor-pointer"
                     >
@@ -628,7 +632,7 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
                     </button>
                   </div>
                   {!collapsed &&
-                    grp.items.map((q, i) => renderRow(q, i, q.hot100_rank ?? i + 1))}
+                    grp.items.map((q, i) => renderRow(q, i, scope.kind === 'hot100' ? q.hot100_rank ?? i + 1 : i + 1))}
                 </div>
               )
             })}
@@ -708,7 +712,16 @@ export function computeScopedQuestions(
   let customOrder: string[] = []
 
   if (scope.kind === 'all') {
-    scoped = base
+    const buckets = new Map(groups.map((group) => [group.id, [] as BankQuestion[]]))
+    for (const q of base) {
+      const id = groupIDOfQuestion(q, catalog)
+      const items = buckets.get(id) ?? []
+      items.push(q)
+      buckets.set(id, items)
+    }
+    scoped = Array.from(buckets, ([id, items]) =>
+      rankQuestions(items, bank.question_order?.[id] ?? [])
+    ).flat()
     title = '全部题目'
   } else if (scope.kind === 'memorization') {
     scoped = bank.questions.filter(
@@ -764,7 +777,7 @@ export function computeScopedQuestions(
   }
 
   const ranked =
-    scope.kind === 'algorithms' && activeCompanyId != null
+    scope.kind === 'all' || (scope.kind === 'algorithms' && activeCompanyId != null)
       ? scoped
       : rankQuestions(scoped, customOrder)
   const searched = search.trim() ? ranked.filter((q) => matchesQuestionSearch(q, search)) : ranked

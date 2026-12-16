@@ -238,6 +238,35 @@ type BackfillNoteInput struct {
 	Content string `json:"content"`
 }
 
+func (w *WorkspaceData) BackfillOptions(row DayTaskRecord) []TaskOption {
+	if len(row.Options) > 0 {
+		out := make([]TaskOption, len(row.Options))
+		copy(out, row.Options)
+		return out
+	}
+	var options []TaskOption
+	for _, t := range w.Tasks {
+		if t.ID == row.ID && t.Unit == row.Unit && equalStrPtr(t.CountUnit, row.CountUnit) {
+			options = append(options, t.Options...)
+			break
+		}
+	}
+	for _, p := range row.OptionProgress {
+		found := false
+		for i := range options {
+			if options[i].ID == p.ID {
+				options[i].Title = p.Title
+				found = true
+				break
+			}
+		}
+		if !found {
+			options = append(options, TaskOption{ID: p.ID, Title: p.Title, Action: TaskOptionActionNone})
+		}
+	}
+	return options
+}
+
 func (w *WorkspaceData) SaveSupplementRecord(
 	date time.Time,
 	rows []BackfillRowInput,
@@ -251,39 +280,116 @@ func (w *WorkspaceData) SaveSupplementRecord(
 		return false
 	}
 	rec := w.LearningRecordOn(day, loc)
-	rowByID := make(map[string]BackfillRowInput, len(rows))
-	for _, r := range rows {
-		if r.Completed != nil && (*r.Completed < 0 || *r.Completed > 1_000_000) {
+	rowIdxByID := make(map[string]int, len(rec.Tasks))
+	for i, r := range rec.Tasks {
+		rowIdxByID[r.ID] = i
+	}
+	for _, n := range notes {
+		if _, ok := rowIdxByID[n.TaskID]; !ok || len([]rune(n.Content)) > 10_000 {
 			return false
 		}
-		rowByID[r.TaskID] = r
+	}
+	type preparedRow struct {
+		input   BackfillRowInput
+		options []TaskOption
+		prog    []TaskOptionProgress
+	}
+	prepared := make(map[string]preparedRow, len(rows))
+	for _, r := range rows {
+		idx, ok := rowIdxByID[r.TaskID]
+		if !ok {
+			return false
+		}
+		if _, dup := prepared[r.TaskID]; dup {
+			return false
+		}
+		if r.Completed == nil {
+			if len(r.OptionProgress) > 0 {
+				return false
+			}
+			prepared[r.TaskID] = preparedRow{input: r}
+			continue
+		}
+		amt := *r.Completed
+		if amt < 0 || amt > 1_000_000 {
+			return false
+		}
+		var validOpts []TaskOption
+		var cleanProg []TaskOptionProgress
+		if len(r.OptionProgress) > 0 {
+			validOpts = w.BackfillOptions(rec.Tasks[idx])
+			if len(validOpts) == 0 {
+				return false
+			}
+			optByID := make(map[string]TaskOption, len(validOpts))
+			for _, o := range validOpts {
+				optByID[o.ID] = o
+			}
+			seenOpt := make(map[string]int, len(r.OptionProgress))
+			sum := 0
+			for _, op := range r.OptionProgress {
+				if _, ok := optByID[op.ID]; !ok {
+					return false
+				}
+				if _, dup := seenOpt[op.ID]; dup {
+					return false
+				}
+				if op.Completed < 0 || op.Completed > amt {
+					return false
+				}
+				sum += op.Completed
+				if sum > amt {
+					return false
+				}
+				seenOpt[op.ID] = op.Completed
+			}
+			for _, o := range validOpts {
+				if c := seenOpt[o.ID]; c > 0 {
+					cleanProg = append(cleanProg, TaskOptionProgress{ID: o.ID, Title: o.Title, Completed: c})
+				}
+			}
+		}
+		prepared[r.TaskID] = preparedRow{input: r, options: validOpts, prog: cleanProg}
 	}
 
 	anyProgressTouched := false
+	optionDeductions := make(map[string]map[string]map[string]int)
 	for i := range rec.Tasks {
-		in, ok := rowByID[rec.Tasks[i].ID]
+		pr, ok := prepared[rec.Tasks[i].ID]
 		if !ok {
 			continue
 		}
-		if in.Completed == nil {
+		if pr.input.Completed == nil {
 			rec.Tasks[i].Completed = 0
 			rec.Tasks[i].ProgressRecorded = ptrBool(false)
 			rec.Tasks[i].OptionProgress = nil
 			rec.Tasks[i].AdvanceSent = nil
 		} else {
 			anyProgressTouched = true
-			rec.Tasks[i].Completed = *in.Completed
+			prevByOpt := make(map[string]int, len(rec.Tasks[i].OptionProgress))
+			for _, op := range rec.Tasks[i].OptionProgress {
+				prevByOpt[op.ID] = op.Completed
+			}
+			rec.Tasks[i].Completed = *pr.input.Completed
 			rec.Tasks[i].ProgressRecorded = ptrBool(true)
-			if len(in.OptionProgress) > 0 {
-				var clean []TaskOptionProgress
-				for _, op := range in.OptionProgress {
-					if op.Completed > 0 {
-						clean = append(clean, op)
+			if len(pr.options) > 0 {
+				rec.Tasks[i].Options = pr.options
+			}
+			rec.Tasks[i].OptionProgress = pr.prog
+			if len(pr.prog) > 0 {
+				uk := UnitKey(rec.Tasks[i].Unit, NormalizedCountUnit(rec.Tasks[i].Unit, rec.Tasks[i].CountUnit))
+				deltaMap := make(map[string]int)
+				for _, item := range pr.prog {
+					if gain := item.Completed - prevByOpt[item.ID]; gain > 0 {
+						deltaMap[item.ID] = gain
 					}
 				}
-				rec.Tasks[i].OptionProgress = clean
-			} else {
-				rec.Tasks[i].OptionProgress = nil
+				if len(deltaMap) > 0 {
+					if optionDeductions[rec.Tasks[i].ID] == nil {
+						optionDeductions[rec.Tasks[i].ID] = make(map[string]map[string]int)
+					}
+					optionDeductions[rec.Tasks[i].ID][uk] = deltaMap
+				}
 			}
 			if vs := rec.Tasks[i].ValidAdvanceSent(); vs > 0 {
 				rec.Tasks[i].AdvanceSent = ptrInt(vs)
@@ -291,6 +397,16 @@ func (w *WorkspaceData) SaveSupplementRecord(
 				rec.Tasks[i].AdvanceSent = nil
 			}
 		}
+	}
+
+	prevPoolsByTask := make(map[string]map[string]int, len(optionDeductions))
+	for taskID := range optionDeductions {
+		acc := w.AccumulatedWorkFor(taskID, loc)
+		pools := make(map[string]int, len(acc.OptionBreakdowns))
+		for _, b := range acc.OptionBreakdowns {
+			pools[b.ID] = b.UnattributedPool
+		}
+		prevPoolsByTask[taskID] = pools
 	}
 
 	if anyProgressTouched || w.DayRecords[DayKey(day, loc)].Tasks != nil {
@@ -311,7 +427,7 @@ func (w *WorkspaceData) SaveSupplementRecord(
 		w.SetNote(n.TaskID, title, n.Content, day, now, loc)
 	}
 	for _, r := range rows {
-		w.ReconcileOptionAllocations(r.TaskID, loc)
+		w.ReconcileOptionAllocationsWithDeductions(r.TaskID, optionDeductions[r.TaskID], prevPoolsByTask[r.TaskID], loc)
 	}
 	return true
 }

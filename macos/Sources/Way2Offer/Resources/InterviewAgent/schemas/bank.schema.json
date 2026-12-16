@@ -158,7 +158,43 @@
       "type": "array"
     },
     "personal_interviews": {
-      "type": "array"
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "source_name": { "type": "string" },
+          "name": { "type": "string" },
+          "company": { "type": "string" },
+          "role": { "type": "string" },
+          "round": { "type": "string" },
+          "date": { "type": "string" },
+          "interview_date": { "type": "string" },
+          "result": { "type": "string" },
+          "project_ids": { "type": "array", "items": { "type": "string" } },
+          "experience_ids": { "type": "array", "items": { "type": "string" } },
+          "project_review_status": { "type": "string", "enum": ["pending", "confirmed"] },
+          "question_ids": { "type": "array", "items": { "type": "string" } },
+          "notes": { "type": "string" },
+          "raw_text": { "type": "string" },
+          "created_at": { "type": "string" },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "raw_question": { "type": "string" },
+                "question_id": { "type": "string" },
+                "linked_question_ids": { "type": "array", "items": { "type": "string" } },
+                "project_ids": { "type": "array", "items": { "type": "string" } },
+                "experience_ids": { "type": "array", "items": { "type": "string" } },
+                "note": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

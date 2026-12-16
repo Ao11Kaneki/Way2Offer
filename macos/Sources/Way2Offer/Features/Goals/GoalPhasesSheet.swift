@@ -15,10 +15,6 @@ struct GoalPhasesSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             FormHeading(title: store.text("目标状态管理", "Goal phases"))
-            Text(store.text("仅当前状态与通用待办计入每日达标与结转。",
-                            "Only current-phase and general tasks count toward daily achievement and carryover."))
-                .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
-                .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {

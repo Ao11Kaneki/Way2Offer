@@ -125,10 +125,10 @@ export function TaskRow({
           opacity: isDragging ? 0.65 : isSubdued ? 0.82 : 1,
         }}
         className={[
-          'group relative flex items-center gap-3 rounded-[12px] px-[14px] transition-all duration-150',
+          'group relative flex flex-col gap-2 rounded-[12px] px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3 sm:px-[14px] transition-all duration-150',
           isOffPhase
-            ? 'min-h-[54px] py-[4px] border border-dashed border-dq-line bg-dq-surface/55 hover:border-solid hover:border-[color-mix(in_srgb,var(--dq-accent)_22%,transparent)] hover:bg-dq-surface/92'
-            : 'min-h-[62px] py-[5px] border border-dq-line bg-dq-surface shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-[color-mix(in_srgb,var(--dq-accent)_22%,transparent)] hover:shadow-[0_2px_6px_rgba(0,0,0,0.07)]',
+            ? 'min-h-[54px] sm:py-[4px] border border-dashed border-dq-line bg-dq-surface/55 hover:border-solid hover:border-[color-mix(in_srgb,var(--dq-accent)_22%,transparent)] hover:bg-dq-surface/92'
+            : 'min-h-[62px] sm:py-[5px] border border-dq-line bg-dq-surface shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-[color-mix(in_srgb,var(--dq-accent)_22%,transparent)] hover:shadow-[0_2px_6px_rgba(0,0,0,0.07)]',
         ].join(' ')}
       >
         {/* Left 3px accent edge marking completed rows */}
@@ -145,12 +145,14 @@ export function TaskRow({
             {...attributes}
             {...listeners}
             aria-label={t('拖动排序', 'Drag to reorder')}
-            className="-ml-2 flex h-6 w-3.5 shrink-0 items-center justify-center text-dq-secondary/40 opacity-0 transition-opacity group-hover:opacity-100 cursor-grab active:cursor-grabbing"
+            className="hidden sm:flex -ml-2 h-6 w-3.5 shrink-0 items-center justify-center text-dq-secondary/40 opacity-0 transition-opacity group-hover:opacity-100 cursor-grab active:cursor-grabbing"
           >
             <GripVertical className="h-3.5 w-3.5" />
           </button>
         )}
 
+        {/* Row 1 on mobile (sm:contents restores exact desktop horizontal flow) */}
+        <div className="flex min-w-0 items-start gap-2.5 sm:contents">
         {/* Exact macOS 20x20 Checkbox with inner partial-progress gauge arc */}
         <button
           type="button"
@@ -263,10 +265,11 @@ export function TaskRow({
             )}
           </div>
         </div>
+        </div>
 
-        {/* Inline Option Dropdown + Colored-Dot Accumulated Strip */}
+        {/* Inline Option Dropdown + Colored-Dot Accumulated Strip (visible on mobile too) */}
         {hasOptionsSection && (
-          <div className="hidden shrink-0 flex-col items-end gap-1 sm:flex">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 pl-[30px] sm:pl-0 sm:shrink-0 sm:flex-col sm:items-end sm:gap-1">
             {(task.options ?? []).length > 0 && <TaskOptionsBar task={task} />}
             <TaskOptionAccumulatedStrip
               task={task}
@@ -276,14 +279,16 @@ export function TaskRow({
           </div>
         )}
 
+        {/* Row 2 on mobile: Progress + QuickAdd + Actions (sm:contents restores exact desktop flow) */}
+        <div className="flex items-center justify-between gap-2 pl-[30px] sm:contents">
         {/* Exact 4-Line Progress Column (110px wide) + Rich Popover */}
-        <div ref={popoverRef} className="relative flex w-[110px] shrink-0 flex-col items-end gap-[2px]">
+        <div ref={popoverRef} className="relative flex min-w-[110px] sm:w-[110px] shrink-0 flex-col items-start sm:items-end gap-[2px]">
           <button
             type="button"
             disabled={!task.isActionable}
             onClick={() => setEditingProgress((v) => !v)}
             title={t('点击输入完成量', 'Click to enter progress')}
-            className="dq-tabular -mr-[7px] rounded-[6px] px-[7px] py-[2px] text-right transition-colors hover:bg-dq-hover cursor-pointer disabled:opacity-45"
+            className="dq-tabular -ml-[7px] sm:ml-0 sm:-mr-[7px] rounded-[6px] px-[7px] py-[2px] text-left sm:text-right transition-colors hover:bg-dq-hover cursor-pointer disabled:opacity-45"
           >
             <span className="text-[13px] font-semibold text-dq-ink">{task.completed}</span>
             <span className="text-[11px] text-dq-secondary">
@@ -298,7 +303,7 @@ export function TaskRow({
             type="button"
             onClick={() => setSheet({ kind: 'taskWork', taskId: task.id })}
             title={t('查看累积工作量明细', 'View accumulated work details')}
-            className="dq-tabular w-full truncate text-right text-[10px] font-medium text-dq-secondary hover:text-dq-ink cursor-pointer"
+            className="dq-tabular w-full truncate text-left sm:text-right text-[10px] font-medium text-dq-secondary hover:text-dq-ink cursor-pointer"
           >
             {t('累计', 'Total')} {accumulatedLabel}
           </button>
@@ -319,6 +324,7 @@ export function TaskRow({
           {editingProgress && <ProgressPopover task={task} onClose={() => setEditingProgress(false)} />}
         </div>
 
+        <div className="flex shrink-0 items-center gap-1.5 sm:contents">
         {/* Exact macOS Signature QuickAddButton: 58x30 rounded-8 soft fill -> solid accent hover */}
         <button
           type="button"
@@ -382,7 +388,7 @@ export function TaskRow({
                     disabled={task.completed === 0}
                     onClick={() => {
                       setMenuOpen(false)
-                      void run(() => quotaApi.setProgress(task.id, Math.max(0, task.completed - step)))
+                      void run(() => quotaApi.adjustProgress(task.id, -step))
                     }}
                   />
                 )}
@@ -420,6 +426,44 @@ export function TaskRow({
                       setSheet({ kind: 'mergeTasks', primaryId: task.id, secondaryId: otherActiveTasks[0].id })
                     }}
                   />
+                )}
+                {(workspace?.categories ?? []).length > 0 && (
+                  <div className="my-1 border-t border-dq-line pt-1">
+                    <div className="px-2.5 py-1 text-[10.5px] text-dq-secondary">
+                      {t('移动到集合', 'Move to collection')}
+                    </div>
+                    {[
+                      { id: null as string | null, name: t('未分类', 'Uncategorized') },
+                      ...(workspace?.categories ?? []).map((c) => ({ id: c.id as string | null, name: c.name })),
+                    ].map((cat) => {
+                      const active = (task.categoryID ?? null) === cat.id
+                      return (
+                        <MenuBtn
+                          key={cat.id ?? '__none__'}
+                          icon={<Folder className="h-3.5 w-3.5" />}
+                          label={active ? `${cat.name} ✓` : cat.name}
+                          disabled={active}
+                          onClick={() => {
+                            setMenuOpen(false)
+                            void run(() =>
+                              quotaApi.updateTask(task.id, {
+                                title: task.title,
+                                categoryID: cat.id,
+                                unit: task.unit,
+                                countUnit: task.countUnit,
+                                target: task.target,
+                                goalTarget: task.recommendedTarget,
+                                daily: task.daily,
+                                completionRequired: task.isRequired,
+                                options: task.options,
+                                phaseIDs: task.phaseIDs,
+                              }),
+                            )
+                          }}
+                        />
+                      )
+                    })}
+                  </div>
                 )}
                 {visibleIds.length > 1 && idxInVisible >= 0 && (
                   <>
@@ -475,6 +519,8 @@ export function TaskRow({
               </div>
             )}
           </div>
+        </div>
+        </div>
         </div>
       </div>
 

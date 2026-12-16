@@ -1,0 +1,5 @@
+interface:
+  display_name: "Way2Offer 实习/正职建库"
+  short_description: "基于实习或正职工作区素材（方案、周报、脱敏代码、复盘数据）生成全景复盘文档与同级实习/正职题库"
+policy:
+  allow_implicit_invocation: true

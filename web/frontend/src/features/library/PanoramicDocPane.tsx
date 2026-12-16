@@ -1,7 +1,7 @@
+import { CollapseIcon } from '@/components/dq/NavigationIcons'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
-  ChevronRight,
   Columns2,
   Eye,
   ImagePlus,
@@ -50,6 +50,9 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
   const [headings, setHeadings] = useState<TocHeading[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const editorRef = useRef<HTMLTextAreaElement>(null)
+  const loadSeqRef = useRef(0)
+  const loadedDocKeyRef = useRef<string | null>(null)
+  const docKey = `${kind}:${docId}`
 
   const knownIDs = useMemo(() => {
     const s = new Set<string>()
@@ -61,17 +64,30 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
   }, [snapshot?.bank.questions])
 
   const loadDoc = useCallback(async () => {
+    const seq = ++loadSeqRef.current
+    const targetKey = `${kind}:${docId}`
+    loadedDocKeyRef.current = null
     setLoading(true)
+    setContent('')
+    setDraftContent('')
+    setAssetBase('')
+    setMissing(false)
     try {
       const res = await libraryApi.getDoc(kind, docId)
+      if (loadSeqRef.current !== seq) return
+      loadedDocKeyRef.current = targetKey
       setContent(res.content || '')
       setDraftContent(res.content || '')
       setAssetBase(res.assetBase || '')
       setMissing(res.missing)
     } catch {
+      if (loadSeqRef.current !== seq) return
+      loadedDocKeyRef.current = targetKey
       setMissing(true)
     } finally {
-      setLoading(false)
+      if (loadSeqRef.current === seq) {
+        setLoading(false)
+      }
     }
   }, [kind, docId])
 
@@ -91,14 +107,20 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
     : `/api/library/doc-assets/${kind}`
 
   const handleSave = async () => {
+    if (saving || loading || loadedDocKeyRef.current !== docKey) return
+    const targetKind = kind
+    const targetDocId = docId
+    const targetKey = docKey
+    const savedContent = draftContent
+    const savedTitle = draftTitle.trim() || docMeta?.title
     setSaving(true)
     try {
       const ok = await run(
-        () => libraryApi.updateDoc(kind, docId, { title: draftTitle.trim() || docMeta?.title, content: draftContent }),
+        () => libraryApi.updateDoc(targetKind, targetDocId, { title: savedTitle, content: savedContent }),
         '文档已保存',
       )
-      if (ok) {
-        setContent(draftContent)
+      if (ok && loadedDocKeyRef.current === targetKey) {
+        setContent(savedContent)
         setMissing(false)
         setMode('read')
       }
@@ -142,7 +164,7 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
   }
 
   return (
-    <div className="flex h-full flex-col bg-dq-surface">
+    <div className="flex h-full flex-col bg-dq-canvas">
       {/* Toolbar */}
       <div className="relative flex flex-wrap items-center justify-between gap-2 border-b border-dq-line px-3.5 py-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -208,6 +230,7 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
                 )}
               </div>
               <DQButton
+                disabled={loading || loadedDocKeyRef.current !== docKey}
                 icon={<Pencil className="h-3.5 w-3.5" />}
                 onClick={() => setMode('split')}
               >
@@ -270,7 +293,7 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
           </DQIconButton>
           {!focusDetail && (
             <DQIconButton onClick={onCollapse} title="折叠文档栏">
-              <ChevronRight className="h-3.5 w-3.5" />
+              <CollapseIcon className="size-3" />
             </DQIconButton>
           )}
         </div>

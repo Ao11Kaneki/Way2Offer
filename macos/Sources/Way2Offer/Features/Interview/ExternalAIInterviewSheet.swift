@@ -235,7 +235,6 @@ private extension ExternalAIInterviewSheet {
                 VStack(alignment: .leading, spacing: 6) {
                     FieldLabel(title: "面试风格")
                     DQSegmented(selection: $round, options: ExternalInterviewRound.allCases.map { ($0, $0.title) }, fill: true)
-                    Text(round.shortHint).font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -300,7 +299,7 @@ private extension ExternalAIInterviewSheet {
                                 set: { if $0 { selectedExperienceIDs.insert(eid) } else { selectedExperienceIDs.remove(eid) } }
                             )).toggleStyle(.checkbox).font(.system(size: 12))
                         }
-                        Toggle("开启压力验真追问（深挖数据口径与真实贡献）", isOn: $pressureVerify)
+                        Toggle("开启压力验真追问", isOn: $pressureVerify)
                             .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
                     }
                     .padding(12).dqCard(radius: 10)
@@ -396,15 +395,12 @@ private extension ExternalAIInterviewSheet {
                                 .allowsHitTesting(false)
                         }
                     }
-                HStack(spacing: 6) {
-                    if normalizedJD.text.isEmpty {
-                        Text("未填写内容时将按通用简历面试进行。")
-                            .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-                    } else {
+                if !normalizedJD.text.isEmpty {
+                    HStack(spacing: 6) {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(DQStyle.success).font(.system(size: 11))
                         Text(normalizedJD.truncated
-                             ? "已载入 JD（超长已截断至 \(normalizedJD.text.count) 字），使用后自动保存"
-                             : "已载入 JD（\(normalizedJD.text.count) 字），使用后自动保存")
+                             ? "已载入 JD（截断至 \(normalizedJD.text.count) 字）"
+                             : "已载入 JD（\(normalizedJD.text.count) 字）")
                             .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                     }
                 }
@@ -444,9 +440,6 @@ private extension ExternalAIInterviewSheet {
                     }
                     resumeStatusBadge
                 }
-            } else {
-                Text("请将提示词与简历一并发给外部 AI。")
-                    .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
             }
         }
         .padding(12).dqCard(radius: 10)
@@ -488,7 +481,7 @@ private extension ExternalAIInterviewSheet {
     var projectGroundingSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                FieldLabel(title: "项目实现依据（用于真实架构评判）")
+                FieldLabel(title: "项目实现依据")
                 Spacer()
                 if let openAgentWorkspace {
                     Button(store.projects.isEmpty ? "去登记项目…" : "补充文档…") {
@@ -501,9 +494,8 @@ private extension ExternalAIInterviewSheet {
                 }
             }
             if store.projects.isEmpty {
-                Text("暂未登记项目或全景学习文档；当前将仅依据简历与通用工程最佳实践追问及评判，复盘项目建议将标注为通用参考。")
+                Text("暂未登记项目或全景学习文档")
                     .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 ForEach(store.projects.indices, id: \.self) { idx in
                     let project = store.projects[idx]
@@ -527,14 +519,9 @@ private extension ExternalAIInterviewSheet {
                 if projectContextPayload.groundedCount > 0 {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(DQStyle.success).font(.system(size: 11))
-                        Text("已挂载 \(projectContextPayload.groundedCount) 个项目的真实依据（\(projectContextPayload.text.count) 字），复盘将对照该实现评判")
+                        Text("已挂载 \(projectContextPayload.groundedCount) 个项目依据（\(projectContextPayload.text.count) 字）")
                             .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
-                } else {
-                    Text("未勾选含全景文档或题库的项目，项目题将仅按简历与通用工程逻辑评判。")
-                        .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

@@ -156,4 +156,32 @@ func TestStep6BackupObsidianAndImportWorkbenchHTTP(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"syncedFiles"`) {
 		t.Fatalf("obsidian sync failed: %d %s", rec.Code, rec.Body.String())
 	}
+
+	// 5. Configure Obsidian directory via API (valid dir, invalid dir rejected, overlapping DataDir rejected)
+	newVault := t.TempDir()
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/obsidian/directory", strings.NewReader(`{"directory":`+jsonQuote(newVault)+`}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"obsidianConfigured":true`) {
+		t.Fatalf("set obsidian directory failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/obsidian/content", nil))
+	if !strings.Contains(rec.Body.String(), newVault) {
+		t.Fatalf("expected updated obsidian dir in /api/obsidian/content, got %s", rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/obsidian/directory", strings.NewReader(`{"directory":"/nonexistent-way2offer-path-xyz"}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for nonexistent dir, got %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/obsidian/directory", strings.NewReader(`{"directory":`+jsonQuote(store.DataDir)+`}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for overlapping DataDir, got %d", rec.Code)
+	}
+}
+
+func jsonQuote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }

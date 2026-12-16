@@ -56,6 +56,8 @@ final class QuickNoteStore: ObservableObject {
 
     private(set) var storageURL: URL
     private(set) var canSave = true
+    var onNotesSaved: (() -> Void)?
+    private var suppressSyncCallbacks = false
     private var pendingSaveTask: Task<Void, Never>?
     nonisolated(unsafe) private var terminateObserver: NSObjectProtocol?
 
@@ -226,6 +228,13 @@ final class QuickNoteStore: ObservableObject {
         return try encoder.encode(QuickNoteDocument(notes: notes))
     }
 
+    func applyRemoteNotes(from data: Data) throws {
+        let prev = suppressSyncCallbacks
+        suppressSyncCallbacks = true
+        defer { suppressSyncCallbacks = prev }
+        try replaceAllNotes(from: data)
+    }
+
     func replaceAllNotes(from data: Data) throws {
         pendingSaveTask?.cancel()
         pendingSaveTask = nil
@@ -282,6 +291,9 @@ final class QuickNoteStore: ObservableObject {
             let data = try encoder.encode(QuickNoteDocument(notes: notes))
             try data.write(to: storageURL, options: .atomic)
             errorMessage = nil
+            if !suppressSyncCallbacks {
+                onNotesSaved?()
+            }
         } catch {
             errorMessage = "保存便签失败：\(error.localizedDescription)"
         }

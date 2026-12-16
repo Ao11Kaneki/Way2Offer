@@ -18,7 +18,7 @@ export function DQButton({
   ...rest
 }: DQButtonProps) {
   const base =
-    'inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-[12px] py-[7px] text-[13px] font-medium leading-none select-none cursor-pointer transition-all duration-120 ease-out active:scale-[0.97] active:opacity-85 disabled:opacity-45 disabled:cursor-not-allowed disabled:active:scale-100'
+    'inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-[12px] py-[6px] text-[13px] font-medium leading-[1.25] select-none cursor-pointer transition-all duration-120 ease-out active:scale-[0.97] active:opacity-85 disabled:opacity-45 disabled:cursor-not-allowed disabled:active:scale-100'
 
   const variant = prominent
     ? destructive

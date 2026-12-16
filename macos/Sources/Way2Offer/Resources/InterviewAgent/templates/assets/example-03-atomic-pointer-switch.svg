@@ -13,7 +13,7 @@
 
   <!-- 左：active 指针翻牌器 -->
   <rect x="24" y="82" width="182" height="150" rx="10" fill="#eff6ff" stroke="#93c5fd"/>
-  <text x="115" y="106" text-anchor="middle" font-size="13" font-weight="700" fill="#1d4ed8">nexus_active_index</text>
+  <text x="115" y="106" text-anchor="middle" font-size="13" font-weight="700" fill="#1d4ed8">rag_active_index</text>
   <g class="ptr">
     <rect x="38" y="116" width="154" height="34" rx="8" fill="#2563eb"/>
     <text x="115" y="137" text-anchor="middle" font-size="12" font-weight="700" fill="#ffffff">👉 active 指向</text>
@@ -22,12 +22,12 @@
 
   <!-- 右上：旧代 G0 -->
   <rect x="234" y="82" width="502" height="68" rx="10" fill="#f8fafc" stroke="#94a3b8"/>
-  <text x="252" y="108" font-size="13" font-weight="700" fill="#334155">旧代 G0 (ready) ｜ Chroma: nexus-G0</text>
+  <text x="252" y="108" font-size="13" font-weight="700" fill="#334155">旧代 G0 (ready) ｜ Chroma: rag-G0</text>
   <text x="252" y="132" font-size="11.5" fill="#475569">构建 G1 期间稳稳承接全部线上查询；配置一致的未改段落，向量按内容 SHA-256 直接复用给 G1</text>
 
   <!-- 右下：新代 G1 -->
   <rect class="g1box" x="234" y="166" width="502" height="84" rx="10" stroke-width="2"/>
-  <text x="252" y="190" font-size="13" font-weight="700" fill="#0f172a">新代 G1 (building → ready) ｜ Chroma: nexus-G1</text>
+  <text x="252" y="190" font-size="13" font-weight="700" fill="#0f172a">新代 G1 (building → ready) ｜ Chroma: rag-G1</text>
   <rect x="252" y="200" width="180" height="14" rx="4" fill="#e2e8f0"/>
   <rect class="bbar" x="252" y="200" width="20" height="14" rx="4" fill="#16a34a"/>
   <text x="444" y="211" font-size="11" font-weight="600" fill="#334155">E5 ONNX (384维) 写入新块并校验计数 == 分块数</text>

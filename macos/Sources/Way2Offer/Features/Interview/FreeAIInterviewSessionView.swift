@@ -224,7 +224,7 @@ private extension FreeAIInterviewSessionView {
     var completedBar: some View {
         HStack(spacing: 10) {
             Image(systemName: "checkmark.circle.fill").foregroundStyle(DQStyle.success)
-            Text("本场自由 AI 面试已结束，完整对话与复盘已归档至「复盘 → 历史场次」。")
+            Text("本场自由 AI 面试已结束")
                 .font(.system(size: 12.5)).foregroundStyle(DQStyle.secondary)
             Spacer()
             Button(copied ? "已复制记录" : "复制复盘记录") {

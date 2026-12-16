@@ -41,17 +41,18 @@ type rawReceiptJSON struct {
 	JDHighlights       []string `json:"jd_highlights"`
 	JDGaps             []string `json:"jd_gaps"`
 	Questions          []struct {
-		Title           string   `json:"title"`
-		Topic           string   `json:"topic"`
-		Score           *float64 `json:"score"`
-		AskedQuestion   string   `json:"asked_question"`
-		FollowUps       []string `json:"follow_ups"`
-		Covered         []string `json:"covered"`
-		AnswerSummary   string   `json:"answer_summary"`
-		Missed          []string `json:"missed"`
-		ReferenceAnswer string   `json:"reference_answer"`
-		Improved        string   `json:"improved"`
-		Feedback        string   `json:"feedback"`
+		Title           string            `json:"title"`
+		Topic           string            `json:"topic"`
+		Score           *float64          `json:"score"`
+		AskedQuestion   string            `json:"asked_question"`
+		FollowUps       []json.RawMessage `json:"follow_ups"`
+		FollowUpAnswers []json.RawMessage `json:"follow_up_answers"`
+		Covered         []string          `json:"covered"`
+		AnswerSummary   string            `json:"answer_summary"`
+		Missed          []string          `json:"missed"`
+		ReferenceAnswer string            `json:"reference_answer"`
+		Improved        string            `json:"improved"`
+		Feedback        string            `json:"feedback"`
 	} `json:"questions"`
 	WeakNotes []struct {
 		Question  string `json:"question"`
@@ -82,6 +83,91 @@ func capStrings(xs []string, limit int) []string {
 		}
 	}
 	return out
+}
+
+func parseRawFollowUpItem(raw json.RawMessage) (question string, answer string, isObject bool) {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return strings.TrimSpace(s), "", false
+	}
+	var obj struct {
+		Question        string `json:"question"`
+		Q               string `json:"q"`
+		Answer          string `json:"answer"`
+		ReferenceAnswer string `json:"reference_answer"`
+		A               string `json:"a"`
+	}
+	if json.Unmarshal(raw, &obj) == nil {
+		q := strings.TrimSpace(obj.Question)
+		if q == "" {
+			q = strings.TrimSpace(obj.Q)
+		}
+		a := strings.TrimSpace(obj.Answer)
+		if a == "" {
+			a = strings.TrimSpace(obj.ReferenceAnswer)
+		}
+		if a == "" {
+			a = strings.TrimSpace(obj.A)
+		}
+		return q, a, true
+	}
+	return "", "", false
+}
+
+func normalizeFollowUps(rawFollowUps, rawAnswers []json.RawMessage) ([]string, []FreeFollowUpAnswer) {
+	var paired []FreeFollowUpAnswer
+	for _, r := range rawFollowUps {
+		q, a, _ := parseRawFollowUpItem(r)
+		if q == "" {
+			continue
+		}
+		paired = append(paired, FreeFollowUpAnswer{Question: q, Answer: a})
+	}
+	for idx, r := range rawAnswers {
+		q, a, isObj := parseRawFollowUpItem(r)
+		if isObj {
+			if a == "" {
+				continue
+			}
+			if q != "" {
+				matched := false
+				for i := range paired {
+					if paired[i].Question == q {
+						if paired[i].Answer == "" {
+							paired[i].Answer = a
+						}
+						matched = true
+						break
+					}
+				}
+				if !matched {
+					paired = append(paired, FreeFollowUpAnswer{Question: q, Answer: a})
+				}
+			} else if idx < len(paired) && paired[idx].Answer == "" {
+				paired[idx].Answer = a
+			}
+		} else if q != "" && idx < len(paired) && paired[idx].Answer == "" {
+			paired[idx].Answer = q
+		}
+	}
+	if len(paired) > 8 {
+		paired = paired[:8]
+	}
+	if len(paired) == 0 {
+		return nil, nil
+	}
+	questions := make([]string, len(paired))
+	hasAnswer := false
+	for i, p := range paired {
+		questions[i] = p.Question
+		if p.Answer != "" {
+			hasAnswer = true
+		}
+	}
+	if !hasAnswer {
+		return questions, nil
+	}
+	return questions, paired
 }
 
 func StripReceiptBlock(md string) string {
@@ -154,13 +240,15 @@ func ParseReceipt(raw string) ParsedReceipt {
 				if title == "" {
 					title = strings.TrimSpace(q.AskedQuestion)
 				}
+				fups, fupAnswers := normalizeFollowUps(q.FollowUps, q.FollowUpAnswers)
 				sum.Questions = append(sum.Questions, FreeQuestionReview{
 					ID:              quota.NewUUID(),
 					Title:           title,
 					Topic:           strings.TrimSpace(q.Topic),
 					Score:           sc,
 					AskedQuestion:   strings.TrimSpace(q.AskedQuestion),
-					FollowUps:       capStrings(q.FollowUps, 8),
+					FollowUps:       fups,
+					FollowUpAnswers: fupAnswers,
 					CoveredPoints:   capStrings(q.Covered, 8),
 					AnswerSummary:   strings.TrimSpace(q.AnswerSummary),
 					Feedback:        strings.TrimSpace(q.Feedback),

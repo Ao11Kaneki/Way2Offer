@@ -270,11 +270,7 @@ export function LeaveModal() {
               </div>
             </div>
           </>
-        ) : (
-          <p className="text-[12px] text-dq-secondary">
-            {t('跳过当日新增基本量，原有结转保留。', "Skips today's fresh quota while keeping older carryover.")}
-          </p>
-        )}
+        ) : null}
 
         {error && <FieldError message={error} />}
       </div>

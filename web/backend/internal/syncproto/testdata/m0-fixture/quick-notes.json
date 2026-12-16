@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "notes": [
+    {
+      "id": "DDDDDDDD-DDDD-4DDD-8DDD-DDDDDDDDDDD1",
+      "title": "Redis 笔记",
+      "content": "AOF 重写期间通过 rewrite buffer 兜底增量写。",
+      "dayKey": "2026-12-14",
+      "createdAt": "2026-12-14T00:00:00Z",
+      "updatedAt": "2026-12-14T08:30:00Z"
+    }
+  ]
+}

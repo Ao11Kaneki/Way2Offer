@@ -53,12 +53,6 @@ struct TaskEditorSheet: View {
                     if !store.goalPhases.isEmpty {
                         phaseSelector
                     }
-                    if task != nil {
-                        Text(store.text("在原待办上编辑，保留累计、学习记录和备注。",
-                                        "Update this task and keep its totals, learning records, and notes."))
-                            .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
                     Spacer(minLength: 0)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 VStack(alignment: .leading, spacing: 12) {
@@ -89,7 +83,7 @@ struct TaskEditorSheet: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 7) {
                     FieldLabel(title: store.text("计量", "Measure"))
-                    DQSegmented(selection: Binding(get: { draft.unit }, set: { draft.selectUnit($0) }),
+                    DQSegmented(selection: Binding(get: { draft.unit }, set: { draft.selectUnit($0, resetDefaults: task == nil) }),
                                 options: [(.count, store.text("数量", "Count")), (.minutes, store.text("时长", "Time"))], fill: true)
                         .disabled(unitLocked)
                         .help(unitLocked ? store.text("保留已完成量与结转，计量单位不可更改", "The unit is locked to preserve progress and carryover") : "")
@@ -157,10 +151,6 @@ struct TaskEditorSheet: View {
                     }
                 }
             }
-            Text(store.text("仅在所选状态下计入达标与结转；不选则在所有状态生效。",
-                            "Counts toward daily achievement and carryover only in selected phases; leave empty for all phases."))
-                .font(.system(size: 10.5)).foregroundStyle(DQStyle.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -267,12 +257,8 @@ private struct TaskWorkConversionPrompt: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(store.text("换算历史累计", "Convert previous totals"))
-                    .font(.system(size: 17, weight: .semibold))
-                Text(store.text("可以按原单位保留累计，也可以填写换算后的数量。", "Keep totals in their original units or enter converted amounts."))
-                    .font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
-            }
+            Text(store.text("换算历史累计", "Convert previous totals"))
+                .font(.system(size: 17, weight: .semibold))
             ScrollView {
                 VStack(spacing: 10) {
                     ForEach($choices) { $choice in
@@ -304,8 +290,6 @@ private struct TaskWorkConversionPrompt: View {
                 Text(isValid ? "\(retainedTotal + inputs.reduce(0) { $0 + $1.convertedTotal }) \(unitLabel)" : "—")
                     .font(.system(size: 16, weight: .semibold)).monospacedDigit()
             }
-            Text(store.text("仅调整累计，原始学习记录保留。", "Only cumulative totals change. Learning records are kept."))
-                .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
             HStack(spacing: 8) {
                 Spacer()
                 Button(store.text("返回", "Back"), action: cancel)

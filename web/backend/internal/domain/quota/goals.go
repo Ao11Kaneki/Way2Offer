@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+func (w *WorkspaceData) ToGoalWorkspace() GoalWorkspace { return w.toGoalWorkspace() }
+
 func (w *WorkspaceData) toGoalWorkspace() GoalWorkspace {
 	return GoalWorkspace{
 		Categories:             w.Categories,
@@ -74,7 +76,7 @@ func (w *WorkspaceData) SelectedGoal() *LearningGoal {
 }
 
 func (w *WorkspaceData) AdoptLegacyGoal(now time.Time) bool {
-	if len(w.Goals) > 0 {
+	if w.Goals != nil {
 		return false
 	}
 	title := "我的学习"
@@ -255,6 +257,9 @@ func (w *WorkspaceData) DeleteGoal(id string, now time.Time, loc *time.Location)
 		w.SelectGoalPayload(next, now, loc)
 	}
 	w.Goals = slices.Delete(w.Goals, idx, idx+1)
+	if w.Goals == nil {
+		w.Goals = []LearningGoal{}
+	}
 	return true
 }
 

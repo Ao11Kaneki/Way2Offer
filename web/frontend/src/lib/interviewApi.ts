@@ -1,3 +1,4 @@
+import { recordKnownRevision } from './syncEvents'
 import type {
   AIProfilesResponse,
   APIProtocol,
@@ -22,10 +23,12 @@ async function req<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+  if (typeof data?.revision === 'string') recordKnownRevision(data.revision)
   return data as T
 }
 
 export interface FreePromptInput {
+  profileId?: string
   company?: string
   role?: string
   round?: string
@@ -108,16 +111,18 @@ export const interviewApi = {
     projectIds?: string[]
     experienceIds?: string[]
     total?: number
+    newCount?: number
     reviewLimit?: number
     practicalRatio?: number
+    studyDay?: number
     savePlan?: boolean
   }) => req<InterviewOverview>('/api/interview/sessions', 'POST', payload),
   answerBankSession: (
     id: string,
     payload: { disposition: 'answered' | 'known' | 'unknown' | 'skipped'; answerText?: string },
   ) => req<InterviewOverview>(`/api/interview/sessions/${encodeURIComponent(id)}/answer`, 'POST', payload),
-  nextBankQuestion: (id: string) =>
-    req<InterviewOverview>(`/api/interview/sessions/${encodeURIComponent(id)}/next`, 'POST'),
+  nextBankQuestion: (id: string, extra = false) =>
+    req<InterviewOverview>(`/api/interview/sessions/${encodeURIComponent(id)}/next${extra ? '?extra=1' : ''}`, 'POST'),
   addBankFollowup: (
     id: string,
     payload: { question: string; referenceAnswer?: string; parentQuestionId?: string },
@@ -137,9 +142,46 @@ export const interviewApi = {
     projectIds?: string[]
     experienceIds?: string[]
     total?: number
+    newCount?: number
     reviewLimit?: number
     practicalRatio?: number
   }) => req<InterviewOverview>('/api/interview/memorizations', 'POST', payload),
+  createJDMemorization: (payload: {
+    jdId?: string
+    company?: string
+    role?: string
+    jobDescription: string
+    sections: string[]
+    projectIds: string[]
+    experienceIds: string[]
+    maxTotal: number
+  }) => req<InterviewOverview>('/api/interview/memorizations/jd', 'POST', payload),
+  buildJDExternalPrompt: (payload: {
+    jdId?: string
+    company?: string
+    role?: string
+    jobDescription: string
+    sections: string[]
+    projectIds: string[]
+    experienceIds: string[]
+    maxTotal: number
+  }) =>
+    req<{ prompt: string; candidateCount: number; totalEligibleCount: number; charCount: number }>(
+      '/api/interview/memorizations/jd/prompt',
+      'POST',
+      payload,
+    ),
+  importJDExternalMemorization: (payload: {
+    rawResponse: string
+    jdId?: string
+    company?: string
+    role?: string
+    jobDescription: string
+    sections: string[]
+    projectIds: string[]
+    experienceIds: string[]
+    maxTotal: number
+  }) => req<InterviewOverview>('/api/interview/memorizations/jd/import', 'POST', payload),
   deleteMemorization: (id: string) =>
     req<InterviewOverview>(`/api/interview/memorizations/${encodeURIComponent(id)}`, 'DELETE'),
 
@@ -178,7 +220,7 @@ export const interviewApi = {
   // Native Fetch SSE Streamer for Free AI Interview
   streamFreeSession: async (
     id: string,
-    payload: { message?: string; markFinishedAfterReply?: boolean },
+    payload: { message?: string; messageId?: string; markFinishedAfterReply?: boolean },
     callbacks: {
       onDelta: (delta: string) => void
       onDone: (session: FreeSession) => void
@@ -228,6 +270,7 @@ export const interviewApi = {
             if (currentEvent === 'delta' && typeof parsed.delta === 'string') {
               callbacks.onDelta(parsed.delta)
             } else if (currentEvent === 'done' && parsed.session) {
+              if (typeof parsed.revision === 'string') recordKnownRevision(parsed.revision)
               callbacks.onDone(parsed.session as FreeSession)
             } else if (currentEvent === 'error') {
               callbacks.onError(parsed.error || '流式生成失败')

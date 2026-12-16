@@ -1,0 +1,39 @@
+{
+  "record_version": 1,
+  "session_id": "2026-12-14-100000-abc123",
+  "status": "finished",
+  "created_at": "2026-12-14T02:00:00Z",
+  "finished_at": "2026-12-14T02:30:00Z",
+  "role": "后端工程师",
+  "study_day": 14,
+  "projects": ["demo-orderflow"],
+  "project_ids": ["demo-orderflow"],
+  "experience_ids": [],
+  "sections": ["项目", "八股"],
+  "mode": "daily",
+  "plan": {"title": "2026-12-14 后端练习", "items": ["OF-001", "BG-001"], "reviews": ["BG-001"]},
+  "events": [
+    {
+      "event_id": "Q001",
+      "question_id": "BG-001",
+      "title": "缓存穿透如何处理？",
+      "section": "八股",
+      "topic": "Redis",
+      "project_id": "",
+      "asked_at": "2026-12-14T02:00:00Z",
+      "assessed_at": "2026-12-14T02:05:00Z",
+      "graded_at": "2026-12-14T02:29:00Z",
+      "disposition": "answered",
+      "answer_text": "参数校验、空值短 TTL 和布隆过滤器。",
+      "score": 88,
+      "feedback": "要点完整",
+      "missed": ["未提误判率参数"],
+      "improved": "补充布隆过滤器误判率与重建策略",
+      "grading_rubric": "way2offer-interview-1",
+      "grading_model": "demo-model",
+      "reference_snapshot": {"id": "BG-001", "title": "缓存穿透如何处理？", "section": "八股", "topic": "Redis"}
+    }
+  ],
+  "summary": "基础扎实",
+  "report": "练习记录/2026-12-14-100000-abc123-面试复盘.md"
+}

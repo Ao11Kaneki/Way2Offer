@@ -141,13 +141,6 @@ struct UnifiedBackupImportSheet: View {
             .padding(12)
             .dqCard(radius: 10)
 
-            Text(store.text(
-                "导入前会自动在 Backups 目录保存当前状态的完整回滚快照。",
-                "A full rollback snapshot of your current data will be saved automatically in Backups before replacing."
-            ))
-            .font(.system(size: 11))
-            .foregroundStyle(DQStyle.secondary)
-
             if let errorMessage {
                 Text(errorMessage).font(.system(size: 12)).foregroundStyle(DQStyle.danger)
             }

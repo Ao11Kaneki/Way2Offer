@@ -6,7 +6,6 @@ struct InterviewPreferencesView: View {
     @State private var showCodeTopPicker = false
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            Text("模拟面试").font(.system(size: 18, weight: .semibold))
             section("资料库", detail: "本地资料库目录与面经导入默认偏好。") {
                 Text(interview.root?.path ?? "资料库暂不可用").font(.system(size: 12)).foregroundStyle(DQStyle.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 HStack(spacing: 8) {
@@ -15,11 +14,7 @@ struct InterviewPreferencesView: View {
                 }.buttonStyle(DQButtonStyle())
                 Divider()
                 HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("允许累计项目题面经次数").font(.system(size: 13))
-                        Text("仅在开启时累计项目面经次数（八股默认累计）")
-                            .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-                    }
+                    Text("允许累计项目题面经次数").font(.system(size: 13))
                     Spacer()
                     Toggle("", isOn: Binding(
                         get: { interview.countProjectSeenIn },
@@ -66,7 +61,7 @@ struct InterviewPreferencesView: View {
                     .disabled(interview.updatingHot100 || interview.syncing || interview.busy)
                 }
             }
-            section("iCloud / Obsidian 同步", detail: "开启后按下方勾选的模块直接向 Obsidian 目录维护学习文档，未勾选的模块不会同步。") {
+            section("Obsidian 同步", detail: "开启后按下方勾选的模块直接向 Obsidian 目录维护学习文档，未勾选的模块不会同步。") {
                 Text(interview.outputFolder?.path ?? "未设置同步目录").font(.system(size: 12)).foregroundStyle(DQStyle.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 HStack {
                     Button("选择文件夹…") { interview.chooseOutputFolder() }
@@ -389,11 +384,6 @@ private struct InterviewAIProfileSettingsCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-
-            DisclosureGroup("协议说明") {
-                Text("默认填 Base URL，自动拼接协议路径与 /models；主流服务商可直接通过「+ 添加配置」选用预设。")
-                    .font(.system(size: 12)).lineSpacing(4).padding(.top, 6)
-            }.font(.system(size: 12))
         }
         .onAppear {
             if let active = interview.aiProfiles.first(where: { $0.id == interview.activeAIProfileID }) ?? interview.aiProfiles.first {

@@ -341,9 +341,7 @@ struct QuickNoteAgentPromptSheet: View {
                 .pickerStyle(.menu)
             }
         default:
-            Text("将把当前全部 \(ordered.count) 条便签按日期倒序整理发给外部 Agent。")
-                .font(.system(size: 11.5))
-                .foregroundStyle(DQStyle.secondary)
+            EmptyView()
         }
     }
 
@@ -400,10 +398,6 @@ struct QuickNoteAgentPromptSheet: View {
                 Text("当前范围暂无便签，请先选择或新建便签。")
                     .font(.system(size: 12))
                     .foregroundStyle(DQStyle.warning)
-            } else {
-                Text("复制后可直接粘贴到 Claude Code / Cursor / Codex / Antigravity / ChatGPT 提问。")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(DQStyle.secondary)
             }
             Spacer()
             Button("关闭") { dismiss() }

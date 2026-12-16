@@ -103,7 +103,9 @@ struct InterviewEngine {
                 let aAvoid = avoid.contains(a.element.id)
                 let bAvoid = avoid.contains(b.element.id)
                 if aAvoid != bAvoid { return !aAvoid }
+                if a.element.personalSeen != b.element.personalSeen { return a.element.personalSeen > b.element.personalSeen }
                 if a.element.priority != b.element.priority { return a.element.priority }
+                if a.element.seen != b.element.seen { return a.element.seen > b.element.seen }
                 return a.offset < b.offset
             }.map(\.element)
         }
@@ -214,8 +216,10 @@ struct InterviewEngine {
         let h = history
         func rank(_ q: InterviewQuestion) -> [Double] {
             let p = h[q.id] ?? InterviewPractice(); let attempts = Double(p.records.count)
+            let personalBucket: Double = q.personalSeen > 0 ? 0 : 1
+            let personalNeg = -Double(q.personalSeen)
             let star: Double = q.priority ? 0 : 1
-            return [attempts == 0 ? 0 : 1, star, p.average ?? 101, attempts]
+            return [attempts == 0 ? 0 : 1, personalBucket, personalNeg, star, p.average ?? 101, attempts]
         }
         guard let q = pool.enumerated().sorted(by: { a, b in let ar = rank(a.element), br = rank(b.element); return ar == br ? a.offset < b.offset : ar.lexicographicallyPrecedes(br) }).first?.element else { throw InterviewError.message("当前范围没有可问的新题，请调整范围或结束本场。") }
         return q

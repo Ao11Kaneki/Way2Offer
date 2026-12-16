@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"way2offer-web/internal/domain/library"
 	"way2offer-web/internal/storage"
 )
 
@@ -104,17 +105,43 @@ func TestStep5AIProxyMockInterviewAndFreeSSE(t *testing.T) {
 		t.Fatalf("create JD: %d %s", rec.Code, rec.Body.String())
 	}
 
+	for _, body := range []string{`{"sections":["八股"]}`, `{"planId":"missing","sections":["八股"]}`} {
+		rec = httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/interview/sessions", strings.NewReader(body)))
+		if rec.Code != 400 {
+			t.Fatalf("invalid scope started a session: %d", rec.Code)
+		}
+		if !strings.Contains(body, "planId") {
+			rec = httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/memorization/toggle", strings.NewReader(`{"ids":["BG-001","BG-002","OF-001"],"add":true}`)))
+			if rec.Code != 200 {
+				t.Fatal(rec.Body.String())
+			}
+		}
+	}
 	// 3. Bank Mock Interview: start -> answer -> finish with AI grading
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/interview/sessions", strings.NewReader(
-		`{"role":"后端工程师","total":3,"reviewLimit":1,"sections":["项目","八股"]}`)))
+		`{"role":"后端工程师","total":3,"studyDay":7,"newCount":1,"reviewLimit":1,"sections":["项目","八股"]}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("start bank session: %d %s", rec.Code, rec.Body.String())
 	}
 	var sessResp struct {
 		SessionID string `json:"sessionId"`
+		Session   struct {
+			StudyDay int `json:"study_day"`
+			Plan     struct{ Items []string }
+		}
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &sessResp)
+	if sessResp.Session.StudyDay != 7 || len(sessResp.Session.Plan.Items) != 1 {
+		t.Fatal("sprint or study day ignored")
+	}
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/interview/sessions/"+sessResp.SessionID+"/finish", strings.NewReader(`{"gradeWithAI":true}`)))
+	if rec.Code != 400 {
+		t.Fatal("pending question graded")
+	}
 
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/interview/sessions/"+sessResp.SessionID+"/answer",
@@ -151,6 +178,11 @@ func TestStep5AIProxyMockInterviewAndFreeSSE(t *testing.T) {
 		} `json:"freeSession"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &freeResp)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/ai/profiles", strings.NewReader(`{"name":"Other","activate":true}`)))
+	if rec.Code != 200 {
+		t.Fatal("failed to change active profile")
+	}
 
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/interview/free/sessions/"+freeResp.FreeSession.ID+"/stream",
@@ -180,5 +212,92 @@ func TestStep5AIProxyMockInterviewAndFreeSSE(t *testing.T) {
 		strings.NewReader(`{"questionId":"`+ov.Weak[0].ID+`","mastered":true}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("mark mastered failed: %d", rec.Code)
+	}
+}
+
+func TestCreateJDMemorizationEndpoint(t *testing.T) {
+	mockAI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		reply := `{"jd_summary":"聚焦 Redis 高并发与项目架构","core_requirements":["Redis 缓存一致性"],"selected":[{"id":"BG-001","score":95,"jd_requirement":"Redis 缓存一致性","reason":"直接命中 JD 要求的缓存一致性治理"},{"id":"BG-002","score":62,"jd_requirement":"泛基础","reason":"低于阈值应被过滤"}],"gaps":["Kubernetes"]}`
+		b, _ := json.Marshal(reply)
+		fmt.Fprintf(w, `{"choices":[{"message":{"content":%s}}]}`, string(b))
+	}))
+	defer mockAI.Close()
+
+	store, err := storage.New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(store, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed library with two prepared questions outside memorization_bank_ids
+	if _, err := store.MutateBank(func(bank library.Record) error {
+		bank["memorization_bank_ids"] = []any{}
+		bank["questions"] = []any{
+			map[string]any{"id": "BG-001", "section": "八股", "topic": "Redis", "title": "缓存与数据库双写一致性", "answer": "先更新库再删缓存配合延迟双删与 Binlog 补偿"},
+			map[string]any{"id": "BG-002", "section": "八股", "topic": "JVM", "title": "CMS 与 G1 垃圾收集器区别", "answer": "标记清除与分区域回收"},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Configure active AI profile pointing to mockAI
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/ai/profiles",
+		strings.NewReader(`{"name":"Mock","endpoint":"`+mockAI.URL+`/v1","model":"mock-1","apiProtocol":"chatCompletions","apiKey":"sk-test","activate":true}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create profile: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/interview/memorizations/jd",
+		strings.NewReader(`{"company":"字节跳动","role":"后端工程师","jobDescription":"熟悉 Redis 高并发缓存一致性架构设计","sections":["八股"],"projectIds":[],"experienceIds":[],"maxTotal":10}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create JD memorization failed: %d %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"source_mode":"jd"`) || !strings.Contains(body, `"BG-001"`) || strings.Contains(body, `"BG-002"`) {
+		t.Fatalf("expected strictly filtered BG-001 only in JD memorization: %s", body)
+	}
+	if !strings.Contains(body, `"Kubernetes"`) || !strings.Contains(body, `"字节跳动 · 后端工程师"`) {
+		t.Fatalf("expected JD title and gaps persisted: %s", body)
+	}
+}
+
+func TestExternalJDMemorizationWithoutAIProfile(t *testing.T) {
+	store, err := storage.New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(store, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.MutateBank(func(bank library.Record) error {
+		bank["questions"] = []any{
+			map[string]any{"id": "BG-001", "section": "八股", "topic": "Redis", "title": "缓存一致性", "answer": "延时双删与 Binlog 补偿", "personal_seen_in": []any{"2026-12-10 字节 一面"}},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Step 1: Build external prompt without any AI profile configured
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/interview/memorizations/jd/prompt",
+		strings.NewReader(`{"company":"美团","role":"后端","jobDescription":"熟悉 Redis 缓存一致性","sections":["八股"],"projectIds":[],"experienceIds":[],"maxTotal":10}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "BG-001") || !strings.Contains(rec.Body.String(), "个人面经1次") {
+		t.Fatalf("unexpected external prompt response (%d): %s", rec.Code, rec.Body.String())
+	}
+	// Step 2: Import external AI JSON response without any AI profile configured
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/interview/memorizations/jd/import",
+		strings.NewReader(`{"company":"美团","role":"后端","jobDescription":"熟悉 Redis 缓存一致性","sections":["八股"],"projectIds":[],"experienceIds":[],"maxTotal":10,"rawResponse":"`+"```json\\n{\\\"jd_summary\\\":\\\"Redis 缓存\\\",\\\"core_requirements\\\":[\\\"Redis\\\"],\\\"selected\\\":[{\\\"id\\\":\\\"BG-001\\\",\\\"score\\\":95,\\\"jd_requirement\\\":\\\"Redis\\\",\\\"reason\\\":\\\"直接命中\\\"}],\\\"gaps\\\":[\\\"Kafka\\\"]}\\n```"+`"}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"source_mode":"jd"`) || !strings.Contains(rec.Body.String(), `"BG-001"`) {
+		t.Fatalf("external JD import failed (%d): %s", rec.Code, rec.Body.String())
 	}
 }

@@ -20,6 +20,8 @@ struct InterviewProjectDoc: Codable, Equatable, Identifiable, Sendable {
     var sourcePath: String?
     var storedFile: String?
     var addedAt: String
+    var updatedAt: String?
+    var sourceCommit: String?
 
     init(
         id: String,
@@ -28,7 +30,9 @@ struct InterviewProjectDoc: Codable, Equatable, Identifiable, Sendable {
         mode: InterviewProjectDocMode,
         sourcePath: String? = nil,
         storedFile: String? = nil,
-        addedAt: String = ""
+        addedAt: String = "",
+        updatedAt: String? = nil,
+        sourceCommit: String? = nil
     ) {
         self.id = id
         self.projectID = projectID
@@ -37,6 +41,8 @@ struct InterviewProjectDoc: Codable, Equatable, Identifiable, Sendable {
         self.sourcePath = sourcePath
         self.storedFile = storedFile
         self.addedAt = addedAt
+        self.updatedAt = updatedAt
+        self.sourceCommit = sourceCommit
     }
 
     init(from decoder: Decoder) throws {
@@ -48,6 +54,8 @@ struct InterviewProjectDoc: Codable, Equatable, Identifiable, Sendable {
         sourcePath = try container.decodeIfPresent(String.self, forKey: .sourcePath)
         storedFile = try container.decodeIfPresent(String.self, forKey: .storedFile)
         addedAt = try container.decodeIfPresent(String.self, forKey: .addedAt) ?? ""
+        updatedAt = try container.decodeIfPresent(String.self, forKey: .updatedAt)
+        sourceCommit = try container.decodeIfPresent(String.self, forKey: .sourceCommit)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -58,6 +66,8 @@ struct InterviewProjectDoc: Codable, Equatable, Identifiable, Sendable {
         case sourcePath = "source_path"
         case storedFile = "stored_file"
         case addedAt = "added_at"
+        case updatedAt = "updated_at"
+        case sourceCommit = "source_commit"
     }
 }
 

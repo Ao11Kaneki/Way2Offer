@@ -82,7 +82,7 @@ type LearningTask struct {
 	AdvanceSent        *int               `json:"advanceSent,omitempty"`
 	Options            []TaskOption       `json:"options,omitempty"`
 	SelectedOptionID   *string            `json:"selectedOptionID,omitempty"`
-	OptionCompleted    map[string]int     `json:"optionCompleted,omitempty"`
+	OptionCompleted    UUIDIntMap         `json:"optionCompleted,omitempty"`
 	CompletionRequired *bool              `json:"completionRequired,omitempty"`
 	PhaseIDs           []string           `json:"phaseIDs,omitempty"`
 }
@@ -111,7 +111,7 @@ type DayLearningRecord struct {
 	SkipFreshQuota bool           `json:"skipFreshQuota"`
 	Inferred       bool           `json:"inferred"`
 	UpdatedAt      *AppleTime     `json:"updatedAt,omitempty"`
-	LegacyCredit   map[string]int `json:"legacyCredit,omitempty"`
+	LegacyCredit   UUIDIntMap     `json:"legacyCredit,omitempty"`
 	OriginalStatus *DayStatus     `json:"originalStatus,omitempty"`
 	DeletedTaskIDs []string       `json:"deletedTaskIDs,omitempty"`
 	OnRest         *bool          `json:"onRest,omitempty"`
@@ -131,7 +131,7 @@ type WorkspaceData struct {
 	TaskWorkConversions       []TaskWorkConversion         `json:"taskWorkConversions,omitempty"`
 	TaskOptionAllocations     []TaskOptionAllocation       `json:"taskOptionAllocations,omitempty"`
 	StudyDaysBeforeCurrentDay *int                         `json:"studyDaysBeforeCurrentDay,omitempty"`
-	Goals                     []LearningGoal               `json:"goals,omitempty"`
+	Goals                     []LearningGoal               `json:"goals"`
 	SelectedGoalID            *string                      `json:"selectedGoalID,omitempty"`
 	RestDays                  []string                     `json:"restDays,omitempty"`
 	RestPromptDismissedDay    *string                      `json:"restPromptDismissedDay,omitempty"`

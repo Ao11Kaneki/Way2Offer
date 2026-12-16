@@ -6,20 +6,23 @@ enum QuickNoteWindowGeometry {
     static let collapsedHeight: CGFloat = 40
     static let expandedMinSize = NSSize(width: 320, height: 260)
     static let collapsedMinWidth: CGFloat = 260
+    static let collapsedMaxWidth: CGFloat = 320
 
     static func collapsedFrame(from current: NSRect, height: CGFloat = collapsedHeight) -> NSRect {
-        NSRect(x: current.minX, y: current.maxY - height, width: max(current.width, collapsedMinWidth), height: height)
+        let width = min(max(current.width, collapsedMinWidth), collapsedMaxWidth)
+        return NSRect(x: current.minX, y: current.maxY - height, width: width, height: height)
     }
 
     static func expandedFrame(
         from current: NSRect,
         restoredHeight: CGFloat,
+        restoredWidth: CGFloat? = nil,
         minSize: NSSize = expandedMinSize,
         visibleFrame: NSRect?
     ) -> NSRect {
         let targetHeight = max(restoredHeight, minSize.height)
         let clampedHeight = visibleFrame.map { min(targetHeight, max(minSize.height, $0.height - 24)) } ?? targetHeight
-        let clampedWidth = max(current.width, minSize.width)
+        let clampedWidth = max(restoredWidth ?? current.width, minSize.width)
         var originY = current.maxY - clampedHeight
         if let visibleFrame {
             originY = max(visibleFrame.minY + 12, originY)
@@ -53,7 +56,7 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
     @Published private(set) var collapsedNoteIDs: Set<UUID> = []
 
     private var windows: [UUID: QuickNoteNSWindow] = [:]
-    private var expandedHeights: [UUID: CGFloat] = [:]
+    private var expandedSizes: [UUID: NSSize] = [:]
     private var cascadeOffset: CGFloat = 0
     private var lastFocusedNoteID: UUID?
     private weak var lastNoteStore: QuickNoteStore?
@@ -131,7 +134,14 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
 
         let hosting = NSHostingView(rootView: content)
         hosting.sizingOptions = []
-        window.contentView = hosting
+        // Wrap NSHostingView in a plain container so its top safe-area inset (32pt on macOS 26+)
+        // does not inflate the window's minimum height to 72pt when collapsed to 40pt.
+        let container = NSView(frame: NSRect(origin: .zero, size: initialSize))
+        hosting.frame = container.bounds
+        hosting.autoresizingMask = [.width, .height]
+        hosting.translatesAutoresizingMaskIntoConstraints = true
+        container.addSubview(hosting)
+        window.contentView = container
         windows[noteID] = window
         openNoteIDs.insert(noteID)
         syncWindowLevel(for: noteID)
@@ -156,7 +166,7 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
         lastNoteStore?.flushPendingSave()
         openNoteIDs.remove(noteID)
         collapsedNoteIDs.remove(noteID)
-        expandedHeights.removeValue(forKey: noteID)
+        expandedSizes.removeValue(forKey: noteID)
         window.onMiniaturize = nil
         window.onExpandIfCollapsed = nil
         window.delegate = nil
@@ -167,11 +177,12 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
         guard let window = windows[noteID] else { return }
         if collapsedNoteIDs.contains(noteID) {
             collapsedNoteIDs.remove(noteID)
-            let restoredHeight = expandedHeights[noteID] ?? 390
+            let saved = expandedSizes[noteID] ?? NSSize(width: 400, height: 390)
             let visible = (window.screen ?? NSScreen.main)?.visibleFrame
             let target = QuickNoteWindowGeometry.expandedFrame(
                 from: window.frame,
-                restoredHeight: restoredHeight,
+                restoredHeight: saved.height,
+                restoredWidth: saved.width,
                 visibleFrame: visible
             )
             window.minSize = QuickNoteWindowGeometry.expandedMinSize
@@ -180,7 +191,10 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
         } else {
             window.makeFirstResponder(nil)
             lastNoteStore?.flushPendingSave()
-            expandedHeights[noteID] = max(window.frame.height, QuickNoteWindowGeometry.expandedMinSize.height)
+            expandedSizes[noteID] = NSSize(
+                width: max(window.frame.width, QuickNoteWindowGeometry.expandedMinSize.width),
+                height: max(window.frame.height, QuickNoteWindowGeometry.expandedMinSize.height)
+            )
             collapsedNoteIDs.insert(noteID)
             let h = QuickNoteWindowGeometry.collapsedHeight
             window.minSize = NSSize(width: QuickNoteWindowGeometry.collapsedMinWidth, height: h)
@@ -203,7 +217,7 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
         windows.removeValue(forKey: match)
         openNoteIDs.remove(match)
         collapsedNoteIDs.remove(match)
-        expandedHeights.removeValue(forKey: match)
+        expandedSizes.removeValue(forKey: match)
     }
 
     private func syncWindowLevel(for noteID: UUID, appActive: Bool? = nil) {

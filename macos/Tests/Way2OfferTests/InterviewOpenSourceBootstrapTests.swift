@@ -194,7 +194,8 @@ struct InterviewOpenSourceBootstrapTests {
 
         let bulkWithLink = try #require(store.externalBulkBankImportPrompt(linkProjects: true))
         #expect(bulkWithLink.contains("项目实战联动"))
-        #expect(bulkWithLink.contains("仅项目题附 2 条深挖追问"))
+        #expect(bulkWithLink.contains("项目题与实习/正职题至少附 2 条深挖追问"))
+        #expect(bulkWithLink.contains("八股题按需配置无上限追问"))
         #expect(bulkWithLink.contains("完全取代默认 `topics.json`"))
         let bulkWithoutLink = try #require(store.externalBulkBankImportPrompt(linkProjects: false))
         #expect(!bulkWithoutLink.contains("项目实战联动"))
@@ -230,31 +231,33 @@ struct InterviewOpenSourceBootstrapTests {
         let (root, store) = try freshLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        try store.registerProject(name: "QuotaHub", prefix: "QH", sourceRoot: "")
-        try store.registerProject(name: "NexusAI", prefix: "NA", sourceRoot: "")
+        try store.registerProject(name: "OrderFlow", prefix: "OF", sourceRoot: "")
+        try store.registerProject(name: "AgentHub", prefix: "AH", sourceRoot: "")
         let expID = try store.registerExperience(name: "某厂后端", kind: .internship, prefix: "SX")
-        let qhID = try #require(store.projects.first(where: { $0.text("prefix") == "QH" })?.text("id"))
-        let naID = try #require(store.projects.first(where: { $0.text("prefix") == "NA" })?.text("id"))
+        let ofID = try #require(store.projects.first(where: { $0.text("prefix") == "OF" })?.text("id"))
+        let ahID = try #require(store.projects.first(where: { $0.text("prefix") == "AH" })?.text("id"))
 
         let othersPrompt = try #require(store.externalInterviewImportPrompt(
-            isPersonal: false, projectIDs: [qhID, naID], experienceIDs: [expID]
+            isPersonal: false, projectIDs: [ofID, ahID], experienceIDs: [expID]
         ))
         #expect(othersPrompt.contains("他人面经（通用八股）"))
-        #expect(!othersPrompt.contains("--project-interview \(qhID)"))
+        #expect(!othersPrompt.contains("--project-interview \(ofID)"))
 
         let personalMulti = try #require(store.externalInterviewImportPrompt(
-            isPersonal: true, projectIDs: [qhID, naID], experienceIDs: [expID]
+            isPersonal: true, projectIDs: [ofID, ahID], experienceIDs: [expID]
         ))
-        #expect(personalMulti.contains("--personal --project-interview \(qhID) --project-interview \(naID) --experience-interview \(expID)"))
-        #expect(personalMulti.contains("QuotaHub"))
-        #expect(personalMulti.contains("NexusAI"))
+        #expect(personalMulti.contains("--personal --dry-run"))
+        #expect(personalMulti.contains("问题全部单独保留"))
+        #expect(personalMulti.contains("逐题标记项目关联"))
+        #expect(personalMulti.contains("OrderFlow"))
+        #expect(personalMulti.contains("AgentHub"))
         #expect(personalMulti.contains("某厂后端"))
 
         let bulkMulti = try #require(store.externalBulkBankImportPrompt(
-            projectIDs: [qhID, naID], experienceIDs: [expID]
+            projectIDs: [ofID, ahID], experienceIDs: [expID]
         ))
-        #expect(bulkMulti.contains("QuotaHub"))
-        #expect(bulkMulti.contains("NexusAI"))
+        #expect(bulkMulti.contains("OrderFlow"))
+        #expect(bulkMulti.contains("AgentHub"))
         #expect(bulkMulti.contains("某厂后端"))
 
         #expect(!store.hasOutdatedImportTemplates)

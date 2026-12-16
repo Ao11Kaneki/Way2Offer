@@ -15,3 +15,7 @@
   - 仅在用户明确需要刷新安装包时，运行 `./macos/scripts/package-macos.sh` 生成 `macos/dist/Way2Offer-<version>.dmg`。
 - `web/`：独立自部署 Web 端（React 19 + Vite + Tailwind v4 前端 + Go 单二进制后端，支持 Docker 一键部署，不依赖 macOS 桌面端）。
 - 修改共享题库模板或榜单数据后，运行 `./scripts/sync-shared-assets.sh` 同步至 `web/`。
+- **多端同步联动约束**：凡新增或修改任何持久化数据结构/JSON 字段（工作区、题库、试卷、面试记录、背诵清单、JD、随手记、文档注册表等），必须同步联动更新同步板块：
+  1. 在 `web/backend/internal/syncproto/field_manifest.json` 分类登记所有新增字段与嵌套实体，并在 `syncproto` 编解码器（`*_codec*.go` / `*_apply*.go`）校验规范化；
+  2. 检查 `web/backend/internal/syncengine/` 中的冲突合并（`merge_*.go`）、题号/实体 ID 重写（`library_id_reconcile.go`）与物化逻辑；
+  3. 同步补齐 `manifest_test.go`、`SyncM0*FieldAuditTests.swift` 及往返测试，并运行 `./macos/scripts/rebuild-local.sh` 重新打包内嵌到 macOS 应用中的 `way2offer-sync-helper`。

@@ -43,16 +43,23 @@ func (s *Server) respondAIProfiles(w http.ResponseWriter) {
 }
 
 func (s *Server) activeAIProfileAndKey() (ai.Profile, string, error) {
+	return s.aiProfileAndKey("")
+}
+
+func (s *Server) aiProfileAndKey(id string) (ai.Profile, string, error) {
 	doc, err := s.store.LoadAIProfiles()
 	if err != nil {
 		return ai.Profile{}, "", err
 	}
 	var chosen *ai.Profile
 	for i := range doc.Profiles {
-		if doc.Profiles[i].ID == doc.ActiveID {
+		if doc.Profiles[i].ID == id || (id == "" && doc.Profiles[i].ID == doc.ActiveID) {
 			chosen = &doc.Profiles[i]
 			break
 		}
+	}
+	if chosen == nil && id != "" {
+		return ai.Profile{}, "", errMsg("本场使用的模型配置已移除，请检查设置")
 	}
 	if chosen == nil && len(doc.Profiles) > 0 {
 		chosen = &doc.Profiles[0]

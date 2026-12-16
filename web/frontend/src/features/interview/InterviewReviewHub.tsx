@@ -1,3 +1,4 @@
+import { bankReport, copyText, downloadMarkdown, exportPlan, freeReport, studyText } from './interviewExport'
 import { useMemo, useState } from 'react'
 import {
   Check,
@@ -10,6 +11,7 @@ import {
   Play,
   RotateCcw,
   Trash2,
+  TriangleAlert,
   XCircle,
 } from 'lucide-react'
 import { DQButton, DQCard, DQIconButton, DQSegmented } from '@/components/dq'
@@ -30,9 +32,33 @@ import { useInterviewStore } from '@/stores/useInterviewStore'
 import { useLibraryStore } from '@/stores/useLibraryStore'
 
 type HistoryRow =
-  | { key: string; kind: 'bank'; createdAt: string; title: string; subtitle: string; badge: string; data: BankSession }
-  | { key: string; kind: 'free'; createdAt: string; title: string; subtitle: string; badge: string; data: FreeSession }
-  | { key: string; kind: 'mem'; createdAt: string; title: string; subtitle: string; badge: string; data: MemorizationList }
+  | {
+      key: string
+      kind: 'bank'
+      createdAt: string
+      title: string
+      subtitle: string
+      badge: string
+      data: BankSession
+    }
+  | {
+      key: string
+      kind: 'free'
+      createdAt: string
+      title: string
+      subtitle: string
+      badge: string
+      data: FreeSession
+    }
+  | {
+      key: string
+      kind: 'mem'
+      createdAt: string
+      title: string
+      subtitle: string
+      badge: string
+      data: MemorizationList
+    }
 
 export function InterviewReviewHub() {
   const overview = useInterviewStore((s) => s.overview)
@@ -52,7 +78,7 @@ export function InterviewReviewHub() {
           onChange={setReviewSubTab}
           options={[
             { value: 'records', title: '历史场次' },
-            { value: 'review', title: `到期与薄弱 (${attentionCount})` },
+            { value: 'review', title: attentionCount > 0 ? `到期与薄弱 (${attentionCount})` : '到期与薄弱' },
           ]}
         />
         {reviewSubTab === 'records' && (
@@ -108,13 +134,14 @@ function HistoryRecordsSplit() {
       })
     }
     for (const m of overview.memorizations) {
+      const isJD = m.source_mode === 'jd'
       out.push({
         key: `mem:${m.memorization_id}`,
         kind: 'mem',
         createdAt: m.created_at || m.day,
-        title: `${m.role} 背诵清单`,
-        subtitle: `${(m.questions ?? []).length} 题 · ${m.day}`,
-        badge: '背诵',
+        title: isJD ? m.jd_title || `${m.role} JD 试卷` : `${m.role} 背诵清单`,
+        subtitle: isJD ? `${(m.questions ?? []).length} 题 · JD 专项` : `${(m.questions ?? []).length} 题 · ${m.day}`,
+        badge: isJD ? 'JD 背诵' : '背诵',
         data: m,
       })
     }
@@ -132,9 +159,9 @@ function HistoryRecordsSplit() {
   }
 
   return (
-    <div className="grid h-full grid-cols-1 gap-3 md:grid-cols-[220px_1fr]">
+    <div className="grid h-full grid-cols-1 grid-rows-[minmax(80px,24%)_minmax(0,1fr)] gap-4 md:grid-rows-1 md:grid-cols-[212px_minmax(0,1fr)]">
       {/* Left History List */}
-      <DQCard className="min-h-0 overflow-y-auto p-2 space-y-1">
+      <div className="min-h-0 overflow-y-auto space-y-1">
         {rows.map((row) => {
           const selected = row.key === activeRow?.key
           const ts = row.createdAt.replace('T', ' ').slice(0, 16)
@@ -166,10 +193,10 @@ function HistoryRecordsSplit() {
             </button>
           )
         })}
-      </DQCard>
+      </div>
 
       {/* Right Detail Pane */}
-      <DQCard className="min-h-0 overflow-y-auto p-5">
+      <div key={activeRow?.key} className="min-h-0 overflow-y-auto break-words pr-2">
         {activeRow?.kind === 'bank' && (
           <BankSessionReview
             session={activeRow.data}
@@ -196,8 +223,21 @@ function HistoryRecordsSplit() {
             }
           />
         )}
-      </DQCard>
+      </div>
     </div>
+  )
+}
+
+function ReportActions({ name, make }: { name: string; make: () => string }) {
+  return (
+    <>
+      <DQIconButton title="复制内容" onClick={() => void copyText(make())}>
+        <Copy className="size-4" />
+      </DQIconButton>
+      <DQIconButton title="导出 Markdown" onClick={() => downloadMarkdown(name, make())}>
+        <Download className="size-4" />
+      </DQIconButton>
+    </>
   )
 }
 
@@ -223,13 +263,22 @@ function BankSessionReview({
             {avg !== null ? ` · 均分 ${avg} 分` : ''}
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {session.status === 'finished' && (
+            <ReportActions name={session.role + ' · 面试复盘'} make={() => bankReport(session)} />
+          )}
+          <DQButton onClick={() => exportPlan(session)}>导出背诵清单</DQButton>
           {session.status === 'active' && (
             <DQButton prominent icon={<Play className="h-3.5 w-3.5" />} onClick={onResume}>
               继续面试
             </DQButton>
           )}
-          <DQIconButton onClick={onDelete} title="删除记录">
+          <DQIconButton
+            onClick={() => {
+              if (window.confirm('确定删除这条记录？此操作无法撤销。')) onDelete()
+            }}
+            title="删除记录"
+          >
             <Trash2 className="h-4 w-4 text-dq-danger" />
           </DQIconButton>
         </div>
@@ -250,7 +299,9 @@ function BankSessionReview({
                 <span className="dq-tabular rounded-full bg-dq-soft px-2 py-0.5 text-[11px] font-semibold text-dq-accent">
                   Q{String(idx + 1).padStart(2, '0')}
                 </span>
-                <span className="text-[11.5px] text-dq-secondary">{ev.section} · {ev.topic}</span>
+                <span className="text-[11.5px] text-dq-secondary">
+                  {ev.section} · {ev.topic}
+                </span>
               </div>
               {typeof ev.score === 'number' && (
                 <span
@@ -280,9 +331,7 @@ function BankSessionReview({
               </div>
             )}
             {(ev.missed ?? []).length > 0 && (
-              <div className="text-[12px] text-dq-danger">
-                遗漏点：{(ev.missed ?? []).join('；')}
-              </div>
+              <div className="text-[12px] text-dq-danger">遗漏点：{(ev.missed ?? []).join('；')}</div>
             )}
             {ev.improved && (
               <div className="rounded-[8px] bg-dq-soft/50 p-2.5 text-[12.5px] text-dq-ink">
@@ -290,19 +339,32 @@ function BankSessionReview({
                 {ev.improved}
               </div>
             )}
-            {(ev.reference_snapshot?.answer || ev.reference_answer) && (
+            {((ev.section === '追问' && ev.reference_answer) ||
+              ev.reference_snapshot?.answer ||
+              ev.reference_answer) && (
               <div>
                 <button
                   type="button"
                   onClick={() => setOpenRefs((m) => ({ ...m, [ev.event_id]: !m[ev.event_id] }))}
                   className="inline-flex items-center gap-1 text-[11.5px] font-medium text-dq-secondary hover:text-dq-accent cursor-pointer"
                 >
-                  {openRefs[ev.event_id] ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                  参考答案与边界
+                  {openRefs[ev.event_id] ? (
+                    <ChevronDown className="h-3 w-3" />
+                  ) : (
+                    <ChevronRight className="h-3 w-3" />
+                  )}
+                  {ev.section === '追问' && ev.reference_answer ? '追问参考答案' : '参考答案与边界'}
                 </button>
                 {openRefs[ev.event_id] && (
                   <div className="mt-2 rounded-[8px] border border-dq-line bg-dq-surface p-3">
-                    <MarkdownRenderer markdown={ev.reference_snapshot?.answer || ev.reference_answer || ''} compact />
+                    <MarkdownRenderer
+                      markdown={
+                        (ev.section === '追问' && ev.reference_answer
+                          ? ev.reference_answer
+                          : ev.reference_snapshot?.answer || ev.reference_answer) || ''
+                      }
+                      compact
+                    />
                   </div>
                 )}
               </div>
@@ -325,6 +387,7 @@ function FreeSessionReview({
 }) {
   const [rawOpen, setRawOpen] = useState(false)
   const sum = session.resultSummary
+  const passScore = useInterviewStore((s) => s.overview?.config.pass_score ?? 60)
 
   return (
     <div className="space-y-5">
@@ -342,41 +405,66 @@ function FreeSessionReview({
             {session.companyName ? `${session.companyName} · ${session.role}` : session.role}
           </h2>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <ReportActions name={session.role + ' · 自由面试'} make={() => freeReport(session)} />
           {session.active && (
             <DQButton prominent icon={<Play className="h-3.5 w-3.5" />} onClick={onResume}>
               继续面试
             </DQButton>
           )}
-          <DQIconButton onClick={onDelete} title="删除记录">
+          <DQIconButton
+            onClick={() => {
+              if (window.confirm('确定删除这条记录？此操作无法撤销。')) onDelete()
+            }}
+            title="删除记录"
+          >
             <Trash2 className="h-4 w-4 text-dq-danger" />
           </DQIconButton>
         </div>
       </div>
 
-      {/* Metrics Strip */}
+      {session.jobDescription && (
+        <details className="rounded-[10px] border border-dq-line bg-dq-surface p-3 text-[13px]">
+          <summary className="cursor-pointer">本场岗位 JD（{session.jobDescription.length} 字）</summary>
+          <p className="mt-2 whitespace-pre-wrap">{session.jobDescription}</p>
+        </details>
+      )}
       {sum && (
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          <MetricBox label="综合得分" value={sum.overallScore != null ? `${sum.overallScore}` : '—'} accent />
-          <MetricBox label="JD 匹配度" value={sum.jdMatchScore != null ? `${sum.jdMatchScore}` : '—'} />
-          <MetricBox label="录用倾向" value={sum.hireRecommendation || '—'} />
-          <MetricBox label="逐题复盘" value={`${(sum.questions ?? []).length} 题`} />
+        <div className="rounded-[12px] border border-dq-line bg-dq-surface p-4 space-y-3">
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            {[
+              ['综合得分', sum.overallScore, 'text-dq-accent'],
+              ['JD 匹配度', sum.jdMatchScore != null ? sum.jdMatchScore + '%' : null, 'text-dq-success'],
+              ['录用倾向', sum.hireRecommendation, 'text-dq-ink'],
+              ['逐题复盘', (sum.questions ?? []).length + ' 题', 'text-dq-ink'],
+              [
+                '薄弱题',
+                (sum.questions ?? []).filter((q) => q.score != null && q.score < passScore && !q.mastered).length +
+                  ' 题',
+                'text-dq-warning',
+              ],
+            ].map(
+              ([label, value, color]) =>
+                value != null && (
+                  <div key={label}>
+                    <div className="text-[11px] text-dq-secondary">{label}</div>
+                    <div className={'dq-tabular text-[20px] font-semibold ' + color}>{value}</div>
+                  </div>
+                ),
+            )}
+          </div>
+          {sum.summary && <p className="text-[13px] leading-relaxed whitespace-pre-wrap">{sum.summary}</p>}
         </div>
       )}
-
-      {sum?.summary && (
-        <div className="rounded-[10px] border border-dq-accent/20 bg-dq-soft/55 p-3.5 text-[13px] leading-relaxed text-dq-ink">
-          {sum.summary}
-        </div>
-      )}
-
       {((sum?.jdMatchedHighlights ?? []).length > 0 || (sum?.jdGapItems ?? []).length > 0) && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {(sum?.jdMatchedHighlights ?? []).length > 0 && (
             <div className="rounded-[10px] border border-dq-success/25 bg-dq-success/8 p-3 space-y-1">
               <div className="text-[11.5px] font-semibold text-dq-success">JD 契合亮点</div>
               {(sum?.jdMatchedHighlights ?? []).map((x, i) => (
-                <div key={i} className="text-[12.5px] text-dq-ink">· {x}</div>
+                <div key={i} className="text-[12.5px] text-dq-ink">
+                  · {x}
+                </div>
               ))}
             </div>
           )}
@@ -384,7 +472,9 @@ function FreeSessionReview({
             <div className="rounded-[10px] border border-dq-warning/25 bg-dq-warning/10 p-3 space-y-1">
               <div className="text-[11.5px] font-semibold text-dq-warning">JD 能力缺口</div>
               {(sum?.jdGapItems ?? []).map((x, i) => (
-                <div key={i} className="text-[12.5px] text-dq-ink">· {x}</div>
+                <div key={i} className="text-[12.5px] text-dq-ink">
+                  · {x}
+                </div>
               ))}
             </div>
           )}
@@ -431,6 +521,14 @@ function FreeSessionReview({
 
 function FreeQuestionCard({ review, index }: { review: FreeQuestionReview; index: number }) {
   const showToast = useAppStore((s) => s.showToast)
+  const followUpItems =
+    review.followUpAnswers && review.followUpAnswers.length > 0
+      ? review.followUpAnswers
+      : (review.followUps ?? []).map((question) => ({ question, answer: '' }))
+  const answeredFollowUps = followUpItems
+    .map((item, idx) => ({ ...item, idx }))
+    .filter((item) => item.answer.trim().length > 0)
+
   return (
     <div className="space-y-2 rounded-[10px] border border-dq-line bg-dq-canvas/55 p-3.5">
       <div className="flex items-center justify-between gap-2">
@@ -438,7 +536,7 @@ function FreeQuestionCard({ review, index }: { review: FreeQuestionReview; index
           <span className="dq-tabular rounded-full bg-dq-soft px-2 py-0.5 text-[11px] font-semibold text-dq-accent">
             {String(index).padStart(2, '0')}
           </span>
-          <span className="truncate text-[14px] font-semibold text-dq-ink">{review.title}</span>
+          <span className="break-words text-[14px] font-semibold text-dq-ink">{review.title}</span>
           {review.topic && (
             <span className="shrink-0 rounded-full bg-dq-surface px-2 py-0.5 text-[10.5px] text-dq-secondary">
               {review.topic}
@@ -460,13 +558,21 @@ function FreeQuestionCard({ review, index }: { review: FreeQuestionReview; index
         )}
       </div>
 
-      {review.askedQuestion && (
-        <div className="text-[12.5px] text-dq-secondary">提问：{review.askedQuestion}</div>
-      )}
+      {review.askedQuestion && <div className="text-[12.5px] text-dq-secondary">提问：{review.askedQuestion}</div>}
+      {followUpItems.map((item, i) => (
+        <div key={i} className="text-[12.5px] text-dq-secondary">
+          追问 {i + 1} · {item.question}
+        </div>
+      ))}
+      {review.answerSummary && <p className="text-[13px]">{review.answerSummary}</p>}
+      {review.improved && <p className="text-[13px] text-dq-accent">{review.improved}</p>}
       {(review.coveredPoints ?? []).length > 0 && (
         <div className="flex flex-wrap gap-1.5 text-[11.5px]">
           {(review.coveredPoints ?? []).map((p, i) => (
-            <span key={i} className="inline-flex items-center gap-1 rounded-full bg-dq-success/12 px-2 py-0.5 text-dq-success">
+            <span
+              key={i}
+              className="inline-flex items-center gap-1 rounded-full bg-dq-success/12 px-2 py-0.5 text-dq-success"
+            >
               <Check className="h-3 w-3" /> {p}
             </span>
           ))}
@@ -475,27 +581,62 @@ function FreeQuestionCard({ review, index }: { review: FreeQuestionReview; index
       {(review.missed ?? []).length > 0 && (
         <div className="flex flex-wrap gap-1.5 text-[11.5px]">
           {(review.missed ?? []).map((p, i) => (
-            <span key={i} className="inline-flex items-center gap-1 rounded-full bg-dq-danger/12 px-2 py-0.5 text-dq-danger">
+            <span
+              key={i}
+              className="inline-flex items-center gap-1 rounded-full bg-dq-danger/12 px-2 py-0.5 text-dq-danger"
+            >
               <XCircle className="h-3 w-3" /> {p}
             </span>
           ))}
         </div>
       )}
       {review.feedback && <div className="text-[12.5px] text-dq-ink">{review.feedback}</div>}
-      {review.referenceAnswer && (
-        <div className="rounded-[8px] bg-dq-surface p-2.5 space-y-1">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-dq-accent">标准参考答案</span>
-            <DQIconButton
-              onClick={async () => {
-                await navigator.clipboard.writeText(review.referenceAnswer || '')
-                showToast('已复制参考答案', 'success')
-              }}
-            >
-              <Copy className="h-3 w-3" />
-            </DQIconButton>
-          </div>
-          <p className="text-[12.5px] leading-relaxed text-dq-ink whitespace-pre-wrap">{review.referenceAnswer}</p>
+      {(review.referenceAnswer || answeredFollowUps.length > 0) && (
+        <div className="rounded-[8px] bg-dq-surface p-2.5 space-y-2.5">
+          {review.referenceAnswer && (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-dq-accent">
+                  {answeredFollowUps.length > 0 ? '主问题标准参考答案' : '标准参考答案'}
+                </span>
+                <DQIconButton
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(review.referenceAnswer || '')
+                    showToast('已复制参考答案', 'success')
+                  }}
+                >
+                  <Copy className="h-3 w-3" />
+                </DQIconButton>
+              </div>
+              <MarkdownRenderer markdown={review.referenceAnswer} compact />
+            </div>
+          )}
+          {answeredFollowUps.length > 0 && (
+            <div className={review.referenceAnswer ? 'border-t border-dq-line pt-2.5 space-y-2' : 'space-y-2'}>
+              <span className="block text-[11px] font-semibold text-dq-accent">追问标准参考答案</span>
+              {answeredFollowUps.map((fu) => (
+                <div
+                  key={fu.idx}
+                  className="rounded-[7px] border border-dq-line/80 bg-dq-canvas/70 p-2 space-y-1"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[12px] font-semibold text-dq-ink">
+                      追问 {fu.idx + 1} · {fu.question}
+                    </span>
+                    <DQIconButton
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(fu.answer)
+                        showToast('已复制追问参考答案', 'success')
+                      }}
+                    >
+                      <Copy className="h-3 w-3" />
+                    </DQIconButton>
+                  </div>
+                  <MarkdownRenderer markdown={fu.answer} compact />
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -503,42 +644,93 @@ function FreeQuestionCard({ review, index }: { review: FreeQuestionReview; index
 }
 
 function MemorizationListReview({ list, onDelete }: { list: MemorizationList; onDelete: () => void }) {
+  const isJD = list.source_mode === 'jd'
+  const heading = list.title || (isJD ? `${list.jd_title || list.role} · JD 背诵试卷` : '当日背诵清单')
+  const matches = list.jd_matches ?? {}
   return (
     <div className="space-y-5">
       <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2 className="text-[22px] font-medium text-dq-ink">当日背诵清单</h2>
-          <div className="dq-tabular mt-1 text-[12px] text-dq-secondary">
-            {list.day} · {list.role} · 共 {(list.questions ?? []).length} 题
-          </div>
+        <h2 className="text-[22px] font-medium text-dq-ink">{heading}</h2>
+        <div className="flex gap-2">
+          <ReportActions
+            name={isJD ? `${list.day} · ${list.jd_title || list.role} · JD背诵试卷` : list.day + ' · 背诵清单'}
+            make={() =>
+              studyText(
+                isJD ? `${list.day} · ${heading}` : list.day + ' · ' + list.role,
+                list.questions,
+                list.reviews,
+                isJD
+                  ? {
+                      summary: list.jd_summary,
+                      requirements: list.jd_requirements,
+                      gaps: list.jd_gaps,
+                      matches: list.jd_matches,
+                    }
+                  : undefined,
+              )
+            }
+          />
+          <DQIconButton
+            onClick={() => {
+              if (window.confirm('确定删除这条记录？此操作无法撤销。')) onDelete()
+            }}
+            title="删除背诵清单"
+          >
+            <Trash2 className="h-4 w-4 text-dq-danger" />
+          </DQIconButton>
         </div>
-        <DQIconButton onClick={onDelete} title="删除背诵清单">
-          <Trash2 className="h-4 w-4 text-dq-danger" />
-        </DQIconButton>
       </div>
 
-      <div className="divide-y divide-dq-line">
-        {(list.questions ?? []).map((q, i) => (
-          <div key={q.id || i} className="py-5 first:pt-0 space-y-2.5">
-            <div className="text-[11px] font-medium text-dq-accent">
-              {String(i + 1).padStart(2, '0')} · {questionDisplayID(q)} · {q.section} · {q.topic || '未分类'}
+      {isJD && (list.jd_summary || list.jd_requirements?.length || list.jd_gaps?.length) && (
+        <DQCard radius={10} className="space-y-2 p-3 text-[12px]">
+          {list.jd_summary && <div className="text-[13px] text-dq-ink">{list.jd_summary}</div>}
+          {!!list.jd_requirements?.length && (
+            <div className="text-dq-secondary">JD 核心考察：{list.jd_requirements.join(' · ')}</div>
+          )}
+          {!!list.jd_gaps?.length && (
+            <div className="flex items-start gap-1.5 text-dq-secondary">
+              <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-dq-warning" />
+              <span>知识库未覆盖盲区（未凑数）：{list.jd_gaps.join('、')}</span>
             </div>
-            <h3 className="text-[16px] font-medium text-dq-ink">{q.title}</h3>
-            {q.section === '算法' ? (
-              <AlgorithmNotesSection question={q} readOnly />
-            ) : (
-              <>
-                {q.answer && <MarkdownRenderer markdown={q.answer} compact />}
-                {questionFollowups(q).map((f, fi) => (
-                  <div key={fi} className="rounded-[9px] bg-dq-canvas p-3 text-[12.5px]">
-                    <div className="font-semibold text-dq-accent">追问 {fi + 1} · {f.q}</div>
-                    {f.a && <p className="mt-1 text-dq-ink whitespace-pre-wrap">{f.a}</p>}
-                  </div>
-                ))}
-              </>
-            )}
-          </div>
-        ))}
+          )}
+        </DQCard>
+      )}
+
+      <div className="divide-y divide-dq-line">
+        {(list.questions ?? []).map((q, i) => {
+          const match = matches[q.id]
+          return (
+            <div key={q.id || i} className="py-5 first:pt-0 space-y-2.5">
+              <div className="text-[11px] font-medium text-dq-accent">
+                {String(i + 1).padStart(2, '0')} · {questionDisplayID(q)} · {q.section} · {q.topic || '未分类'}
+              </div>
+              <h3 className="text-[16px] font-medium text-dq-ink">{q.title}</h3>
+              {match && (
+                <div className="rounded-[8px] bg-dq-soft/75 px-2.5 py-1.5 text-[11.5px] text-dq-accent">
+                  相关性 {match.score} · {match.requirement ? `命中「${match.requirement}」 · ` : ''}
+                  {match.reason}
+                </div>
+              )}
+              {q.section === '算法' ? (
+                <AlgorithmNotesSection question={q} readOnly />
+              ) : (
+                <>
+                  {(q.memorization_answer || q.answer) && (
+                    <MarkdownRenderer markdown={q.memorization_answer || q.answer || ''} compact />
+                  )}
+                  {questionFollowups(q).map((f, fi) => (
+                    <div key={fi} className="rounded-[9px] bg-dq-canvas p-3 text-[12.5px]">
+                      <div className="font-semibold text-dq-accent">
+                        追问 {fi + 1} · {f.q}
+                      </div>
+                      {f.a && <p className="mt-1 text-dq-ink whitespace-pre-wrap">{f.a}</p>}
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+          )
+        })}
       </div>
     </div>
   )
@@ -629,7 +821,9 @@ function DueAndWeakPanel() {
                       <span className={`font-mono text-[10.5px] ${sel ? 'text-white/80' : 'text-dq-accent'}`}>
                         {d.displayID}
                       </span>
-                      <span className={`dq-tabular text-[11px] font-semibold ${sel ? 'text-white' : d.lastScore < passScore ? 'text-dq-warning' : 'text-dq-secondary'}`}>
+                      <span
+                        className={`dq-tabular text-[11px] font-semibold ${sel ? 'text-white' : d.lastScore < passScore ? 'text-dq-warning' : 'text-dq-secondary'}`}
+                      >
                         {d.lastScore} 分
                       </span>
                     </div>
@@ -656,10 +850,14 @@ function DueAndWeakPanel() {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className={`rounded-full px-1.5 py-[1px] text-[10px] font-medium ${sel ? 'bg-white/20 text-white' : 'bg-dq-soft text-dq-accent'}`}>
+                    <span
+                      className={`rounded-full px-1.5 py-[1px] text-[10px] font-medium ${sel ? 'bg-white/20 text-white' : 'bg-dq-soft text-dq-accent'}`}
+                    >
                       {w.source === 'bank' ? '题库' : w.source === 'external' ? '外部 AI' : '自由 AI'}
                     </span>
-                    <span className={`dq-tabular text-[11px] font-semibold ${sel ? 'text-white' : 'text-dq-warning'}`}>
+                    <span
+                      className={`dq-tabular text-[11px] font-semibold ${sel ? 'text-white' : 'text-dq-warning'}`}
+                    >
                       {w.score} 分
                     </span>
                   </div>
@@ -679,7 +877,9 @@ function DueAndWeakPanel() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-[12px] text-dq-secondary">
                   <Clock className="h-3.5 w-3.5 text-dq-accent" />
-                  <span>到期日 {activeDue.dueDate} · 练过 {activeDue.attempts} 次 · 均分 {activeDue.average}</span>
+                  <span>
+                    到期日 {activeDue.dueDate} · 练过 {activeDue.attempts} 次 · 均分 {activeDue.average}
+                  </span>
                 </div>
                 <DQButton prominent onClick={() => void startReviewSession([activeDue.questionID])}>
                   复述这题
@@ -761,7 +961,9 @@ function MetricBox({
 }) {
   return (
     <div className="rounded-[12px] border border-dq-line bg-dq-surface px-4 py-3 shadow-[var(--dq-card-shadow)]">
-      <div className={`dq-tabular font-semibold leading-tight ${large ? 'text-[26px]' : 'text-[20px]'} ${accent ? 'text-dq-accent' : 'text-dq-ink'}`}>
+      <div
+        className={`dq-tabular font-semibold leading-tight ${large ? 'text-[26px]' : 'text-[20px]'} ${accent ? 'text-dq-accent' : 'text-dq-ink'}`}
+      >
         {value}
       </div>
       <div className="mt-1 whitespace-nowrap text-[11.5px] text-dq-secondary">{label}</div>

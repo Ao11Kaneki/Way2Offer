@@ -128,12 +128,38 @@ private extension FreeAIInterviewReceiptParser {
         }
     }
 
+    struct ReceiptFollowUpItem: Decodable {
+        var question: String?
+        var answer: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case question, q, answer, a
+            case referenceAnswer = "reference_answer"
+        }
+
+        init(from decoder: Decoder) throws {
+            if let single = try? decoder.singleValueContainer(),
+               let text = try? single.decode(String.self) {
+                self.question = text
+                self.answer = nil
+                return
+            }
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.question = (try? c.decodeIfPresent(String.self, forKey: .question))
+                ?? (try? c.decodeIfPresent(String.self, forKey: .q))
+            self.answer = (try? c.decodeIfPresent(String.self, forKey: .answer))
+                ?? (try? c.decodeIfPresent(String.self, forKey: .referenceAnswer))
+                ?? (try? c.decodeIfPresent(String.self, forKey: .a))
+        }
+    }
+
     struct ReceiptQuestion: Decodable {
         var title: String?
         var topic: String?
         var score: Double?
         var askedQuestion: String?
-        var followUps: [String]?
+        var followUps: [ReceiptFollowUpItem]?
+        var followUpAnswers: [ReceiptFollowUpItem]?
         var covered: [String]?
         var answerSummary: String?
         var feedback: String?
@@ -145,6 +171,7 @@ private extension FreeAIInterviewReceiptParser {
             case title, topic, score, covered, feedback, missed, improved
             case askedQuestion = "asked_question"
             case followUps = "follow_ups"
+            case followUpAnswers = "follow_up_answers"
             case answerSummary = "answer_summary"
             case referenceAnswer = "reference_answer"
         }
@@ -215,13 +242,15 @@ private extension FreeAIInterviewReceiptParser {
                 let scaled = looksLikeTenScale ? Int((val * 10).rounded()) : Int(val.rounded())
                 return (0...100).contains(scaled) ? scaled : nil
             }
+            let (fups, fupAnswers) = normalizeFollowUps(rawFollowUps: item.followUps, rawAnswers: item.followUpAnswers)
             return FreeAIInterviewQuestionReview(
                 id: "q-\(idx + 1)",
                 title: title,
                 topic: cleanString(item.topic),
                 score: score,
                 askedQuestion: cleanString(item.askedQuestion),
-                followUps: cleanList(item.followUps),
+                followUps: fups,
+                followUpAnswers: fupAnswers,
                 coveredPoints: cleanList(item.covered),
                 answerSummary: cleanString(item.answerSummary),
                 feedback: cleanString(item.feedback),
@@ -231,6 +260,41 @@ private extension FreeAIInterviewReceiptParser {
             )
         }
         return items.isEmpty ? nil : items
+    }
+
+    static func normalizeFollowUps(
+        rawFollowUps: [ReceiptFollowUpItem]?,
+        rawAnswers: [ReceiptFollowUpItem]?
+    ) -> ([String]?, [FreeAIInterviewFollowUpAnswer]?) {
+        var paired: [FreeAIInterviewFollowUpAnswer] = []
+        if let rawFollowUps {
+            for item in rawFollowUps {
+                guard let q = cleanString(item.question) else { continue }
+                paired.append(FreeAIInterviewFollowUpAnswer(question: q, answer: cleanString(item.answer) ?? ""))
+            }
+        }
+        if let rawAnswers {
+            for (idx, item) in rawAnswers.enumerated() {
+                if let ans = cleanString(item.answer) {
+                    let q = cleanString(item.question)
+                    if let q, let hit = paired.firstIndex(where: { $0.question == q }) {
+                        if paired[hit].answer.isEmpty { paired[hit].answer = ans }
+                    } else if let q {
+                        paired.append(FreeAIInterviewFollowUpAnswer(question: q, answer: ans))
+                    } else if idx < paired.count {
+                        if paired[idx].answer.isEmpty { paired[idx].answer = ans }
+                    }
+                } else if let plainAns = cleanString(item.question), idx < paired.count {
+                    // Legacy/compact array of plain answer strings zipped by index with follow_ups.
+                    if paired[idx].answer.isEmpty { paired[idx].answer = plainAns }
+                }
+            }
+        }
+        let limited = Array(paired.prefix(8))
+        guard !limited.isEmpty else { return (nil, nil) }
+        let questions = limited.map(\.question)
+        let hasAnyAnswer = limited.contains { !$0.answer.isEmpty }
+        return (questions, hasAnyAnswer ? limited : nil)
     }
 
     static func normalizedWeakNotes(from raw: [ReceiptWeakNote]?) -> [FreeAIInterviewWeakNote]? {

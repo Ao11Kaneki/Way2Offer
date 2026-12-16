@@ -111,7 +111,7 @@ func Export(store *storage.Store, opts Options, appVersion string) ([]byte, Mani
 	err := store.WithReadLock(func() error {
 		if opts.IncludeWorkspace {
 			if raw, err := os.ReadFile(store.WorkspacePath()); err == nil && len(raw) > 0 {
-				files["workspace/workspace.json"] = raw
+				files["workspace/workspace.json"] = encodeWorkspaceForSwift(raw)
 				scopes = append(scopes, "workspace")
 			}
 		}
@@ -354,4 +354,48 @@ func encodeZIP(files map[string][]byte) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// encodeWorkspaceForSwift converts JSON object fields `legacyCredit` and `optionCompleted`
+// to Swift Codable's flat alternating array format ([uuid, int, ...]) so exported .w2obackup
+// files import cleanly on macOS as well as Web.
+func encodeWorkspaceForSwift(raw []byte) []byte {
+	var doc any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return raw
+	}
+	convertUUIDDictsToSwiftArrays(doc)
+	encoded, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return raw
+	}
+	return append(encoded, '\n')
+}
+
+func convertUUIDDictsToSwiftArrays(v any) {
+	switch node := v.(type) {
+	case map[string]any:
+		for k, val := range node {
+			if k == "legacyCredit" || k == "optionCompleted" {
+				if m, ok := val.(map[string]any); ok {
+					keys := make([]string, 0, len(m))
+					for mk := range m {
+						keys = append(keys, mk)
+					}
+					sort.Strings(keys)
+					flat := make([]any, 0, len(keys)*2)
+					for _, mk := range keys {
+						flat = append(flat, mk, m[mk])
+					}
+					node[k] = flat
+					continue
+				}
+			}
+			convertUUIDDictsToSwiftArrays(val)
+		}
+	case []any:
+		for _, item := range node {
+			convertUUIDDictsToSwiftArrays(item)
+		}
+	}
 }

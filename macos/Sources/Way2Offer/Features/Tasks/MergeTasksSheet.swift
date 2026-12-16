@@ -261,7 +261,7 @@ struct MergeTasksSheet: View {
                 allowCombined: mergedOptionsCandidate != nil
             )
             HStack {
-                Text(store.text("启用内部选项（多种执行方式共用进度）", "Enable task options (share progress across modes)"))
+                Text(store.text("启用内部选项", "Enable task options"))
                     .font(.system(size: 12, weight: .medium))
                 Spacer(minLength: 6)
                 Toggle(store.text("内部选项", "Task options"), isOn: $draft.optionsEnabled)

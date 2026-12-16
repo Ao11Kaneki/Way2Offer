@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { ChevronDown, ChevronUp, Sparkles, Trash2, X } from 'lucide-react'
 import { quickNoteDisplayTitle } from '@/lib/libraryTypes'
 import { useQuickNotesStore, type FloatingNoteWindow } from '@/stores/useQuickNotesStore'
@@ -6,6 +6,14 @@ import { useQuickNotesStore, type FloatingNoteWindow } from '@/stores/useQuickNo
 export function QuickNoteFloatingHost() {
   const floatingWindows = useQuickNotesStore((s) => s.floatingWindows)
   const notes = useQuickNotesStore((s) => s.notes)
+  const clampAllFloating = useQuickNotesStore((s) => s.clampAllFloating)
+
+  useEffect(() => {
+    clampAllFloating()
+    const onResize = () => clampAllFloating()
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [clampAllFloating])
 
   if (floatingWindows.length === 0) return null
 
@@ -22,7 +30,9 @@ export function QuickNoteFloatingHost() {
 
 function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
   const note = useQuickNotesStore((s) => s.notes.find((n) => n.id === win.noteId))
+  const saveStatus = useQuickNotesStore((s) => s.saveStatus[win.noteId])
   const updateNote = useQuickNotesStore((s) => s.updateNoteLocalAndSave)
+  const retrySaveNote = useQuickNotesStore((s) => s.retrySaveNote)
   const deleteNote = useQuickNotesStore((s) => s.deleteNote)
   const closeFloating = useQuickNotesStore((s) => s.closeFloating)
   const focusFloating = useQuickNotesStore((s) => s.focusFloating)
@@ -32,27 +42,29 @@ function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
 
   if (!note) return null
 
-  const startDrag = (e: React.MouseEvent) => {
+  const startDrag = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('button')) return
     e.preventDefault()
     focusFloating(win.noteId)
     dragRef.current = { sx: e.clientX, sy: e.clientY, ox: win.x, oy: win.y }
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
       if (!dragRef.current) return
-      const nx = Math.max(8, Math.min(window.innerWidth - 160, dragRef.current.ox + (ev.clientX - dragRef.current.sx)))
-      const ny = Math.max(8, Math.min(window.innerHeight - 48, dragRef.current.oy + (ev.clientY - dragRef.current.sy)))
+      const nx = dragRef.current.ox + (ev.clientX - dragRef.current.sx)
+      const ny = dragRef.current.oy + (ev.clientY - dragRef.current.sy)
       updateFloating(win.noteId, { x: nx, y: ny })
     }
     const onUp = () => {
       dragRef.current = null
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
     }
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
   }
 
-  const startResize = (e: React.MouseEvent) => {
+  const startResize = (e: React.PointerEvent) => {
     e.preventDefault()
     e.stopPropagation()
     focusFloating(win.noteId)
@@ -60,36 +72,40 @@ function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
     const sy = e.clientY
     const sw = win.width
     const sh = win.height
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
       updateFloating(win.noteId, {
-        width: Math.max(320, Math.min(720, sw + (ev.clientX - sx))),
-        height: Math.max(260, Math.min(700, sh + (ev.clientY - sy))),
+        width: Math.max(260, Math.min(720, sw + (ev.clientX - sx))),
+        height: Math.max(220, Math.min(700, sh + (ev.clientY - sy))),
       })
     }
     const onUp = () => {
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
     }
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
   }
 
   return (
     <div
-      onMouseDown={() => focusFloating(win.noteId)}
+      onPointerDown={() => focusFloating(win.noteId)}
       style={{
         left: win.x,
         top: win.y,
-        width: win.collapsed ? Math.max(260, Math.min(win.width, 320)) : win.width,
+        width: win.collapsed ? Math.min(Math.max(220, Math.min(win.width, 320)), window.innerWidth - 16) : win.width,
         height: win.collapsed ? 40 : win.height,
+        maxWidth: 'calc(100vw - 16px)',
+        maxHeight: 'calc(100dvh - 16px)',
         zIndex: win.zIndex,
       }}
       className="fixed flex flex-col overflow-hidden rounded-[12px] border border-dq-line bg-dq-surface shadow-[0_14px_38px_rgba(0,0,0,0.22)]"
     >
       {/* 40px Draggable Title Bar mirroring QuickNoteWindowManager.swift */}
       <div
-        onMouseDown={startDrag}
-        className="flex h-[40px] shrink-0 cursor-grab items-center justify-between gap-2 border-b border-dq-line bg-dq-canvas/80 px-2.5 active:cursor-grabbing select-none"
+        onPointerDown={startDrag}
+        className="flex h-[40px] shrink-0 touch-none cursor-grab items-center justify-between gap-2 border-b border-dq-line bg-dq-canvas/80 px-2.5 active:cursor-grabbing select-none"
       >
         <div className="flex min-w-0 items-center gap-1.5">
           <button
@@ -154,10 +170,18 @@ function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
             placeholder="随手记录灵感、面试问题或待核查知识点…"
             className="min-h-0 flex-1 resize-none bg-transparent px-3 py-2 text-[13px] leading-[1.6] text-dq-ink outline-none placeholder:text-dq-secondary/50"
           />
+          {saveStatus === 'error' && (
+            <div className="flex items-center justify-between border-t border-dq-line bg-dq-warning/10 px-3 py-1 text-[11px] text-dq-danger">
+              <span>保存失败</span>
+              <button type="button" onClick={() => void retrySaveNote(note.id)} className="hover:underline cursor-pointer">
+                重试
+              </button>
+            </div>
+          )}
           <div
-            onMouseDown={startResize}
+            onPointerDown={startResize}
             title="拖拽缩放"
-            className="absolute bottom-0 right-0 h-3.5 w-3.5 cursor-nwse-resize"
+            className="absolute bottom-0 right-0 h-4 w-4 touch-none cursor-nwse-resize"
           />
         </div>
       )}

@@ -148,6 +148,81 @@ func TestBackupExportInspectImportRoundTripAndSecurity(t *testing.T) {
 	if _, err := Inspect(badBuf.Bytes()); err == nil || !strings.Contains(err.Error(), "路径穿越") {
 		t.Fatalf("expected path traversal rejection, got %v", err)
 	}
+
+	// 6. macOS Swift Codable compatibility: [UUID: Int] encoded as flat alternating arrays
+	// (e.g. legacyCredit & optionCompleted) must import cleanly and re-export in Swift array form.
+	swiftWS := []byte(`{
+	  "version": 2,
+	  "language": "zh",
+	  "categories": [],
+	  "tasks": [
+	    {
+	      "id": "11111111-1111-1111-1111-111111111111",
+	      "title": "刷算法",
+	      "unit": "count",
+	      "target": 3,
+	      "daily": true,
+	      "scheduledDate": "2026-12-14T00:00:00+08:00",
+	      "createdAt": "2026-10-01T00:00:00+08:00",
+	      "completed": 2,
+	      "carryOver": 0,
+	      "optionCompleted": ["22222222-2222-2222-2222-222222222222", 2]
+	    }
+	  ],
+	  "leaves": [],
+	  "history": {"2026-10-13": "complete"},
+	  "currentDay": "2026-12-14T00:00:00+08:00",
+	  "dayRecords": {
+	    "2026-10-13": {
+	      "date": "2026-10-13T00:00:00+08:00",
+	      "tasks": [],
+	      "onLeave": false,
+	      "skipFreshQuota": false,
+	      "inferred": false,
+	      "legacyCredit": ["11111111-1111-1111-1111-111111111111", 5]
+	    }
+	  }
+	}`)
+	swiftStore, err := storage.New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.WriteFileAtomic(swiftStore.WorkspacePath(), swiftWS, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	swiftArchive, _, err := Export(swiftStore, Options{IncludeWorkspace: true}, "1.0.0")
+	if err != nil {
+		t.Fatalf("export swift workspace: %v", err)
+	}
+	importTarget, err := storage.New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Import(importTarget, swiftArchive, Options{IncludeWorkspace: true}, "1.0.0"); err != nil {
+		t.Fatalf("import swift [UUID: Int] array archive failed: %v", err)
+	}
+	restoredWS, err := importTarget.LoadWorkspace(now, loc)
+	if err != nil {
+		t.Fatalf("load restored swift workspace: %v", err)
+	}
+	if restoredWS.DayRecords["2026-10-13"].LegacyCredit["11111111-1111-1111-1111-111111111111"] != 5 {
+		t.Fatalf("expected legacyCredit=5, got %+v", restoredWS.DayRecords["2026-10-13"].LegacyCredit)
+	}
+	if len(restoredWS.Tasks) == 0 || restoredWS.Tasks[0].OptionCompleted["22222222-2222-2222-2222-222222222222"] != 2 {
+		t.Fatalf("expected optionCompleted=2, got %+v", restoredWS.Tasks)
+	}
+	// Re-export from Web must keep Swift alternating array format for macOS compatibility
+	reExportBytes, _, err := Export(importTarget, Options{IncludeWorkspace: true}, "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reFiles, _, err := readAndValidateArchive(reExportBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(reFiles["workspace/workspace.json"]), `"legacyCredit": [`) {
+		t.Fatalf("re-exported workspace.json should encode legacyCredit as Swift array:\n%s", string(reFiles["workspace/workspace.json"]))
+	}
 }
 
 func makeTamperedZIP(t *testing.T, orig []byte, targetName string, replacement []byte) []byte {

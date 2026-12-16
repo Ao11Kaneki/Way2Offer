@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -10,7 +11,7 @@ import (
 	"way2offer-web/internal/domain/quota"
 )
 
-func (s *Server) respondQuickNotes(w http.ResponseWriter, r *http.Request, doc library.QuickNoteDocument) {
+func (s *Server) respondQuickNotes(w http.ResponseWriter, r *http.Request, doc library.QuickNoteDocument, changed bool) {
 	loc := clientLocation(r)
 	todayKey := quota.DayKey(time.Now(), loc)
 	todayCount := 0
@@ -19,10 +20,15 @@ func (s *Server) respondQuickNotes(w http.ResponseWriter, r *http.Request, doc l
 			todayCount++
 		}
 	}
+	rev := s.events.CurrentRevision()
+	if changed {
+		rev = s.events.Publish([]string{"quick_notes"}, nil)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"notes":      doc.Notes,
 		"todayKey":   todayKey,
 		"todayCount": todayCount,
+		"revision":   strconv.FormatUint(rev, 10),
 	})
 }
 
@@ -32,7 +38,7 @@ func (s *Server) handleGetQuickNotes(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondQuickNotes(w, r, doc)
+	s.respondQuickNotes(w, r, doc, false)
 }
 
 func (s *Server) handleCreateQuickNote(w http.ResponseWriter, r *http.Request) {
@@ -51,14 +57,14 @@ func (s *Server) handleCreateQuickNote(w http.ResponseWriter, r *http.Request) {
 		dayKey = quota.DayKey(time.Now(), loc)
 	}
 	created := library.QuickNote{
-		ID:        quota.NewUUID(),
+		ID:        strings.ToLower(quota.NewUUID()),
 		Title:     req.Title,
 		Content:   req.Content,
 		DayKey:    dayKey,
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	doc, err := s.store.MutateQuickNotes(func(d *library.QuickNoteDocument) error {
+	doc, err := s.mutateQuickNotesSynced(func(d *library.QuickNoteDocument) error {
 		d.Notes = append([]library.QuickNote{created}, d.Notes...)
 		return nil
 	})
@@ -73,11 +79,13 @@ func (s *Server) handleCreateQuickNote(w http.ResponseWriter, r *http.Request) {
 			todayCount++
 		}
 	}
+	rev := s.events.Publish([]string{"quick_notes"}, []string{created.ID})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"note":       created,
 		"notes":      doc.Notes,
 		"todayKey":   todayKey,
 		"todayCount": todayCount,
+		"revision":   strconv.FormatUint(rev, 10),
 	})
 }
 
@@ -92,9 +100,9 @@ func (s *Server) handleUpdateQuickNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
-	doc, err := s.store.MutateQuickNotes(func(d *library.QuickNoteDocument) error {
+	doc, err := s.mutateQuickNotesSynced(func(d *library.QuickNoteDocument) error {
 		for i := range d.Notes {
-			if d.Notes[i].ID == id {
+			if strings.EqualFold(d.Notes[i].ID, id) {
 				changed := false
 				if req.Title != nil && d.Notes[i].Title != *req.Title {
 					d.Notes[i].Title = *req.Title
@@ -120,20 +128,20 @@ func (s *Server) handleUpdateQuickNote(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondQuickNotes(w, r, doc)
+	s.respondQuickNotes(w, r, doc, true)
 }
 
 func (s *Server) handleDeleteQuickNote(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	doc, err := s.store.MutateQuickNotes(func(d *library.QuickNoteDocument) error {
-		d.Notes = slices.DeleteFunc(d.Notes, func(n library.QuickNote) bool { return n.ID == id })
+	doc, err := s.mutateQuickNotesSynced(func(d *library.QuickNoteDocument) error {
+		d.Notes = slices.DeleteFunc(d.Notes, func(n library.QuickNote) bool { return strings.EqualFold(n.ID, id) })
 		return nil
 	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondQuickNotes(w, r, doc)
+	s.respondQuickNotes(w, r, doc, true)
 }
 
 func (s *Server) handleBatchDeleteQuickNotes(w http.ResponseWriter, r *http.Request) {
@@ -145,15 +153,15 @@ func (s *Server) handleBatchDeleteQuickNotes(w http.ResponseWriter, r *http.Requ
 	}
 	set := make(map[string]bool, len(req.IDs))
 	for _, id := range req.IDs {
-		set[id] = true
+		set[strings.ToLower(id)] = true
 	}
-	doc, err := s.store.MutateQuickNotes(func(d *library.QuickNoteDocument) error {
-		d.Notes = slices.DeleteFunc(d.Notes, func(n library.QuickNote) bool { return set[n.ID] })
+	doc, err := s.mutateQuickNotesSynced(func(d *library.QuickNoteDocument) error {
+		d.Notes = slices.DeleteFunc(d.Notes, func(n library.QuickNote) bool { return set[strings.ToLower(n.ID)] })
 		return nil
 	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondQuickNotes(w, r, doc)
+	s.respondQuickNotes(w, r, doc, true)
 }

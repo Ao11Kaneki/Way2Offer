@@ -12,6 +12,7 @@ import {
   Archive,
   BadgeCheck,
   CalendarClock,
+  Check,
   ChevronLeft,
   ChevronRight,
   Coffee,
@@ -28,7 +29,6 @@ import { dayStatusColor, dayStatusLabel } from '@/features/calendar/CalendarCell
 import { CalendarStrip } from '@/features/calendar/CalendarStrip'
 import { GoalContextPicker } from '@/features/goals/GoalContextPicker'
 import { GoalPhasesBar } from '@/features/goals/GoalPhasesBar'
-import { BackfillEditor } from '@/features/history/BackfillEditor'
 import { QuickNoteEntryButton } from '@/features/notes/QuickNoteEntryButton'
 import { quotaApi } from '@/lib/quotaApi'
 import {
@@ -44,6 +44,13 @@ import {
 import { useAppStore, useT } from '@/stores/useAppStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
 import { HistoryTaskRow } from './HistoryTaskRow'
+import {
+  buildBackfillPayload,
+  createInlineBackfillDraft,
+  isBackfillDraftValid,
+  type InlineBackfillDraft,
+} from './inlineBackfillDraft'
+import { InlineBackfillTaskRow } from './InlineBackfillTaskRow'
 import { BaselineSummary, StudyDaysSummary } from './SummaryStrip'
 import { TaskRow } from './TaskRow'
 
@@ -55,6 +62,9 @@ export function TaskListView() {
   const setSheet = useQuotaStore((s) => s.setSheet)
   const t = useT()
 
+  const applyWorkspace = useQuotaStore((s) => s.applyWorkspace)
+  const showToast = useAppStore((s) => s.showToast)
+
   const [filter, setFilter] = useState<'all' | 'incomplete'>('all')
   const [query, setQuery] = useState('')
   const [searchFocused, setSearchFocused] = useState(false)
@@ -63,7 +73,8 @@ export function TaskListView() {
   const [viewingDayKey, setViewingDayKey] = useState<string>(
     () => workspace?.currentDayKey ?? formatLocalDayKey(new Date()),
   )
-  const [backfillingInline, setBackfillingInline] = useState(false)
+  const [backfillDraft, setBackfillDraft] = useState<InlineBackfillDraft | null>(null)
+  const [savingBackfill, setSavingBackfill] = useState(false)
   const [historyDayResp, setHistoryDayResp] = useState<HistoryDayResponse | null>(null)
   const [historyRefreshTick, setHistoryRefreshTick] = useState(0)
   const prevCurrentDayRef = useRef<string | null>(workspace?.currentDayKey ?? null)
@@ -73,7 +84,7 @@ export function TaskListView() {
   useEffect(() => {
     setFilter('all')
     setQuery('')
-    setBackfillingInline(false)
+    setBackfillDraft(null)
     if (workspace?.currentDayKey) setViewingDayKey(workspace.currentDayKey)
   }, [route, workspace?.selectedGoalID])
 
@@ -88,7 +99,8 @@ export function TaskListView() {
   }, [workspace?.currentDayKey])
 
   useEffect(() => {
-    setBackfillingInline(false)
+    setBackfillDraft(null)
+    setHistoryDayResp(null)
   }, [viewingDayKey])
 
   const isCategoryRoute = route.kind === 'category'
@@ -100,19 +112,75 @@ export function TaskListView() {
       return
     }
     let cancelled = false
+    const requestedDay = viewingDayKey
     quotaApi
-      .getHistoryDay(viewingDayKey)
+      .getHistoryDay(requestedDay)
       .then((res) => {
-        if (!cancelled) setHistoryDayResp(res)
+        if (!cancelled && res.day.dayKey === requestedDay) setHistoryDayResp(res)
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!cancelled) setHistoryDayResp(null)
+      })
     return () => {
       cancelled = true
     }
-  }, [workspace, viewingDayKey, viewingToday, historyRefreshTick])
+  }, [workspace?.currentDayKey, workspace?.selectedGoalID, viewingDayKey, viewingToday, historyRefreshTick])
+
+  const startBackfill = () => {
+    if (
+      !historyDayResp ||
+      historyDayResp.day.dayKey !== viewingDayKey ||
+      !historyDayResp.backfillTemplate ||
+      !historyDayResp.canEdit
+    ) {
+      return
+    }
+    setBackfillDraft(
+      createInlineBackfillDraft(
+        viewingDayKey,
+        historyDayResp.backfillTemplate,
+        historyDayResp.day.notes,
+        workspace,
+      ),
+    )
+  }
+
+  const saveBackfill = async () => {
+    if (!backfillDraft || savingBackfill || !isBackfillDraftValid(backfillDraft) || !backfillDraft.dirty) return
+    const { rows, notes } = buildBackfillPayload(backfillDraft)
+    setSavingBackfill(true)
+    try {
+      const res = await quotaApi.saveBackfill(
+        backfillDraft.dayKey,
+        rows,
+        notes,
+        backfillDraft.creditLegacyCarry,
+      )
+      applyWorkspace(res.workspace)
+      setBackfillDraft(null)
+      setHistoryRefreshTick((k) => k + 1)
+      showToast(t(`已保存 ${backfillDraft.dayKey} 的补记`, `Backfill saved for ${backfillDraft.dayKey}`))
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : t('保存补记失败', 'Failed to save backfill'), 'failure')
+    } finally {
+      setSavingBackfill(false)
+    }
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (backfillDraft) {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          setBackfillDraft(null)
+          return
+        }
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+          e.preventDefault()
+          void saveBackfill()
+          return
+        }
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
         if (route.kind === 'workspace' || route.kind === 'category') {
           e.preventDefault()
@@ -128,7 +196,7 @@ export function TaskListView() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [route, setSheet])
+  }, [route, setSheet, backfillDraft, savingBackfill])
 
   if (!workspace) {
     return (
@@ -215,8 +283,6 @@ export function TaskListView() {
     if (next <= workspace.currentDayKey) setViewingDayKey(next)
   }
 
-  const archiveCount = workspace.archivedTasks.length
-
   const historyRecord = historyDayResp?.day.record ?? null
   const historyRows = historyRecord?.tasks ?? []
   const shownHistoryRows = historyRows.filter((row) => {
@@ -237,7 +303,7 @@ export function TaskListView() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-dq-canvas">
-      <div className="mx-auto flex h-full w-full max-w-[1080px] flex-col gap-[10px] px-[22px] py-[16px]">
+      <div className="mx-auto flex h-full w-full max-w-[1080px] flex-col gap-[10px] px-3 py-3 sm:px-[22px] sm:py-[16px]">
         {/* Exact macOS Header: GoalContextPicker + Section Title + < Date > + Actions */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
@@ -326,10 +392,18 @@ export function TaskListView() {
                   {t('新建待办', 'New task')}
                 </DQButton>
               </>
-            ) : backfillingInline ? (
-              <DQButton onClick={() => setBackfillingInline(false)}>
-                {t('退出补记', 'Exit backfill')}
-              </DQButton>
+            ) : backfillDraft ? (
+              <>
+                <DQButton onClick={() => setBackfillDraft(null)}>{t('取消', 'Cancel')}</DQButton>
+                <DQButton
+                  prominent
+                  disabled={savingBackfill || !isBackfillDraftValid(backfillDraft) || !backfillDraft.dirty}
+                  icon={<Check className="h-3.5 w-3.5" />}
+                  onClick={() => void saveBackfill()}
+                >
+                  {savingBackfill ? t('保存中…', 'Saving…') : t('保存补记', 'Save backfill')}
+                </DQButton>
+              </>
             ) : (
               <>
                 {viewingLeave ? (
@@ -367,8 +441,8 @@ export function TaskListView() {
                 )}
                 <DQButton
                   icon={<CalendarClock className="h-3.5 w-3.5" />}
-                  disabled={historyDayResp !== null && !historyDayResp.canEdit}
-                  onClick={() => setBackfillingInline(true)}
+                  disabled={!historyDayResp || historyDayResp.day.dayKey !== viewingDayKey || !historyDayResp.canEdit}
+                  onClick={startBackfill}
                 >
                   {t('补记', 'Backfill')}
                 </DQButton>
@@ -435,10 +509,7 @@ export function TaskListView() {
               >
                 <span className="inline-flex items-center gap-2 text-[12px] font-medium text-dq-rest">
                   <Moon className="h-3.5 w-3.5 shrink-0" />
-                  {t(
-                    '今日休息 · 放松充电，如有学习量仍会计入已学习天数',
-                    'Rest day today · Recharge; any logged work still counts toward study days',
-                  )}
+                  {t('今日休息', 'Rest day today')}
                 </span>
                 <DQButton
                   onClick={() =>
@@ -508,10 +579,7 @@ export function TaskListView() {
             title={t('暂停和已学完的任务', 'Paused and finished tasks')}
           >
             <Archive className="h-3.5 w-3.5" />
-            <span>
-              {t('任务归档', 'Archive')}
-              {archiveCount > 0 ? ` (${archiveCount})` : ''}
-            </span>
+            <span>{t('任务归档', 'Archive')}</span>
           </DQIconButton>
         </div>
 
@@ -617,27 +685,56 @@ export function TaskListView() {
                   style={{ backgroundColor: 'color-mix(in srgb, var(--dq-rest) 10%, transparent)' }}
                 >
                   <Moon className="h-3.5 w-3.5 shrink-0" />
-                  <span>
-                    {t(
-                      '当天休息 · 如有学习量仍会计入已学习天数',
-                      'Rest day · Logged work still counts toward study days',
-                    )}
-                  </span>
+                  <span>{t('当天休息', 'Rest day')}</span>
                 </div>
               ) : null}
 
-              {backfillingInline && historyDayResp?.backfillTemplate ? (
-                <BackfillEditor
-                  dayKey={viewingDayKey}
-                  template={historyDayResp.backfillTemplate}
-                  existingNotes={historyDayResp.day.notes}
-                  onCancel={() => setBackfillingInline(false)}
-                  onSaved={() => {
-                    setBackfillingInline(false)
-                    setHistoryRefreshTick((k) => k + 1)
-                  }}
-                />
-              ) : !historyDayResp ? (
+              {backfillDraft ? (() => {
+                const editableRows = backfillDraft.record.tasks.filter(
+                  (r) => !trimmed || r.title.toLowerCase().includes(trimmed),
+                )
+                return (
+                  <div className="space-y-2">
+                    {backfillDraft.record.inferred && !backfillDraft.record.skipFreshQuota && (
+                      <label className="flex items-center gap-2 rounded-[9px] bg-dq-soft/60 px-3 py-1.5 text-[12px] text-dq-ink cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={backfillDraft.creditLegacyCarry}
+                          onChange={(e) =>
+                            setBackfillDraft({
+                              ...backfillDraft,
+                              creditLegacyCarry: e.target.checked,
+                              dirty: true,
+                            })
+                          }
+                          className="accent-dq-accent"
+                        />
+                        <span>{t('抵扣已有结转', 'Offset carryover')}</span>
+                      </label>
+                    )}
+                    {editableRows.length === 0 ? (
+                      <EmptyState
+                        icon={<CalendarClock className="h-[22px] w-[22px] stroke-[1.6]" />}
+                        title={t('当天没有可补记的任务', 'No tasks to backfill on this day')}
+                        subtitle=""
+                        button={t('退出补记', 'Exit backfill')}
+                        onAction={() => setBackfillDraft(null)}
+                      />
+                    ) : (
+                      <div className="space-y-[6px]">
+                        {editableRows.map((row) => (
+                          <InlineBackfillTaskRow
+                            key={row.id}
+                            row={row}
+                            draft={backfillDraft}
+                            onChange={setBackfillDraft}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )
+              })() : !historyDayResp ? (
                 <div className="py-10 text-center text-[12px] text-dq-secondary">
                   {t('正在加载历史记录…', 'Loading day record…')}
                 </div>
@@ -650,7 +747,7 @@ export function TaskListView() {
                     'If you studied on this day, you can backfill your progress.',
                   )}
                   button={historyDayResp.canEdit ? t('补记这一天', 'Backfill this day') : undefined}
-                  onAction={historyDayResp.canEdit ? () => setBackfillingInline(true) : undefined}
+                  onAction={historyDayResp.canEdit ? startBackfill : undefined}
                 />
               ) : shownHistoryRows.length === 0 && orphanHistoryNotes.length === 0 ? (
                 <div className="flex flex-col items-center gap-2 py-8 text-[13px] text-dq-secondary">
@@ -683,7 +780,7 @@ export function TaskListView() {
                         dayKey={viewingDayKey}
                         notes={historyDayResp.day.notes.filter((n) => n.taskID === row.id)}
                         canEdit={historyDayResp.canEdit}
-                        onBackfill={() => setBackfillingInline(true)}
+                        onBackfill={startBackfill}
                         onDeleted={() => setHistoryRefreshTick((k) => k + 1)}
                       />
                     ))}

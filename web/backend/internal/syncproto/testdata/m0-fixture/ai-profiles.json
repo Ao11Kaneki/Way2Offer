@@ -1,0 +1,14 @@
+{
+  "activeID": "prof-local-mac",
+  "profiles": [
+    {
+      "id": "prof-local-mac",
+      "name": "Local AI",
+      "endpoint": "https://api.example.invalid/v1",
+      "model": "demo-model",
+      "apiProtocol": "chatCompletions",
+      "useFullURL": false,
+      "cachedModels": ["demo-model"]
+    }
+  ]
+}

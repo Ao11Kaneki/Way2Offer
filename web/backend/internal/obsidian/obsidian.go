@@ -10,18 +10,18 @@ import (
 )
 
 const (
-	RootName                  = "Way2Offer知识库"
-	AllBankDir                = "01_总题库"
-	ProjectDocsDir            = "02_项目文档"
-	ProjectsDir               = "03_项目题库"
-	KnowledgeDir              = "04_八股题库"
-	MemorizationDir           = "05_背诵题库"
-	ListsDir                  = "06_背诵清单"
-	PersonalInterviewsDir     = "07_个人面经"
-	ExperiencesDir            = "08_实习正职题库"
-	ExperienceDocsDir         = "09_实习正职文档"
-	ManifestFileName          = ".way2offer-web-manifest.json"
-	generatedOwnershipMarker  = "way2offer: true"
+	RootName                 = "Way2Offer知识库"
+	AllBankDir               = "01_总题库"
+	ProjectDocsDir           = "02_项目文档"
+	ProjectsDir              = "03_项目题库"
+	KnowledgeDir             = "04_八股题库"
+	MemorizationDir          = "05_背诵题库"
+	ListsDir                 = "06_背诵清单"
+	PersonalInterviewsDir    = "07_个人面经"
+	ExperiencesDir           = "08_实习正职题库"
+	ExperienceDocsDir        = "09_实习正职文档"
+	ManifestFileName         = ".way2offer-web-manifest.json"
+	generatedOwnershipMarker = "way2offer: true"
 )
 
 var (
@@ -63,6 +63,16 @@ func questionStem(q library.Record) string {
 
 // BuildVaultFiles generates all 9 Obsidian folders + assets relative to the vault root (without leading RootName/).
 func BuildVaultFiles(store *storage.Store) (map[string][]byte, error) {
+	return buildVaultFiles(store, nil)
+}
+
+type Selection map[string]bool
+
+func (sel Selection) includes(dir string) bool {
+	return sel == nil || sel[dir]
+}
+
+func buildVaultFiles(store *storage.Store, sel Selection) (map[string][]byte, error) {
 	bank, err := store.LoadBank()
 	if err != nil {
 		return nil, err
@@ -118,6 +128,9 @@ func BuildVaultFiles(store *storage.Store) (map[string][]byte, error) {
 	}
 
 	for _, t := range targets {
+		if !sel.includes(t.dir) {
+			continue
+		}
 		pool := make([]library.Record, 0)
 		for _, q := range questions {
 			if strings.EqualFold(q.Str("status"), "deprecated") {
@@ -165,14 +178,30 @@ func BuildVaultFiles(store *storage.Store) (map[string][]byte, error) {
 	}
 
 	// 2. Export Panoramic Project Docs (02_项目文档) & Experience Docs (09_实习正职文档)
-	exportPanoramicDocs(store, "project", ProjectDocsDir, projReg.Documents, projNames, wikilinkMap, files)
-	exportPanoramicDocs(store, "experience", ExperienceDocsDir, expReg.Documents, expNames, wikilinkMap, files)
+	if sel.includes(ProjectDocsDir) {
+		links := wikilinkMap
+		if !projReg.LinkQuestions {
+			links = nil
+		}
+		exportPanoramicDocs(store, "project", ProjectDocsDir, projReg.Documents, projNames, links, files)
+	}
+	if sel.includes(ExperienceDocsDir) {
+		links := wikilinkMap
+		if !expReg.LinkQuestions {
+			links = nil
+		}
+		exportPanoramicDocs(store, "experience", ExperienceDocsDir, expReg.Documents, expNames, links, files)
+	}
 
 	// 3. Export Daily Memorization Lists (06_背诵清单)
-	exportMemorizations(mems, files)
+	if sel.includes(ListsDir) {
+		exportMemorizations(mems, files)
+	}
 
 	// 4. Export Personal Interviews (07_个人面经)
-	exportPersonalInterviews(personalReviews, files)
+	if sel.includes(PersonalInterviewsDir) {
+		exportPersonalInterviews(personalReviews, questions, projNames, expNames, files)
+	}
 
 	return files, nil
 }

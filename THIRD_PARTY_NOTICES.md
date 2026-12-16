@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Way2Offer bundles the following third-party open-source JavaScript libraries under `Sources/Way2Offer/Resources/WebAssets/` for offline Markdown, math formula, and diagram rendering inside macOS `WKWebView`.
+Way2Offer bundles the following third-party open-source JavaScript libraries under `macos/Sources/Way2Offer/Resources/WebAssets/` for offline Markdown, math formula, and diagram rendering inside macOS `WKWebView`.
 
 ---
 

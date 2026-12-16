@@ -1,7 +1,7 @@
+import { CollapseIcon } from '@/components/dq/NavigationIcons'
 import { useMemo } from 'react'
 import {
   Bookmark,
-  ChevronRight,
   ExternalLink,
   Maximize2,
   Minimize2,
@@ -66,7 +66,7 @@ export function QuestionDetailPane({ question, position, onCollapse }: QuestionD
   }
 
   return (
-    <div className="flex h-full flex-col bg-dq-surface">
+    <div className="flex h-full flex-col bg-dq-canvas">
       {/* Detail Top Toolbar */}
       <div className="flex items-center justify-between gap-2 border-b border-dq-line px-3.5 py-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -123,15 +123,15 @@ export function QuestionDetailPane({ question, position, onCollapse }: QuestionD
           </DQIconButton>
           {!focusDetail && (
             <DQIconButton onClick={onCollapse} title="折叠详情栏">
-              <ChevronRight className="h-3.5 w-3.5" />
+              <CollapseIcon className="size-3" />
             </DQIconButton>
           )}
         </div>
       </div>
 
       {/* Scrollable Body */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-        <div className="mx-auto max-w-[820px] space-y-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+        <div className="mx-auto max-w-[47rem] space-y-4">
           {/* Badge Strip */}
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             {!isAlgo && position && (
@@ -197,7 +197,7 @@ export function QuestionDetailPane({ question, position, onCollapse }: QuestionD
           </div>
 
           {/* Question Title */}
-          <h1 className="text-[17px] font-semibold leading-[1.45] text-dq-ink">{question.title}</h1>
+          <h1 className="text-pretty text-[17px] font-semibold leading-[1.4] sm:text-[19px] text-dq-ink">{question.title}</h1>
 
           {personalSeen.length > 0 && (
             <div className="text-[11.5px] font-medium text-dq-accent">

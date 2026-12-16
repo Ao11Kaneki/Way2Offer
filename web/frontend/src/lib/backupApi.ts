@@ -144,9 +144,25 @@ export const backupApi = {
 
   listSnapshots: () => req<{ snapshots: BackupSnapshotInfo[] }>('/api/backup/snapshots'),
 
-  obsidianZipURL: () => '/api/obsidian/export-zip',
+  obsidianContent: () =>
+    req<{ directory: string; counts: number[]; canPickDirectory?: boolean }>('/api/obsidian/content'),
 
-  syncObsidian: () => req<ObsidianSyncStats>('/api/obsidian/sync', { method: 'POST' }),
+  setObsidianDirectory: (directory: string) =>
+    req<{ directory: string; obsidianConfigured: boolean }>('/api/obsidian/directory', {
+      method: 'PUT',
+      body: JSON.stringify({ directory }),
+    }),
+
+  pickObsidianDirectory: () =>
+    req<{ canceled?: boolean; directory: string; obsidianConfigured?: boolean }>(
+      '/api/obsidian/pick-directory',
+      { method: 'POST' },
+    ),
+
+  obsidianZipURL: (folders: number[]) => `/api/obsidian/export-zip?folders=${folders.join(',')}`,
+
+  syncObsidian: (folders: number[]) =>
+    req<ObsidianSyncStats>(`/api/obsidian/sync?folders=${folders.join(',')}`, { method: 'POST' }),
 
   importBundlePreview: (payload: Record<string, unknown>) =>
     req<ImportBundlePreviewResponse>('/api/library/import-bundle', {

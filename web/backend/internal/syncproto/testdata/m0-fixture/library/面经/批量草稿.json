@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-14T08:30:00Z",
+  "drafts": [
+    {
+      "id": "draft-20261214-1",
+      "name": "2026-12-14 待导入草稿",
+      "company": "示例二公司",
+      "role": "后端",
+      "round": "二面",
+      "date": "2026-12-14",
+      "raw_text": "手写 LRU 与分布式锁续期",
+      "image_files": ["capture-1.svg"],
+      "status": "draft",
+      "updated_at": "2026-12-14T08:30:00Z"
+    }
+  ]
+}

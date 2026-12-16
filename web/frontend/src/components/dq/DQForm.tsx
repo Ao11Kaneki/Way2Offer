@@ -60,16 +60,16 @@ interface PageHeaderProps {
 export function PageHeader({ title, heading, subtitle, trailing }: PageHeaderProps) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2.5">
-      <div className="min-w-[120px] flex-1 space-y-1">
+      <div className="min-w-[120px] flex-1 space-y-[3px]">
         {heading ? (
-          <div className="truncate text-[22px] font-semibold leading-tight text-dq-ink">{heading}</div>
+          <div className="truncate text-[22px] font-semibold leading-[1.3] text-dq-ink">{heading}</div>
         ) : (
-          <h1 className="truncate text-[22px] font-semibold leading-tight tracking-[-0.5px] text-dq-ink">
+          <h1 className="truncate text-[22px] font-semibold leading-[1.3] text-dq-ink">
             {title}
           </h1>
         )}
         {subtitle && (
-          <p className="dq-tabular text-[12px] text-dq-secondary">{subtitle}</p>
+          <p className="dq-tabular text-[12px] leading-[1.4] text-dq-secondary">{subtitle}</p>
         )}
       </div>
       {trailing && <div className="shrink-0">{trailing}</div>}

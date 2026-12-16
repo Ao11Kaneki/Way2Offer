@@ -10,12 +10,12 @@ private struct ProjectDocsFixture {
 
     init() throws {
         let q1Raw: InterviewRecord = [
-            "id": .string("QH-051"),
+            "id": .string("OF-051"),
             "display_number": .number(8),
-            "title": .string("配额预留与结算"),
+            "title": .string("订单预占与扣减"),
             "section": .string("项目"),
-            "project_id": .string("quota"),
-            "topic": .string("配额账本"),
+            "project_id": .string("orderflow"),
+            "topic": .string("订单状态机"),
             "answer": .string("详细答案"),
             "memorization_answer": .string("1. **结论**：背诵版。"),
             "key_points": .strings(["要点"]),
@@ -40,8 +40,8 @@ private struct ProjectDocsFixture {
         ]
         let bank: InterviewRecord = [
             "projects": .array([
-                .object(["id": .string("quota"), "name": .string("QuotaHub"), "prefix": .string("QH"), "source_root": .string("/tmp/qh")]),
-                .object(["id": .string("nexus"), "name": .string("NexusAI"), "prefix": .string("NA"), "source_root": .string("/tmp/na")])
+                .object(["id": .string("orderflow"), "name": .string("OrderFlow"), "prefix": .string("OF"), "source_root": .string("/tmp/of")]),
+                .object(["id": .string("agenthub"), "name": .string("AgentHub"), "prefix": .string("AH"), "source_root": .string("/tmp/ah")])
             ]),
             "questions": .array([.object(q1Raw), .object(bgRaw)])
         ]
@@ -91,7 +91,7 @@ struct InterviewProjectDocsTests {
         let f = try ProjectDocsFixture(); defer { f.remove() }
         let store = f.store()
         let map = InterviewProjectDocs.wikilinkMap(questions: store.questions, projects: store.projects, catalog: store.topicCatalog)
-        #expect(map["QH-008"] == "03_项目题库/01_项目题库-QuotaHub/QH-008")
+        #expect(map["OF-008"] == "03_项目题库/01_项目题库-OrderFlow/OF-008")
         #expect(map["BG-012"] == "04_八股题库/01_八股题库-缓存与Redis/BG-012")
 
         let input = """
@@ -100,57 +100,57 @@ struct InterviewProjectDocsTests {
         author: Alice
         ---
 
-        > 📌 **面试呼应 `QH-008`**
-        正文直接提 QH-008 和 `BG-012`，但是 `QH-008 扩展` 不变。
-        已有链接 [[QH-008]] 和 [QH-008](https://example.com/QH-008) 不变，路径前缀 foo/QH-008 和 QH-008.md 不变。
+        > 📌 **面试呼应 `OF-008`**
+        正文直接提 OF-008 和 `BG-012`，但是 `OF-008 扩展` 不变。
+        已有链接 [[OF-008]] 和 [OF-008](https://example.com/OF-008) 不变，路径前缀 foo/OF-008 和 OF-008.md 不变。
 
         ```markdown
-        代码块中的 `QH-008` 和 QH-008 不应转换
+        代码块中的 `OF-008` 和 OF-008 不应转换
         ```
         """
 
         let converted = InterviewProjectDocs.convertQuestionWikilinks(in: input, map: map)
-        #expect(converted.contains("> 📌 **面试呼应 [[03_项目题库/01_项目题库-QuotaHub/QH-008|QH-008]]**"))
-        #expect(converted.contains("正文直接提 [[03_项目题库/01_项目题库-QuotaHub/QH-008|QH-008]] 和 [[04_八股题库/01_八股题库-缓存与Redis/BG-012|BG-012]]"))
-        #expect(converted.contains("`QH-008 扩展`"))
-        #expect(converted.contains("[[QH-008]]"))
-        #expect(converted.contains("[QH-008](https://example.com/QH-008)"))
-        #expect(converted.contains("foo/QH-008"))
-        #expect(converted.contains("QH-008.md"))
-        #expect(converted.contains("代码块中的 `QH-008` 和 QH-008 不应转换"))
+        #expect(converted.contains("> 📌 **面试呼应 [[03_项目题库/01_项目题库-OrderFlow/OF-008|OF-008]]**"))
+        #expect(converted.contains("正文直接提 [[03_项目题库/01_项目题库-OrderFlow/OF-008|OF-008]] 和 [[04_八股题库/01_八股题库-缓存与Redis/BG-012|BG-012]]"))
+        #expect(converted.contains("`OF-008 扩展`"))
+        #expect(converted.contains("[[OF-008]]"))
+        #expect(converted.contains("[OF-008](https://example.com/OF-008)"))
+        #expect(converted.contains("foo/OF-008"))
+        #expect(converted.contains("OF-008.md"))
+        #expect(converted.contains("代码块中的 `OF-008` 和 OF-008 不应转换"))
     }
 
     @Test func syncMergesFrontmatterProtectsPersonalFilesAndRetainsCopiesWhenLinkedSourceMissing() async throws {
         let f = try ProjectDocsFixture(); defer { f.remove() }
         let store = f.store()
-        let sourceFile = f.sourceDir.appendingPathComponent("QuotaHub全景.md")
+        let sourceFile = f.sourceDir.appendingPathComponent("OrderFlow全景.md")
         let sourceContent = """
         ---
         author: Tester
         ---
-        # QuotaHub 全景
+        # OrderFlow 全景
 
-        核心考点 `QH-008`
+        核心考点 `OF-008`
         """
         try sourceContent.write(to: sourceFile, atomically: true, encoding: .utf8)
 
         try store.saveOutputFolder(f.cloud)
-        try store.addProjectDocs(projectID: "quota", urls: [sourceFile], mode: .linked)
+        try store.addProjectDocs(projectID: "orderflow", urls: [sourceFile], mode: .linked)
         await store.synchronize()
         #expect(store.syncError == nil)
 
         // Source file must remain completely untouched
         #expect(try String(contentsOf: sourceFile, encoding: .utf8) == sourceContent)
 
-        let syncedDoc = f.cloud.appendingPathComponent("02_项目文档/QuotaHub全景.md")
+        let syncedDoc = f.cloud.appendingPathComponent("02_项目文档/OrderFlow全景.md")
         let syncedText = try String(contentsOf: syncedDoc, encoding: .utf8)
         #expect(syncedText.contains("way2offer: true"))
         #expect(syncedText.contains("type: project-doc"))
         #expect(syncedText.contains("author: Tester"))
-        #expect(syncedText.contains("[[03_项目题库/01_项目题库-QuotaHub/QH-008|QH-008]]"))
+        #expect(syncedText.contains("[[03_项目题库/01_项目题库-OrderFlow/OF-008|OF-008]]"))
 
         let indexText = try String(contentsOf: f.cloud.appendingPathComponent("02_项目文档/_目录.md"), encoding: .utf8)
-        #expect(indexText.contains("[[02_项目文档/QuotaHub全景|QuotaHub全景]]"))
+        #expect(indexText.contains("[[02_项目文档/OrderFlow全景|OrderFlow全景]]"))
 
         let entryPath = f.cloud.appendingPathComponent("06_背诵清单/_项目文档入口.md")
         #expect(FileManager.default.fileExists(atPath: entryPath.path))
@@ -167,7 +167,7 @@ struct InterviewProjectDocsTests {
         try "用户手写内容".write(to: personal, atomically: true, encoding: .utf8)
         let clashSrc = f.sourceDir.appendingPathComponent("冲突文档.md")
         try "# 新导入".write(to: clashSrc, atomically: true, encoding: .utf8)
-        try store.addProjectDocs(projectID: "nexus", urls: [clashSrc], mode: .copied)
+        try store.addProjectDocs(projectID: "agenthub", urls: [clashSrc], mode: .copied)
         await store.synchronize()
         #expect(store.syncError != nil)
         #expect(try String(contentsOf: personal, encoding: .utf8) == "用户手写内容")
@@ -176,18 +176,18 @@ struct InterviewProjectDocsTests {
     @Test func memorizationListIncludesDocBannerAndClearHistoryKeepsListsEntry() async throws {
         let f = try ProjectDocsFixture(); defer { f.remove() }
         let store = f.store()
-        let src = f.sourceDir.appendingPathComponent("QuotaHub学习文档.md")
-        try "# 文档\n内容 QH-008".write(to: src, atomically: true, encoding: .utf8)
+        let src = f.sourceDir.appendingPathComponent("OrderFlow学习文档.md")
+        try "# 文档\n内容 OF-008".write(to: src, atomically: true, encoding: .utf8)
         try store.saveOutputFolder(f.cloud)
-        try store.addProjectDocs(projectID: "quota", urls: [src], mode: .linked)
-        try store.generateDailyMemorization(role: "后端", projects: ["quota"], sections: ["项目"], total: 1, reviews: 0)
+        try store.addProjectDocs(projectID: "orderflow", urls: [src], mode: .linked)
+        try store.generateDailyMemorization(role: "后端", projects: ["orderflow"], sections: ["项目"], total: 1, reviews: 0)
         await store.synchronize()
         #expect(store.syncError == nil)
 
         let list = try #require(store.memorizationLists.first)
         let dailyDocPath = f.cloud.appendingPathComponent("06_背诵清单/\(store.memorizeDocName(for: list))")
         let dailyText = try String(contentsOf: dailyDocPath, encoding: .utf8)
-        #expect(dailyText.contains("> 📖 关联项目文档：[[02_项目文档/QuotaHub学习文档|QuotaHub学习文档]]"))
+        #expect(dailyText.contains("> 📖 关联项目文档：[[02_项目文档/OrderFlow学习文档|OrderFlow学习文档]]"))
 
         let entryPath = f.cloud.appendingPathComponent("06_背诵清单/_项目文档入口.md")
         #expect(FileManager.default.fileExists(atPath: entryPath.path))
@@ -200,9 +200,9 @@ struct InterviewProjectDocsTests {
     @Test func bootstrapPromptDefaultsAndModesReflectProjectDocStatus() throws {
         let f = try ProjectDocsFixture(); defer { f.remove() }
         let store = f.store()
-        #expect(store.defaultBootstrapMode(projectID: "quota") == .docsAndBank)
+        #expect(store.defaultBootstrapMode(projectID: "orderflow") == .docsAndBank)
         let docsAndBankPrompt = try #require(store.projectBootstrapPrompt(
-            projectID: "quota",
+            projectID: "orderflow",
             options: InterviewBootstrapOptions(domain: .backend, stage: .allInOne, questionCount: 15, includeSVG: true)
         ))
         #expect(docsAndBankPrompt.contains("way2offer-project-bootstrap/SKILL.md"))
@@ -211,16 +211,16 @@ struct InterviewProjectDocsTests {
         #expect(docsAndBankPrompt.contains("生成全景学习文档"))
         #expect(docsAndBankPrompt.contains("写入 15 道互嵌题号项目题"))
 
-        let src = f.sourceDir.appendingPathComponent("QuotaHub.md")
-        try "# QuotaHub".write(to: src, atomically: true, encoding: .utf8)
-        try store.addProjectDocs(projectID: "quota", urls: [src], mode: .linked)
+        let src = f.sourceDir.appendingPathComponent("OrderFlow.md")
+        try "# OrderFlow".write(to: src, atomically: true, encoding: .utf8)
+        try store.addProjectDocs(projectID: "orderflow", urls: [src], mode: .linked)
 
-        #expect(store.defaultBootstrapMode(projectID: "quota") == .bankOnly)
-        #expect(store.defaultBootstrapMode(projectID: "nexus") == .docsAndBank)
+        #expect(store.defaultBootstrapMode(projectID: "orderflow") == .bankOnly)
+        #expect(store.defaultBootstrapMode(projectID: "agenthub") == .docsAndBank)
         #expect(store.defaultBootstrapMode(projectID: nil) == .docsAndBank)
 
         let docsOnlyPrompt = try #require(store.projectBootstrapPrompt(
-            projectID: "quota",
+            projectID: "orderflow",
             mode: .docsOnly,
             options: InterviewBootstrapOptions(domain: .aiAgent, stage: .docs, includeSVG: false)
         ))
@@ -251,7 +251,7 @@ struct InterviewProjectDocsTests {
         """.write(to: srcDoc, atomically: true, encoding: .utf8)
 
         try store.saveOutputFolder(f.cloud)
-        try store.addProjectDocs(projectID: "quota", urls: [srcDoc], mode: .linked)
+        try store.addProjectDocs(projectID: "orderflow", urls: [srcDoc], mode: .linked)
         let doc = try #require(store.projectDocs.documents.first)
         let folder = InterviewProjectDocs.assetFolderName(for: doc)
 
@@ -276,24 +276,24 @@ struct InterviewProjectDocsTests {
 
     @Test func wikilinkMapRespectsCustomGroupOrderAndDecodesTolerantProjectDocs() throws {
         let f = try ProjectDocsFixture(); defer { f.remove() }
-        let qQuota = InterviewQuestion(raw: ["id": .string("QH-001"), "title": .string("Q"), "section": .string("项目"), "project_id": .string("quota"), "topic": .string("T"), "answer": .string("A")])
-        let qNexus = InterviewQuestion(raw: ["id": .string("NA-001"), "title": .string("N"), "section": .string("项目"), "project_id": .string("nexus"), "topic": .string("T"), "answer": .string("A")])
+        let qOrder = InterviewQuestion(raw: ["id": .string("OF-001"), "title": .string("Q"), "section": .string("项目"), "project_id": .string("orderflow"), "topic": .string("T"), "answer": .string("A")])
+        let qAgent = InterviewQuestion(raw: ["id": .string("AH-001"), "title": .string("N"), "section": .string("项目"), "project_id": .string("agenthub"), "topic": .string("T"), "answer": .string("A")])
         let projects: [InterviewRecord] = [
-            ["id": .string("quota"), "name": .string("QuotaHub"), "prefix": .string("QH")],
-            ["id": .string("nexus"), "name": .string("NexusAI"), "prefix": .string("NA")]
+            ["id": .string("orderflow"), "name": .string("OrderFlow"), "prefix": .string("OF")],
+            ["id": .string("agenthub"), "name": .string("AgentHub"), "prefix": .string("AH")]
         ]
-        // Custom order puts QuotaHub first (01_) and NexusAI second (02_), reversing alphabetical order.
+        // Custom order puts OrderFlow first (01_) and AgentHub second (02_), reversing alphabetical order.
         let map = InterviewProjectDocs.wikilinkMap(
-            questions: [qQuota, qNexus],
+            questions: [qOrder, qAgent],
             projects: projects,
-            groupOrder: ["project:quota", "project:nexus"]
+            groupOrder: ["project:orderflow", "project:agenthub"]
         )
-        #expect(map["QH-001"] == "03_项目题库/01_项目题库-QuotaHub/QH-001")
-        #expect(map["NA-001"] == "03_项目题库/02_项目题库-NexusAI/NA-001")
+        #expect(map["OF-001"] == "03_项目题库/01_项目题库-OrderFlow/OF-001")
+        #expect(map["AH-001"] == "03_项目题库/02_项目题库-AgentHub/AH-001")
 
         // Missing added_at and redundant 项目文档/ prefix should still decode and resolve safely.
         let json = """
-        {"schema_version":1,"documents":[{"id":"d1","project_id":"quota","title":"全景","mode":"copied","stored_file":"项目文档/全景.md"}]}
+        {"schema_version":1,"documents":[{"id":"d1","project_id":"orderflow","title":"全景","mode":"copied","stored_file":"项目文档/全景.md"}]}
         """
         let decoded = try JSONDecoder().decode(InterviewProjectDocsRegistry.self, from: Data(json.utf8))
         #expect(decoded.documents.count == 1)
@@ -317,7 +317,7 @@ struct InterviewProjectDocsTests {
         let docFile = docsDir.appendingPathComponent("arch.md")
         try "# 架构\n\n![流程图](../assets/flow.svg)".write(to: docFile, atomically: true, encoding: .utf8)
 
-        // Update quota project source_root to repoDir using a single repo instance.
+        // Update orderflow project source_root to repoDir using a single repo instance.
         let repo = f.repo
         var bank = try repo.read("data/bank.json")
         var projects = bank.records("projects")
@@ -327,7 +327,7 @@ struct InterviewProjectDocsTests {
 
         let store = f.store()
         try store.saveOutputFolder(f.cloud)
-        try store.addProjectDocs(projectID: "quota", urls: [docFile], mode: .linked)
+        try store.addProjectDocs(projectID: "orderflow", urls: [docFile], mode: .linked)
         await store.synchronize()
         #expect(store.syncError == nil)
         let linkedDoc = try #require(store.projectDocs.documents.first)
@@ -335,7 +335,7 @@ struct InterviewProjectDocsTests {
         #expect(FileManager.default.fileExists(atPath: f.cloud.appendingPathComponent("02_项目文档/_assets/\(linkedFolder)/flow.svg").path))
 
         // Add as copied doc and then remove: local copied _assets/<id> must be cleaned up.
-        try store.addProjectDocs(projectID: "quota", urls: [docFile], mode: .copied)
+        try store.addProjectDocs(projectID: "orderflow", urls: [docFile], mode: .copied)
         let copiedDoc = try #require(store.projectDocs.documents.last(where: { $0.mode == .copied }))
         let localAssets = f.root.appendingPathComponent("项目文档/_assets/\(copiedDoc.id)")
         #expect(FileManager.default.fileExists(atPath: localAssets.path))

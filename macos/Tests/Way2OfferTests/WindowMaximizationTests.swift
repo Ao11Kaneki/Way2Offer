@@ -40,9 +40,14 @@ struct WindowMaximizationTests {
         let collapsed = QuickNoteWindowGeometry.collapsedFrame(from: original)
         #expect(collapsed.height == QuickNoteWindowGeometry.collapsedHeight)
         #expect(collapsed.maxY == original.maxY)
-        #expect(collapsed.width == original.width)
+        #expect(collapsed.width == QuickNoteWindowGeometry.collapsedMaxWidth)
 
-        let expanded = QuickNoteWindowGeometry.expandedFrame(from: collapsed, restoredHeight: original.height, visibleFrame: usable)
+        let expanded = QuickNoteWindowGeometry.expandedFrame(
+            from: collapsed,
+            restoredHeight: original.height,
+            restoredWidth: original.width,
+            visibleFrame: usable
+        )
         #expect(expanded == original)
     }
 

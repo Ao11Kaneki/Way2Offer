@@ -80,9 +80,6 @@ struct InterviewExperienceRegistrationSheet: View {
                             options: InterviewExperienceConfidentiality.allCases.map { ($0, $0.title) },
                             fill: true
                         )
-                        Text(confidentiality.guidance)
-                            .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         Text("素材工作区目录（可选）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
@@ -223,7 +220,7 @@ struct InterviewExperienceBootstrapSection: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text("实习/正职建库（同级题库 · 脱敏复盘）").font(.system(size: 14, weight: .semibold))
+                    Text("实习/正职建库").font(.system(size: 14, weight: .semibold))
                     Spacer()
                     Button("登记实习/正职…") { registeringExperience = true }.buttonStyle(DQButtonStyle())
                 }

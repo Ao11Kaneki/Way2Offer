@@ -105,11 +105,13 @@ enum InterviewBankCatalog {
                 let leftHot = a.hot100Rank ?? Int.max, rightHot = b.hot100Rank ?? Int.max
                 return leftHot == rightHot ? a.id.localizedStandardCompare(b.id) == .orderedAscending : leftHot < rightHot
             }
+            if a.personalSeen != b.personalSeen { return a.personalSeen > b.personalSeen }
             return a.seen == b.seen ? a.id.localizedStandardCompare(b.id) == .orderedAscending : a.seen > b.seen
         }
         let scopedEntities = Dictionary(grouping: frequencyOrder.filter(\.isScopedEntity), by: { $0.section + ":" + $0.entityID })
             .mapValues { rows in
                 rows.sorted { a, b in
+                    if a.personalSeen != b.personalSeen { return a.personalSeen > b.personalSeen }
                     if a.seen != b.seen { return a.seen > b.seen }
                     let left = a.displayNumber ?? a.interviewRank ?? Int.max, right = b.displayNumber ?? b.interviewRank ?? Int.max
                     return left == right ? a.id.localizedStandardCompare(b.id) == .orderedAscending : left < right
@@ -154,9 +156,9 @@ enum InterviewBankCatalog {
             return "按 CodeTop 企业常考排名升序排列，自定义算法题按编号接续。"
         }
         if questions.contains(where: \.isAlgorithm) {
-            return "项目与八股按面经次数降序、同次数按编号排列；算法题按 CodeTop 排名排列。"
+            return "有个人面经次数的题优先置顶，其次按面经次数降序、同次数按编号排列；算法题按 CodeTop 排名排列。"
         }
-        return "分类内按面经次数降序，同次数按编号排列；暂无面经的题按编号等待累计。"
+        return "有个人面经次数的题优先置顶，其次按面经次数降序、同次数按编号排列；暂无面经的题按编号等待累计。"
     }
     static func component(_ value: String) -> String {
         let value = InterviewDocuments.safeName(value).trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
@@ -353,22 +355,35 @@ enum InterviewBankExport {
                 if !interview.notes.isEmpty {
                     md += "## 整体复盘笔记\n\n\(interview.notes)\n\n"
                 }
-                let matched = interview.items.compactMap { item -> (PersonalInterviewItem, InterviewQuestion)? in
-                    guard let q = lookup[item.questionID] else { return nil }
-                    return (item, q)
-                }
-                if !matched.isEmpty {
-                    let itemNotes = Dictionary(matched.map { item, q -> (String, String) in
-                        let rawNote = item.rawQuestion.isEmpty ? "" : "面试官原问：\(item.rawQuestion)"
-                        return (q.id, rawNote)
-                    }, uniquingKeysWith: { lhs, rhs in
-                        if lhs.isEmpty { return rhs }
-                        if rhs.isEmpty || lhs == rhs { return lhs }
-                        return lhs + "\n" + rhs
-                    })
-                    var seenIDs = Set<String>()
-                    let uniqueQuestions = matched.map(\.1).filter { seenIDs.insert($0.id).inserted }
-                    md += "## 本场题目复盘\n\n" + InterviewDocuments.cards(uniqueQuestions, tag: tag, notes: itemNotes, numbered: true)
+                if !interview.items.isEmpty {
+                    let projNameMap = Dictionary(uniqueKeysWithValues: projects.map { ($0.text("id"), $0.text("name")) })
+                    let expNameMap = Dictionary(uniqueKeysWithValues: experiences.map { ($0.text("id"), $0.text("name")) })
+                    md += "## 本场题目复盘\n\n"
+                    for (idx, item) in interview.items.enumerated() {
+                        let linked = item.linkedQuestionIDs.compactMap { lookup[$0] }
+                        let heading = item.rawQuestion.isEmpty ? (linked.first?.title ?? "题目 \(idx + 1)") : item.rawQuestion
+                        md += "### \(String(format: "%02d", idx + 1)). \(heading)\n\n"
+                        if !item.rawQuestion.isEmpty {
+                            md += "- 面试官原问：\(item.rawQuestion)\n"
+                        }
+                        let tagLabels = item.projectIDs.compactMap { projNameMap[$0] } + item.experienceIDs.compactMap { expNameMap[$0] }
+                        if !tagLabels.isEmpty {
+                            md += "- 关联项目/经历：\(tagLabels.joined(separator: "、"))\n"
+                        }
+                        if !item.note.isEmpty {
+                            if item.note.contains("\n") || item.note.count > 80 {
+                                md += "\n**个人回答 / 复盘笔记**\n\n\(item.note)\n\n"
+                            } else {
+                                md += "- 个人回答 / 备注：\(item.note)\n"
+                            }
+                        }
+                        if linked.isEmpty {
+                            md += "- 知识库关联：仅个人面经保留（未关联题库题）\n\n"
+                        } else {
+                            md += "- 关联题库题：\(linked.map { "\($0.displayID) \($0.title)" }.joined(separator: "；"))\n\n"
+                            md += InterviewDocuments.cards(linked, tag: tag)
+                        }
+                    }
                 }
                 files[personalInterviewsDirectory + "/" + base + ".md"] = md
             }

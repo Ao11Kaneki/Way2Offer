@@ -99,6 +99,14 @@ func defaultSeedBank() library.Record {
 }
 
 func ensureBankDefaults(bank library.Record) {
+	// Older Web releases stored tech_stack as a single string. Persist the shared array on the next edit.
+	for _, key := range []string{"projects", "experiences"} {
+		for _, entity := range bank.Records(key) {
+			if raw, ok := entity["tech_stack"].(string); ok {
+				entity["tech_stack"] = library.TechStack(raw)
+			}
+		}
+	}
 	if _, ok := bank["schema_version"]; !ok {
 		bank["schema_version"] = float64(1)
 	}
@@ -127,6 +135,16 @@ func ensureBankDefaults(bank library.Record) {
 func (s *Store) MutateBank(fn func(bank library.Record) error) (library.Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	unlock, err := s.lockBank()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	if pending, err := s.pendingImport(); err != nil {
+		return nil, err
+	} else if pending {
+		return nil, errors.New("Agent 尚有待核验变更，请完成 finalize 后再编辑题库")
+	}
 	bank, err := s.loadOrInitBankLocked()
 	if err != nil {
 		return nil, err

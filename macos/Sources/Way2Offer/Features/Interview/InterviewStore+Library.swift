@@ -138,6 +138,177 @@ extension InterviewStore {
         try saveBank(bank, reason: .edit, repository: repo)
         bankDidChange(message: "已恢复「\(group.title)」默认题目顺序。")
     }
+    static func reconcilePersonalSeenIn(for sourceName: String, in bank: inout InterviewRecord) {
+        let cleanSource = sourceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanSource.isEmpty else { return }
+        var linkedIDs = Set<String>()
+        for iv in bank.records("personal_interviews") {
+            let pi = PersonalInterview(raw: iv)
+            guard pi.sourceName == cleanSource else { continue }
+            for entry in pi.items {
+                for qid in entry.linkedQuestionIDs where !qid.isEmpty {
+                    linkedIDs.insert(qid)
+                }
+            }
+        }
+        var records = bank.records("questions")
+        for i in records.indices {
+            let q = InterviewQuestion(raw: records[i])
+            if q.isAlgorithm { continue }
+            let pSeen = records[i].strings("personal_seen_in")
+            let hadPersonal = pSeen.contains(cleanSource)
+            if linkedIDs.contains(q.id) {
+                if !hadPersonal {
+                    records[i]["personal_seen_in"] = .strings(pSeen + [cleanSource])
+                }
+                let seen = records[i].strings("seen_in")
+                if !seen.contains(cleanSource) {
+                    records[i]["seen_in"] = .strings(seen + [cleanSource])
+                }
+            } else if hadPersonal {
+                let nextP = pSeen.filter { $0 != cleanSource }
+                if nextP.isEmpty { records[i].removeValue(forKey: "personal_seen_in") }
+                else { records[i]["personal_seen_in"] = .strings(nextP) }
+                let nextSeen = records[i].strings("seen_in").filter { $0 != cleanSource }
+                records[i]["seen_in"] = .strings(nextSeen)
+            }
+        }
+        bank["questions"] = .array(records.map(InterviewValue.object))
+    }
+
+    @discardableResult
+    func createPersonalInterview(
+        company: String,
+        role: String,
+        round: String,
+        date: String,
+        result: String,
+        notes: String,
+        rawText: String,
+        items: [PersonalInterviewItem],
+        projectReviewStatus: String = "confirmed"
+    ) throws -> PersonalInterview {
+        let cleanItems = items.compactMap { item -> PersonalInterviewItem? in
+            let rq = item.rawQuestion.importTrimmed
+            guard !rq.isEmpty else { return nil }
+            var copy = item
+            copy.rawQuestion = rq
+            copy.note = item.note.importTrimmed
+            return copy
+        }
+        guard !cleanItems.isEmpty else { throw InterviewError.message("请至少保留一道提取出的面经题目。") }
+        let (repo, bankOriginal) = try editableBank()
+        let qByID = Dictionary(uniqueKeysWithValues: bankOriginal.records("questions").map { ($0.text("id"), InterviewQuestion(raw: $0)) })
+        let validatedItems = cleanItems.map { item -> PersonalInterviewItem in
+            var copy = item
+            var pSet = Set(item.projectIDs)
+            var eSet = Set(item.experienceIDs)
+            var validLinks: [String] = []
+            for qid in item.linkedQuestionIDs {
+                guard let q = qByID[qid] else { continue }
+                if q.section == "项目" && !q.project.isEmpty { pSet.insert(q.project) }
+                if q.section == "实习/正职" && !q.experience.isEmpty { eSet.insert(q.experience) }
+                if !validLinks.contains(qid) { validLinks.append(qid) }
+            }
+            copy.linkedQuestionIDs = validLinks
+            copy.questionID = validLinks.first ?? ""
+            copy.projectIDs = storeOrderedIDs(pSet, from: bankOriginal.records("projects"))
+            copy.experienceIDs = storeOrderedIDs(eSet, from: bankOriginal.records("experiences"))
+            return copy
+        }
+        let cleanCompany = company.importTrimmed
+        let cleanRole = role.importTrimmed
+        let cleanRound = round.importTrimmed
+        let cleanDate = date.importTrimmed
+        let cleanResult = result.importTrimmed.isEmpty ? "待结果" : result.importTrimmed
+        let titleBits = [cleanDate, cleanCompany, cleanRound].filter { !$0.isEmpty }
+        var sourceName = titleBits.isEmpty ? "个人面经 \(InterviewClock.day())" : titleBits.joined(separator: " ")
+        var interviews = bankOriginal.records("personal_interviews")
+        let existingSources = Set(interviews.map { PersonalInterview(raw: $0).sourceName })
+        if existingSources.contains(sourceName) {
+            sourceName += " (\(String(InterviewClock.identifier().suffix(4))))"
+        }
+        let allProjectIDs = storeOrderedIDs(Set(validatedItems.flatMap(\.projectIDs)), from: bankOriginal.records("projects"))
+        let allExperienceIDs = storeOrderedIDs(Set(validatedItems.flatMap(\.experienceIDs)), from: bankOriginal.records("experiences"))
+        let newID = "PI-" + InterviewClock.identifier()
+        let record: InterviewRecord = [
+            "id": .string(newID),
+            "source_name": .string(sourceName),
+            "company": .string(cleanCompany),
+            "role": .string(cleanRole),
+            "round": .string(cleanRound),
+            "date": .string(cleanDate),
+            "result": .string(cleanResult),
+            "project_ids": .strings(allProjectIDs),
+            "experience_ids": .strings(allExperienceIDs),
+            "project_review_status": .string(projectReviewStatus == "pending" ? "pending" : "confirmed"),
+            "notes": .string(notes.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "raw_text": .string(rawText.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "created_at": .string(InterviewClock.timestamp()),
+            "items": .array(validatedItems.map { .object($0.record) })
+        ]
+        interviews.append(record)
+        var bank = bankOriginal
+        bank["personal_interviews"] = .array(interviews.map(InterviewValue.object))
+        Self.reconcilePersonalSeenIn(for: sourceName, in: &bank)
+        try saveBank(bank, reason: .edit, repository: repo)
+        let linkedCount = Set(validatedItems.flatMap(\.linkedQuestionIDs)).count
+        bankDidChange(message: "已导入个人面经（保留 \(validatedItems.count) 题，关联知识库 \(linkedCount) 题）。")
+        return PersonalInterview(raw: record)
+    }
+
+    private func storeOrderedIDs(_ set: Set<String>, from records: [InterviewRecord]) -> [String] {
+        records.map { $0.text("id") }.filter { set.contains($0) }
+    }
+
+    func updatePersonalInterviewItems(
+        _ original: PersonalInterview,
+        items: [PersonalInterviewItem],
+        projectReviewStatus: String? = nil
+    ) throws {
+        let (repo, bankOriginal) = try editableBank()
+        var interviews = bankOriginal.records("personal_interviews")
+        guard let index = interviews.firstIndex(where: { PersonalInterview(raw: $0).id == original.id }),
+              interviews[index] == original.raw else {
+            throw InterviewError.message("个人面经已被修改，请刷新后重试。")
+        }
+        let qByID = Dictionary(uniqueKeysWithValues: bankOriginal.records("questions").map { ($0.text("id"), InterviewQuestion(raw: $0)) })
+        let validatedItems = items.compactMap { item -> PersonalInterviewItem? in
+            let rq = item.rawQuestion.importTrimmed
+            guard !rq.isEmpty else { return nil }
+            var copy = item
+            copy.rawQuestion = rq
+            copy.note = item.note.importTrimmed
+            var pSet = Set(item.projectIDs)
+            var eSet = Set(item.experienceIDs)
+            var validLinks: [String] = []
+            for qid in item.linkedQuestionIDs {
+                guard let q = qByID[qid] else { continue }
+                if q.section == "项目" && !q.project.isEmpty { pSet.insert(q.project) }
+                if q.section == "实习/正职" && !q.experience.isEmpty { eSet.insert(q.experience) }
+                if !validLinks.contains(qid) { validLinks.append(qid) }
+            }
+            copy.linkedQuestionIDs = validLinks
+            copy.questionID = validLinks.first ?? ""
+            copy.projectIDs = storeOrderedIDs(pSet, from: bankOriginal.records("projects"))
+            copy.experienceIDs = storeOrderedIDs(eSet, from: bankOriginal.records("experiences"))
+            return copy
+        }
+        var updated = interviews[index]
+        updated["items"] = .array(validatedItems.map { .object($0.record) })
+        updated["project_ids"] = .strings(storeOrderedIDs(Set(validatedItems.flatMap(\.projectIDs)), from: bankOriginal.records("projects")))
+        updated["experience_ids"] = .strings(storeOrderedIDs(Set(validatedItems.flatMap(\.experienceIDs)), from: bankOriginal.records("experiences")))
+        if let status = projectReviewStatus {
+            updated["project_review_status"] = .string(status == "pending" ? "pending" : "confirmed")
+        }
+        interviews[index] = updated
+        var bank = bankOriginal
+        bank["personal_interviews"] = .array(interviews.map(InterviewValue.object))
+        Self.reconcilePersonalSeenIn(for: original.sourceName, in: &bank)
+        try saveBank(bank, reason: .edit, repository: repo)
+        bankDidChange(message: "已更新个人面经题目关联与项目标记。")
+    }
+
     func updatePersonalInterview(_ original: PersonalInterview, company: String, role: String, round: String, date: String, result: String, notes: String) throws {
         let (repo, bankOriginal) = try editableBank()
         var interviews = bankOriginal.records("personal_interviews")
@@ -167,23 +338,9 @@ extension InterviewStore {
             throw InterviewError.message("个人面经已被修改，请刷新后重试。")
         }
         interviews.remove(at: index)
-        var records = bankOriginal.records("questions")
-        let source = interview.sourceName
-        if !source.isEmpty {
-            for i in records.indices {
-                let pSeen = records[i].strings("personal_seen_in")
-                if pSeen.contains(source) {
-                    let nextP = pSeen.filter { $0 != source }
-                    if nextP.isEmpty { records[i].removeValue(forKey: "personal_seen_in") }
-                    else { records[i]["personal_seen_in"] = .strings(nextP) }
-                    let nextSeen = records[i].strings("seen_in").filter { $0 != source }
-                    records[i]["seen_in"] = .strings(nextSeen)
-                }
-            }
-        }
         var bank = bankOriginal
         bank["personal_interviews"] = .array(interviews.map(InterviewValue.object))
-        bank["questions"] = .array(records.map(InterviewValue.object))
+        Self.reconcilePersonalSeenIn(for: interview.sourceName, in: &bank)
         try saveBank(bank, reason: .edit, repository: repo)
         bankDidChange(message: "个人面经已删除，相关题目计数已同步更新。")
     }
@@ -611,6 +768,7 @@ extension InterviewStore {
         _ = try InterviewArchive.move(files, library: root, cloud: outputFolder)
         for key in preferences.dictionaryRepresentation().keys where key.contains(".\(session.id).") && key.hasPrefix("interview.draft.") { preferences.removeObject(forKey: key) }
         try reload()
+        onLibraryMutated?()
         if memorizationLists.contains(where: { $0.day == day }) || sessions.contains(where: { !$0.active && InterviewDocuments.sessionDay($0) == day }) { try exportDailyMemorize(day: day); scheduleSync(message: "记录已删除，当日背诵已更新。") }
         else { notice = "记录已删除，可在已删除资料中找回。" }
     }
@@ -625,6 +783,7 @@ extension InterviewStore {
         }
         _ = try InterviewArchive.move(files, library: root, cloud: outputFolder)
         try reload()
+        onLibraryMutated?()
         if selectedMemorizationDay == list.id { selectedMemorizationDay = nil }
         if sessions.contains(where: { !$0.active && InterviewDocuments.sessionDay($0) == list.day }) || memorizationLists.contains(where: { $0.day == list.day }) {
             try exportDailyMemorize(day: list.day)
@@ -641,7 +800,9 @@ extension InterviewStore {
             files += try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix(prefix) && $0.lastPathComponent.contains("背诵") }
         }
         _ = try InterviewArchive.move(files, library: root, cloud: outputFolder)
-        try reload(); notice = "试卷已删除，已开始的面试不受影响。"
+        try reload()
+        onLibraryMutated?()
+        notice = "试卷已删除，已开始的面试不受影响。"
     }
     func deleteQuestion(_ question: InterviewQuestion) throws {
         let (repo, original) = try editableBank()
@@ -676,8 +837,13 @@ extension InterviewStore {
         if case .array = bank["personal_interviews"] {
             let cleanedInterviews = bank.records("personal_interviews").map { iv -> InterviewValue in
                 var copy = iv
-                let items = copy.records("items").filter { !removedIDs.contains($0.text("question_id")) }
-                copy["items"] = .array(items.map(InterviewValue.object))
+                let items = copy.records("items").map { itemRec -> InterviewValue in
+                    var item = PersonalInterviewItem(raw: itemRec)
+                    item.linkedQuestionIDs.removeAll { removedIDs.contains($0) }
+                    item.questionID = item.linkedQuestionIDs.first ?? ""
+                    return .object(item.record)
+                }
+                copy["items"] = .array(items)
                 return .object(copy)
             }
             bank["personal_interviews"] = .array(cleanedInterviews)
@@ -772,6 +938,14 @@ extension InterviewStore {
                 var copy = iv
                 let pids = copy.strings("project_ids")
                 if pids.contains(id) { copy["project_ids"] = .strings(pids.filter { $0 != id }) }
+                if case .array = copy["items"] {
+                    let updatedItems = copy.records("items").map { itemRec -> InterviewValue in
+                        var item = PersonalInterviewItem(raw: itemRec)
+                        item.projectIDs.removeAll { $0 == id }
+                        return .object(item.record)
+                    }
+                    copy["items"] = .array(updatedItems)
+                }
                 return .object(copy)
             })
         }
@@ -1162,48 +1336,32 @@ extension InterviewStore {
         guard var base = externalImportPrompt else { return nil }
         var extras: [String] = []
         if isPersonal {
-            let selectedProjectSet = Set(projectIDs)
-            let selectedExperienceSet = Set(experienceIDs)
-            let matchedProjects = projects.filter { selectedProjectSet.contains($0.text("id")) }
-            let matchedExperiences = experiences.filter { selectedExperienceSet.contains($0.text("id")) }
-            var cliFlags = ["--personal"]
-            cliFlags += matchedProjects.map { "--project-interview \($0.text("id"))" }
-            cliFlags += matchedExperiences.map { "--experience-interview \($0.text("id"))" }
-            let flagsText = cliFlags.joined(separator: " ")
-
-            extras.append("本次面经为「我的真实面经（个人面经）」：请在导入包 source 补齐 is_personal: true、company、role、round、interview_date 等字段。")
-            if matchedProjects.isEmpty && matchedExperiences.isEmpty {
-                extras.append("本场未授权任何项目题或实习/正职题（仅提炼八股/算法并归档个人面经）；预览与正式入库命令请追加 `\(flagsText)`，不要传入 `--project-interview` 或 `--experience-interview`。")
-            } else {
-                var scopeLines: [String] = ["本次授权归属（仅限以下已登记经历，未列出的项目/经历不得新增或匹配）："]
-                if !matchedProjects.isEmpty {
-                    let list = matchedProjects.map { "「\($0.text("name"))」（id: \($0.text("id"))，前缀: \($0.text("prefix"))）" }.joined(separator: "、")
-                    scopeLines.append("- 项目：\(list)")
-                }
-                if !matchedExperiences.isEmpty {
-                    let list = matchedExperiences.map { e -> String in
-                        let kind = (InterviewExperienceKind(rawValue: e.text("kind")) ?? .internship).title
-                        return "[\(kind)] 「\(e.text("name"))」（id: \(e.text("id"))，前缀: \(e.text("prefix"))）"
-                    }.joined(separator: "、")
-                    scopeLines.append("- 实习/正职：\(list)")
-                }
-                scopeLines.append("预览与正式入库命令请同时携带：`\(flagsText)`。")
-                if !matchedProjects.isEmpty {
-                    scopeLines.append("每道项目题在 `questions[]` 中各自填写对应的 `project_id`，并分别按对应项目的 `source_root` 真实源码核验。")
-                }
-                if !matchedExperiences.isEmpty {
-                    scopeLines.append("每道实习/正职题 `section` 写 \"实习/正职\" 并填写对应 `experience_id`，按工作区素材与脱敏要求核验。")
-                }
-                extras.append(scopeLines.joined(separator: "\n"))
+            var lines: [String] = [
+                "本次面经为「我的真实面经（个人面经）」，请严格按以下独立逻辑执行：",
+                "1. **问题全部单独保留，只关联知识库已有题（严禁新建或改写题库题）**：先从面经原文中逐条提取面试官问过的全部问题，全部保留在个人面经 `items[]` 中；知识库中暂无对应题的问题也照常保留（`linked_question_ids: []`），绝不新建题库卡、绝不改写旧题答案。",
+                "2. **提取题目后，必须先让我逐题标记项目关联**：把提取出的编号题单和下方已登记项目/经历列表发给我，等我明确标记「哪些题关联了哪些项目/经历」后，再对标记了项目/经历的题检索对应项目的题库题并写入该题的 `project_ids` / `experience_ids` 和 `linked_question_ids`。",
+                "3. **仅累计被关联题的个人面经次数（最高优先级）**：使用个人面经 v2 导入包格式（`source.is_personal: true`、`company`、`role`、`round`、`interview_date`、`project_review_status: \"confirmed\"` 与 `items[]`），依次运行 `python3 tools/library.py import <包路径> --personal --dry-run` -> `--personal --preview-token <令牌>` -> `validate` -> `finalize`。"
+            ]
+            if !projects.isEmpty {
+                let list = projects.map { "「\($0.text("name"))」（id: \($0.text("id"))）" }.joined(separator: "、")
+                lines.append("当前已登记项目：\(list)")
             }
+            if !experiences.isEmpty {
+                let list = experiences.map { e -> String in
+                    let kind = (InterviewExperienceKind(rawValue: e.text("kind")) ?? .internship).title
+                    return "[\(kind)] 「\(e.text("name"))」（id: \(e.text("id"))）"
+                }.joined(separator: "、")
+                lines.append("当前已登记实习/正职：\(list)")
+            }
+            extras.append(lines.joined(separator: "\n"))
         } else {
             extras.append("本次为「他人面经（通用八股）」：仅提炼通用八股与算法考点；严禁新增、匹配或累计任何已登记项目题或实习/正职题，预览与正式入库命令不要传入 `--project-interview`、`--experience-interview` 或 `--personal`。")
-        }
-        if previewBeforeCommit {
-            extras.append("请先给我看拆分与匹配预览（复用哪些旧题、拟新增哪些题、哪些跳过不建卡），等我批准后再正式入库。")
-        }
-        if linkProjects && (!projects.isEmpty || !experiences.isEmpty) {
-            extras.append("本次导入产生的八股题，若命中已登记项目或实习/正职的真实落点，请在答案末尾按 AGENT.md 追加「**项目实战联动（<名称>）**」或「**实习/正职实战联动（<名称>）**」（未命中不硬凑，不改变原分类）。")
+            if previewBeforeCommit {
+                extras.append("请先给我看拆分与匹配预览（复用哪些旧题、拟新增哪些题、哪些跳过不建卡），等我批准后再正式入库。")
+            }
+            if linkProjects && (!projects.isEmpty || !experiences.isEmpty) {
+                extras.append("本次导入产生的八股题，若命中已登记项目或实习/正职的真实落点，请在答案末尾按 AGENT.md 追加「**项目实战联动（<名称>）**」或「**实习/正职实战联动（<名称>）**」（未命中不硬凑，不改变原分类）。")
+            }
         }
         if !extras.isEmpty, let range = base.range(of: "以下是本次面经：") {
             base.insert(contentsOf: extras.joined(separator: "\n\n") + "\n\n", at: range.lowerBound)
@@ -1253,8 +1411,8 @@ extension InterviewStore {
         }
         let projectHint = scopeHints.joined(separator: "\n- ")
         let answerRule = preserveExistingAnswers
-            ? "原笔记已有答案时，保留其正确核心内容，按 Way2Offer 单一背诵版 Markdown（结论先行、结构化分点、末尾 1 句 **注意/边界**；仅项目题附 2 条深挖追问，实习/正职题同样附 2 条，八股题不写追问）清洗整理；缺失答案时再补全。"
-            : "统一按 Way2Offer 单一背诵版 Markdown 口径重写精炼答案（结论先行、结构化分点、末尾 1 句 **注意/边界**；仅项目题附 2 条深挖追问，实习/正职题同样附 2 条，八股题不写追问）。"
+            ? "原笔记已有答案时，保留其正确核心内容，按 Way2Offer 单一背诵版 Markdown（结论先行、结构化分点、末尾 1 句 **注意/边界**；项目题与实习/正职题至少附 2 条深挖追问，八股题按需配置无上限追问以承接相关但主答案未直接覆盖的延伸问题）清洗整理；缺失答案时再补全。"
+            : "统一按 Way2Offer 单一背诵版 Markdown 口径重写精炼答案（结论先行、结构化分点、末尾 1 句 **注意/边界**；项目题与实习/正职题至少附 2 条深挖追问，八股题按需配置无上限追问以承接相关但主答案未直接覆盖的延伸问题）。"
         let linkageRule = linkProjects
             ? "\n7. **八股联动已登记项目与实习/正职实战**：先盘点已登记项目的 `source_root`、实习/正职工作区与已登记文档/题目；对导入的八股题，仅当某经历真实落地了该技术点时，在答案末尾追加 2–4 句 `**项目实战联动（<名称>）**：...` 或 `**实习/正职实战联动（<名称>）**：...`（真实类/配置用行内代码），严禁硬凑或编造，且不改变八股的 `section`/`topic`。"
             : ""

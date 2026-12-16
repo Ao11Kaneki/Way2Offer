@@ -1,15 +1,21 @@
+import { CollapseIcon, PersonalInterviewIcon } from '@/components/dq/NavigationIcons'
 import { useEffect, useMemo, useState } from 'react'
 import {
   Bookmark,
+  FileSearch,
   Check,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   ExternalLink,
+  Link2,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   Pencil,
   Plus,
+  RefreshCw,
+  Sparkles,
+  Tag,
   Trash2,
 } from 'lucide-react'
 import { DQButton, DQCard, DQIconButton, DQInput, DQTextarea } from '@/components/dq'
@@ -17,14 +23,17 @@ import { libraryApi } from '@/lib/libraryApi'
 import {
   personalInterviewDate,
   personalInterviewTitle,
+  personalItemLinkedIds,
   questionDisplayID,
   questionFollowups,
   type BankQuestion,
   type PersonalInterview,
+  type PersonalInterviewItem,
 } from '@/lib/libraryTypes'
 import { useLibraryStore } from '@/stores/useLibraryStore'
 import { AlgorithmNotesSection } from './AlgorithmNotesSection'
 import { MarkdownRenderer } from './MarkdownRenderer'
+import { PersonalQuestionLinkDialog } from './PersonalQuestionLinkDialog'
 
 function resultBadgeStyle(result?: string) {
   if (result === '通过') {
@@ -74,36 +83,44 @@ export function PersonalInterviewListColumn({ onCollapse }: { onCollapse: () => 
 
   return (
     <div className="flex h-full flex-col bg-dq-canvas/60">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dq-line bg-dq-surface/65 px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dq-line bg-dq-canvas px-3 py-2">
         <div className="flex items-baseline gap-1.5 whitespace-nowrap">
           <h2 className="text-[13px] font-semibold text-dq-ink">个人面经</h2>
           <span className="dq-tabular text-[11px] text-dq-secondary">{list.length} 场</span>
         </div>
         <div className="flex items-center gap-1">
           <DQButton
-            prominent
             icon={<Plus className="h-3.5 w-3.5" />}
             onClick={() => setModal({ kind: 'newPersonalInterview' })}
             className="!px-2.5 !py-1 !text-[12px]"
           >
-            记录面经
+            导入面经
           </DQButton>
           <DQIconButton onClick={onCollapse} title="折叠面经列表">
-            <ChevronLeft className="h-3.5 w-3.5" />
+            <CollapseIcon className="size-3" />
           </DQIconButton>
         </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2.5 space-y-1.5">
         {list.length === 0 ? (
-          <div className="py-14 text-center text-[12.5px] text-dq-secondary">
-            暂无个人面经记录，点击「记录面经」开始沉淀复盘。
+          <div className="flex h-full flex-col items-center text-center text-[12px] text-dq-secondary">
+            <div className="flex flex-1 flex-col items-center justify-center gap-2">
+              <PersonalInterviewIcon className="size-8" />
+              <strong className="text-[16px] text-dq-ink">
+                {snapshot?.bank.personal_interviews?.length ? '没有匹配的场次' : '还没有个人面经'}
+              </strong>
+            </div>
+            <DQButton prominent onClick={() => setModal({ kind: 'newPersonalInterview' })}>
+              导入个人面经
+            </DQButton>
           </div>
         ) : (
           list.map((pi) => {
             const selected = pi.id === selectedId
             const rs = resultBadgeStyle(pi.result)
             const sub = [pi.role, personalInterviewDate(pi)].filter(Boolean).join(' · ')
+            const linkedCount = (pi.items ?? []).filter((it) => personalItemLinkedIds(it).length > 0).length
             return (
               <div
                 key={pi.id}
@@ -119,16 +136,33 @@ export function PersonalInterviewListColumn({ onCollapse }: { onCollapse: () => 
                   <span className="truncate text-[13px] font-semibold">
                     {personalInterviewTitle(pi)}
                   </span>
-                  <span
-                    className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium"
-                    style={
-                      selected
-                        ? { backgroundColor: 'rgba(255,255,255,0.2)', color: '#fff' }
-                        : { backgroundColor: rs.bg, color: rs.color }
-                    }
-                  >
-                    {pi.result || '待结果'}
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {pi.project_review_status === 'pending' && (
+                      <span
+                        className="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                        style={
+                          selected
+                            ? { backgroundColor: 'rgba(255,255,255,0.22)', color: '#fff' }
+                            : {
+                                backgroundColor: 'color-mix(in srgb, var(--dq-warning) 16%, transparent)',
+                                color: 'var(--dq-warning)',
+                              }
+                        }
+                      >
+                        待标项目
+                      </span>
+                    )}
+                    <span
+                      className="rounded-full px-2 py-0.5 text-[10px] font-medium"
+                      style={
+                        selected
+                          ? { backgroundColor: 'rgba(255,255,255,0.2)', color: '#fff' }
+                          : { backgroundColor: rs.bg, color: rs.color }
+                      }
+                    >
+                      {pi.result || '待结果'}
+                    </span>
+                  </div>
                 </div>
                 <div
                   className={`mt-1 flex items-center justify-between text-[11px] ${
@@ -136,7 +170,9 @@ export function PersonalInterviewListColumn({ onCollapse }: { onCollapse: () => 
                   }`}
                 >
                   <span className="truncate">{sub || '—'}</span>
-                  <span className="dq-tabular shrink-0">{(pi.items ?? []).length} 题</span>
+                  <span className="dq-tabular shrink-0">
+                    {(pi.items ?? []).length} 题 · 关联 {linkedCount}
+                  </span>
                 </div>
               </div>
             )
@@ -154,12 +190,23 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
   const setFocusDetail = useLibraryStore((s) => s.setFocusDetail)
   const openTab = useLibraryStore((s) => s.openTab)
   const setScope = useLibraryStore((s) => s.setScope)
+  const setModal = useLibraryStore((s) => s.setModal)
   const run = useLibraryStore((s) => s.run)
 
   const pi: PersonalInterview | null =
     snapshot?.bank.personal_interviews.find((p) => p.id === selectedId) ?? null
 
   const [editing, setEditing] = useState(false)
+  const [editingItems, setEditingItems] = useState(false)
+  const [draftItems, setDraftItems] = useState<PersonalInterviewItem[]>([])
+  const [linkingIdx, setLinkingIdx] = useState<number | null>(null)
+  const [openMenuIdx, setOpenMenuIdx] = useState<number | null>(null)
+  const [editingNoteIdx, setEditingNoteIdx] = useState<number | null>(null)
+  const [noteDraft, setNoteDraft] = useState('')
+  const [generatingNoteAI, setGeneratingNoteAI] = useState(false)
+  const [noteNotice, setNoteNotice] = useState<string | null>(null)
+  const [noteErr, setNoteErr] = useState<string | null>(null)
+  const [rematching, setRematching] = useState(false)
   const [company, setCompany] = useState('')
   const [role, setRole] = useState('')
   const [round, setRound] = useState('')
@@ -167,10 +214,19 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
   const [result, setResult] = useState('待结果')
   const [notes, setNotes] = useState('')
   const [rawOpen, setRawOpen] = useState(false)
-  const [collapsedItems, setCollapsedItems] = useState<Record<number, boolean>>({})
+  const [collapsedItems, setCollapsedItems] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
     setEditing(false)
+    setEditingItems(false)
+    setDraftItems([])
+    setLinkingIdx(null)
+    setOpenMenuIdx(null)
+    setEditingNoteIdx(null)
+    setNoteDraft('')
+    setGeneratingNoteAI(false)
+    setNoteNotice(null)
+    setNoteErr(null)
     setRawOpen(false)
     setCollapsedItems({})
     if (!pi) return
@@ -184,18 +240,27 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
 
   if (!snapshot || !pi) {
     return (
-      <div className="flex h-full items-center justify-center bg-dq-surface text-[13px] text-dq-secondary">
-        选择一场个人面经查看复盘详情
+      <div className="flex h-full flex-col items-center justify-center gap-2 bg-dq-canvas text-[16px] font-semibold text-dq-ink">
+        <FileSearch className="size-8 stroke-[1.4] text-dq-secondary" />
+        选择一场个人面经
       </div>
     )
   }
 
   const qMap = new Map<string, BankQuestion>(snapshot.bank.questions.map((q) => [q.id, q]))
+  const projNames = new Map(snapshot.bank.projects.map((p) => [p.id, p.name]))
+  const expNames = new Map(snapshot.bank.experiences.map((e) => [e.id, e.name]))
   const memoSet = new Set(snapshot.bank.memorization_bank_ids ?? [])
-  const nonAlgoIds = (pi.items ?? [])
-    .map((it) => (it.question_id ? qMap.get(it.question_id) : undefined))
-    .filter((q): q is BankQuestion => Boolean(q && q.section !== '算法'))
-    .map((q) => q.id)
+  const activeItems = editingItems ? draftItems : (pi.items ?? [])
+  const nonAlgoIds = Array.from(
+    new Set(
+      (pi.items ?? [])
+        .flatMap((it) => personalItemLinkedIds(it))
+        .map((id) => qMap.get(id))
+        .filter((q): q is BankQuestion => Boolean(q && q.section !== '算法'))
+        .map((q) => q.id),
+    ),
+  )
   const allBatchMemo = nonAlgoIds.length > 0 && nonAlgoIds.every((id) => memoSet.has(id))
   const rs = resultBadgeStyle(pi.result)
 
@@ -215,8 +280,33 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
     if (ok) setEditing(false)
   }
 
+  const saveItems = async (nextItems: PersonalInterviewItem[], reviewStatus?: 'pending' | 'confirmed') => {
+    const ok = await run(
+      () =>
+        libraryApi.updatePersonalInterview(pi.id, {
+          items: nextItems,
+          projectReviewStatus: reviewStatus ?? 'confirmed',
+        }),
+      '已更新项目标记与题库关联',
+    )
+    if (ok) {
+      setEditingItems(false)
+      setDraftItems([])
+    }
+  }
+
+  const handleRematch = async () => {
+    setRematching(true)
+    try {
+      const res = await libraryApi.rematchPersonalInterview(draftItems)
+      setDraftItems(res.items ?? draftItems)
+    } finally {
+      setRematching(false)
+    }
+  }
+
   return (
-    <div className="flex h-full flex-col bg-dq-surface">
+    <div className="flex h-full flex-col bg-dq-canvas">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dq-line px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -258,7 +348,7 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
           </DQIconButton>
           {!focusDetail && (
             <DQIconButton onClick={onCollapse} title="折叠详情栏">
-              <ChevronRight className="h-3.5 w-3.5" />
+              <CollapseIcon className="size-3" />
             </DQIconButton>
           )}
         </div>
@@ -333,95 +423,443 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
             </div>
           ) : null}
 
+          {pi.project_review_status === 'pending' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-dq-warning/40 bg-dq-warning/10 p-3">
+              <div className="space-y-0.5">
+                <div className="text-[12.5px] font-semibold text-dq-ink">待标记项目关联</div>
+                <div className="text-[11.5px] text-dq-secondary">
+                  请为下方提取出的每道题标记关联的项目/经历并核对知识库关联，完成后点击确认。
+                </div>
+              </div>
+              <DQButton
+                prominent
+                onClick={() => void saveItems(editingItems ? draftItems : (pi.items ?? []), 'confirmed')}
+              >
+                确认完成标记
+              </DQButton>
+            </div>
+          )}
+
           {/* Numbered Questions Review */}
           <div className="space-y-3">
-            <h2 className="text-[14px] font-semibold text-dq-ink">本场题目复盘</h2>
-            {(pi.items ?? []).length === 0 ? (
-              <p className="text-[12.5px] text-dq-secondary">本场暂未关联题目。</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-[14px] font-semibold text-dq-ink">本场题目复盘</h2>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {editingItems ? (
+                  <>
+                    <DQButton
+                      disabled={rematching}
+                      icon={<RefreshCw className="h-3.5 w-3.5" />}
+                      onClick={() => void handleRematch()}
+                    >
+                      按已标项目重新匹配
+                    </DQButton>
+                    <DQButton
+                      onClick={() => {
+                        setEditingItems(false)
+                        setDraftItems([])
+                      }}
+                    >
+                      取消
+                    </DQButton>
+                    <DQButton prominent onClick={() => void saveItems(draftItems, 'confirmed')}>
+                      保存标记与关联
+                    </DQButton>
+                  </>
+                ) : (
+                  <DQButton
+                    icon={<Tag className="h-3.5 w-3.5" />}
+                    onClick={() => {
+                      setDraftItems((pi.items ?? []).map((it) => ({ ...it })))
+                      setEditingItems(true)
+                    }}
+                  >
+                    标记项目与关联
+                  </DQButton>
+                )}
+              </div>
+            </div>
+            {activeItems.length === 0 ? (
+              <p className="text-[12.5px] text-dq-secondary">本场暂无题目记录。</p>
             ) : (
-              (pi.items ?? []).map((item, idx) => {
-                const q = item.question_id ? qMap.get(item.question_id) : undefined
-                const collapsed = Boolean(collapsedItems[idx])
-                const inMemo = q ? memoSet.has(q.id) : false
+              activeItems.map((item, idx) => {
+                const linkedIds = personalItemLinkedIds(item)
+                const linkedQs = linkedIds.map((id) => qMap.get(id)).filter((q): q is BankQuestion => Boolean(q))
                 return (
-                  <DQCard key={idx} radius={10} className="space-y-2.5 p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="dq-tabular rounded-full bg-dq-accent-fill px-2 py-0.5 text-[11px] font-semibold text-white">
+                  <DQCard key={item.id || idx} radius={10} className="space-y-2.5 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-baseline gap-2">
+                        <span className="dq-tabular shrink-0 rounded-full bg-dq-accent-fill px-2 py-0.5 text-[11px] font-semibold text-white">
                           {String(idx + 1).padStart(2, '0')}
                         </span>
-                        {q && (
-                          <span className="text-[11.5px] text-dq-secondary">
-                            {questionDisplayID(q)} · {q.section} · {q.topic || '未分类'}
-                          </span>
+                        <div className="text-[15px] font-semibold text-dq-ink">
+                          {item.raw_question || linkedQs[0]?.title || '未命名问题'}
+                        </div>
+                      </div>
+                      <div className="relative shrink-0">
+                        <DQIconButton
+                          title="更多操作"
+                          onClick={() => setOpenMenuIdx((cur) => (cur === idx ? null : idx))}
+                        >
+                          <MoreHorizontal className="h-3.5 w-3.5" />
+                        </DQIconButton>
+                        {openMenuIdx === idx && (
+                          <>
+                            <div
+                              className="fixed inset-0 z-30"
+                              onClick={() => setOpenMenuIdx(null)}
+                            />
+                            <div className="absolute right-0 top-full z-40 mt-1 w-36 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] shadow-xl">
+                              <button
+                                type="button"
+                                disabled={generatingNoteAI}
+                                onClick={() => {
+                                  setOpenMenuIdx(null)
+                                  if (editingNoteIdx === idx) {
+                                    setEditingNoteIdx(null)
+                                    setNoteNotice(null)
+                                    setNoteErr(null)
+                                  } else {
+                                    setEditingNoteIdx(idx)
+                                    setNoteDraft(item.note ?? '')
+                                    setNoteNotice(null)
+                                    setNoteErr(null)
+                                  }
+                                }}
+                                className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-dq-ink hover:bg-dq-hover cursor-pointer disabled:opacity-50"
+                              >
+                                <Pencil className="h-3 w-3 text-dq-secondary" />
+                                <span>{editingNoteIdx === idx ? '收起编辑' : item.note?.trim() ? '编辑回答' : '写回答'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuIdx(null)
+                                  const pids = item.project_ids ?? []
+                                  const eids = item.experience_ids ?? []
+                                  const defaultSection =
+                                    pids.length === 1 && eids.length === 0
+                                      ? '项目'
+                                      : eids.length === 1 && pids.length === 0
+                                        ? '实习/正职'
+                                        : '八股'
+                                  const defaultEntityId =
+                                    defaultSection === '项目' ? pids[0] : defaultSection === '实习/正职' ? eids[0] : undefined
+                                  setModal({
+                                    kind: 'newQuestion',
+                                    defaultSection,
+                                    defaultEntityId,
+                                    defaultTitle: item.raw_question,
+                                    defaultAnswer: item.note ?? '',
+                                    onCreated: (newId) => {
+                                      const next = activeItems.map((it, i) => {
+                                        if (i !== idx) return it
+                                        const existing = personalItemLinkedIds(it)
+                                        const merged = existing.includes(newId) ? existing : [...existing, newId]
+                                        return { ...it, linked_question_ids: merged, question_id: merged[0] ?? '' }
+                                      })
+                                      if (editingItems) {
+                                        setDraftItems(next)
+                                      } else {
+                                        void saveItems(next, pi.project_review_status ?? 'confirmed')
+                                      }
+                                    },
+                                  })
+                                }}
+                                className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-dq-ink hover:bg-dq-hover cursor-pointer"
+                              >
+                                <Plus className="h-3 w-3 text-dq-secondary" />
+                                <span>转为题库题</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuIdx(null)
+                                  setLinkingIdx(idx)
+                                }}
+                                className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-dq-ink hover:bg-dq-hover cursor-pointer"
+                              >
+                                <Link2 className="h-3 w-3 text-dq-secondary" />
+                                <span>{linkedQs.length === 0 ? '关联题库题' : '修改关联'}</span>
+                              </button>
+                            </div>
+                          </>
                         )}
                       </div>
-                      {q && (
-                        <div className="flex items-center gap-1">
-                          {q.section !== '算法' && (
-                            <DQIconButton
-                              active={inMemo}
-                              onClick={() => void run(() => libraryApi.toggleMemorization([q.id], !inMemo))}
+                    </div>
+
+                    {editingItems ? (
+                      (snapshot.bank.projects.length > 0 || snapshot.bank.experiences.length > 0) && (
+                        <div className="space-y-1.5">
+                          <div className="text-[11px] text-dq-secondary">
+                            标记本题关联的项目 / 实习正职（未选视为通用题）
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {snapshot.bank.projects.map((p) => {
+                              const on = (item.project_ids ?? []).includes(p.id)
+                              return (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setDraftItems((prev) =>
+                                      prev.map((it, i) =>
+                                        i !== idx
+                                          ? it
+                                          : {
+                                              ...it,
+                                              project_ids: on
+                                                ? (it.project_ids ?? []).filter((x) => x !== p.id)
+                                                : [...(it.project_ids ?? []), p.id],
+                                            },
+                                      ),
+                                    )
+                                  }
+                                  className={`rounded-full border px-2.5 py-0.5 text-[11px] cursor-pointer ${
+                                    on
+                                      ? 'border-dq-accent/50 bg-dq-accent/15 font-semibold text-dq-accent'
+                                      : 'border-dq-line bg-dq-canvas text-dq-ink/80 hover:bg-dq-hover'
+                                  }`}
+                                >
+                                  项目 · {p.name}
+                                </button>
+                              )
+                            })}
+                            {snapshot.bank.experiences.map((e) => {
+                              const on = (item.experience_ids ?? []).includes(e.id)
+                              return (
+                                <button
+                                  key={e.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setDraftItems((prev) =>
+                                      prev.map((it, i) =>
+                                        i !== idx
+                                          ? it
+                                          : {
+                                              ...it,
+                                              experience_ids: on
+                                                ? (it.experience_ids ?? []).filter((x) => x !== e.id)
+                                                : [...(it.experience_ids ?? []), e.id],
+                                            },
+                                      ),
+                                    )
+                                  }
+                                  className={`rounded-full border px-2.5 py-0.5 text-[11px] cursor-pointer ${
+                                    on
+                                      ? 'border-dq-accent/50 bg-dq-accent/15 font-semibold text-dq-accent'
+                                      : 'border-dq-line bg-dq-canvas text-dq-ink/80 hover:bg-dq-hover'
+                                  }`}
+                                >
+                                  经历 · {e.name}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      )
+                    ) : (
+                      ((item.project_ids?.length ?? 0) > 0 || (item.experience_ids?.length ?? 0) > 0) && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {(item.project_ids ?? []).map((pid) => (
+                            <span
+                              key={pid}
+                              className="rounded-full bg-dq-soft px-2.5 py-0.5 text-[11px] font-medium text-dq-accent"
                             >
-                              <Bookmark className={`h-3 w-3 ${inMemo ? 'fill-current' : ''}`} />
-                              <span>{inMemo ? '已背诵' : '背诵'}</span>
-                            </DQIconButton>
-                          )}
-                          <DQIconButton
+                              项目 · {projNames.get(pid) ?? pid}
+                            </span>
+                          ))}
+                          {(item.experience_ids ?? []).map((eid) => (
+                            <span
+                              key={eid}
+                              className="rounded-full bg-dq-soft px-2.5 py-0.5 text-[11px] font-medium text-dq-accent"
+                            >
+                              经历 · {expNames.get(eid) ?? eid}
+                            </span>
+                          ))}
+                        </div>
+                      )
+                    )}
+
+                    {editingNoteIdx === idx ? (
+                      <div className="space-y-2 rounded-[9px] border border-dq-accent/35 bg-dq-canvas p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[12px] font-medium text-dq-secondary">
+                            个人回答 / 复盘笔记（支持 Markdown）
+                          </span>
+                          <DQButton
+                            icon={<Sparkles className="h-3 w-3" />}
+                            className="!px-2.5 !py-1 !text-[11.5px]"
+                            disabled={generatingNoteAI || !item.raw_question.trim()}
                             onClick={() => {
-                              setScope({ kind: 'all' })
-                              openTab({ kind: 'question', id: q.id }, { newTab: true })
+                              setGeneratingNoteAI(true)
+                              setNoteNotice(null)
+                              setNoteErr(null)
+                              void libraryApi
+                                .generatePersonalAnswer({
+                                  rawQuestion: item.raw_question,
+                                  existingDraft: noteDraft,
+                                  company: pi.company,
+                                  role: pi.role,
+                                  round: pi.round,
+                                  projectIds: item.project_ids,
+                                  experienceIds: item.experience_ids,
+                                })
+                                .then((res) => {
+                                  setNoteDraft(res.answer)
+                                  setNoteNotice('已结合你的简历与项目背景生成初稿，可修改后保存。')
+                                })
+                                .catch((e: Error) => setNoteErr(e.message || 'AI 生成失败'))
+                                .finally(() => setGeneratingNoteAI(false))
                             }}
                           >
-                            <ExternalLink className="h-3 w-3" />
-                            <span>定位题库</span>
-                          </DQIconButton>
+                            {generatingNoteAI ? '正在生成…' : 'AI 帮写参考回答'}
+                          </DQButton>
                         </div>
-                      )}
-                    </div>
-
-                    <div className="text-[15px] font-semibold text-dq-ink">
-                      {q ? q.title : item.raw_question}
-                    </div>
-
-                    {q && item.raw_question && item.raw_question.trim() !== q.title.trim() && (
-                      <div className="rounded-[8px] border-l-2 border-dq-accent bg-dq-canvas px-3 py-1.5 text-[12px] text-dq-secondary">
-                        面试官原问：{item.raw_question}
-                      </div>
-                    )}
-
-                    {item.note?.trim() && (
-                      <p className="text-[12.5px] text-dq-secondary whitespace-pre-wrap">{item.note}</p>
-                    )}
-
-                    {q && (
-                      <div className="pt-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCollapsedItems((m) => ({ ...m, [idx]: !m[idx] }))
-                          }
-                          className="mb-2 inline-flex items-center gap-1 text-[11.5px] font-medium text-dq-accent cursor-pointer"
-                        >
-                          {collapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                          <span>{collapsed ? '展开参考答案' : '收起参考答案'}</span>
-                        </button>
-                        {!collapsed &&
-                          (q.section === '算法' ? (
-                            <AlgorithmNotesSection question={q} readOnly />
+                        {noteNotice && <div className="text-[11.5px] text-dq-accent">{noteNotice}</div>}
+                        {noteErr && <div className="text-[11.5px] text-dq-danger">{noteErr}</div>}
+                        <DQTextarea
+                          rows={6}
+                          value={noteDraft}
+                          onChange={(e) => setNoteDraft(e.target.value)}
+                          placeholder="写下你的口述回答或复盘要点（支持 Markdown）…"
+                        />
+                        <div className="flex items-center justify-between gap-2">
+                          {noteDraft.trim() ? (
+                            <button
+                              type="button"
+                              onClick={() => setNoteDraft('')}
+                              className="text-[11.5px] text-dq-danger hover:underline cursor-pointer"
+                            >
+                              清空
+                            </button>
                           ) : (
-                            <div className="space-y-3">
-                              {q.answer && <MarkdownRenderer markdown={q.answer} compact />}
-                              {questionFollowups(q).map((f, fi) => (
-                                <div key={fi} className="rounded-[8px] bg-dq-canvas p-2.5 text-[12.5px]">
-                                  <div className="font-semibold text-dq-accent">追问 {fi + 1} · {f.q}</div>
-                                  {f.a && <p className="mt-1 text-dq-ink whitespace-pre-wrap">{f.a}</p>}
-                                </div>
-                              ))}
-                            </div>
-                          ))}
+                            <span />
+                          )}
+                          <div className="flex items-center gap-1.5">
+                            <DQButton
+                              disabled={generatingNoteAI}
+                              onClick={() => {
+                                setEditingNoteIdx(null)
+                                setNoteNotice(null)
+                                setNoteErr(null)
+                              }}
+                            >
+                              取消
+                            </DQButton>
+                            <DQButton
+                              prominent
+                              disabled={generatingNoteAI}
+                              onClick={() => {
+                                const cleaned = noteDraft.trim()
+                                const next = activeItems.map((it, i) => (i === idx ? { ...it, note: cleaned } : it))
+                                if (editingItems) {
+                                  setDraftItems(next)
+                                  setEditingNoteIdx(null)
+                                } else {
+                                  void saveItems(next, pi.project_review_status ?? 'confirmed').then(() => {
+                                    setEditingNoteIdx(null)
+                                  })
+                                }
+                                setNoteNotice(null)
+                                setNoteErr(null)
+                              }}
+                            >
+                              保存回答
+                            </DQButton>
+                          </div>
+                        </div>
                       </div>
+                    ) : (
+                      item.note?.trim() && (
+                        <div className="space-y-1.5 rounded-[9px] border border-dq-accent/25 bg-[color-mix(in_srgb,var(--dq-soft)_50%,transparent)] p-3">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCollapsedItems((c) => ({ ...c, [`note:${idx}`]: !c[`note:${idx}`] }))
+                            }
+                            className="flex items-center gap-1 text-[12px] font-medium text-dq-accent hover:opacity-80 cursor-pointer"
+                          >
+                            {collapsedItems[`note:${idx}`] ? (
+                              <ChevronRight className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                            <span>{collapsedItems[`note:${idx}`] ? '展开个人回答 / 复盘笔记' : '收起个人回答 / 复盘笔记'}</span>
+                          </button>
+                          {!collapsedItems[`note:${idx}`] && (
+                            <MarkdownRenderer markdown={item.note} compact />
+                          )}
+                        </div>
+                      )
                     )}
+
+                    {linkedQs.map((q) => {
+                      const cKey = `${idx}:${q.id}`
+                      const collapsed = Boolean(collapsedItems[cKey])
+                      const inMemo = memoSet.has(q.id)
+                      return (
+                        <div
+                          key={q.id}
+                          className="space-y-2 rounded-[8px] border border-dq-line bg-dq-canvas/75 p-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0 text-[12px]">
+                              <span className="font-mono font-medium text-dq-accent">{questionDisplayID(q)}</span>{' '}
+                              <span className="text-dq-secondary">
+                                · {q.section} · {q.topic || '未分类'}
+                              </span>
+                              <div className="font-medium text-dq-ink">{q.title}</div>
+                            </div>
+                            <div className="flex items-center gap-1">
+                              {q.section !== '算法' && (
+                                <DQIconButton
+                                  active={inMemo}
+                                  onClick={() => void run(() => libraryApi.toggleMemorization([q.id], !inMemo))}
+                                >
+                                  <Bookmark className={`h-3 w-3 ${inMemo ? 'fill-current' : ''}`} />
+                                  <span>{inMemo ? '已背诵' : '背诵'}</span>
+                                </DQIconButton>
+                              )}
+                              <DQIconButton
+                                onClick={() => {
+                                  setScope({ kind: 'all' })
+                                  openTab({ kind: 'question', id: q.id }, { newTab: true })
+                                }}
+                              >
+                                <ExternalLink className="h-3 w-3" />
+                                <span>定位题库</span>
+                              </DQIconButton>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setCollapsedItems((m) => ({ ...m, [cKey]: !m[cKey] }))}
+                            className="inline-flex items-center gap-1 text-[11.5px] font-medium text-dq-accent cursor-pointer"
+                          >
+                            {collapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                            <span>{collapsed ? '展开参考答案' : '收起参考答案'}</span>
+                          </button>
+                          {!collapsed &&
+                            (q.section === '算法' ? (
+                              <AlgorithmNotesSection question={q} readOnly />
+                            ) : (
+                              <div className="space-y-3">
+                                {q.answer && <MarkdownRenderer markdown={q.answer} compact />}
+                                {questionFollowups(q).map((f, fi) => (
+                                  <div key={fi} className="rounded-[8px] bg-dq-surface p-2.5 text-[12.5px]">
+                                    <div className="font-semibold text-dq-accent">
+                                      追问 {fi + 1} · {f.q}
+                                    </div>
+                                    {f.a && <p className="mt-1 text-dq-ink whitespace-pre-wrap">{f.a}</p>}
+                                  </div>
+                                ))}
+                              </div>
+                            ))}
+                        </div>
+                      )
+                    })}
                   </DQCard>
                 )
               })
@@ -447,6 +885,41 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
           )}
         </div>
       </div>
+
+      {linkingIdx !== null && activeItems[linkingIdx] && (
+        <PersonalQuestionLinkDialog
+          questions={snapshot.bank.questions}
+          rawQuestion={activeItems[linkingIdx].raw_question}
+          projectIds={activeItems[linkingIdx].project_ids ?? []}
+          experienceIds={activeItems[linkingIdx].experience_ids ?? []}
+          initialSelectedIds={personalItemLinkedIds(activeItems[linkingIdx])}
+          onClose={() => setLinkingIdx(null)}
+          onSave={(picked) => {
+            const next = activeItems.map((it, i) => {
+              if (i !== linkingIdx) return it
+              const nextProj = new Set(it.project_ids ?? [])
+              const nextExp = new Set(it.experience_ids ?? [])
+              for (const qid of picked) {
+                const q = qMap.get(qid)
+                if (q?.section === '项目' && q.project_id) nextProj.add(q.project_id)
+                if (q?.section === '实习/正职' && q.experience_id) nextExp.add(q.experience_id)
+              }
+              return {
+                ...it,
+                question_id: picked[0] ?? '',
+                linked_question_ids: picked,
+                project_ids: Array.from(nextProj),
+                experience_ids: Array.from(nextExp),
+              }
+            })
+            if (editingItems) {
+              setDraftItems(next)
+            } else {
+              void saveItems(next, pi.project_review_status ?? 'confirmed')
+            }
+          }}
+        />
+      )}
     </div>
   )
 }

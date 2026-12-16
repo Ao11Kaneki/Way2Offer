@@ -9,11 +9,12 @@ import (
 	"sync"
 )
 
-// Preferences stores UI appearance and language persisted across devices.
+// Preferences stores UI appearance, language, and optional Obsidian sync path persisted across restarts.
 type Preferences struct {
 	Language        string `json:"language"`
 	Appearance      string `json:"appearance"`
 	ActiveAIProfile string `json:"activeAIProfileID,omitempty"`
+	ObsidianDir     string `json:"obsidianDir,omitempty"`
 }
 
 // Store manages thread-safe atomic file persistence under dataDir.
@@ -98,6 +99,27 @@ func (s *Store) LoadPreferences() (Preferences, error) {
 func (s *Store) SavePreferences(pref Preferences) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return WriteJSONAtomic(s.PreferencesPath(), pref)
+}
+
+// EffectiveObsidianDir returns the user-configured Obsidian directory (from preferences.json),
+// falling back to the startup env/flag WAY2OFFER_OBSIDIAN_DIR if unset.
+func (s *Store) EffectiveObsidianDir() string {
+	if pref, err := s.LoadPreferences(); err == nil && pref.ObsidianDir != "" {
+		return pref.ObsidianDir
+	}
+	return s.ObsidianDir
+}
+
+// SetObsidianDir updates the persisted Obsidian directory in preferences.json.
+func (s *Store) SetObsidianDir(dir string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pref := Preferences{Language: "zh", Appearance: "system"}
+	if raw, err := os.ReadFile(s.PreferencesPath()); err == nil {
+		_ = json.Unmarshal(raw, &pref)
+	}
+	pref.ObsidianDir = dir
 	return WriteJSONAtomic(s.PreferencesPath(), pref)
 }
 

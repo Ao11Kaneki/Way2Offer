@@ -133,10 +133,6 @@ struct LeaveSheet: View {
                                 ChoiceButton(title: store.text("直接跳过", "Skip"), icon: "leaf", selected: !carry) { carry = false }
                             }
                         }
-                    } else {
-                        Text(store.text("跳过当日新增基本量，原有结转保留。",
-                                        "Skips today's fresh quota while keeping older carryover."))
-                            .font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                     }
                     if overlapping {
                         FieldError(message: mode == .leave

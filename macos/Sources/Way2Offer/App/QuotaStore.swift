@@ -42,6 +42,10 @@ final class QuotaStore: ObservableObject {
     private var lastSavedData: WorkspaceData?
     private var lastPublishedData: WorkspaceData?
     private var canSave = true
+    var onTaskProgressIntent: ((SyncTaskIntent) -> Void)?
+    var onWorkspaceSaved: (() -> Void)?
+    var suppressSyncCallbacks = false
+    private var pendingSyncIntents: [SyncTaskIntent] = []
     private static let locationKey = AppStoragePaths.workspaceLocationDefaultsKey
 
     init(storageURL: URL? = nil, preferences: UserDefaults? = .standard, now: Date = Date(), repository: any WorkspaceRepository = LocalWorkspaceRepository(), widgetPublisher: any WidgetPublishing = SystemWidgetPublisher()) {
@@ -191,19 +195,77 @@ final class QuotaStore: ObservableObject {
         if !save() { data = original }
     }
     func setProgress(_ id: UUID, value: Int, optionID: UUID? = nil) {
-        guard let index = data.tasks.firstIndex(where: { $0.id == id && $0.isLearningActive }) else { return }
         let amount = max(0, min(value, 1_000_000))
-        guard data.tasks[index].completed != amount else { return }
+        if commitTaskProgress(id, amount: amount, optionID: optionID) {
+            emitTaskProgressIntent(kind: "task.progress.set", taskID: id, value: amount, optionID: optionID)
+        }
+    }
+
+    func adjustProgress(_ id: UUID, delta: Int, optionID: UUID? = nil) {
+        guard let index = data.tasks.firstIndex(where: { $0.id == id && $0.isLearningActive }) else { return }
+        let amount = max(0, min(data.tasks[index].completed + delta, 1_000_000))
+        if commitTaskProgress(id, amount: amount, optionID: optionID) {
+            emitTaskProgressIntent(kind: "task.progress.add", taskID: id, delta: delta, optionID: optionID)
+        }
+    }
+
+    private func commitTaskProgress(_ id: UUID, amount: Int, optionID: UUID? = nil) -> Bool {
+        guard let index = data.tasks.firstIndex(where: { $0.id == id && $0.isLearningActive }) else { return false }
+        guard data.tasks[index].completed != amount else { return false }
         let original = data
         data.tasks[index].applyCompleted(amount, optionID: optionID)
         data.tasks[index].reconcilePendingAdvance(on: data.currentDay)
-        if !save() {
+        let saved: Bool = withSuppressedSyncCallbacks { save() }
+        if !saved {
             data = original
-        } else if widgetPublisher is SystemWidgetPublisher,
-                  let goalID = activeGoal?.id ?? data.selectedGoalID,
-                  let folder = WidgetWorkspace.containerURL() {
+            return false
+        }
+        if widgetPublisher is SystemWidgetPublisher,
+           let goalID = activeGoal?.id ?? data.selectedGoalID,
+           let folder = WidgetWorkspace.containerURL() {
             WidgetActionQueue.clearTask(goalID: goalID, taskID: id, day: Self.dayKey(data.currentDay), in: folder)
         }
+        return true
+    }
+
+    func withSuppressedSyncCallbacks<T>(_ body: () -> T) -> T {
+        let prev = suppressSyncCallbacks
+        suppressSyncCallbacks = true
+        defer { suppressSyncCallbacks = prev }
+        return body()
+    }
+
+    func drainPendingSyncIntents() -> [SyncTaskIntent] {
+        let items = pendingSyncIntents
+        pendingSyncIntents.removeAll()
+        return items
+    }
+
+    func enqueueOrEmitSyncIntent(_ intent: SyncTaskIntent) {
+        if let onTaskProgressIntent {
+            onTaskProgressIntent(intent)
+        } else {
+            pendingSyncIntents.append(intent)
+        }
+    }
+
+    private func emitTaskProgressIntent(
+        kind: String, taskID: UUID, delta: Int? = nil, value: Int? = nil, completed: Bool? = nil, optionID: UUID? = nil
+    ) {
+        let goalID = (activeGoal?.id ?? data.selectedGoalID)?.uuidString.lowercased() ?? ""
+        enqueueOrEmitSyncIntent(SyncTaskIntent(
+            opID: "mac-\(UUID().uuidString.lowercased())",
+            kind: kind,
+            goalID: goalID,
+            taskID: taskID.uuidString.lowercased(),
+            day: Self.dayKey(data.currentDay),
+            timeZone: TimeZone.current.identifier,
+            delta: delta,
+            value: value,
+            completed: completed,
+            optionID: optionID?.uuidString.lowercased(),
+            targetOpID: nil
+        ))
     }
 
     func setOptionProgress(_ id: UUID, optionValues: [UUID: Int]) {
@@ -393,12 +455,16 @@ final class QuotaStore: ObservableObject {
     }
     func toggleComplete(_ task: LearningTask) {
         guard let current = tasks.first(where: { $0.id == task.id }) else { return }
-        setProgress(task.id, value: TaskProgressAction.setCompletion(!current.isDone).amount(for: current))
+        let targetCompleted = !current.isDone
+        let amount = TaskProgressAction.setCompletion(targetCompleted).amount(for: current)
+        if commitTaskProgress(task.id, amount: amount) {
+            emitTaskProgressIntent(kind: "task.complete.set", taskID: task.id, completed: targetCompleted)
+        }
     }
 
     func incrementProgress(_ id: UUID) {
         guard let task = tasks.first(where: { $0.id == id }) else { return }
-        setProgress(id, value: TaskProgressAction.increment.amount(for: task))
+        adjustProgress(id, delta: task.unit.incrementStep)
     }
 
     func advanceLimit(for task: LearningTask, on date: Date = Date()) -> Int {
@@ -589,9 +655,19 @@ final class QuotaStore: ObservableObject {
         optionDeductions: [UUID: [String: [UUID: Int]]] = [:]
     ) -> Bool {
         let original = data
+        var previousPoolsByTask: [UUID: [String: Int]] = [:]
+        for row in record.tasks where optionDeductions[row.id] != nil {
+            previousPoolsByTask[row.id] = Dictionary(
+                uniqueKeysWithValues: data.accumulatedWork(for: row.id).optionBreakdowns.map { ($0.id, $0.unattributedPool) }
+            )
+        }
         data.correctLearningRecord(record, creditLegacyCarry: creditLegacyCarry)
         for row in record.tasks {
-            data.reconcileOptionAllocations(for: row.id, preferredDeductions: optionDeductions[row.id] ?? [:])
+            data.reconcileOptionAllocations(
+                for: row.id,
+                preferredDeductions: optionDeductions[row.id] ?? [:],
+                previousPools: previousPoolsByTask[row.id]
+            )
         }
         for row in record.tasks {
             guard let content = notes[row.id] else { continue }
@@ -641,6 +717,15 @@ final class QuotaStore: ObservableObject {
         preferences?.set(folder.path, forKey: Self.locationKey)
         publishWidgets()
     }
+
+    func applyRemoteWorkspace(_ workspace: WorkspaceData) {
+        guard canSave else { return }
+        let original = data
+        data = workspace
+        let saved = withSuppressedSyncCallbacks { save() }
+        if !saved { data = original }
+    }
+
     @discardableResult
     func save() -> Bool {
         guard canSave else { return false }
@@ -652,6 +737,9 @@ final class QuotaStore: ObservableObject {
             try repository.write(data, to: storageURL)
             lastSavedData = data
             publishWidgets()
+            if !suppressSyncCallbacks {
+                onWorkspaceSaved?()
+            }
             return true
         } catch {
             errorMessage = "\(text("保存失败", "Could not save")): \(error.localizedDescription)"

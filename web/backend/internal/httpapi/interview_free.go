@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 )
 
 type freePromptBuildReq struct {
+	ProfileID        string   `json:"profileId"`
 	Company          string   `json:"company"`
 	Role             string   `json:"role"`
 	Round            string   `json:"round"`
@@ -180,7 +182,7 @@ func (s *Server) handleCreateFreeSession(w http.ResponseWriter, r *http.Request)
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	prof, _, err := s.activeAIProfileAndKey()
+	prof, _, err := s.aiProfileAndKey(req.ProfileID)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
@@ -233,7 +235,7 @@ func (s *Server) handleCreateFreeSession(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondInterviewOverview(w, r, map[string]any{"freeSession": fs})
+	s.respondInterviewMutated(w, r, map[string]any{"freeSession": fs})
 }
 
 func writeSSEEvent(w http.ResponseWriter, flusher http.Flusher, event string, payload any) {
@@ -247,6 +249,7 @@ func (s *Server) handleStreamFreeSession(w http.ResponseWriter, r *http.Request)
 	id := r.PathValue("id")
 	var req struct {
 		Message                string `json:"message"`
+		MessageID              string `json:"messageId"`
 		MarkFinishedAfterReply bool   `json:"markFinishedAfterReply"`
 	}
 	if !decodeBody(w, r, &req) {
@@ -257,21 +260,43 @@ func (s *Server) handleStreamFreeSession(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "自由面试会话不存在"})
 		return
 	}
-	prof, key, err := s.activeAIProfileAndKey()
+	if !fs.Active || fs.Source == "externalReceipt" {
+		writeJSON(w, 400, map[string]string{"error": "该场次已结束"})
+		return
+	}
+	prof, key, err := s.aiProfileAndKey(fs.ProfileID)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
 
+	if fs.ModelName != "" {
+		prof.Model = fs.ModelName
+	}
 	msgText := strings.TrimSpace(req.Message)
 	if msgText != "" {
-		fs.Messages = append(fs.Messages, interview.FreeTurn{
-			ID:        quota.NewUUID(),
-			Role:      "user",
-			Content:   msgText,
-			CreatedAt: time.Now().Format(time.RFC3339),
-		})
-		_ = s.store.SaveFreeSession(fs)
+		msgID := strings.TrimSpace(req.MessageID)
+		alreadySaved := false
+		if msgID != "" {
+			for _, m := range fs.Messages {
+				if m.Role == "user" && m.ID == msgID {
+					alreadySaved = true
+					break
+				}
+			}
+		} else {
+			msgID = quota.NewUUID()
+		}
+		if !alreadySaved {
+			fs.Messages = append(fs.Messages, interview.FreeTurn{
+				ID:        msgID,
+				Role:      "user",
+				Content:   msgText,
+				CreatedAt: time.Now().Format(time.RFC3339),
+			})
+			_ = s.store.SaveFreeSession(fs)
+			s.notifyInterviewMutated()
+		}
 	}
 
 	rawTurns := fs.Messages
@@ -330,7 +355,8 @@ func (s *Server) handleStreamFreeSession(w http.ResponseWriter, r *http.Request)
 		fs.ResultSummary = &parsed.Summary
 	}
 	_ = s.store.SaveFreeSession(fs)
-	writeSSEEvent(w, flusher, "done", map[string]any{"session": fs})
+	rev := s.notifyInterviewMutated()
+	writeSSEEvent(w, flusher, "done", map[string]any{"session": fs, "revision": strconv.FormatUint(rev, 10)})
 }
 
 func (s *Server) handleSetFreeQuestionMastered(w http.ResponseWriter, r *http.Request) {
@@ -359,7 +385,7 @@ func (s *Server) handleSetFreeQuestionMastered(w http.ResponseWriter, r *http.Re
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondInterviewOverview(w, r, nil)
+	s.respondInterviewMutated(w, r, nil)
 }
 
 func (s *Server) handleDeleteFreeSession(w http.ResponseWriter, r *http.Request) {
@@ -367,7 +393,7 @@ func (s *Server) handleDeleteFreeSession(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondInterviewOverview(w, r, nil)
+	s.respondInterviewMutated(w, r, nil)
 }
 
 // --- External AI Receipt Live Preview & Import ---
@@ -468,7 +494,7 @@ func (s *Server) handleImportExternalReceipt(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondInterviewOverview(w, r, map[string]any{"importedSessionId": fs.ID, "freeSession": fs})
+	s.respondInterviewMutated(w, r, map[string]any{"importedSessionId": fs.ID, "freeSession": fs})
 }
 
 // Keep unused library import clean if needed

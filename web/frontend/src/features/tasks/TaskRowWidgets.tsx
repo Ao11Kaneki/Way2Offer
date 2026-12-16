@@ -74,7 +74,7 @@ export function TaskOptionsBar({ task }: { task: TaskView }) {
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full z-30 mt-1 min-w-[150px] rounded-[10px] border border-dq-line bg-dq-surface p-1 shadow-xl">
+        <div className="absolute left-0 sm:left-auto sm:right-0 top-full z-30 mt-1 min-w-[150px] rounded-[10px] border border-dq-line bg-dq-surface p-1 shadow-xl">
           {options.map((opt) => {
             const count = task.optionCompleted?.[opt.id] ?? 0
             const isSel = opt.id === selected.id

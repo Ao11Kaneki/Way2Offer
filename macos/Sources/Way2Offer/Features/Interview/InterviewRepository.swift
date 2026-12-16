@@ -270,6 +270,20 @@ enum InterviewDocuments {
         let when = sittingTime(list.createdAt)
         let banner = InterviewProjectDocs.relatedDocsBanner(for: list.questions, registry: projectDocs)
         let bannerBlock = banner.isEmpty ? "" : "\(banner)\n\n"
+        if list.isJDTargeted {
+            var meta: [String] = []
+            if !list.jdSummary.isEmpty { meta.append("- 岗位聚焦：\(list.jdSummary)") }
+            if !list.jdRequirements.isEmpty { meta.append("- 核心要求：\(list.jdRequirements.joined(separator: "、"))") }
+            if !list.jdGaps.isEmpty { meta.append("- 知识库未覆盖盲区：\(list.jdGaps.joined(separator: "、"))") }
+            let metaBlock = meta.isEmpty ? "" : meta.joined(separator: "\n") + "\n\n"
+            let notes = list.jdMatches.mapValues { match -> String in
+                let req = match.requirement.isEmpty ? "" : "命中「\(match.requirement)」 · "
+                return "相关性 \(match.score) · \(req)\(match.reason)"
+            }
+            let head = frontmatter(kind: "daily-memorize", date: list.day, answerEdition: "summary-detail-boundary", sittingID: list.id)
+                + "JD 背诵试卷 · \(list.jdTitle) · \(when) · \(list.questions.count) 题\n\n" + metaBlock + bannerBlock + "## JD 专项背诵\n\n"
+            return head + cards(list.questions, tag: tag, notes: notes)
+        }
         let head = frontmatter(kind: "daily-memorize", date: list.day, answerEdition: "summary-detail-boundary", sittingID: list.id)
             + "直接背诵 · \(when) · \(list.questions.count) 题\n\n" + bannerBlock + "## 今日背诵\n\n"
         return head + cards(list.questions, tag: tag)
@@ -294,6 +308,7 @@ enum InterviewDocuments {
             text += "## \(e.title)\n\n- 状态：\(e.statusText)；分数：\(e.disposition == "known" ? "不计分" : e.score.map(String.init) ?? "未评分")\n\n**回答原话**\n\n\(e.responseText)\n\n**反馈**\n\n\(e.raw.text("feedback", "（未评分）"))\n\n"
             if !e.raw.strings("missed").isEmpty { text += "**失分点**\n\n" + e.raw.strings("missed").map { "- " + $0 }.joined(separator: "\n") + "\n\n" }
             if !e.raw.text("improved").isEmpty { text += "**改进说法**\n\n\(e.raw.text("improved"))\n\n" }
+            if e.isFollowup && !e.raw.text("reference_answer").isEmpty { text += "**追问参考答案**\n\n\(e.raw.text("reference_answer"))\n\n" }
             if let q = references[e.questionID], !q.points.isEmpty { text += "**必要要点**\n\n\(q.points.joined(separator: "；"))\n\n" }
         }
         return text

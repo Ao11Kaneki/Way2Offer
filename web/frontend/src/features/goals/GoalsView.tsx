@@ -52,7 +52,7 @@ export function GoalsView() {
           title={t('学习目标', 'Learning goals')}
           subtitle={t(`${activeCount} 个进行中 · ${completedCount} 个已完成`, `${activeCount} active · ${completedCount} completed`)}
           trailing={
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <DQSegmented
                 value={tab}
                 onChange={setTab}
@@ -80,7 +80,7 @@ export function GoalsView() {
           </DQCard>
         ) : (
           <div className="space-y-[18px]">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(240px,100%),1fr))] gap-3">
               {visible.map((goal) => {
                 const selected = goal.id === workspace?.selectedGoalID
                 const inspected = goal.id === inspectedGoal?.id
@@ -89,7 +89,7 @@ export function GoalsView() {
                     key={goal.id}
                     onClick={() => setInspectedGoalID(goal.id)}
                     className={[
-                      'relative flex flex-col justify-between gap-4 rounded-[14px] border p-4 shadow-[var(--dq-card-shadow)] transition-colors cursor-pointer',
+                      'relative flex min-h-[164px] flex-col justify-between gap-4 rounded-[14px] border p-4 shadow-[var(--dq-card-shadow)] transition-colors cursor-pointer',
                       selected
                         ? 'bg-[color-mix(in_srgb,var(--dq-soft)_50%,var(--dq-surface))] border-[color-mix(in_srgb,var(--dq-accent)_32%,var(--dq-line))]'
                         : inspected
@@ -536,17 +536,23 @@ function GoalPhaseDashboardCard({ goal, isSelectedGoal }: { goal: GoalSummary; i
 
                     <div className="h-px bg-dq-line" />
 
-                    <div className="flex items-baseline gap-3.5">
+                    <div className="flex flex-wrap items-baseline gap-3.5">
                       <div className="space-y-0.5">
-                        <div className="text-[10.5px] text-dq-secondary">{t('已学天数', 'Studied')}</div>
                         <div className="dq-tabular text-[19px] font-semibold leading-none text-dq-accent">
                           {st?.studiedDays ?? 0}
                         </div>
+                        <div className="text-[10.5px] text-dq-secondary">{t('已学天数', 'Studied')}</div>
                       </div>
                       <span className="flex-1" />
                       <PhaseMetric label={t('达标', 'Met')} value={st?.met ?? 0} color="var(--dq-accent)" />
-                      <PhaseMetric label={t('优秀', 'Exc')} value={st?.excellent ?? 0} color="var(--dq-success)" />
-                      <PhaseMetric label={t('未达标', 'Miss')} value={st?.missed ?? 0} color="var(--dq-danger)" />
+                      <PhaseMetric label={t('优秀', 'Excellent')} value={st?.excellent ?? 0} color="var(--dq-success)" />
+                      <PhaseMetric label={t('未达标', 'Missed')} value={st?.missed ?? 0} color="var(--dq-danger)" />
+                      {(st?.leave ?? 0) > 0 && (
+                        <PhaseMetric label={t('请假', 'Leave')} value={st!.leave} color="var(--dq-warning)" />
+                      )}
+                      {(st?.rest ?? 0) > 0 && (
+                        <PhaseMetric label={t('休息', 'Rest')} value={st!.rest} color="var(--dq-rest)" />
+                      )}
                     </div>
                   </div>
                 )
@@ -565,14 +571,18 @@ function GoalPhaseDashboardCard({ goal, isSelectedGoal }: { goal: GoalSummary; i
                   >
                     <CheckCircle2 className="h-3 w-3" />
                     <span className="font-medium text-dq-ink">{p.name}</span>
+                    {p.note && <span className="max-w-[120px] truncate text-[10.5px]">{p.note}</span>}
                     <span>{t(`已学 ${goal.phaseStats[p.id]?.studiedDays ?? 0} 天`, `${goal.phaseStats[p.id]?.studiedDays ?? 0}d`)}</span>
+                    <span className="rounded-full bg-dq-line/60 px-1.5 py-[1px] text-[9.5px]">{t('已结束', 'Ended')}</span>
                     {isEditable && (
-                      <DQIconButton
+                      <button
+                        type="button"
                         onClick={() => void run(() => quotaApi.reopenPhase(p.id, true))}
-                        title={t('重新开启', 'Reopen')}
+                        className="inline-flex items-center gap-0.5 text-[11px] font-medium text-dq-accent hover:underline cursor-pointer"
                       >
-                        <RotateCcw className="h-3 w-3 text-dq-accent" />
-                      </DQIconButton>
+                        <RotateCcw className="h-3 w-3" />
+                        <span>{t('重启', 'Reopen')}</span>
+                      </button>
                     )}
                   </div>
                 ))}
@@ -588,10 +598,10 @@ function GoalPhaseDashboardCard({ goal, isSelectedGoal }: { goal: GoalSummary; i
 function PhaseMetric({ label, value, color }: { label: string; value: number; color: string }) {
   return (
     <div className="space-y-0.5 text-right">
-      <div className="text-[10px] text-dq-secondary">{label}</div>
       <div className="dq-tabular text-[14px] font-semibold leading-none" style={{ color }}>
         {value}
       </div>
+      <div className="text-[10px] text-dq-secondary">{label}</div>
     </div>
   )
 }

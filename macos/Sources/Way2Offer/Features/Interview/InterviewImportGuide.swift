@@ -44,6 +44,7 @@ private enum InterviewImportSourceKind: String, CaseIterable, Identifiable {
 
 struct InterviewImportGuide: View {
     @ObservedObject var store: InterviewStore
+    var openPersonalImport: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var scenario: ExternalImportScenario = .interviews
     @State private var interviewSourceKind: InterviewImportSourceKind = .others
@@ -101,8 +102,7 @@ struct InterviewImportGuide: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    step("1. 在资料库目录建立外部 Agent 工作区",
-                         "用 Claude Code / Cursor / Codex / Antigravity 等工具打开下方资料库目录作为工作区；库内已内置 .agents/skills/way2offer-import Skill 与 AGENT.md 规范。")
+                    Text("1. 在资料库目录建立外部 Agent 工作区").font(.system(size: 13.5, weight: .semibold))
                     InterviewImportCopyBox(value: store.root?.path, label: "资料库路径", monospaced: true)
                     if templatesOutdated {
                         HStack(spacing: 10) {
@@ -157,55 +157,50 @@ struct InterviewImportGuide: View {
                     options: InterviewImportSourceKind.allCases.map { ($0, $0.title) },
                     fill: true
                 )
-                Text(interviewSourceKind == .personal
-                     ? "归档至「个人面经」，可关联已登记项目与经历。"
-                     : "仅提炼通用八股与算法考点，不改动个人项目题。")
-                    .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
             }
 
             if interviewSourceKind == .personal {
-                if !store.projects.isEmpty {
-                    multiSelectSection(
-                        title: "本场涉及项目（可多选）",
-                        emptyHint: "未选 = 本场不涉及项目题",
-                        items: store.projects.map { (id: $0.text("id"), label: "\($0.text("name"))（\($0.text("prefix"))）") },
-                        selection: $interviewProjectIDs
-                    )
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.text.rectangle.fill")
+                            .font(.system(size: 16))
+                            .foregroundStyle(DQStyle.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("个人面经独立保留 · 仅关联知识库已有题")
+                                .font(.system(size: 12.5, weight: .semibold))
+                            Text("导入后先提取全部问题，再由你逐题标记关联的项目并核对知识库关联；被关联题自动累计个人面经次数并置顶。")
+                                .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                        }
+                        Spacer(minLength: 6)
+                        if let openPersonalImport {
+                            Button("软件内导入个人面经") {
+                                dismiss()
+                                openPersonalImport()
+                            }
+                            .buttonStyle(DQButtonStyle(prominent: true))
+                        }
+                    }
                 }
-                if !store.experiences.isEmpty {
-                    multiSelectSection(
-                        title: "本场涉及实习/正职（可多选）",
-                        emptyHint: "未选 = 本场不涉及实习/正职题",
-                        items: store.experiences.map { e in
-                            let kind = (InterviewExperienceKind(rawValue: e.text("kind")) ?? .internship).title
-                            return (id: e.text("id"), label: "[\(kind)] \(e.text("name"))（\(e.text("prefix"))）")
-                        },
-                        selection: $interviewExperienceIDs
-                    )
-                }
-            }
-
-            Divider()
-            HStack(spacing: 18) {
-                Toggle("先给我看匹配预览，批准后再入库", isOn: $previewBeforeCommit)
-                    .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
-                if hasEntities {
-                    Toggle("八股答案自动联动项目与实习/正职实战", isOn: $interviewLinkProjects)
+                .padding(10)
+                .background(DQStyle.soft.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+            } else {
+                Divider()
+                HStack(spacing: 18) {
+                    Toggle("先给我看匹配预览，批准后再入库", isOn: $previewBeforeCommit)
                         .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
+                    if hasEntities {
+                        Toggle("八股答案自动联动项目与实习/正职实战", isOn: $interviewLinkProjects)
+                            .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
+                    }
+                    Spacer()
                 }
-                Spacer()
             }
         }
         .padding(12).dqCard(radius: 10)
 
-        step("2. 复制导入指令并附上面经",
-             "粘贴下方指令发给外部 Agent，再附上脱敏文字、截图或文件；Agent 会自动加载 way2offer-import Skill 完成拆分、检索去重、源码核验与入库。")
+        Text(interviewSourceKind == .personal ? "2. 或复制外部 Agent 导入指令并附上面经（遵循同一逐题项目标记与仅关联逻辑）" : "2. 复制导入指令并附上面经")
+            .font(.system(size: 13.5, weight: .semibold))
         InterviewImportCopyBox(value: interviewPrompt, label: "面经导入指令")
-        noticeBox(title: "Skill 规范保障", bullets: [
-            "自动读取库内 .agents/skills/way2offer-import/SKILL.md、AGENT.md 与资料格式.md，不自行编造规则。",
-            "先关键词 + 语义匹配复用旧题，再判断独立考点是否值得新建并自动分配新题号；无关寒暄题自动跳过。",
-            "单场面经支持同时勾选多个项目与实习/正职，入库时分别核验对应源码目录并写入个人面经记录。"
-        ])
     }
 
     @ViewBuilder
@@ -248,8 +243,7 @@ struct InterviewImportGuide: View {
         }
         .padding(12).dqCard(radius: 10)
 
-        step("2. 复制指令并附上你的存量八股/项目题文件或目录",
-             "支持 Markdown、Notion/Obsidian/飞书导出笔记、TXT、JSON 或整个题库文件夹，把路径或内容贴在指令后即可。")
+        Text("2. 复制指令并附上你的存量八股/项目题文件或目录").font(.system(size: 13.5, weight: .semibold))
         InterviewImportCopyBox(
             value: store.externalBulkBankImportPrompt(
                 projectIDs: orderedBulkProjectIDs,
@@ -260,11 +254,6 @@ struct InterviewImportGuide: View {
             ),
             label: "存量题库导入指令"
         )
-        noticeBox(title: "已内置的防错边界", bullets: [
-            "大题库自动按每批 \(batchSize) 题分批写入并逐批 validate，防止单次输出截断或 JSON 损坏。",
-            "存量整理题的 seen_in 强制留空，绝不伪造面经次数；自动与现有题库语义去重并保留你的背诵题库配置。",
-            "未登记的项目题会先向你确认项目名与前缀，避免产生孤儿题号；非题目杂项会自动过滤并汇报。"
-        ])
     }
 
     @ViewBuilder
@@ -293,8 +282,7 @@ struct InterviewImportGuide: View {
         }
         .padding(12).dqCard(radius: 10)
 
-        step("2. 复制指令并附上你已有的项目学习文档",
-             "粘贴原 Markdown/Wiki 文件路径或正文，Agent 会按 Way2Offer 全景文档结构重组并登记到项目文档清单。")
+        Text("2. 复制指令并附上你已有的项目学习文档").font(.system(size: 13.5, weight: .semibold))
         InterviewImportCopyBox(
             value: store.externalDocRefactorPrompt(
                 projectID: chosenRefactorProjectID,
@@ -303,11 +291,6 @@ struct InterviewImportGuide: View {
             ),
             label: "学习文档改造指令"
         )
-        noticeBox(title: "已内置的防错边界", bullets: [
-            "只读你的原文件，默认在资料库「项目文档/」生成新副本，绝不覆盖原仓库笔记。",
-            "正文标题禁用反引号、自动生成 Obsidian 页内目录锚点，并将原文档引用的本地图片迁移至同级 assets/ 防止同步断图。",
-            "自动读取已有项目题号嵌入「📌 面试呼应」块；如登记了源码目录，会顺带核验并标出原文档中过时的实现描述。"
-        ])
     }
 
     private func multiSelectSection(
@@ -352,26 +335,6 @@ struct InterviewImportGuide: View {
                     .buttonStyle(.plain)
                 }
             }
-        }
-    }
-
-    private func noticeBox(title: String, bullets: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(DQStyle.accent)
-            ForEach(bullets, id: \.self) { line in
-                Text("• \(line)").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DQStyle.soft.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    private func step(_ title: String, _ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.system(size: 13.5, weight: .semibold))
-            Text(detail).font(.system(size: 12.5)).foregroundStyle(DQStyle.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

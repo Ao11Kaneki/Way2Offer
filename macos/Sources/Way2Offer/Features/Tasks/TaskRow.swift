@@ -247,7 +247,7 @@ struct TaskRow: View {
         Button { store.sheet = .taskWork(task.id) } label: { Label(store.text("累积工作量…", "Accumulated work…"), systemImage: "sum") }
         Button { store.sheet = .taskNote(task.id) } label: { Label(store.text("学习备注…", "Learning note…"), systemImage: "note.text") }
         if canRecord {
-            Button { store.setProgress(task.id, value: task.completed - step) } label: {
+            Button { store.adjustProgress(task.id, delta: -step) } label: {
                 Label(store.text("撤回 \(step) \(unit)", "Undo \(step) \(unit)"), systemImage: "minus.circle")
             }.disabled(task.completed == 0)
         }

@@ -5,31 +5,73 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"way2offer-web/internal/ai"
 	"way2offer-web/internal/storage"
+	"way2offer-web/internal/syncengine"
 )
 
 const AppVersion = "1.0.0"
 
 // Server exposes REST endpoints and serves the embedded React SPA.
 type Server struct {
-	store       *storage.Store
-	secrets     *ai.SecretStore
-	accessToken string
-	mux         *http.ServeMux
+	vaultMu         sync.Mutex
+	store           *storage.Store
+	secrets         *ai.SecretStore
+	events          *changeBroker
+	syncMgr         *syncengine.Manager
+	accessToken     string
+	mux             *http.ServeMux
+	stopCh          chan struct{}
+	libWatchMu      sync.Mutex
+	libLastStatFP   string
+	libLastCanonSHA string
 }
 
 func NewServer(store *storage.Store, accessToken string) (*Server, error) {
+	secrets := ai.NewSecretStore(store.DataDir)
+	events := newChangeBroker()
+	syncMgr, err := syncengine.NewManager(syncengine.ManagerOptions{
+		DataDir:    store.DataDir,
+		LibraryDir: store.LibraryDir(),
+		StateDir:   filepath.Join(store.DataDir, ".sync-state"),
+		Secrets:    secrets,
+		OnRemoteApplied: func(scopes []string, ids []string) {
+			events.Publish(scopes, ids)
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	syncMgr.StartScheduler(30 * time.Second)
 	s := &Server{
 		store:       store,
-		secrets:     ai.NewSecretStore(store.DataDir),
+		secrets:     secrets,
+		events:      events,
+		syncMgr:     syncMgr,
 		accessToken: strings.TrimSpace(accessToken),
 		mux:         http.NewServeMux(),
+		stopCh:      make(chan struct{}),
 	}
 	s.registerRoutes()
+	s.startLibraryWatcher(2 * time.Second)
 	return s, nil
+}
+
+func (s *Server) Close() error {
+	select {
+	case <-s.stopCh:
+	default:
+		close(s.stopCh)
+	}
+	if s.syncMgr != nil {
+		return s.syncMgr.Close()
+	}
+	return nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -106,6 +148,10 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/quick-notes/batch-delete", s.requireAuth(s.handleBatchDeleteQuickNotes))
 
 	// Knowledge Library: Bank, Questions, Topics, Entities, Personal Interviews
+	s.mux.HandleFunc("POST /api/library/packet", s.requireAuth(s.handlePacket))
+	s.mux.HandleFunc("POST /api/library/agent", s.requireAuth(s.handleAgentWorkspace))
+	s.mux.HandleFunc("PUT /api/library/agent", s.requireAuth(s.handleAgentWorkspace))
+	s.mux.HandleFunc("GET /api/library/agent/skills", s.requireAuth(s.handleDownloadSkills))
 	s.mux.HandleFunc("GET /api/library", s.requireAuth(s.handleGetLibrary))
 	s.mux.HandleFunc("GET /api/library/duplicates", s.requireAuth(s.handleCheckDuplicates))
 	s.mux.HandleFunc("POST /api/library/questions", s.requireAuth(s.handleCreateQuestion))
@@ -119,8 +165,16 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/library/personal-interviews", s.requireAuth(s.handleUpsertPersonalInterview))
 	s.mux.HandleFunc("PUT /api/library/personal-interviews/{id}", s.requireAuth(s.handleUpsertPersonalInterview))
 	s.mux.HandleFunc("DELETE /api/library/personal-interviews/{id}", s.requireAuth(s.handleDeletePersonalInterview))
+	s.mux.HandleFunc("POST /api/library/personal-interviews/extract", s.requireAuth(s.handleExtractPersonalInterview))
+	s.mux.HandleFunc("POST /api/library/personal-interviews/rematch", s.requireAuth(s.handleRematchPersonalInterview))
+	s.mux.HandleFunc("POST /api/library/personal-interviews/generate-answer", s.requireAuth(s.handleGeneratePersonalAnswer))
 
 	// Panoramic Docs & Assets + Personal Resumes
+	s.mux.HandleFunc("PUT /api/library/doc-options/{kind}", s.requireAuth(s.handleDocOptions))
+	s.mux.HandleFunc("POST /api/library/doc-link/{kind}", s.requireAuth(s.handleLinkDoc))
+	s.mux.HandleFunc("POST /api/library/experience-workspace", s.requireAuth(s.handleInitializeExperienceWorkspace))
+	s.mux.HandleFunc("PUT /api/library/entities/{kind}/{id}", s.requireAuth(s.handleRelocateEntity))
+	s.mux.HandleFunc("DELETE /api/library/entities/{kind}/{id}", s.requireAuth(s.handleRemoveLibraryEntity))
 	s.mux.HandleFunc("GET /api/library/docs/{kind}/{id}", s.requireAuth(s.handleGetDoc))
 	s.mux.HandleFunc("POST /api/library/docs/{kind}", s.requireAuth(s.handleCreateDoc))
 	s.mux.HandleFunc("PUT /api/library/docs/{kind}/{id}", s.requireAuth(s.handleUpdateDoc))
@@ -167,6 +221,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /api/interview/sessions/{id}", s.requireAuth(s.handleDeleteBankSession))
 
 	s.mux.HandleFunc("POST /api/interview/memorizations", s.requireAuth(s.handleCreateMemorization))
+	s.mux.HandleFunc("POST /api/interview/memorizations/jd", s.requireAuth(s.handleCreateJDMemorization))
+	s.mux.HandleFunc("POST /api/interview/memorizations/jd/prompt", s.requireAuth(s.handleBuildJDExternalPrompt))
+	s.mux.HandleFunc("POST /api/interview/memorizations/jd/import", s.requireAuth(s.handleImportJDExternalMemorization))
 	s.mux.HandleFunc("DELETE /api/interview/memorizations/{id}", s.requireAuth(s.handleDeleteMemorization))
 
 	s.mux.HandleFunc("POST /api/interview/free/prompt", s.requireAuth(s.handleBuildFreePrompt))
@@ -182,10 +239,33 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/backup/inspect", s.requireAuth(s.handleInspectBackup))
 	s.mux.HandleFunc("POST /api/backup/import", s.requireAuth(s.handleImportBackup))
 	s.mux.HandleFunc("GET /api/backup/snapshots", s.requireAuth(s.handleListBackupSnapshots))
+	s.mux.HandleFunc("GET /api/obsidian/content", s.requireAuth(s.handleObsidianContent))
+	s.mux.HandleFunc("PUT /api/obsidian/directory", s.requireAuth(s.handleSetObsidianDirectory))
+	s.mux.HandleFunc("POST /api/obsidian/pick-directory", s.requireAuth(s.handlePickObsidianDirectory))
 	s.mux.HandleFunc("GET /api/obsidian/export-zip", s.requireAuth(s.handleExportObsidianZIP))
 	s.mux.HandleFunc("POST /api/obsidian/sync", s.requireAuth(s.handleSyncObsidian))
 	s.mux.HandleFunc("POST /api/library/import-bundle", s.requireAuth(s.handleImportBundle))
 	s.mux.HandleFunc("POST /api/library/import-markdown", s.requireAuth(s.handleImportMarkdownBundle))
+
+	// Realtime Change Stream (SSE + incremental catch-up) & Multi-Device Sync (M2)
+	s.mux.HandleFunc("GET /api/events", s.requireAuth(s.handleEvents))
+	s.mux.HandleFunc("GET /api/changes", s.requireAuth(s.handleChanges))
+	s.mux.HandleFunc("GET /api/sync/status", s.requireAuth(s.handleSyncStatus))
+	s.mux.HandleFunc("POST /api/sync/test", s.requireSyncAdmin(s.handleSyncTest))
+	s.mux.HandleFunc("POST /api/sync/preview", s.requireSyncAdmin(s.handleSyncPreview))
+	s.mux.HandleFunc("POST /api/sync/connect", s.requireSyncAdmin(s.handleSyncConnect))
+	s.mux.HandleFunc("POST /api/sync/run", s.requireSyncAdmin(s.handleSyncRun))
+	s.mux.HandleFunc("POST /api/sync/pause", s.requireSyncAdmin(s.handleSyncPause))
+	s.mux.HandleFunc("POST /api/sync/resume", s.requireSyncAdmin(s.handleSyncResume))
+	s.mux.HandleFunc("POST /api/sync/disconnect", s.requireSyncAdmin(s.handleSyncDisconnect))
+	s.mux.HandleFunc("GET /api/sync/devices", s.requireSyncAdmin(s.handleSyncDevices))
+	s.mux.HandleFunc("GET /api/sync/history", s.requireSyncAdmin(s.handleSyncHistory))
+	s.mux.HandleFunc("GET /api/sync/conflicts", s.requireSyncAdmin(s.handleSyncConflicts))
+	s.mux.HandleFunc("POST /api/sync/conflicts/{id}/resolve", s.requireSyncAdmin(s.handleSyncResolveConflict))
+	s.mux.HandleFunc("POST /api/sync/recovery-drill", s.requireSyncAdmin(s.handleSyncRecoveryDrill))
+	s.mux.HandleFunc("POST /api/sync/snapshot", s.requireSyncAdmin(s.handleSyncSnapshot))
+	s.mux.HandleFunc("POST /api/sync/rebuild-epoch", s.requireSyncAdmin(s.handleSyncRebuildEpoch))
+	s.mux.HandleFunc("POST /api/sync/rejoin-epoch", s.requireSyncAdmin(s.handleSyncRejoinEpoch))
 
 	s.mux.Handle("/", s.spaHandler())
 }
@@ -195,7 +275,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"ok":                 true,
 		"version":            AppVersion,
 		"authRequired":       s.authRequired(),
-		"obsidianConfigured": s.store.ObsidianDir != "",
+		"obsidianConfigured": s.store.EffectiveObsidianDir() != "",
 	})
 }
 
@@ -208,7 +288,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":            AppVersion,
 		"dataDir":            s.store.DataDir,
-		"obsidianConfigured": s.store.ObsidianDir != "",
+		"obsidianConfigured": s.store.EffectiveObsidianDir() != "",
 		"preferences":        pref,
 	})
 }

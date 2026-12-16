@@ -2,7 +2,10 @@ package httpapi
 
 import (
 	"net/http"
+	"os"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,13 +33,36 @@ func (s *Server) buildLibrarySnapshot() (map[string]any, error) {
 	ctCat := s.store.LoadCodeTopCatalog()
 	h100Cat := s.store.LoadHot100Catalog()
 
+	docFiles := map[string]map[string]any{}
+	addFile := func(kind, id, mode string, stored, source *string) {
+		file := ""
+		if stored != nil {
+			file = *stored
+		}
+		path, err := s.resolveDocFilePath(kind, file, source, mode)
+		available := false
+		if err == nil {
+			info, statErr := os.Stat(path)
+			available = statErr == nil && info.Mode().IsRegular()
+		}
+		docFiles[kind+"/"+id] = map[string]any{"path": path, "available": available}
+	}
+	for _, doc := range projDocs.Documents {
+		addFile("project", doc.ID, doc.Mode, doc.StoredFile, doc.SourcePath)
+	}
+	for _, doc := range expDocs.Documents {
+		addFile("experience", doc.ID, doc.Mode, doc.StoredFile, doc.SourcePath)
+	}
 	return map[string]any{
-		"bank":             bank,
-		"groups":           library.Groups(bank),
-		"projectDocs":      projDocs.Documents,
-		"experienceDocs":   expDocs.Documents,
-		"resumes":          resumes.Resumes,
-		"codetopCompanies": library.DefaultCodeTopCompanies(),
+		"docFiles":                    docFiles,
+		"bank":                        bank,
+		"groups":                      library.Groups(bank),
+		"projectDocs":                 projDocs.Documents,
+		"projectDocsLinkQuestions":    projDocs.LinkQuestions,
+		"experienceDocsLinkQuestions": expDocs.LinkQuestions,
+		"experienceDocs":              expDocs.Documents,
+		"resumes":                     resumes.Resumes,
+		"codetopCompanies":            library.DefaultCodeTopCompanies(),
 		"codetopMeta": map[string]any{
 			"source":     ctCat.Source,
 			"updatedAt":  ctCat.UpdatedAt,
@@ -52,16 +78,24 @@ func (s *Server) buildLibrarySnapshot() (map[string]any, error) {
 }
 
 func (s *Server) respondLibrary(w http.ResponseWriter) {
+	rev := s.notifyLibraryMutated()
 	snap, err := s.buildLibrarySnapshot()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
+	snap["revision"] = strconv.FormatUint(rev, 10)
 	writeJSON(w, http.StatusOK, snap)
 }
 
 func (s *Server) handleGetLibrary(w http.ResponseWriter, _ *http.Request) {
-	s.respondLibrary(w)
+	snap, err := s.buildLibrarySnapshot()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	snap["revision"] = strconv.FormatUint(s.events.CurrentRevision(), 10)
+	writeJSON(w, http.StatusOK, snap)
 }
 
 func (s *Server) handleCheckDuplicates(w http.ResponseWriter, r *http.Request) {
@@ -365,6 +399,44 @@ func (s *Server) handleUpdateTopics(w http.ResponseWriter, r *http.Request) {
 	s.respondLibrary(w)
 }
 
+var validPrefix = regexp.MustCompile("^[A-Z][A-Z0-9]*$")
+var entitySlugSeparators = regexp.MustCompile("[^a-z0-9]+")
+
+func registrationIdentity(bank library.Record, key, name, requestedPrefix string) (string, string, error) {
+	if strings.ContainsAny(name, "/:") {
+		return "", "", errMsg("登记名称不能包含 / 或 :")
+	}
+	prefix := strings.ToUpper(strings.TrimSpace(requestedPrefix))
+	if !validPrefix.MatchString(prefix) {
+		return "", "", errMsg("题号前缀必须以字母开头，仅含英文字母和数字")
+	}
+	usedPrefixes := map[string]bool{"BG": true, "PI": true, "CT": true, "ALG": true}
+	usedIDs := map[string]bool{}
+	for _, entityKey := range []string{"projects", "experiences"} {
+		for _, entry := range bank.Records(entityKey) {
+			if key == entityKey && strings.EqualFold(name, entry.Str("name")) {
+				return "", "", errMsg("同名项目或经历已登记")
+			}
+			usedPrefixes[strings.ToUpper(entry.Str("prefix"))] = true
+			usedIDs[entry.Str("id")] = true
+		}
+	}
+	if usedPrefixes[prefix] {
+		return "", "", errMsg("题号前缀已被占用或为系统保留")
+	}
+	id := strings.Trim(entitySlugSeparators.ReplaceAllString(strings.ToLower(name), "-"), "-")
+	if id == "" {
+		id = strings.ToLower(prefix)
+		if key == "experiences" {
+			id = "exp-" + id
+		}
+	}
+	for usedIDs[id] {
+		id += "-" + strings.ToLower(prefix)
+	}
+	return id, prefix, nil
+}
+
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name       string `json:"name"`
@@ -380,20 +452,25 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "项目名称不能为空"})
 		return
 	}
-	prefix := strings.ToUpper(strings.TrimSpace(req.Prefix))
-	if prefix == "" {
-		prefix = "PRJ"
-	}
-	id := "proj-" + strings.ToLower(quota.NewUUID()[:8])
+	var id string
 	_, err := s.store.MutateBank(func(bank library.Record) error {
+		newID, prefix, err := registrationIdentity(bank, "projects", name, req.Prefix)
+		if err != nil {
+			return err
+		}
+
+		id = newID
 		projects := bank.Records("projects")
-		projects = append(projects, library.Record{
+		entry := library.Record{
 			"id":          id,
 			"name":        name,
 			"prefix":      prefix,
-			"tech_stack":  strings.TrimSpace(req.TechStack),
 			"source_root": strings.TrimSpace(req.SourceRoot),
-		})
+		}
+		if stack := library.TechStack(req.TechStack); len(stack) > 0 {
+			entry["tech_stack"] = stack
+		}
+		projects = append(projects, entry)
 		bank["projects"] = toAnySlice(projects)
 		return nil
 	})
@@ -401,17 +478,28 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondLibrary(w)
+	snap, err := s.buildLibrarySnapshot()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	snap["createdId"] = id
+	writeJSON(w, http.StatusOK, snap)
 }
 
 func (s *Server) handleCreateExperience(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name    string `json:"name"`
-		Kind    string `json:"kind"` // internship | full_time
-		Company string `json:"company"`
-		Role    string `json:"role"`
-		Period  string `json:"period"`
-		Prefix  string `json:"prefix"`
+		Name            string `json:"name"`
+		Kind            string `json:"kind"`
+		WorkspaceRoot   string
+		Team            string
+		Ownership       string
+		TechStack       string
+		Confidentiality string
+		Company         string `json:"company"`
+		Role            string `json:"role"`
+		Period          string `json:"period"`
+		Prefix          string `json:"prefix"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
@@ -421,26 +509,37 @@ func (s *Server) handleCreateExperience(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "经历名称不能为空"})
 		return
 	}
+	if req.Confidentiality != "open" && req.Confidentiality != "strict" {
+		req.Confidentiality = "sanitized"
+	}
 	kind := req.Kind
 	if kind != "full_time" {
 		kind = "internship"
 	}
-	prefix := strings.ToUpper(strings.TrimSpace(req.Prefix))
-	if prefix == "" {
-		prefix = "EXP"
-	}
-	id := "exp-" + strings.ToLower(quota.NewUUID()[:8])
+	var id string
 	_, err := s.store.MutateBank(func(bank library.Record) error {
+		newID, prefix, err := registrationIdentity(bank, "experiences", name, req.Prefix)
+		if err != nil {
+			return err
+		}
+
+		id = newID
 		exps := bank.Records("experiences")
-		exps = append(exps, library.Record{
-			"id":      id,
-			"name":    name,
-			"kind":    kind,
-			"company": strings.TrimSpace(req.Company),
-			"role":    strings.TrimSpace(req.Role),
-			"period":  strings.TrimSpace(req.Period),
-			"prefix":  prefix,
-		})
+		entry := library.Record{
+			"id": id, "name": name, "kind": kind, "prefix": prefix, "confidentiality": req.Confidentiality,
+		}
+		for key, value := range map[string]string{
+			"company": req.Company, "team": req.Team, "role": req.Role, "period": req.Period,
+			"workspace_root": req.WorkspaceRoot, "ownership": req.Ownership,
+		} {
+			if trimmed := strings.TrimSpace(value); trimmed != "" {
+				entry[key] = trimmed
+			}
+		}
+		if stack := library.TechStack(req.TechStack); len(stack) > 0 {
+			entry["tech_stack"] = stack
+		}
+		exps = append(exps, entry)
 		bank["experiences"] = toAnySlice(exps)
 		return nil
 	})
@@ -448,28 +547,35 @@ func (s *Server) handleCreateExperience(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondLibrary(w)
+	snap, err := s.buildLibrarySnapshot()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	snap["createdId"] = id
+	writeJSON(w, http.StatusOK, snap)
 }
 
 // Personal Interviews CRUD inside data/bank.json ("personal_interviews")
 func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Request) {
 	pathID := r.PathValue("id")
 	var req struct {
-		Company string           `json:"company"`
-		Role    string           `json:"role"`
-		Round   string           `json:"round"`
-		Date    string           `json:"date"`
-		Result  string           `json:"result"`
-		Notes   string           `json:"notes"`
-		RawText string           `json:"rawText"`
-		Items   []library.Record `json:"items"`
+		Company             string           `json:"company"`
+		Role                string           `json:"role"`
+		Round               string           `json:"round"`
+		Date                string           `json:"date"`
+		Result              string           `json:"result"`
+		Notes               string           `json:"notes"`
+		RawText             string           `json:"rawText"`
+		ProjectReviewStatus string           `json:"projectReviewStatus"`
+		Items               []library.Record `json:"items"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
 	}
 	company := strings.TrimSpace(req.Company)
 	round := strings.TrimSpace(req.Round)
-	if company == "" && round == "" {
+	if pathID == "" && company == "" && round == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请填写企业名称或面试轮次"})
 		return
 	}
@@ -480,75 +586,74 @@ func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Re
 	var savedID string
 	_, err := s.store.MutateBank(func(bank library.Record) error {
 		list := bank.Records("personal_interviews")
-		sourceName := strings.TrimSpace(company + " " + round + " " + strings.TrimSpace(req.Date))
-		if sourceName == "" {
-			sourceName = "个人面经"
-		}
 		if pathID != "" {
 			for i, rec := range list {
 				if rec.Str("id") == pathID || rec.Str("source_name") == pathID {
-					rec["company"] = company
-					rec["role"] = strings.TrimSpace(req.Role)
-					rec["round"] = round
-					rec["date"] = strings.TrimSpace(req.Date)
-					rec["result"] = result
-					rec["notes"] = req.Notes
+					if company != "" || round != "" {
+						rec["company"] = company
+						rec["role"] = strings.TrimSpace(req.Role)
+						rec["round"] = round
+						rec["date"] = strings.TrimSpace(req.Date)
+						rec["result"] = result
+						rec["notes"] = req.Notes
+					}
 					if req.RawText != "" {
 						rec["raw_text"] = req.RawText
 					}
+					if req.ProjectReviewStatus == "pending" || req.ProjectReviewStatus == "confirmed" {
+						rec["project_review_status"] = req.ProjectReviewStatus
+					}
 					if req.Items != nil {
-						rec["items"] = toAnySlice(req.Items)
+						normItems, allProj, allExp := normalizePersonalInterviewItems(bank, req.Items)
+						rec["items"] = toAnySlice(normItems)
+						rec["project_ids"] = toStrAnySlice(allProj)
+						rec["experience_ids"] = toStrAnySlice(allExp)
 					}
 					list[i] = rec
 					savedID = rec.Str("id")
 					bank["personal_interviews"] = toAnySlice(list)
+					reconcilePersonalSeenIn(bank, rec.StrFallback("source_name", rec.Str("name")))
 					return nil
 				}
 			}
 			return errMsg("个人面经不存在")
 		}
 
-		savedID = "pi-" + strings.ToLower(quota.NewUUID()[:8])
+		normItems, allProj, allExp := normalizePersonalInterviewItems(bank, req.Items)
+		sourceName := strings.TrimSpace(strings.Join([]string{strings.TrimSpace(req.Date), company, round}, " "))
+		if sourceName == "" {
+			sourceName = "个人面经"
+		}
+		for _, existing := range list {
+			if existing.StrFallback("source_name", existing.Str("name")) == sourceName {
+				sourceName += " (" + strings.ToLower(quota.NewUUID()[:4]) + ")"
+				break
+			}
+		}
+		reviewStatus := "confirmed"
+		if req.ProjectReviewStatus == "pending" {
+			reviewStatus = "pending"
+		}
+		savedID = "PI-" + strings.ToLower(quota.NewUUID()[:8])
 		newRec := library.Record{
-			"id":          savedID,
-			"source_name": sourceName,
-			"company":     company,
-			"role":        strings.TrimSpace(req.Role),
-			"round":       round,
-			"date":        strings.TrimSpace(req.Date),
-			"result":      result,
-			"notes":       req.Notes,
-			"raw_text":    req.RawText,
-			"created_at":  time.Now().Format(time.RFC3339),
-			"items":       toAnySlice(req.Items),
+			"id":                    savedID,
+			"source_name":           sourceName,
+			"company":               company,
+			"role":                  strings.TrimSpace(req.Role),
+			"round":                 round,
+			"date":                  strings.TrimSpace(req.Date),
+			"result":                result,
+			"project_ids":           toStrAnySlice(allProj),
+			"experience_ids":        toStrAnySlice(allExp),
+			"project_review_status": reviewStatus,
+			"notes":                 req.Notes,
+			"raw_text":              req.RawText,
+			"created_at":            time.Now().Format(time.RFC3339),
+			"items":                 toAnySlice(normItems),
 		}
 		list = append([]library.Record{newRec}, list...)
 		bank["personal_interviews"] = toAnySlice(list)
-
-		// Link personal_seen_in on referenced questions
-		if len(req.Items) > 0 {
-			qIDs := map[string]bool{}
-			for _, it := range req.Items {
-				if qid := it.Str("question_id"); qid != "" {
-					qIDs[qid] = true
-				}
-			}
-			questions := bank.Records("questions")
-			for i, q := range questions {
-				if qIDs[q.Str("id")] {
-					pseen := q.Strings("personal_seen_in")
-					if !slices.Contains(pseen, sourceName) {
-						q["personal_seen_in"] = toStrAnySlice(append(pseen, sourceName))
-					}
-					seen := q.Strings("seen_in")
-					if !slices.Contains(seen, sourceName) {
-						q["seen_in"] = toStrAnySlice(append(seen, sourceName))
-					}
-					questions[i] = q
-				}
-			}
-			bank["questions"] = toAnySlice(questions)
-		}
+		reconcilePersonalSeenIn(bank, sourceName)
 		return nil
 	})
 	if err != nil {
@@ -579,19 +684,7 @@ func (s *Server) handleDeletePersonalInterview(w http.ResponseWriter, r *http.Re
 		}
 		bank["personal_interviews"] = toAnySlice(next)
 		if sourceName != "" {
-			questions := bank.Records("questions")
-			for i, q := range questions {
-				pseen := slices.DeleteFunc(q.Strings("personal_seen_in"), func(x string) bool { return x == sourceName })
-				if len(pseen) == 0 {
-					delete(q, "personal_seen_in")
-				} else {
-					q["personal_seen_in"] = toStrAnySlice(pseen)
-				}
-				seen := slices.DeleteFunc(q.Strings("seen_in"), func(x string) bool { return x == sourceName })
-				q["seen_in"] = toStrAnySlice(seen)
-				questions[i] = q
-			}
-			bank["questions"] = toAnySlice(questions)
+			reconcilePersonalSeenIn(bank, sourceName)
 		}
 		return nil
 	})

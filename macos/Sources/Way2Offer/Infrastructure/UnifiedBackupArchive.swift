@@ -70,6 +70,7 @@ enum UnifiedBackupArchive {
         "data/project-docs.json",
         "data/experience-docs.json",
         "data/resumes.json",
+        "data/job_descriptions.json",
         "data/coach-config.json"
     ]
 

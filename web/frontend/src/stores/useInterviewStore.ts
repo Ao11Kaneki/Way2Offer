@@ -4,8 +4,12 @@ import type { AIProfilesResponse, InterviewOverview } from '@/lib/interviewTypes
 import { useAppStore } from './useAppStore'
 
 export type InterviewModal =
-  | { kind: 'setup'; initialMode: 'interview' | 'memorization' }
-  | { kind: 'plans' }
+  | {
+      kind: 'setup'
+      initialMode: 'interview' | 'memorization'
+      initialSource?: 'daily' | 'jd'
+      preselectedJdId?: string
+    }
   | { kind: 'jds' }
   | { kind: 'freeSetup'; preselectedJdId?: string }
   | { kind: 'importReceipt' }

@@ -1,23 +1,24 @@
+import { BooksIcon, NoteIcon } from '@/components/dq/NavigationIcons'
 import type { ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import {
-  BookOpen,
   Crosshair,
   Folder,
   LayoutGrid,
-  MessageSquareMore,
+  MessagesSquare,
   Moon,
   Pencil,
   Plus,
   SlidersHorizontal,
-  StickyNote,
   Sun,
   Trash2,
 } from 'lucide-react'
 import { BrandIcon, DQIconButton, DQ_SPRING, ProgressBar } from '@/components/dq'
 import { quotaApi } from '@/lib/quotaApi'
 import { routeKey, useAppStore, useT, type Route } from '@/stores/useAppStore'
+import { useQuickNotesStore } from '@/stores/useQuickNotesStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
+import { PWAInstallAction } from './PWAInstallAction'
 
 export function Sidebar() {
   const route = useAppStore((s) => s.route)
@@ -26,7 +27,7 @@ export function Sidebar() {
   const undoneBaselineCount = useAppStore((s) => s.undoneBaselineCount)
   const totalBaselineCount = useAppStore((s) => s.totalBaselineCount)
   const todayProgress = useAppStore((s) => s.todayProgress)
-  const notesCount = useAppStore((s) => s.notesCount)
+  const notesCount = useQuickNotesStore((s) => s.notes.length)
   const setSheet = useQuotaStore((s) => s.setSheet)
   const runQuota = useQuotaStore((s) => s.run)
   const hasActiveGoal = useQuotaStore((s) => Boolean(s.workspace?.selectedGoalID))
@@ -36,40 +37,40 @@ export function Sidebar() {
 
   return (
     <aside className="flex h-full w-[180px] shrink-0 flex-col bg-dq-surface select-none">
-      <div className="flex flex-col items-center gap-[5px] pt-[32px] pb-[20px]">
+      <div className="flex flex-col items-center gap-[5px] pt-[32px] md:pt-[65px] pb-[20px]">
         <BrandIcon size={76} />
-        <span className="text-[15px] font-semibold tracking-[-0.5px] text-dq-ink">Way2Offer</span>
+        <span className="dq-brand-name text-[15px] text-dq-ink">Way2Offer</span>
       </div>
 
-      <nav className="flex flex-col gap-[2px]" aria-label="Main navigation">
+      <nav className="flex flex-col gap-0" aria-label="Main navigation">
         <SidebarItem
           title={t('学习目标', 'Goals')}
-          icon={<Crosshair className="h-[14px] w-[14px] stroke-[1.8]" />}
+          icon={<Crosshair className="h-[17px] w-[17px] stroke-[1.7]" />}
           route={{ kind: 'goals' }}
           shortcutHelp={t('学习目标 (⌘1)', 'Goals (⌘1)')}
         />
         <SidebarItem
           title={t('每日任务', 'Daily tasks')}
-          icon={<LayoutGrid className="h-[14px] w-[14px] stroke-[1.8]" />}
+          icon={<LayoutGrid className="h-[17px] w-[17px] stroke-[1.7]" />}
           route={{ kind: 'workspace' }}
           count={undoneBaselineCount}
           shortcutHelp={t('每日任务 (⌘2)', 'Daily tasks (⌘2)')}
         />
         <SidebarItem
           title={t('模拟面试', 'Interview')}
-          icon={<MessageSquareMore className="h-[14px] w-[14px] stroke-[1.8]" />}
+          icon={<MessagesSquare className="h-[17px] w-[17px] stroke-[1.7]" />}
           route={{ kind: 'interview' }}
           shortcutHelp={t('模拟面试 (⌘3)', 'Interview (⌘3)')}
         />
         <SidebarItem
           title={t('知识库', 'Library')}
-          icon={<BookOpen className="h-[14px] w-[14px] stroke-[1.8]" />}
+          icon={<BooksIcon className="h-[17px] w-[17px] stroke-[1.7]" />}
           route={{ kind: 'library' }}
-          shortcutHelp={t('资料库 (⌘4)', 'Library (⌘4)')}
+          shortcutHelp={t('知识库 (⌘4)', 'Library (⌘4)')}
         />
         <SidebarItem
           title={t('便签', 'Notes')}
-          icon={<StickyNote className="h-[14px] w-[14px] stroke-[1.8]" />}
+          icon={<NoteIcon className="h-[17px] w-[17px] stroke-[1.7]" />}
           route={{ kind: 'notes' }}
           count={notesCount}
           shortcutHelp={t('便签 (⌘5)', 'Notes (⌘5)')}
@@ -96,15 +97,17 @@ export function Sidebar() {
             <div key={cat.id} className="group/cat relative">
               <SidebarItem
                 title={cat.name}
-                icon={<Folder className="h-[14px] w-[14px] stroke-[1.8]" />}
+                icon={<Folder className="h-[17px] w-[17px] stroke-[1.7]" />}
                 route={{ kind: 'category', id: cat.id }}
                 count={cat.count}
+                reserveTrailingOnMobile
               />
-              <div className="absolute right-[14px] top-1/2 hidden -translate-y-1/2 items-center gap-0.5 rounded-[6px] bg-dq-surface/95 px-0.5 shadow-sm group-hover/cat:flex">
+              <div className="absolute right-[14px] top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-[6px] bg-dq-surface/95 px-0.5 shadow-sm md:hidden md:group-hover/cat:flex md:group-focus-within/cat:flex">
                 <button
                   type="button"
                   onClick={() => setSheet({ kind: 'renameCategory', categoryId: cat.id })}
                   title={t('重命名', 'Rename')}
+                  aria-label={t(`重命名 ${cat.name}`, `Rename ${cat.name}`)}
                   className="rounded p-1 text-dq-secondary hover:bg-dq-hover hover:text-dq-ink cursor-pointer"
                 >
                   <Pencil className="h-3 w-3" />
@@ -116,6 +119,7 @@ export function Sidebar() {
                     await runQuota(() => quotaApi.deleteCategory(cat.id), t('已删除集合（待办移至未分类）', 'Collection deleted'))
                   }}
                   title={t('删除集合（保留待办）', 'Delete collection (keep tasks)')}
+                  aria-label={t(`删除 ${cat.name}`, `Delete ${cat.name}`)}
                   className="rounded p-1 text-dq-danger hover:bg-dq-hover cursor-pointer"
                 >
                   <Trash2 className="h-3 w-3" />
@@ -150,10 +154,11 @@ export function Sidebar() {
       <div className="px-[10px] pb-[6px]">
         <AppearanceToggle />
       </div>
-      <div className="pb-[16px]">
+      <div className="space-y-0.5 pb-[16px]">
+        <PWAInstallAction variant="sidebar" />
         <SidebarItem
           title={t('设置', 'Settings')}
-          icon={<SlidersHorizontal className="h-[14px] w-[14px] stroke-[1.8]" />}
+          icon={<SlidersHorizontal className="h-[17px] w-[17px] stroke-[1.7]" />}
           route={{ kind: 'settings' }}
           shortcutHelp={t('设置 (⌘,)', 'Settings (⌘,)')}
         />
@@ -168,12 +173,14 @@ function SidebarItem({
   route,
   count,
   shortcutHelp,
+  reserveTrailingOnMobile,
 }: {
   title: string
   icon: ReactNode
   route: Route
   count?: number
   shortcutHelp?: string
+  reserveTrailingOnMobile?: boolean
 }) {
   const current = useAppStore((s) => s.route)
   const setRoute = useAppStore((s) => s.setRoute)
@@ -187,7 +194,8 @@ function SidebarItem({
         title={shortcutHelp ?? title}
         aria-current={selected ? 'page' : undefined}
         className={[
-          'flex w-full items-center gap-[10px] rounded-[8px] px-[11px] py-[8px] text-[13px] leading-none cursor-pointer transition-colors duration-120 ease-out',
+          'flex w-full items-center gap-[10px] rounded-[8px] py-[7px] pl-[11px] text-[13px] leading-[1.3] cursor-pointer transition-colors duration-120 ease-out',
+          reserveTrailingOnMobile ? 'pr-[56px] md:pr-[11px]' : 'pr-[11px]',
           selected
             ? 'bg-dq-soft font-medium text-dq-accent'
             : 'bg-transparent font-normal text-dq-ink hover:bg-dq-hover',

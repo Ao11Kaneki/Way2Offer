@@ -44,14 +44,16 @@ struct InterviewQuestionDraft {
         answer = q.raw.text("answer"); summary = q.memorizationAnswer
         points = q.points.joined(separator: "\n"); boundaries = q.boundaries.joined(separator: "\n"); aliases = q.raw.strings("aliases").joined(separator: "\n")
         var loaded = q.followups.map { FollowupDraft(question: $0.question, answer: $0.answer) }
-        while loaded.count < 2 { loaded.append(FollowupDraft()) }
+        if q.isScopedEntity {
+            while loaded.count < 2 { loaded.append(FollowupDraft()) }
+        }
         followups = loaded
     }
-    init(section: String = "八股", project: String = "", experience: String = "", topic: String = "") {
-        self.title = ""; self.section = section; self.project = project; self.experience = experience; self.topic = topic
-        self.algorithmSet = ""; self.answer = ""; self.summary = ""
+    init(section: String = "八股", project: String = "", experience: String = "", topic: String = "", title: String = "", answer: String = "") {
+        self.title = title; self.section = section; self.project = project; self.experience = experience; self.topic = topic
+        self.algorithmSet = ""; self.answer = answer; self.summary = ""
         self.points = ""; self.boundaries = ""; self.aliases = ""
-        self.followups = [FollowupDraft(), FollowupDraft()]
+        self.followups = (section == "项目" || section == "实习/正职") ? [FollowupDraft(), FollowupDraft()] : []
     }
     func newRecord(projects: [InterviewRecord], experiences: [InterviewRecord] = [], catalog: [String: [String]] = InterviewBankCatalog.topics) throws -> InterviewRecord {
         let cleanedTitle = title.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -105,13 +107,19 @@ struct InterviewQuestionDraft {
         if section == "实习/正职" {
             raw["experience_id"] = .string(experience)
         }
-        if section == "项目" || section == "实习/正职" {
-            let trimmedFollowups = followups.map { ($0.question.importTrimmed, $0.answer.importTrimmed) }
-            guard trimmedFollowups.count >= 2,
-                  trimmedFollowups.allSatisfy({ !$0.0.isEmpty && !$0.1.isEmpty }) else {
+        let isScoped = section == "项目" || section == "实习/正职"
+        let trimmedFollowups = followups.map { ($0.question.importTrimmed, $0.answer.importTrimmed) }
+        let nonEmptyFollowups = trimmedFollowups.filter { !$0.0.isEmpty || !$0.1.isEmpty }
+        if nonEmptyFollowups.contains(where: { $0.0.isEmpty || $0.1.isEmpty }) {
+            throw InterviewError.message("每条追问的问题与回答都需要填写完整。")
+        }
+        if isScoped {
+            guard nonEmptyFollowups.count >= 2 else {
                 throw InterviewError.message("\(section)题需要至少两条完整的追问与回答（可点 AI 自动生成）。")
             }
-            raw["followups"] = .array(trimmedFollowups.map { .object(["q": .string($0.0), "a": .string($0.1)]) })
+            raw["followups"] = .array(nonEmptyFollowups.map { .object(["q": .string($0.0), "a": .string($0.1)]) })
+        } else if !nonEmptyFollowups.isEmpty {
+            raw["followups"] = .array(nonEmptyFollowups.map { .object(["q": .string($0.0), "a": .string($0.1)]) })
         }
         return raw
     }
@@ -149,13 +157,15 @@ struct InterviewQuestionDraft {
             guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw InterviewError.message("修改内容时，答案不能为空。") }
         }
         let originalPairs = q.followups.map { ($0.question, $0.answer) }
-        let currentPairs = followups.map { ($0.question, $0.answer) }
-        let nonEmptyPairs = currentPairs.filter { !$0.0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !$0.1.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let currentPairs = followups.map { ($0.question.importTrimmed, $0.answer.importTrimmed) }
+        let nonEmptyPairs = currentPairs.filter { !$0.0.isEmpty || !$0.1.isEmpty }
         let followupsChanged = originalPairs.count != nonEmptyPairs.count || zip(originalPairs, nonEmptyPairs).contains { $0.0 != $1.0 || $0.1 != $1.1 }
         let isScoped = section == "项目" || section == "实习/正职"
+        if nonEmptyPairs.contains(where: { $0.0.isEmpty || $0.1.isEmpty }) {
+            throw InterviewError.message("每条追问的问题与回答都需要填写完整。")
+        }
         if isScoped, contentChanged || followupsChanged || !q.isScopedEntity {
-            guard currentPairs.count >= 2,
-                  currentPairs.allSatisfy({ !$0.0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !$0.1.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            guard nonEmptyPairs.count >= 2 else {
                 throw InterviewError.message("\(section)题需要至少两条完整的问题与回答。")
             }
         }
@@ -179,9 +189,9 @@ struct InterviewQuestionDraft {
                 raw.removeValue(forKey: "display_number")
             }
         }
-        if isScoped, followupsChanged || !q.isScopedEntity {
-            raw["followups"] = .array(currentPairs.map { .object(["q": .string($0.0), "a": .string($0.1)]) })
-        } else if !isScoped, q.isScopedEntity { raw["followups"] = .array([]) }
+        if followupsChanged || (isScoped && !q.isScopedEntity) {
+            raw["followups"] = .array(nonEmptyPairs.map { .object(["q": .string($0.0), "a": .string($0.1)]) })
+        }
         return raw
     }
 
@@ -282,6 +292,8 @@ struct InterviewQuestionEditor: View {
         initialExperience: String = "",
         initialFamily: String? = nil,
         initialTopic: String = "",
+        initialTitle: String = "",
+        initialAnswer: String = "",
         initialAddToMemorization: Bool = false,
         onCreated: ((String) -> Void)? = nil,
         onOpenExisting: ((String) -> Void)? = nil
@@ -300,7 +312,14 @@ struct InterviewQuestionEditor: View {
             ? (store.experiences.first?.text("id") ?? "")
             : initialExperience
         _question = State(initialValue: nil)
-        _draft = State(initialValue: InterviewQuestionDraft(section: initialSection, project: resolvedProject, experience: resolvedExperience, topic: resolvedTopic))
+        _draft = State(initialValue: InterviewQuestionDraft(
+            section: initialSection,
+            project: resolvedProject,
+            experience: resolvedExperience,
+            topic: resolvedTopic,
+            title: initialTitle,
+            answer: initialAnswer
+        ))
         _family = State(initialValue: initialSection == "八股" ? InterviewDocuments.topicFamily(resolvedTopic, catalog: store.topicCatalog) : resolvedFamily)
         _addToMemorization = State(initialValue: initialAddToMemorization)
         self.onCreated = onCreated
@@ -407,13 +426,10 @@ struct InterviewQuestionEditor: View {
                         field("分类") { TextField("例如：回溯", text: $draft.topic) }
                         field("题单（可选）") { TextField("例如：LeetCode Hot 100", text: $draft.algorithmSet) }
                     } else { field("主题") { TextField("核心考点或项目章节", text: $draft.topic) } }
-                    if draft.section == "算法" {
-                        Text("解题代码请在题目详情页「解题笔记」中管理。")
-                            .font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
-                    } else {
+                    if draft.section != "算法" {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 8) {
-                                Text("答案（支持 Markdown 分点与编号）").font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.secondary)
+                                Text("答案").font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.secondary)
                                 Spacer()
                                 Button {
                                     generateAnswerWithSkill()
@@ -466,29 +482,37 @@ struct InterviewQuestionEditor: View {
                         }
                     }
                     textArea("别名（每行一条）", text: $draft.aliases, height: 65)
-                    if draft.section == "项目" || draft.section == "实习/正职" {
-                        ForEach(Array(draft.followups.enumerated()), id: \.element.id) { idx, _ in
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    Text("追问 \(idx + 1)").font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.secondary)
-                                    Spacer()
-                                    if draft.followups.count > 2 {
-                                        Button("移除") { draft.followups.remove(at: idx) }
-                                            .buttonStyle(.plain)
-                                            .font(.system(size: 11)).foregroundStyle(DQStyle.danger)
-                                    }
+                    if draft.section != "算法" {
+                        let isScoped = draft.section == "项目" || draft.section == "实习/正职"
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(isScoped ? "追问（至少 2 条）" : "追问（可选，无数量上限）")
+                                    .font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.secondary)
+                                Spacer()
+                                Button {
+                                    draft.followups.append(InterviewQuestionDraft.FollowupDraft())
+                                } label: {
+                                    Label("添加追问", systemImage: "plus")
+                                        .font(.system(size: 11.5, weight: .medium))
                                 }
-                                TextField("问题", text: $draft.followups[idx].question, axis: .vertical)
-                                textArea("追问 \(idx + 1) · 回答", text: $draft.followups[idx].answer, height: 80)
+                                .buttonStyle(DQButtonStyle())
+                            }
+                            ForEach(Array(draft.followups.enumerated()), id: \.element.id) { idx, _ in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack {
+                                        Text("追问 \(idx + 1)").font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.secondary)
+                                        Spacer()
+                                        if !isScoped || draft.followups.count > 2 {
+                                            Button("移除") { draft.followups.remove(at: idx) }
+                                                .buttonStyle(.plain)
+                                                .font(.system(size: 11)).foregroundStyle(DQStyle.danger)
+                                        }
+                                    }
+                                    TextField("问题", text: $draft.followups[idx].question, axis: .vertical)
+                                    textArea("追问 \(idx + 1) · 回答", text: $draft.followups[idx].answer, height: 80)
+                                }
                             }
                         }
-                        Button {
-                            draft.followups.append(InterviewQuestionDraft.FollowupDraft())
-                        } label: {
-                            Label("添加追问", systemImage: "plus")
-                                .font(.system(size: 11.5, weight: .medium))
-                        }
-                        .buttonStyle(DQButtonStyle())
                     }
                 }.padding(.trailing, 8).textFieldStyle(.roundedBorder)
             }
@@ -536,6 +560,9 @@ struct InterviewQuestionEditor: View {
             .onChange(of: draft.section) { _, value in
                 if value == "项目", draft.project.isEmpty { draft.project = store.projects.first?.text("id") ?? "" }
                 if value == "实习/正职", draft.experience.isEmpty { draft.experience = store.experiences.first?.text("id") ?? "" }
+                if value == "项目" || value == "实习/正职" {
+                    while draft.followups.count < 2 { draft.followups.append(InterviewQuestionDraft.FollowupDraft()) }
+                }
                 if value == "八股" {
                     if InterviewDocuments.topicFamily(draft.topic, catalog: store.topicCatalog) == "其他" { draft.topic = store.topicCatalog.values.flatMap { $0 }.sorted().first ?? "" }
                     family = InterviewDocuments.topicFamily(draft.topic, catalog: store.topicCatalog)

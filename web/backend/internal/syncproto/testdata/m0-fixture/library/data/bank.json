@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "projects": [
+    {
+      "id": "demo-orderflow",
+      "name": "OrderFlow 交易系统",
+      "prefix": "OF",
+      "source_root": "/Users/demo-mac/Code/OrderFlow",
+      "docs_root": "项目/OrderFlow/学习文档",
+      "summary": "高并发订单与库存编排示例项目",
+      "tech_stack": ["Go", "MySQL", "Redis"],
+      "last_synced_commit": "abc1234",
+      "last_synced_at": "2026-12-14T08:30:00Z"
+    }
+  ],
+  "experiences": [
+    {
+      "id": "exp-intern-1",
+      "name": "支付清算实习",
+      "kind": "internship",
+      "prefix": "EX",
+      "company": "示例科技",
+      "team": "基础交易组",
+      "role": "后端实习生",
+      "period": "2026.06-2026.09",
+      "workspace_root": "/Users/demo-mac/Work/InternNotes",
+      "confidentiality": "sanitized",
+      "tech_stack": ["Go", "Kafka"],
+      "ownership": "负责对账链路提速",
+      "last_synced_at": "2026-12-14T08:30:00Z"
+    }
+  ],
+  "topic_catalog": {"存储与缓存": ["Redis", "MySQL"], "算法": ["哈希表"]},
+  "memorization_bank_ids": ["BG-001", "OF-001"],
+  "codetop_top_n": 10,
+  "codetop_seeded_version": 1,
+  "hot100_enabled": true,
+  "hot100_seeded_version": 1,
+  "group_order": ["项目", "实习/正职", "八股", "算法"],
+  "question_order": {"Redis": ["BG-001"]},
+  "questions": [
+    {
+      "id": "OF-001",
+      "title": "库存扣减如何防超卖？",
+      "section": "项目",
+      "project_id": "demo-orderflow",
+      "experience_id": null,
+      "topic": "高并发库存",
+      "answer": "使用 **Redis Lua 预扣减** + 数据库条件更新兜底。",
+      "answer_optimized": true,
+      "answer_optimized_at": "2026-12-14",
+      "status": "active",
+      "user_edited": true,
+      "seen_in": ["2026-12-10 示例公司 一面"],
+      "personal_seen_in": ["2026-12-10 示例公司 一面"],
+      "priority": "重点高频",
+      "display_number": 1,
+      "followups": [{"q": "Lua 脚本执行超时怎么办？", "a": "拆分轻逻辑并用对账任务补偿。"}]
+    },
+    {
+      "id": "EX-001",
+      "title": "对账链路慢查询怎么定位？",
+      "section": "实习/正职",
+      "project_id": null,
+      "experience_id": "exp-intern-1",
+      "topic": "性能排障",
+      "answer": "通过慢日志与 `EXPLAIN` 定位回表，新增联合覆盖索引。",
+      "status": "active",
+      "seen_in": [],
+      "followups": [{"q": "索引膨胀怎么控？", "a": "控制列宽并按月归档历史表。"}]
+    },
+    {
+      "id": "BG-001",
+      "title": "缓存穿透如何处理？",
+      "section": "八股",
+      "project_id": null,
+      "experience_id": null,
+      "topic": "Redis",
+      "answer": "参数校验 + **布隆过滤器** + 空值短 TTL。",
+      "aliases": ["查询不存在的数据打穿数据库怎么办？"],
+      "related_ids": ["OF-001"],
+      "linked_project_ids": ["demo-orderflow"],
+      "seen_in": ["2026-12-10 示例公司 一面"],
+      "personal_seen_in": ["2026-12-10 示例公司 一面"],
+      "priority": "重点高频",
+      "followups": []
+    },
+    {
+      "id": "ALG-001",
+      "title": "两数之和",
+      "section": "算法",
+      "project_id": null,
+      "experience_id": null,
+      "topic": "哈希表",
+      "algorithm_set": "CodeTop",
+      "codetop_rank": 1,
+      "hot100_rank": 1,
+      "hot100_group": "哈希",
+      "leetcode_id": "1",
+      "difficulty": "简单",
+      "slug": "two-sum",
+      "external_url": "https://leetcode.cn/problems/two-sum/",
+      "solutions": [{"id": "sol-1", "name": "哈希表一次遍历", "note": "O(n) 时间", "code": "func twoSum() {}", "acm_code": "package main"}]
+    }
+  ],
+  "interviews": [],
+  "personal_interviews": [
+    {
+      "id": "PI-2026-12-10-120000",
+      "source_name": "2026-12-10 示例公司 一面",
+      "company": "示例公司",
+      "role": "后端工程师",
+      "round": "一面",
+      "date": "2026-12-10",
+      "result": "通过",
+      "project_ids": ["demo-orderflow"],
+      "experience_ids": [],
+      "notes": "整体顺畅",
+      "raw_text": "1. 缓存穿透如何处理\n2. 库存扣减如何防超卖",
+      "created_at": "2026-12-10T12:00:00Z",
+      "items": [
+        {"raw_question": "缓存穿透如何处理", "question_id": "BG-001"},
+        {"raw_question": "库存扣减如何防超卖", "question_id": "OF-001", "note": "项目追问"}
+      ]
+    }
+  ]
+}

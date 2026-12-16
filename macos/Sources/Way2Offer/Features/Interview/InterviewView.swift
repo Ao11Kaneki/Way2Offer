@@ -18,12 +18,14 @@ struct InterviewView: View {
     @State private var tab = "practice"
     @State private var reviewMode = "records"
     @State private var setup: InterviewPracticeKind?
+    @State private var setupInitialMode = "daily"
+    @State private var setupPreselectedJDID: String? = nil
     @State private var reviewRequest = 0
-    @State private var plans = false
     @State private var externalAI = false
     @State private var preselectedJDID: String? = nil
     @State private var jobDescriptionsSheet = false
     @State private var openExternalAIAfterJDSheet = false
+    @State private var openSetupAfterJDSheet = false
     @State private var openJDSheetAfterExternalAI = false
     @State private var externalReceiptImport = false
     @State private var guide = false
@@ -37,9 +39,6 @@ struct InterviewView: View {
                 Spacer(minLength: 8)
                 QuickNoteEntryButton()
                 if tab == "practice" {
-                    Button { plans = true } label: {
-                        Label("已存试卷", systemImage: "doc.text")
-                    }.buttonStyle(DQIconButtonStyle()).help("管理已保存试卷")
                     Button { setup = .interview } label: {
                         Label("新练习", systemImage: "plus")
                     }.buttonStyle(DQButtonStyle(prominent: true))
@@ -67,10 +66,18 @@ struct InterviewView: View {
                     .padding(30).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             }
         }
-        .sheet(item: $setup, onDismiss: showMemorizationReview) { kind in
-            InterviewSetupView(store: interview, initialKind: kind)
+        .sheet(item: $setup, onDismiss: {
+            setupInitialMode = "daily"
+            setupPreselectedJDID = nil
+            showMemorizationReview()
+        }) { kind in
+            InterviewSetupView(
+                store: interview,
+                initialKind: kind,
+                initialMode: setupInitialMode,
+                initialJDID: setupPreselectedJDID
+            )
         }
-        .sheet(isPresented: $plans) { InterviewPlansView(store: interview) }
         .sheet(isPresented: $externalAI, onDismiss: {
             preselectedJDID = nil
             if openJDSheetAfterExternalAI {
@@ -100,6 +107,10 @@ struct InterviewView: View {
             if openExternalAIAfterJDSheet {
                 openExternalAIAfterJDSheet = false
                 externalAI = true
+            } else if openSetupAfterJDSheet {
+                openSetupAfterJDSheet = false
+                setupInitialMode = "jd"
+                setup = .memorize
             }
         }) {
             InterviewJobDescriptionsSheet(
@@ -107,6 +118,10 @@ struct InterviewView: View {
                 startFreeInterview: { jdID in
                     preselectedJDID = jdID
                     openExternalAIAfterJDSheet = true
+                },
+                startJDMemorization: { jdID in
+                    setupPreselectedJDID = jdID
+                    openSetupAfterJDSheet = true
                 },
                 openFreeSession: { freeID in
                     interview.pendingHistoryItemID = "free:" + freeID
@@ -248,11 +263,7 @@ struct InterviewView: View {
                                 .foregroundStyle(DQStyle.accent)
                                 .frame(width: 38, height: 38)
                                 .background(DQStyle.soft, in: RoundedRectangle(cornerRadius: 11))
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("把学过的，讲清楚。").font(.system(size: 19, weight: .semibold)).tracking(-0.4)
-                                Text("背诵题库 \(interview.memorizationBank.count) 题 · 已存 \(interview.jobDescriptions.count) 份岗位 JD")
-                                    .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
-                            }
+                            Text("把学过的，讲清楚。").font(.system(size: 19, weight: .semibold)).tracking(-0.4)
                             Spacer(minLength: 8)
                             HStack(spacing: 8) {
                                 Button {
@@ -372,7 +383,7 @@ private enum InterviewPracticeKind: String, Identifiable, CaseIterable {
     var subtitle: String {
         switch self {
         case .interview: "从背诵题库抽题问答，生成 AI 评分与复盘"
-        case .memorize: "按配比或试卷生成背诵清单，快速过考点"
+        case .memorize: "按每日配比或岗位 JD 生成背诵清单"
         }
     }
     var icon: String { self == .interview ? "bubble.left.and.bubble.right.fill" : "text.book.closed.fill" }
@@ -527,9 +538,9 @@ private struct InterviewOverviewPanel: View {
             let key = m.createdAt.isEmpty ? m.day : m.createdAt
             items.append(RecentItem(
                 id: "m-\(m.id)",
-                tag: "背诵",
-                title: m.raw.text("role", "每日背诵清单"),
-                detail: "\(m.questions.count) 题",
+                tag: m.isJDTargeted ? "JD 背诵" : "背诵",
+                title: m.isJDTargeted ? m.jdTitle : m.raw.text("role", "每日背诵清单"),
+                detail: m.isJDTargeted ? "\(m.questions.count) 题 · JD 专项" : "\(m.questions.count) 题",
                 dateText: shortDate(m.day.isEmpty ? m.createdAt : m.day),
                 sortKey: key,
                 kind: .memorization(m.id)
@@ -953,7 +964,6 @@ private struct InterviewSetupView: View {
     @State private var experiences = Set<String>()
     @State private var sections: Set<String> = ["项目", "八股"]
     @State private var mode = "daily"
-    @State private var planID = ""
     @State private var total = 24
     @State private var reviews = 8
     @State private var sprint = false
@@ -961,7 +971,18 @@ private struct InterviewSetupView: View {
     @State private var ratio = 0.5
     @State private var day = 1
     @State private var localError: String?
+    @State private var selectedJDSelection = "__new__"
+    @State private var jdCompany = ""
+    @State private var jobDescription = ""
+    @State private var jdMaxTotal = 20
+    @State private var jdExecutionMode = "direct"
+    @State private var jdExternalResponse = ""
+    @State private var jdCopiedPromptInfo: String?
+    @State private var generatingJD = false
+    private let initialJDID: String?
     private var memorizationOnly: Bool { kind == .memorize }
+    private var isJDMode: Bool { memorizationOnly && mode == "jd" }
+    private var isJDExternalMode: Bool { isJDMode && jdExecutionMode == "external" }
     var selectedProjects: [String] { store.projects.map { $0.text("id") }.filter { projects.contains($0) } }
     var selectedExperiences: [String] { store.experiences.map { $0.text("id") }.filter { experiences.contains($0) } }
     private var availableSections: [String] {
@@ -971,12 +992,28 @@ private struct InterviewSetupView: View {
         return list
     }
     var selectedSections: [String] { availableSections.filter { sections.contains($0) } }
-    var selectedPlan: InterviewPlan? { store.plans.first { $0.id == planID } }
     private var existingMemorization: InterviewMemorization? { store.memorizationLists.first { $0.day == InterviewClock.day() } }
+    private var existingDailyMemorization: InterviewMemorization? {
+        store.memorizationLists.first { $0.day == InterviewClock.day() && !$0.isJDTargeted }
+    }
+    private var selectedSavedJD: InterviewJobDescription? {
+        guard !selectedJDSelection.isEmpty, selectedJDSelection != "__new__" else { return nil }
+        return store.jobDescriptions.first { $0.id == selectedJDSelection }
+    }
+    private var jdEligibleCount: Int {
+        InterviewJDMemorizationSelector.eligibleCandidates(
+            questions: store.questions,
+            projects: selectedProjects,
+            experiences: selectedExperiences,
+            sections: selectedSections
+        ).count
+    }
 
-    init(store: InterviewStore, initialKind: InterviewPracticeKind) {
+    init(store: InterviewStore, initialKind: InterviewPracticeKind, initialMode: String = "daily", initialJDID: String? = nil) {
         self.store = store
+        self.initialJDID = initialJDID
         _kind = State(initialValue: initialKind)
+        _mode = State(initialValue: initialKind == .memorize && initialMode == "jd" ? "jd" : "daily")
     }
 
     func action(_ work: () throws -> Void) { do { try work() } catch { localError = error.localizedDescription } }
@@ -984,20 +1021,33 @@ private struct InterviewSetupView: View {
         VStack(alignment: .leading, spacing: 14) {
             FormHeading(title: "新练习")
             DQSegmented(selection: $kind, options: InterviewPracticeKind.allCases.map { ($0, $0.title) }, fill: true)
-                .onChange(of: kind) { _, _ in
+                .disabled(generatingJD)
+                .onChange(of: kind) { _, newKind in
                     localError = nil
+                    if newKind != .memorize && mode == "jd" { mode = "daily" }
                 }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 8) {
-                        Image(systemName: store.memorizationBankIDs.isEmpty ? "exclamationmark.triangle.fill" : "bookmark.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(store.memorizationBankIDs.isEmpty ? DQStyle.warning : DQStyle.accent)
-                        Text(store.memorizationBankIDs.isEmpty
-                             ? "背诵题库为空，请先在知识库加入题目"
-                             : "背诵题库已选 \(store.memorizationBankIDs.count) 题")
-                            .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        if isJDMode {
+                            Image(systemName: jdEligibleCount == 0 ? "exclamationmark.triangle.fill" : "sparkles")
+                                .font(.system(size: 11))
+                                .foregroundStyle(jdEligibleCount == 0 ? DQStyle.warning : DQStyle.accent)
+                            Text(jdEligibleCount == 0
+                                 ? "当前所选分区/项目在知识库中暂无可用题目"
+                                 : "将从全知识库（当前范围 \(jdEligibleCount) 题）严格筛选高度相关题目，宁缺毋滥")
+                                .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Image(systemName: store.memorizationBankIDs.isEmpty ? "exclamationmark.triangle.fill" : "bookmark.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(store.memorizationBankIDs.isEmpty ? DQStyle.warning : DQStyle.accent)
+                            Text(store.memorizationBankIDs.isEmpty
+                                 ? "背诵题库为空，请先在知识库加入题目"
+                                 : "背诵题库已选 \(store.memorizationBankIDs.count) 题")
+                                .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1050,32 +1100,18 @@ private struct InterviewSetupView: View {
                             }.padding(12).frame(maxWidth: .infinity, alignment: .leading).dqCard(radius: 10)
                         }.frame(maxWidth: .infinity)
                     }
-                    VStack(alignment: .leading, spacing: 8) {
-                        FieldLabel(title: "出题方式")
-                        let modeOptions: [(String, String)] = [("daily", "每日出卷"), ("plan", "已有试卷")]
-                        DQSegmented(selection: $mode, options: modeOptions, fill: true)
-                    }
-                    if mode == "plan" {
+                    if memorizationOnly {
                         VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                FieldLabel(title: "选择试卷")
-                                Spacer()
-                                Picker("选择试卷", selection: $planID) {
-                                    Text("请选择").tag("")
-                                    ForEach(store.plans) { Text($0.title).tag($0.id) }
-                                }.labelsHidden().pickerStyle(.menu).frame(maxWidth: 260)
-                            }
-                            if let plan = selectedPlan {
-                                Text("\(plan.items.count) 题，其中复述 \(plan.reviews.count) 题")
-                                    .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-                            }
-                        }.padding(12).dqCard(radius: 10)
+                            FieldLabel(title: "出题方式")
+                            DQSegmented(selection: $mode, options: [("daily", "每日出卷"), ("jd", "按 JD 出卷")], fill: true)
+                                .onChange(of: mode) { _, _ in localError = nil }
+                        }
                     }
-                    if mode == "daily" {
+                    if isJDMode {
+                        jdConfigSection
+                    }
+                    if !isJDMode {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("默认：8 项目 + 8 八股 + 8 到期复述")
-                                .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-                            Divider().overlay(DQStyle.line)
                             HStack {
                                 Text("冲刺配比").font(.system(size: 13, weight: .medium))
                                 Spacer()
@@ -1121,42 +1157,69 @@ private struct InterviewSetupView: View {
                             Stepper("D\(day)", value: $day, in: 1...365).font(.system(size: 13, weight: .medium)).monospacedDigit()
                         }.padding(12).dqCard(radius: 10)
                     }
-                }.padding(1)
+                }.padding(1).disabled(generatingJD)
             }
             if let error = localError { FieldError(message: error).textSelection(.enabled) }
             HStack {
-                Button("取消") { dismiss() }.buttonStyle(DQButtonStyle()).keyboardShortcut(.cancelAction)
+                Button("取消") { dismiss() }.buttonStyle(DQButtonStyle()).keyboardShortcut(.cancelAction).disabled(generatingJD)
                 Spacer()
-                if memorizationOnly, let list = existingMemorization {
+                if generatingJD {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("正在结合 JD 严格筛选高相关题目…").font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
+                    }
+                } else if memorizationOnly, let list = existingMemorization {
                     Button("查看已有清单") {
                         store.selectedMemorizationDay = list.id
                         store.showDailyMemorization = true
                         dismiss()
                     }.buttonStyle(DQButtonStyle())
                 }
-                Button(memorizationOnly ? "生成清单" : "开始面试") {
-                if memorizationOnly { generateMemorization(); return }
-                action {
-                    guard !store.memorizationBankIDs.isEmpty else {
-                        throw InterviewError.message("背诵题库暂无题目，请先在知识库把题目加入背诵题库。")
+                Button(
+                    isJDMode
+                        ? (isJDExternalMode ? "解析并生成 JD 背诵试卷" : (generatingJD ? "筛选中…" : "生成 JD 背诵试卷"))
+                        : (memorizationOnly ? "生成清单" : "开始面试")
+                ) {
+                    if isJDExternalMode { importExternalJDMemorization(); return }
+                    if isJDMode { generateJDMemorization(); return }
+                    if memorizationOnly { generateMemorization(); return }
+                    action {
+                        guard !store.memorizationBankIDs.isEmpty else {
+                            throw InterviewError.message("背诵题库暂无题目，请先在知识库把题目加入背诵题库。")
+                        }
+                        let plan = try makePlan()
+                        try store.start(role: role, projects: selectedProjects, experiences: selectedExperiences, sections: selectedSections, mode: "daily", plan: plan)
+                        dismiss()
+                        store.perform { try store.exportPlan(plan, day: day) }
                     }
-                    var plan = selectedPlan
-                    if mode == "daily" { plan = try makePlan() }
-                    if mode == "plan" && plan == nil { throw InterviewError.message("请选择试卷。") }
-                    try store.start(role: role, projects: selectedProjects, experiences: selectedExperiences, sections: selectedSections, mode: mode, plan: plan)
-                    dismiss()
-                    if let plan { store.perform { try store.exportPlan(plan, day: day) } }
                 }
-            }.buttonStyle(DQButtonStyle(prominent: true)).keyboardShortcut(.defaultAction) }
-        }.padding(22).frame(width: 560, height: 600).background(DQStyle.canvas)
+                .buttonStyle(DQButtonStyle(prominent: true))
+                .keyboardShortcut(.defaultAction)
+                .disabled(generatingJD || (isJDExternalMode && jdExternalResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+            }
+        }.padding(22).frame(width: 560, height: isJDMode ? (isJDExternalMode ? 760 : 680) : 600).background(DQStyle.canvas)
             .onAppear {
                 role = store.role
                 projects = Set(store.projects.map { $0.text("id") })
                 experiences = Set(store.experiences.map { $0.text("id") })
                 if store.questions.contains(where: \.isExperience) { sections.insert("实习/正职") }
                 total = store.config.integer("questions_per_session", 24)
-                planID = store.plans.first?.id ?? ""
-                if memorizationOnly, let raw = existingMemorization?.raw {
+                let activeProfile = store.activeAIProfile
+                let modelReady = !activeProfile.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && InterviewAIClient.requestURL(for: activeProfile.asSettings) != nil
+                if !modelReady { jdExecutionMode = "external" }
+                if let initialJDID, let jd = store.jobDescriptions.first(where: { $0.id == initialJDID }) {
+                    selectedJDSelection = jd.id
+                    jdCompany = jd.company
+                    jobDescription = jd.content
+                    if !jd.role.isEmpty { role = jd.role }
+                    if memorizationOnly { mode = "jd" }
+                } else if let firstJD = store.jobDescriptions.first {
+                    selectedJDSelection = firstJD.id
+                    jdCompany = firstJD.company
+                    jobDescription = firstJD.content
+                }
+                if memorizationOnly, mode != "jd", let raw = existingDailyMemorization?.raw {
                     role = raw.text("role", store.role)
                     if raw["projects"] != nil { projects = Set(raw.strings("projects")) }
                     if raw["experiences"] != nil { experiences = Set(raw.strings("experiences")) }
@@ -1166,8 +1229,6 @@ private struct InterviewSetupView: View {
                     if let count = raw["fresh"]?.number {
                         sprint = true; newCount = Int(count); ratio = raw["ratio"]?.number ?? 0.5
                     }
-                    let savedPlan = raw.text("plan_id")
-                    if store.plans.contains(where: { $0.id == savedPlan }) { mode = "plan"; planID = savedPlan }
                 }
             }
     }
@@ -1176,12 +1237,217 @@ private struct InterviewSetupView: View {
             guard !store.memorizationBankIDs.isEmpty else {
                 throw InterviewError.message("背诵题库暂无题目，请先在知识库把题目加入背诵题库。")
             }
-            if mode == "plan" && selectedPlan == nil { throw InterviewError.message("请选择试卷。") }
             try store.generateDailyMemorization(role: role.isEmpty ? store.role : role, projects: selectedProjects,
                 experiences: selectedExperiences, sections: selectedSections, total: total, reviews: reviews, fresh: sprint ? newCount : nil,
-                ratio: sprint ? ratio : nil, plan: mode == "plan" ? selectedPlan : nil)
+                ratio: sprint ? ratio : nil, plan: nil)
             store.showDailyMemorization = true
             dismiss()
+        }
+    }
+    @ViewBuilder
+    private var jdConfigSection: some View {
+        let normalizedJD = ExternalAIInterviewPrompt.normalizeJobDescription(jobDescription, maxCharacters: InterviewJDMemorizationSelector.maxJDCharacters)
+        let activeProfile = store.activeAIProfile
+        let modelReady = !activeProfile.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && InterviewAIClient.requestURL(for: activeProfile.asSettings) != nil
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                FieldLabel(title: "目标岗位 JD")
+                Spacer()
+                Picker("选择岗位 JD", selection: $selectedJDSelection) {
+                    Text("粘贴新 JD（自动保存）").tag("__new__")
+                    if !store.jobDescriptions.isEmpty {
+                        Divider()
+                        ForEach(store.jobDescriptions) { jd in
+                            Text(jd.displayTitle).tag(jd.id)
+                        }
+                    }
+                }
+                .labelsHidden().pickerStyle(.menu).frame(maxWidth: 260)
+                .onChange(of: selectedJDSelection) { _, newValue in
+                    localError = nil
+                    if newValue == "__new__" {
+                        jdCompany = ""
+                        jobDescription = ""
+                    } else if let jd = store.jobDescriptions.first(where: { $0.id == newValue }) {
+                        jdCompany = jd.company
+                        if !jd.role.isEmpty { role = jd.role }
+                        jobDescription = jd.content
+                    }
+                }
+            }
+            TextField("公司名称（可选，例如：字节跳动）", text: $jdCompany).dqInput()
+            TextEditor(text: $jobDescription)
+                .font(.system(size: 12)).lineSpacing(3)
+                .scrollContentBackground(.hidden)
+                .frame(height: 112)
+                .padding(6)
+                .background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DQStyle.line))
+                .overlay(alignment: .topLeading) {
+                    if jobDescription.isEmpty {
+                        Text("粘贴目标岗位职责与任职要求，系统将按 JD 从知识库严格筛选高相关题目（生成后自动保存 JD）…")
+                            .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
+                            .padding(.horizontal, 11).padding(.top, 12)
+                            .allowsHitTesting(false)
+                    }
+                }
+            HStack(spacing: 6) {
+                if !normalizedJD.text.isEmpty {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(DQStyle.success).font(.system(size: 11))
+                    Text(normalizedJD.truncated ? "已载入 JD（截断至 \(normalizedJD.text.count) 字）" : "已载入 JD（\(normalizedJD.text.count) 字）")
+                        .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                } else {
+                    Text("请粘贴或选择已保存的岗位 JD").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                }
+                Spacer()
+                Text(modelReady ? "筛选模型：\(activeProfile.name) · \(activeProfile.model)" : "未配置 AI 模型（请先在设置中配置）")
+                    .font(.system(size: 11))
+                    .foregroundStyle(modelReady ? DQStyle.secondary : DQStyle.warning)
+                    .lineLimit(1)
+            }
+            Divider()
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("题量上限").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                    Text("仅作上限，只选高度相关题目，绝不凑数").font(.system(size: 10.5)).foregroundStyle(DQStyle.secondary)
+                }
+                Spacer()
+                Stepper("最多 \(jdMaxTotal) 题", value: $jdMaxTotal, in: 1...100).font(.system(size: 13, weight: .medium)).monospacedDigit()
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    FieldLabel(title: "执行方式")
+                    Spacer()
+                    if jdExecutionMode == "external" {
+                        Text("无需配置 API Key，复制给 ChatGPT / Claude / DeepSeek 等外部 AI 执行")
+                            .font(.system(size: 10.5)).foregroundStyle(DQStyle.secondary)
+                    }
+                }
+                DQSegmented(
+                    selection: $jdExecutionMode,
+                    options: [("direct", "软件内直连 AI"), ("external", "外部 AI 执行")],
+                    fill: true
+                )
+                .onChange(of: jdExecutionMode) { _, _ in localError = nil }
+                if jdExecutionMode == "external" {
+                    HStack(spacing: 8) {
+                        Button {
+                            copyExternalJDPrompt()
+                        } label: {
+                            Label("1. 复制出卷提示词给外部 AI", systemImage: "doc.on.doc")
+                        }
+                        .buttonStyle(DQButtonStyle(prominent: true))
+                        .disabled(normalizedJD.text.isEmpty || jdEligibleCount == 0)
+                        if let info = jdCopiedPromptInfo {
+                            Text(info)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(DQStyle.success)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("2. 粘贴外部 AI 返回的 JSON 结果").font(.system(size: 11, weight: .medium)).foregroundStyle(DQStyle.secondary)
+                        TextEditor(text: $jdExternalResponse)
+                            .font(.system(size: 11.5, design: .monospaced)).lineSpacing(3)
+                            .scrollContentBackground(.hidden)
+                            .frame(height: 104)
+                            .padding(6)
+                            .background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DQStyle.line))
+                            .overlay(alignment: .topLeading) {
+                                if jdExternalResponse.isEmpty {
+                                    Text("把外部 AI 回复的 ```json ... ``` 或 JSON 文本直接粘贴到这里，系统将严格校验题号并生成 JD 背诵试卷…")
+                                        .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                                        .padding(.horizontal, 11).padding(.top, 11)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                    }
+                }
+            }
+        }.padding(12).dqCard(radius: 10)
+    }
+    private func copyExternalJDPrompt() {
+        localError = nil
+        let cleanJD = jobDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanJD.isEmpty else { localError = "请先选择或粘贴岗位 JD 内容。"; return }
+        let targetRole = role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? store.role : role
+        let input = InterviewJDSelectionInput(
+            company: jdCompany,
+            role: targetRole,
+            jobDescription: cleanJD,
+            projects: store.projects,
+            experiences: store.experiences,
+            questions: store.questions,
+            selectedProjects: selectedProjects,
+            selectedExperiences: selectedExperiences,
+            selectedSections: selectedSections,
+            maxCount: jdMaxTotal
+        )
+        do {
+            let built = try InterviewJDMemorizationSelector.buildExternalPrompt(input: input)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(built.prompt, forType: .string)
+            jdCopiedPromptInfo = "已复制（\(built.candidateCount) 题，\(built.charCount) 字）"
+        } catch {
+            localError = error.localizedDescription
+        }
+    }
+    private func importExternalJDMemorization() {
+        let cleanJD = jobDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanJD.isEmpty else { localError = "请先选择或粘贴岗位 JD 内容。"; return }
+        localError = nil
+        let existingID = selectedJDSelection == "__new__" ? nil : selectedJDSelection
+        let targetRole = role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? store.role : role
+        action {
+            _ = try store.importExternalJDMemorization(
+                rawResponse: jdExternalResponse,
+                existingJDID: existingID,
+                company: jdCompany,
+                role: targetRole,
+                jobDescription: cleanJD,
+                projects: selectedProjects,
+                experiences: selectedExperiences,
+                sections: selectedSections,
+                maxCount: jdMaxTotal
+            )
+            store.showDailyMemorization = true
+            dismiss()
+        }
+    }
+    private func generateJDMemorization() {
+        let cleanJD = jobDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanJD.isEmpty else { localError = "请先选择或粘贴岗位 JD 内容。"; return }
+        localError = nil
+        generatingJD = true
+        let existingID = selectedJDSelection == "__new__" ? nil : selectedJDSelection
+        let targetRole = role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? store.role : role
+        let targetCompany = jdCompany
+        let chosenProjects = selectedProjects
+        let chosenExperiences = selectedExperiences
+        let chosenSections = selectedSections
+        let maxCount = jdMaxTotal
+        Task {
+            defer { generatingJD = false }
+            do {
+                _ = try await store.generateJDMemorization(
+                    existingJDID: existingID,
+                    company: targetCompany,
+                    role: targetRole,
+                    jobDescription: cleanJD,
+                    projects: chosenProjects,
+                    experiences: chosenExperiences,
+                    sections: chosenSections,
+                    maxCount: maxCount
+                )
+                store.showDailyMemorization = true
+                dismiss()
+            } catch {
+                localError = error.localizedDescription
+            }
         }
     }
     func makePlan() throws -> InterviewPlan {

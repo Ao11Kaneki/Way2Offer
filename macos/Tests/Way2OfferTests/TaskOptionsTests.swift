@@ -93,32 +93,32 @@ struct TaskOptionsTests {
         let today = Calendar.current.startOfDay(for: Date())
         let store = QuotaStore(storageURL: folder, preferences: nil, now: today)
 
-        let nexus = TaskOption(title: "NexusAI")
-        let quotaHub = TaskOption(title: "QuotaHub")
+        let agentHub = TaskOption(title: "AgentHub")
+        let orderFlow = TaskOption(title: "OrderFlow")
         var draft = TaskDraft()
         draft.title = "项目全景文档学习"
         draft.amount = "2"
         draft.optionsEnabled = true
-        draft.options = [nexus, quotaHub]
+        draft.options = [agentHub, orderFlow]
         store.addTask(draft, now: today)
 
         let task = try #require(store.tasks.first)
-        // Complete 1 unit under NexusAI
+        // Complete 1 unit under AgentHub
         store.incrementProgress(task.id)
         #expect(store.tasks[0].completed == 1)
-        #expect(store.tasks[0].completed(for: nexus.id) == 1)
-        #expect(store.tasks[0].completed(for: quotaHub.id) == 0)
+        #expect(store.tasks[0].completed(for: agentHub.id) == 1)
+        #expect(store.tasks[0].completed(for: orderFlow.id) == 0)
 
-        // Switch to QuotaHub and complete 1 unit
-        #expect(store.selectTaskOption(task.id, optionID: quotaHub.id))
+        // Switch to OrderFlow and complete 1 unit
+        #expect(store.selectTaskOption(task.id, optionID: orderFlow.id))
         store.incrementProgress(task.id)
         #expect(store.tasks[0].completed == 2)
         #expect(store.tasks[0].isDone)
-        #expect(store.tasks[0].completed(for: nexus.id) == 1)
-        #expect(store.tasks[0].completed(for: quotaHub.id) == 1)
+        #expect(store.tasks[0].completed(for: agentHub.id) == 1)
+        #expect(store.tasks[0].completed(for: orderFlow.id) == 1)
         #expect(store.tasks[0].activeOptionProgress == [
-            TaskOptionProgress(id: nexus.id, title: "NexusAI", completed: 1),
-            TaskOptionProgress(id: quotaHub.id, title: "QuotaHub", completed: 1)
+            TaskOptionProgress(id: agentHub.id, title: "AgentHub", completed: 1),
+            TaskOptionProgress(id: orderFlow.id, title: "OrderFlow", completed: 1)
         ])
 
         // Advance day and verify daily history and accumulated work keep the breakdown
@@ -131,13 +131,13 @@ struct TaskOptionsTests {
         let row = try #require(yesterdayRecord.tasks.first)
         #expect(row.completed == 2)
         #expect(row.optionProgress == [
-            TaskOptionProgress(id: nexus.id, title: "NexusAI", completed: 1),
-            TaskOptionProgress(id: quotaHub.id, title: "QuotaHub", completed: 1)
+            TaskOptionProgress(id: agentHub.id, title: "AgentHub", completed: 1),
+            TaskOptionProgress(id: orderFlow.id, title: "OrderFlow", completed: 1)
         ])
 
-        // Add 1 more under QuotaHub on tomorrow
+        // Add 1 more under OrderFlow on tomorrow
         store.incrementProgress(task.id)
         let work = store.accumulatedWork(for: task.id)
-        #expect(work.optionTotals.map { "\($0.title):\($0.total)" } == ["QuotaHub:2", "NexusAI:1"])
+        #expect(work.optionTotals.map { "\($0.title):\($0.total)" } == ["OrderFlow:2", "AgentHub:1"])
     }
 }

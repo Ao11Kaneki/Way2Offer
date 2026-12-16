@@ -1,0 +1,43 @@
+{
+  "workflow_version": 2,
+  "source": {
+    "name": "2026-12-10 示例公司 一面",
+    "interview_date": "2026-12-10",
+    "company": "示例公司",
+    "role": "后端工程师",
+    "round": "一面",
+    "result": "通过",
+    "raw_text": "1. 缓存穿透如何处理\n2. 库存扣减如何防超卖",
+    "project_interview_id": "demo-orderflow",
+    "project_interview_ids": ["demo-orderflow"]
+  },
+  "new": ["OF-001"],
+  "question_ids": ["BG-001", "OF-001"],
+  "coverage": [
+    {"text": "1. 缓存穿透如何处理", "question_indexes": [0]},
+    {"text": "2. 库存扣减如何防超卖", "question_indexes": [1]}
+  ],
+  "reviews": [
+    {
+      "question_id": "OF-001",
+      "resolved_decision": "new",
+      "requires_project_evidence": true,
+      "review": {
+        "search_keywords": ["库存", "超卖", "Lua"],
+        "candidate_ids": [],
+        "decision": "new",
+        "reason": "项目特有库存扣减实现",
+        "topic_reason": "归入项目高并发库存主题",
+        "status": "verified",
+        "evidence": [
+          {
+            "path": "/Users/demo-mac/Code/OrderFlow/internal/stock/deduct.go",
+            "symbol": "DeductStock",
+            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "note": "验证 Lua 原子扣减脚本逻辑"
+          }
+        ]
+      }
+    }
+  ]
+}

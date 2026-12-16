@@ -1,0 +1,12 @@
+{
+  "default_role": "后端工程师",
+  "questions_per_session": 24,
+  "pass_score": 60,
+  "high_freq_min_seen": 3,
+  "priority_tag": "重点高频",
+  "memorize_dir": "/Users/demo/ObsidianVault/Way2Offer知识库",
+  "sync_sections": ["all_bank", "project_docs"],
+  "count_project_seen_in": false,
+  "avoid_last_sessions": 1,
+  "project_share": 2
+}

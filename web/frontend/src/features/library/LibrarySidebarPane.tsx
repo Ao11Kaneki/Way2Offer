@@ -1,19 +1,18 @@
+import { CollapseIcon } from '@/components/dq/NavigationIcons'
+import { BooksIcon, PersonalInterviewIcon } from '@/components/dq/NavigationIcons'
 import { useEffect, useState } from 'react'
 import {
   Bookmark,
-  BookOpen,
   Briefcase,
   ChevronDown,
-  ChevronLeft,
   ChevronUp,
-  Cuboid,
+  Box,
   FileText,
   Flame,
   Folder,
   ListOrdered,
   Plus,
   Settings2,
-  UserCheck,
 } from 'lucide-react'
 import { DQIconButton } from '@/components/dq'
 import { libraryApi } from '@/lib/libraryApi'
@@ -101,25 +100,25 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
 
   const navBtnClass = (selected: boolean) =>
     [
-      'group flex w-full items-center gap-2 rounded-[7px] px-2 py-[7px] text-left text-[12.5px] transition-colors cursor-pointer',
+      'group flex w-full items-center gap-2 rounded-[7px] px-2 py-[6px] text-left text-[12.5px] leading-[17px] transition-colors cursor-pointer',
       selected
-        ? 'bg-dq-soft text-dq-accent font-semibold'
+        ? 'bg-dq-soft text-dq-accent font-semibold [&>svg]:text-dq-accent'
         : 'text-dq-ink hover:bg-dq-hover',
     ].join(' ')
 
   return (
-    <div className="flex h-full flex-col bg-dq-surface/45">
+    <div className="flex h-full flex-col bg-dq-canvas">
       <div className="flex items-center justify-between border-b border-dq-line px-3 py-2">
-        <span className="text-[11.5px] font-semibold text-dq-secondary">分类导航</span>
+        <span className="text-[11.5px] font-semibold text-dq-secondary">分类</span>
         <DQIconButton onClick={onCollapse} title="折叠分类栏">
-          <ChevronLeft className="h-3.5 w-3.5" />
+          <CollapseIcon className="size-3" />
         </DQIconButton>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 space-y-1">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1 space-y-0.5">
         {/* 4 Pinned Top Items matching macOS InterviewLibraryViews.swift */}
         <button type="button" onClick={() => setScope({ kind: 'all' })} className={navBtnClass(scopeMatches({ kind: 'all' }))}>
-          <BookOpen className="h-[13px] w-[13px] shrink-0 text-dq-accent" />
+          <BooksIcon className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />
           <span className="flex-1 truncate">全部题目</span>
           <span className="dq-tabular text-[11px] text-dq-secondary">{questions.length}</span>
         </button>
@@ -130,8 +129,8 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
           className={navBtnClass(scopeMatches({ kind: 'memorization' }))}
         >
           <Bookmark
-            className={`h-[13px] w-[13px] shrink-0 ${
-              memorizationOnly ? 'fill-dq-accent text-dq-accent' : 'text-dq-accent'
+            className={`h-[15px] w-[15px] shrink-0 ${
+              memorizationOnly ? 'fill-dq-accent text-dq-accent' : 'text-dq-secondary'
             }`}
           />
           <span className="flex-1 truncate">背诵题库</span>
@@ -143,7 +142,7 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
           onClick={() => setScope({ kind: 'personalInterviews' })}
           className={navBtnClass(scopeMatches({ kind: 'personalInterviews' }))}
         >
-          <UserCheck className="h-[13px] w-[13px] shrink-0 text-dq-accent" />
+          <PersonalInterviewIcon className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />
           <span className="flex-1 truncate">个人面经</span>
           <span className="dq-tabular text-[11px] text-dq-secondary">
             {(bank.personal_interviews ?? []).length}
@@ -155,12 +154,12 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
           onClick={() => setScope({ kind: 'resumes' })}
           className={navBtnClass(scopeMatches({ kind: 'resumes' }))}
         >
-          <FileText className="h-[13px] w-[13px] shrink-0 text-dq-accent" />
+          <FileText className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />
           <span className="flex-1 truncate">个人简历</span>
           <span className="dq-tabular text-[11px] text-dq-secondary">{resumes.length}</span>
         </button>
 
-        {/* 1. 实习/正职 */}
+
         <SectionHeader
           title={memorizationOnly ? '背诵 · 实习/正职' : '实习/正职'}
           count={expGroups.length}
@@ -178,7 +177,7 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
         {expGroups.map((g, idx) => (
           <GroupNavRow
             key={g.id}
-            icon={<Briefcase className="h-[12.5px] w-[12.5px] shrink-0 text-dq-secondary" />}
+            icon={<Briefcase className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />}
             title={g.title}
             count={countByGroup.get(g.id) ?? 0}
             selected={scopeMatches({ kind: 'group', id: g.id })}
@@ -196,7 +195,7 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
         ))}
 
         {/* 2. 实习/正职文档 */}
-        {(experienceDocs.length > 0 || (bank.experiences ?? []).length > 0) && (
+        {(experienceDocs.length > 0 || (bank.experiences ?? []).length > 0 || editMode) && (
           <>
             <SectionHeader
               title="实习/正职文档"
@@ -221,7 +220,7 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
                   onClick={() => openTab({ kind: 'experienceDoc', id: doc.id }, { newTab: true })}
                   className={navBtnClass(activeTabKey === tabKey)}
                 >
-                  <Briefcase className="h-[12.5px] w-[12.5px] shrink-0 text-dq-accent" />
+                  <Briefcase className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />
                   <span className="flex-1 truncate">{doc.title}</span>
                 </button>
               )
@@ -247,7 +246,7 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
         {projGroups.map((g, idx) => (
           <GroupNavRow
             key={g.id}
-            icon={<Cuboid className="h-[12.5px] w-[12.5px] shrink-0 text-dq-secondary" />}
+            icon={<Box className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />}
             title={g.title}
             count={countByGroup.get(g.id) ?? 0}
             selected={scopeMatches({ kind: 'group', id: g.id })}
@@ -288,7 +287,7 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
               onClick={() => openTab({ kind: 'projectDoc', id: doc.id }, { newTab: true })}
               className={navBtnClass(activeTabKey === tabKey)}
             >
-              <FileText className="h-[12.5px] w-[12.5px] shrink-0 text-dq-accent" />
+              <FileText className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />
               <span className="flex-1 truncate">{doc.title}</span>
             </button>
           )
@@ -312,7 +311,7 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
         {bgGroups.map((g, idx) => (
           <GroupNavRow
             key={g.id}
-            icon={<Folder className="h-[12.5px] w-[12.5px] shrink-0 text-dq-secondary" />}
+            icon={<Folder className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />}
             title={g.title}
             count={countByGroup.get(g.id) ?? 0}
             selected={scopeMatches({ kind: 'group', id: g.id })}
@@ -340,7 +339,7 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
           }}
           className={navBtnClass(scopeMatches({ kind: 'algorithms' }))}
         >
-          <ListOrdered className="h-[12.5px] w-[12.5px] shrink-0 text-dq-secondary" />
+          <ListOrdered className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />
           <span className="flex-1 truncate">{codetopLabel}</span>
           <span className="dq-tabular text-[11px] text-dq-secondary">{codetopQs.length}</span>
         </button>
@@ -354,7 +353,7 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
           }}
           className={navBtnClass(scopeMatches({ kind: 'hot100' }))}
         >
-          <Flame className="h-[12.5px] w-[12.5px] shrink-0 text-dq-warning" />
+          <Flame className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />
           <span className="flex-1 truncate">LeetCode Hot 100</span>
           <span className="dq-tabular text-[11px] text-dq-secondary">{hot100Qs.length}</span>
         </button>
@@ -437,8 +436,8 @@ function GroupNavRow({
       onClick={onClick}
       onContextMenu={onContextMenu}
       className={[
-        'group flex w-full items-center gap-2 rounded-[7px] px-2 py-[7px] text-[12.5px] transition-colors cursor-pointer',
-        selected ? 'bg-dq-soft text-dq-accent font-semibold' : 'text-dq-ink hover:bg-dq-hover',
+        'group flex w-full items-center gap-2 rounded-[7px] px-2 py-[6px] text-[12.5px] leading-[17px] transition-colors cursor-pointer',
+        selected ? 'bg-dq-soft text-dq-accent font-semibold [&>svg]:text-dq-accent' : 'text-dq-ink hover:bg-dq-hover',
       ].join(' ')}
     >
       {icon}

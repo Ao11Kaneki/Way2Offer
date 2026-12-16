@@ -16,6 +16,16 @@ var AppleReferenceEpoch = time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
 // and deserializes both Swift Reference Time numbers and RFC3339/ISO-8601 strings.
 type AppleTime struct {
 	time.Time
+	dayOnly string
+}
+
+func (a AppleTime) ResolveIn(loc *time.Location) time.Time {
+	if a.dayOnly != "" {
+		if parsed, ok := ParseDayKey(a.dayOnly, loc); ok {
+			return parsed
+		}
+	}
+	return a.Time
 }
 
 func NewAppleTime(t time.Time) AppleTime {
@@ -41,9 +51,15 @@ func (a *AppleTime) UnmarshalJSON(data []byte) error {
 		if err := json.Unmarshal(data, &s); err != nil {
 			return err
 		}
-		for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02"} {
+		if parsed, ok := ParseDayKey(s, time.Local); ok {
+			a.Time = parsed
+			a.dayOnly = s
+			return nil
+		}
+		for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
 			if parsed, err := time.Parse(layout, s); err == nil {
 				a.Time = parsed
+				a.dayOnly = ""
 				return nil
 			}
 		}

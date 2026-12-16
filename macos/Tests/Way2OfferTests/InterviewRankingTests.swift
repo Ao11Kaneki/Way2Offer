@@ -33,27 +33,27 @@ struct InterviewRankingTests {
     }
 
     @Test func pendingSourcesAndArchivedSourcesDoNotCountAndNumbersBreakFrequencyTies() throws {
-        var first = question("QH-034", rank: .number(9)).raw
+        var first = question("OF-034", rank: .number(9)).raw
         first["display_number"] = .number(1)
         first.removeValue(forKey: "seen_in")
         first["archived_seen_in"] = .strings(["旧面经", "旧面经二"])
         first["frequency_reset_at"] = .string("2026-11-16")
-        var second = question("QH-045").raw; second["display_number"] = .number(2)
+        var second = question("OF-045").raw; second["display_number"] = .number(2)
         let a = InterviewQuestion(raw: first), b = InterviewQuestion(raw: second)
         #expect(a.seen == 0 && b.seen == 0)
-        #expect(a.frequencyLabel == "待累计面经" && a.displayID == "QH-001")
-        #expect(InterviewBankCatalog.ranked([b, a]).map(\.displayID) == ["QH-001", "QH-002"])
+        #expect(a.frequencyLabel == "待累计面经" && a.displayID == "OF-001")
+        #expect(InterviewBankCatalog.ranked([b, a]).map(\.displayID) == ["OF-001", "OF-002"])
         second["seen_in"] = .strings(["新面经", "新面经"])
         let observed = InterviewQuestion(raw: second)
         #expect(observed.seen == 1 && observed.frequencyLabel == "面经 1 次")
-        #expect(InterviewBankCatalog.ranked([a, observed]).map(\.displayID) == ["QH-002", "QH-001"])
+        #expect(InterviewBankCatalog.ranked([a, observed]).map(\.displayID) == ["OF-002", "OF-001"])
         try InterviewLibrary.validate(bank([a, observed]))
         #expect(try JSONDecoder().decode(InterviewRecord.self, from: JSONEncoder().encode(first)) == first)
     }
 
     @Test func invalidDuplicateAndNonProjectDisplayNumbersAreRejected() throws {
-        var first = question("QH-034").raw; first["display_number"] = .number(1)
-        var second = question("QH-045").raw; second["display_number"] = .number(1)
+        var first = question("OF-034").raw; first["display_number"] = .number(1)
+        var second = question("OF-045").raw; second["display_number"] = .number(1)
         #expect(throws: InterviewError.self) { try InterviewLibrary.validate(bank([InterviewQuestion(raw: first), InterviewQuestion(raw: second)])) }
         second["project_id"] = .string("other")
         try InterviewLibrary.validate(bank([InterviewQuestion(raw: first), InterviewQuestion(raw: second)]))
@@ -77,7 +77,7 @@ struct InterviewRankingTests {
     }
 
     @Test func editsAndJSONRoundTripsKeepRanksAndReclassificationClearsOldProjectRank() throws {
-        var raw = question("QH-034", rank: .number(1), seen: 3).raw
+        var raw = question("OF-034", rank: .number(1), seen: 3).raw
         raw["display_number"] = .number(1)
         let q = InterviewQuestion(raw: raw)
         let encoded = try JSONEncoder().encode(bank([q]))
@@ -87,7 +87,7 @@ struct InterviewRankingTests {
         let edited = try draft.record(from: q, projects: projects)
         #expect(edited["interview_rank"] == .number(1))
         #expect(edited["seen_in"] == q.raw["seen_in"])
-        #expect(edited["display_number"] == .number(1) && edited["id"] == .string("QH-034"))
+        #expect(edited["display_number"] == .number(1) && edited["id"] == .string("OF-034"))
         draft.project = "other"
         #expect(try draft.record(from: q, projects: projects)["interview_rank"] == nil)
         #expect(try draft.record(from: q, projects: projects)["display_number"] == nil)
@@ -110,13 +110,13 @@ struct InterviewRankingTests {
     }
 
     @Test func displayNumberRenamesExportsWhilePlansAndBookmarksKeepQuestionIdentity() throws {
-        var raw = question("QH-034").raw; raw["display_number"] = .number(1)
+        var raw = question("OF-034").raw; raw["display_number"] = .number(1)
         let q = InterviewQuestion(raw: raw)
         let docs = InterviewBankExport.documents(questions: [q], projects: projects, selected: [q.id], tag: "")
-        #expect(docs["03_项目题库/01_项目题库-p/QH-001.md"]?.contains("`QH-001`") == true)
-        #expect(docs["03_项目题库/01_项目题库-p/QH-034.md"] == nil)
+        #expect(docs["03_项目题库/01_项目题库-p/OF-001.md"]?.contains("`OF-001`") == true)
+        #expect(docs["03_项目题库/01_项目题库-p/OF-034.md"] == nil)
         #expect(docs["05_背诵题库/01_项目题库-p.md"]?.contains("待累计面经") == true)
-        #expect(q.id == "QH-034")
+        #expect(q.id == "OF-034")
         let engine = InterviewEngine(questions: [q], sessions: [], config: [:])
         let plan = InterviewPlan(id: "fixed", raw: ["items": .strings([q.id])])
         try engine.validate(plan, projects: ["p"], sections: ["项目"])

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "resumes": [
+    {
+      "id": "res-1",
+      "title": "2026 后端简历",
+      "stored_file": "demo-resume.md",
+      "file_extension": "md",
+      "added_at": "2026-12-14T00:00:00Z"
+    }
+  ]
+}

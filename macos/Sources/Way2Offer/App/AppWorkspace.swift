@@ -8,4 +8,13 @@ enum AppWorkspace {
         let previewURL = env["WAY2OFFER_WORKSPACE"].map { URL(fileURLWithPath: $0) }
         return QuotaStore(storageURL: previewURL, preferences: previewURL == nil ? .standard : nil)
     }()
+
+    static let noteStore: QuickNoteStore = QuickNoteStore()
+    static let interview: InterviewStore = InterviewStore()
+
+    static let sync: SyncCoordinator = {
+        let coordinator = SyncCoordinator()
+        coordinator.attach(to: store, noteStore: noteStore, interviewStore: interview)
+        return coordinator
+    }()
 }

@@ -46,3 +46,218 @@ enum InterviewImport {
         return marker + String(repeating: "0", count: max(0, 3 - String(maximum + 1).count)) + String(maximum + 1)
     }
 }
+
+enum PersonalInterviewExtractor {
+    private static let leadingMarkerPattern = #"^\s*(?:[Qq]\s*\d+\s*[\.、:：\)\]]\s*|\d+\s*[\.、:：\)\]]\s*|[（\(]\d+[）\)]\s*|[一二三四五六七八九十]+\s*[、\.]\s*|[-*•·▪︎]\s+|追问\s*\d*\s*[:：]\s*)"#
+
+    static func splitQuestions(from rawText: String) -> [String] {
+        let normalized = rawText.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        var out: [String] = []
+        var seen = Set<String>()
+        for rawLine in normalized.components(separatedBy: "\n") {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            // Skip pure section headers like "## 一面" or divider lines
+            if trimmed.hasPrefix("#") && trimmed.count <= 20 && !trimmed.contains("？") && !trimmed.contains("?") { continue }
+            if trimmed.allSatisfy({ $0 == "-" || $0 == "=" || $0 == "*" || $0 == "_" }) { continue }
+            let cleaned = trimmed.replacingOccurrences(of: leadingMarkerPattern, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard cleaned.count >= 2 else { continue }
+            let key = InterviewImportIndex.normalized(cleaned)
+            if !key.isEmpty && seen.insert(key).inserted {
+                out.append(cleaned)
+            }
+        }
+        return out
+    }
+
+    static func tokenize(_ text: String) -> [String] {
+        let lowered = text.lowercased()
+        var tokens: [String] = []
+        var asciiBuf = ""
+        var cjkChars: [Character] = []
+        func flushAscii() {
+            if asciiBuf.count >= 2 { tokens.append(asciiBuf) }
+            asciiBuf = ""
+        }
+        func flushCjk() {
+            if cjkChars.count >= 2 {
+                for i in 0..<(cjkChars.count - 1) {
+                    tokens.append(String(cjkChars[i...i + 1]))
+                }
+            }
+            cjkChars = []
+        }
+        for ch in lowered {
+            if ch.isASCII && (ch.isLetter || ch.isNumber || ch == "+" || ch == "#") {
+                flushCjk()
+                asciiBuf.append(ch)
+            } else if ch.unicodeScalars.first.map({ (0x4E00...0x9FFF).contains($0.value) }) == true {
+                flushAscii()
+                cjkChars.append(ch)
+            } else {
+                flushAscii()
+                flushCjk()
+            }
+        }
+        flushAscii()
+        flushCjk()
+        return Array(Set(tokens))
+    }
+
+    static func matchScore(rawQuestion: String, question: InterviewQuestion, tokens: [String]) -> Int {
+        let normRaw = InterviewImportIndex.normalized(rawQuestion)
+        let normTitle = InterviewImportIndex.normalized(question.title)
+        if !normRaw.isEmpty && normRaw == normTitle { return 100 }
+        if !normRaw.isEmpty && question.raw.strings("aliases").contains(where: { InterviewImportIndex.normalized($0) == normRaw }) {
+            return 95
+        }
+        if !normRaw.isEmpty && !normTitle.isEmpty && (normTitle.contains(normRaw) || normRaw.contains(normTitle)) && min(normRaw.count, normTitle.count) >= 4 {
+            return 80
+        }
+        guard !tokens.isEmpty else { return 0 }
+        let hay = ([question.title, question.topic] + question.raw.strings("aliases")).joined(separator: " ").lowercased()
+        var hits = 0
+        for tok in tokens where hay.contains(tok) { hits += 1 }
+        return hits * 100 / max(tokens.count, 3)
+    }
+
+    static func eligiblePool(
+        projectIDs: [String],
+        experienceIDs: [String],
+        questions: [InterviewQuestion]
+    ) -> [InterviewQuestion] {
+        let active = questions.filter { !$0.isDeprecated }
+        let pSet = Set(projectIDs)
+        let eSet = Set(experienceIDs)
+        if pSet.isEmpty && eSet.isEmpty {
+            return active.filter { !$0.isScopedEntity }
+        }
+        return active.filter { q in
+            if q.section == "项目" { return pSet.contains(q.project) }
+            if q.section == "实习/正职" { return eSet.contains(q.experience) }
+            return true
+        }
+    }
+
+    static func bestLocalMatchID(
+        for rawQuestion: String,
+        projectIDs: [String],
+        experienceIDs: [String],
+        questions: [InterviewQuestion]
+    ) -> String? {
+        let pool = eligiblePool(projectIDs: projectIDs, experienceIDs: experienceIDs, questions: questions)
+        let tokens = tokenize(rawQuestion)
+        let hasEntityScope = !projectIDs.isEmpty || !experienceIDs.isEmpty
+        var bestID: String?
+        var bestScore = 0
+        for q in pool {
+            var score = matchScore(rawQuestion: rawQuestion, question: q, tokens: tokens)
+            if hasEntityScope && q.isScopedEntity && score >= 25 { score += 15 }
+            if score > bestScore {
+                bestScore = score
+                bestID = q.id
+            }
+        }
+        return bestScore >= 42 ? bestID : nil
+    }
+
+    static func extractLocally(rawText: String, questions: [InterviewQuestion]) -> [PersonalInterviewItem] {
+        let lines = splitQuestions(from: rawText)
+        return lines.enumerated().map { idx, text in
+            let matched = bestLocalMatchID(for: text, projectIDs: [], experienceIDs: [], questions: questions)
+            return PersonalInterviewItem(
+                id: "item-\(idx + 1)",
+                rawQuestion: text,
+                linkedQuestionIDs: matched.map { [$0] } ?? []
+            )
+        }
+    }
+
+    static func rematchLocally(items: [PersonalInterviewItem], questions: [InterviewQuestion]) -> [PersonalInterviewItem] {
+        let validByID = Dictionary(uniqueKeysWithValues: questions.map { ($0.id, $0) })
+        return items.map { item in
+            var copy = item
+            // Keep existing valid links that still match the item's marked scope, or fill best match if empty/out-of-scope
+            let pSet = Set(item.projectIDs)
+            let eSet = Set(item.experienceIDs)
+            let kept = item.linkedQuestionIDs.filter { qid in
+                guard let q = validByID[qid] else { return false }
+                if q.section == "项目" { return pSet.contains(q.project) }
+                if q.section == "实习/正职" { return eSet.contains(q.experience) }
+                return true
+            }
+            if !kept.isEmpty {
+                copy.linkedQuestionIDs = kept
+                copy.questionID = kept[0]
+            } else if let hit = bestLocalMatchID(for: item.rawQuestion, projectIDs: item.projectIDs, experienceIDs: item.experienceIDs, questions: questions) {
+                copy.linkedQuestionIDs = [hit]
+                copy.questionID = hit
+            } else {
+                copy.linkedQuestionIDs = []
+                copy.questionID = ""
+            }
+            return copy
+        }
+    }
+
+    private struct AIExtractResponse: Decodable {
+        struct Entry: Decodable {
+            let raw_question: String?
+            let question: String?
+            let linked_question_ids: [String]?
+            let question_id: String?
+            let note: String?
+        }
+        let items: [Entry]?
+    }
+
+    static func extractWithAI(
+        rawText: String,
+        client: InterviewAIClient,
+        questions: [InterviewQuestion]
+    ) async throws -> [PersonalInterviewItem] {
+        let cleanRaw = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanRaw.isEmpty else { throw InterviewError.message("请先粘贴个人面经原文。") }
+        let generalPool = questions.filter { !$0.isDeprecated && !$0.isScopedEntity }
+        let candidateLines = generalPool.prefix(240).map { "[\($0.id)] \($0.topic) | \($0.title)" }.joined(separator: "\n")
+        let system = """
+        你是面试题提取与知识库关联助手。任务：从用户的个人真实面经原文中逐条提取面试官问过的所有问题，并仅从给定知识库已有通用题中尝试关联等价考点的题号。
+        严格规则：
+        1. 保留原文中出现的所有面试问题（含追问可合并到对应题或记在 note），绝不遗漏，也不改写原意。
+        2. 只做关联知识库已有题，绝不编造新题号！若知识库中无等价题（或该题明显是候选人个人项目/实习题，须待用户下一步标记项目后再匹配），linked_question_ids 必须返回空数组 []。
+        3. 只返回严格 JSON：{"items":[{"raw_question":"面试官原问","linked_question_ids":["BG-001"],"note":"可选追问或备注"}]}
+        """
+        let payload = """
+        【个人面经原文】
+        \(String(cleanRaw.prefix(12000)))
+
+        【知识库已有通用题候选（仅可从中挑选已有 ID，未命中留空 []）】
+        \(candidateLines)
+        """
+        let rawReply = try await client.request(system: system, payload: payload)
+        let data = InterviewJDMemorizationSelector.extractJSONObject(from: rawReply)
+        guard let decoded = try? JSONDecoder().decode(AIExtractResponse.self, from: data),
+              let entries = decoded.items, !entries.isEmpty else {
+            throw InterviewError.message("AI 提取结果格式无法解析，请重试或改用快速本地提取。")
+        }
+        let allowedIDs = Set(generalPool.map(\.id))
+        var out: [PersonalInterviewItem] = []
+        for (idx, e) in entries.enumerated() {
+            let text = (e.raw_question ?? e.question ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            var links = (e.linked_question_ids ?? []).filter { allowedIDs.contains($0) }
+            if let qid = e.question_id, allowedIDs.contains(qid), !links.contains(qid) {
+                links.insert(qid, at: 0)
+            }
+            out.append(PersonalInterviewItem(
+                id: "item-\(idx + 1)",
+                rawQuestion: text,
+                linkedQuestionIDs: links,
+                note: (e.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            ))
+        }
+        guard !out.isEmpty else { throw InterviewError.message("未能从原文中提取到有效问题。") }
+        return out
+    }
+}

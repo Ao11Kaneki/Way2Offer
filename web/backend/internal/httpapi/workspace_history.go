@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strconv"
 	"time"
 
 	"way2offer-web/internal/domain/quota"
@@ -199,7 +200,7 @@ func (s *Server) handleBackfill(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "日期格式无效"})
 		return
 	}
-	data, err := s.store.MutateWorkspace(now, loc, func(ws *quota.WorkspaceData) error {
+	data, err := s.mutateWorkspaceSynced(now, loc, func(ws *quota.WorkspaceData) error {
 		if !ws.SaveSupplementRecord(day, req.Rows, req.Notes, req.CreditLegacyCarry, now, loc) {
 			return errMsg("补记失败：仅支持过去日期，且完成量需在 0–1000000 之间")
 		}
@@ -209,9 +210,11 @@ func (s *Server) handleBackfill(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
+	rev := s.events.Publish([]string{"tasks", "history"}, nil)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"workspace": buildWorkspaceSnapshot(data, now, loc),
 		"day":       data.RecordedLearningDay(day, loc),
+		"revision":  strconv.FormatUint(rev, 10),
 	})
 }
 
@@ -230,7 +233,7 @@ func (s *Server) handleDeleteHistoryRecord(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "日期格式无效"})
 		return
 	}
-	data, err := s.store.MutateWorkspace(now, loc, func(ws *quota.WorkspaceData) error {
+	data, err := s.mutateWorkspaceSynced(now, loc, func(ws *quota.WorkspaceData) error {
 		if !ws.DeleteLearningRecord(req.TaskID, day, now, loc) {
 			return errMsg("删除该条历史记录失败")
 		}
@@ -240,8 +243,10 @@ func (s *Server) handleDeleteHistoryRecord(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
+	rev := s.events.Publish([]string{"tasks", "history"}, nil)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"workspace": buildWorkspaceSnapshot(data, now, loc),
 		"day":       data.RecordedLearningDay(day, loc),
+		"revision":  strconv.FormatUint(rev, 10),
 	})
 }

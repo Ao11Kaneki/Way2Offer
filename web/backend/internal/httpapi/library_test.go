@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"way2offer-web/internal/domain/library"
 	"way2offer-web/internal/storage"
 )
 
@@ -183,5 +184,82 @@ func TestStep4LibraryDocsResumesAndQuickNotesHTTP(t *testing.T) {
 		strings.NewReader(`{"ids":["`+qnResp.Note.ID+`"]}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("batch delete quick notes: %d", rec.Code)
+	}
+}
+
+func TestPersonalInterviewExtractRematchLinkOnlyAndPriority(t *testing.T) {
+	store, err := storage.New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(store, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.MutateBank(func(bank library.Record) error {
+		bank["projects"] = []any{map[string]any{"id": "p1", "name": "OrderFlow", "prefix": "OF"}}
+		bank["questions"] = []any{
+			map[string]any{"id": "BG-001", "section": "八股", "topic": "Redis", "title": "缓存穿透怎么解决", "answer": "布隆过滤器加空值缓存", "seen_in": []any{"他人面经1", "他人面经2", "他人面经3"}},
+			map[string]any{"id": "BG-002", "section": "八股", "topic": "Redis", "title": "缓存击穿怎么解决", "answer": "互斥锁与逻辑过期", "seen_in": []any{}},
+			map[string]any{"id": "OF-001", "section": "项目", "project_id": "p1", "topic": "项目", "title": "订单履约幂等如何设计", "answer": "状态机+唯一索引"},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 1. Extract locally
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/personal-interviews/extract",
+		strings.NewReader(`{"rawText":"1. 缓存击穿怎么解决\n2. 订单履约幂等如何设计\n3. 聊一聊你最难的一次跨团队沟通","useAi":false}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("extract failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var extResp struct {
+		Items []library.Record `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &extResp)
+	if len(extResp.Items) != 3 {
+		t.Fatalf("expected 3 extracted items, got %d", len(extResp.Items))
+	}
+	// Item 2 should NOT link OF-001 before user marks project_ids=["p1"]
+	if extResp.Items[1].Str("question_id") != "" {
+		t.Fatalf("expected project question unlinked before project tagging, got %v", extResp.Items[1])
+	}
+	// 2. Mark project_ids=["p1"] on item 2 and rematch
+	extResp.Items[1]["project_ids"] = []any{"p1"}
+	rematchBody, _ := json.Marshal(map[string]any{"items": extResp.Items})
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/personal-interviews/rematch", strings.NewReader(string(rematchBody))))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "OF-001") {
+		t.Fatalf("rematch after project tag failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var rematchResp struct {
+		Items []library.Record `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &rematchResp)
+	// 3. Save personal interview (preserves all 3 items standalone, creates 0 new bank questions)
+	createBody, _ := json.Marshal(map[string]any{
+		"company": "字节跳动", "role": "后端", "round": "一面", "date": "2026-12-15",
+		"projectReviewStatus": "confirmed", "items": rematchResp.Items,
+	})
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/personal-interviews", strings.NewReader(string(createBody))))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create personal interview failed: %d %s", rec.Code, rec.Body.String())
+	}
+	bank, _ := store.LoadBank()
+	if len(bank.Records("questions")) != 3 {
+		t.Fatalf("personal interview must NOT create new bank questions, got %d", len(bank.Records("questions")))
+	}
+	ranked := library.RankQuestions(bank.Records("questions"))
+	// BG-002 (1 personal interview) MUST rank ahead of BG-001 (3 others' interviews, 0 personal)
+	var bgOrder []string
+	for _, q := range ranked {
+		if q.Str("section") == "八股" {
+			bgOrder = append(bgOrder, q.Str("id"))
+		}
+	}
+	if len(bgOrder) < 2 || bgOrder[0] != "BG-002" {
+		t.Fatalf("expected BG-002 (personal_seen_in=1) ahead of BG-001 (seen_in=3, personal=0), got %v", bgOrder)
 	}
 }

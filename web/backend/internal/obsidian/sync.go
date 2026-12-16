@@ -47,7 +47,7 @@ func groupQuestions(questions []library.Record, projNames, expNames map[string]s
 	}
 	out := make([]questionGroup, 0, len(order))
 	for _, name := range order {
-		out = append(out, questionGroup{name: name, items: buckets[name]})
+		out = append(out, questionGroup{name: name, items: library.RankQuestions(buckets[name])})
 	}
 	return out
 }
@@ -70,7 +70,29 @@ func renderQuestionMarkdown(q library.Record, groupName string) string {
 	if ans := strings.TrimSpace(q.Str("answer")); ans != "" {
 		sb.WriteString(ans + "\n\n")
 	}
-	if fups := q.Strings("follow_ups"); len(fups) > 0 {
+	if rawFups, ok := q["followups"].([]any); ok && len(rawFups) > 0 {
+		idx := 0
+		for _, item := range rawFups {
+			switch v := item.(type) {
+			case map[string]any:
+				fq := strings.TrimSpace(fmt.Sprint(v["q"]))
+				fa := strings.TrimSpace(fmt.Sprint(v["a"]))
+				if fq == "" || fq == "<nil>" {
+					continue
+				}
+				idx++
+				if fa == "" || fa == "<nil>" {
+					fa = "待补充"
+				}
+				sb.WriteString(fmt.Sprintf("**追问 %d · %s**\n\n%s\n\n", idx, fq, fa))
+			case string:
+				if s := strings.TrimSpace(v); s != "" {
+					idx++
+					sb.WriteString(fmt.Sprintf("**追问 %d · %s**\n\n待补充\n\n", idx, s))
+				}
+			}
+		}
+	} else if fups := q.Strings("follow_ups"); len(fups) > 0 {
 		sb.WriteString("## 常见追问\n\n")
 		for i, f := range fups {
 			sb.WriteString(fmt.Sprintf("%d. %s\n", i+1, f))
@@ -88,6 +110,8 @@ type docMeta struct {
 	entityID   string
 	title      string
 	storedFile string
+	sourcePath *string
+	mode       string
 }
 
 func exportPanoramicDocs(
@@ -107,7 +131,7 @@ func exportPanoramicDocs(
 			if d.StoredFile != nil {
 				sf = *d.StoredFile
 			}
-			metas = append(metas, docMeta{id: d.ID, entityID: d.ProjectID, title: d.Title, storedFile: sf})
+			metas = append(metas, docMeta{id: d.ID, entityID: d.ProjectID, title: d.Title, storedFile: sf, sourcePath: d.SourcePath, mode: d.Mode})
 		}
 	case []library.ExperienceDoc:
 		for _, d := range docs {
@@ -115,7 +139,7 @@ func exportPanoramicDocs(
 			if d.StoredFile != nil {
 				sf = *d.StoredFile
 			}
-			metas = append(metas, docMeta{id: d.ID, entityID: d.ExperienceID, title: d.Title, storedFile: sf})
+			metas = append(metas, docMeta{id: d.ID, entityID: d.ExperienceID, title: d.Title, storedFile: sf, sourcePath: d.SourcePath, mode: d.Mode})
 		}
 	}
 	if len(metas) == 0 {
@@ -127,10 +151,14 @@ func exportPanoramicDocs(
 	idx.WriteString(fmt.Sprintf("# %s\n\n共 %d 篇全景文档。\n\n", strings.TrimPrefix(strings.TrimPrefix(outDir, "02_"), "09_"), len(metas)))
 
 	for _, m := range metas {
-		if m.storedFile == "" {
+		if m.storedFile == "" && m.sourcePath == nil {
 			continue
 		}
-		srcPath, err := storage.SafeJoin(baseDir, m.storedFile)
+		srcPath, err := storage.SafeJoin(baseDir, strings.TrimPrefix(m.storedFile, filepath.Base(baseDir)+"/"))
+		if m.mode == "linked" && m.sourcePath != nil {
+			srcPath = *m.sourcePath
+			err = nil
+		}
 		if err != nil {
 			continue
 		}
@@ -227,29 +255,102 @@ func exportMemorizations(mems []library.Record, out map[string][]byte) {
 	}
 }
 
-func exportPersonalInterviews(reviews []library.Record, out map[string][]byte) {
+func exportPersonalInterviews(
+	reviews []library.Record,
+	questions []library.Record,
+	projNames, expNames map[string]string,
+	out map[string][]byte,
+) {
 	if len(reviews) == 0 {
 		return
 	}
+	qByID := map[string]library.Record{}
+	for _, q := range questions {
+		qByID[q.Str("id")] = q
+	}
 	for _, r := range reviews {
-		date := r.StrFallback("date", "undated")
+		date := r.StrFallback("date", r.StrFallback("interview_date", "undated"))
 		company := r.StrFallback("company", "未知公司")
 		round := r.StrFallback("round", "面试")
+		role := r.StrFallback("role", r.Str("position"))
 		var sb strings.Builder
 		sb.WriteString("---\nway2offer: true\ntype: personal-interview\n---\n\n")
 		sb.WriteString(fmt.Sprintf("# %s · %s · %s\n\n", date, company, round))
-		if pos := r.Str("position"); pos != "" {
-			sb.WriteString(fmt.Sprintf("- 岗位：%s\n", pos))
+		if role != "" {
+			sb.WriteString(fmt.Sprintf("- 岗位：%s\n", role))
 		}
 		if res := r.Str("result"); res != "" {
 			sb.WriteString(fmt.Sprintf("- 结果：%s\n", res))
 		}
-		sb.WriteString("\n")
-		if sum := strings.TrimSpace(r.Str("summary")); sum != "" {
-			sb.WriteString("## 复盘总结\n\n" + sum + "\n\n")
+		items := r.Records("items")
+		sb.WriteString(fmt.Sprintf("- 题目数：%d 题\n\n", len(items)))
+		if notes := strings.TrimSpace(r.StrFallback("notes", r.Str("summary"))); notes != "" {
+			sb.WriteString("## 整体复盘笔记\n\n" + notes + "\n\n")
 		}
-		if notes := strings.TrimSpace(r.Str("raw_notes")); notes != "" {
-			sb.WriteString("## 原始记录\n\n" + notes + "\n\n")
+		if len(items) > 0 {
+			sb.WriteString("## 本场题目复盘\n\n")
+			for i, it := range items {
+				rq := strings.TrimSpace(it.Str("raw_question"))
+				links := it.Strings("linked_question_ids")
+				if single := it.Str("question_id"); single != "" {
+					found := false
+					for _, x := range links {
+						if x == single {
+							found = true
+							break
+						}
+					}
+					if !found {
+						links = append([]string{single}, links...)
+					}
+				}
+				if rq == "" && len(links) > 0 {
+					if q, ok := qByID[links[0]]; ok {
+						rq = q.Str("title")
+					}
+				}
+				sb.WriteString(fmt.Sprintf("### %02d. %s\n\n", i+1, rq))
+				var tags []string
+				for _, pid := range it.Strings("project_ids") {
+					if name := projNames[pid]; name != "" {
+						tags = append(tags, name)
+					} else {
+						tags = append(tags, pid)
+					}
+				}
+				for _, eid := range it.Strings("experience_ids") {
+					if name := expNames[eid]; name != "" {
+						tags = append(tags, name)
+					} else {
+						tags = append(tags, eid)
+					}
+				}
+				if len(tags) > 0 {
+					sb.WriteString("- 关联项目/经历：" + strings.Join(tags, "、") + "\n")
+				}
+				if note := strings.TrimSpace(it.Str("note")); note != "" {
+					if strings.Contains(note, "\n") || len([]rune(note)) > 80 {
+						sb.WriteString("\n**个人回答 / 复盘笔记**\n\n" + note + "\n\n")
+					} else {
+						sb.WriteString("- 个人回答 / 备注：" + note + "\n")
+					}
+				}
+				if len(links) == 0 {
+					sb.WriteString("- 知识库关联：仅个人面经保留\n\n")
+				} else {
+					for _, qid := range links {
+						if q, ok := qByID[qid]; ok {
+							sb.WriteString(fmt.Sprintf("- 关联题库题：%s %s\n\n", library.DisplayID(q), q.Str("title")))
+							if ans := strings.TrimSpace(q.Str("answer")); ans != "" {
+								sb.WriteString(ans + "\n\n")
+							}
+						}
+					}
+				}
+			}
+		}
+		if rawText := strings.TrimSpace(r.StrFallback("raw_text", r.Str("raw_notes"))); rawText != "" {
+			sb.WriteString("## 原始面经原文\n\n" + rawText + "\n\n")
 		}
 		stem := sanitizeSegment(fmt.Sprintf("%s-%s-%s", date, company, round))
 		out[PersonalInterviewsDir+"/"+stem+".md"] = []byte(sb.String())
@@ -258,7 +359,11 @@ func exportPersonalInterviews(reviews []library.Record, out map[string][]byte) {
 
 // ExportZIP builds a downloadable ZIP archive rooted at Way2Offer知识库/.
 func ExportZIP(store *storage.Store) ([]byte, Stats, error) {
-	files, err := BuildVaultFiles(store)
+	return ExportSelectedZIP(store, nil)
+}
+
+func ExportSelectedZIP(store *storage.Store, sel Selection) ([]byte, Stats, error) {
+	files, err := buildVaultFiles(store, sel)
 	if err != nil {
 		return nil, Stats{}, err
 	}
@@ -293,6 +398,10 @@ func ExportZIP(store *storage.Store) ([]byte, Stats, error) {
 // SyncToDir safely syncs generated Obsidian files into targetDir (resolving Way2Offer知识库 root).
 // It refuses to overwrite non-way2offer personal files and prunes stale generated files via manifest.
 func SyncToDir(store *storage.Store, rawTargetDir string) (Stats, error) {
+	return SyncSelected(store, rawTargetDir, nil)
+}
+
+func SyncSelected(store *storage.Store, rawTargetDir string, sel Selection) (Stats, error) {
 	if strings.TrimSpace(rawTargetDir) == "" {
 		return Stats{}, errors.New("未配置 Obsidian 挂载目录（WAY2OFFER_OBSIDIAN_DIR）")
 	}
@@ -319,7 +428,7 @@ func SyncToDir(store *storage.Store, rawTargetDir string) (Stats, error) {
 		return Stats{}, err
 	}
 
-	files, err := BuildVaultFiles(store)
+	files, err := buildVaultFiles(store, sel)
 	if err != nil {
 		return Stats{}, err
 	}
@@ -370,6 +479,12 @@ func SyncToDir(store *storage.Store, rawTargetDir string) (Stats, error) {
 
 	pruned := 0
 	for old := range prevPaths {
+		// Unselected folders remain managed, but untouched by this sync.
+		dir, _, _ := strings.Cut(old, "/")
+		if !sel.includes(dir) {
+			newPaths = append(newPaths, old)
+			continue
+		}
 		if _, keep := files[old]; keep {
 			continue
 		}

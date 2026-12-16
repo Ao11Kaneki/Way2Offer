@@ -86,4 +86,18 @@ func TestGradePacketAndReceiptParser(t *testing.T) {
 	if p2.Format != "markdownReport" || *p2.Summary.OverallScore != 84 || p2.Summary.HireRecommendation != "强烈推荐" {
 		t.Fatalf("markdown fallback failed: %+v", p2)
 	}
+
+	// Follow-up answers parsing (both follow_up_answers object array & object follow_ups)
+	rawFup := "```way2offer-receipt\n{\"overall_score\":82,\"questions\":[{\"title\":\"缓存穿透\",\"score\":80,\"follow_ups\":[\"布隆过滤器误判怎么办？\",\"空值缓存怎么控内存？\"],\"follow_up_answers\":[{\"question\":\"布隆过滤器误判怎么办？\",\"answer\":\"误判只放行少量请求，结合短 TTL 空值与限流兜底。\"},{\"question\":\"空值缓存怎么控内存？\",\"answer\":\"给空对象设置 30-60s 极短 TTL 并开启 LRU 淘汰。\"}],\"reference_answer\":\"主问题答案\"}]}\n```"
+	p3 := ParseReceipt(rawFup)
+	if len(p3.Summary.Questions) != 1 || len(p3.Summary.Questions[0].FollowUpAnswers) != 2 {
+		t.Fatalf("expected 2 followUpAnswers, got %+v", p3.Summary.Questions)
+	}
+	if p3.Summary.Questions[0].FollowUpAnswers[0].Question != "布隆过滤器误判怎么办？" || !strings.Contains(p3.Summary.Questions[0].FollowUpAnswers[1].Answer, "LRU") {
+		t.Fatalf("unexpected followUpAnswers content: %+v", p3.Summary.Questions[0].FollowUpAnswers)
+	}
+	prompt := BuildExternalPrompt(ExternalPromptConfig{Role: "后端工程师"})
+	if !strings.Contains(prompt, "follow_up_answers") {
+		t.Fatalf("expected BuildExternalPrompt to request follow_up_answers")
+	}
 }

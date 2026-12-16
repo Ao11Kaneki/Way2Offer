@@ -1,12 +1,14 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -154,7 +156,19 @@ func (s *Server) respondInterviewOverview(w http.ResponseWriter, r *http.Request
 	for k, v := range extra {
 		ov[k] = v
 	}
+	if _, hasRev := ov["revision"]; !hasRev {
+		ov["revision"] = strconv.FormatUint(s.events.CurrentRevision(), 10)
+	}
 	writeJSON(w, http.StatusOK, ov)
+}
+
+func (s *Server) respondInterviewMutated(w http.ResponseWriter, r *http.Request, extra map[string]any) {
+	rev := s.notifyInterviewMutated()
+	merged := map[string]any{"revision": strconv.FormatUint(rev, 10)}
+	for k, v := range extra {
+		merged[k] = v
+	}
+	s.respondInterviewOverview(w, r, merged)
 }
 
 func (s *Server) handleGetInterviewOverview(w http.ResponseWriter, r *http.Request) {
@@ -224,7 +238,7 @@ func (s *Server) handleCreateJD(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondInterviewOverview(w, r, map[string]any{"savedJdId": saved.ID})
+	s.respondInterviewMutated(w, r, map[string]any{"savedJdId": saved.ID})
 }
 
 func (s *Server) handleUpdateJD(w http.ResponseWriter, r *http.Request) {
@@ -253,7 +267,7 @@ func (s *Server) handleUpdateJD(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondInterviewOverview(w, r, nil)
+	s.respondInterviewMutated(w, r, nil)
 }
 
 func (s *Server) handleDeleteJD(w http.ResponseWriter, r *http.Request) {
@@ -265,7 +279,7 @@ func (s *Server) handleDeleteJD(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondInterviewOverview(w, r, nil)
+	s.respondInterviewMutated(w, r, nil)
 }
 
 func (s *Server) handleDeletePlan(w http.ResponseWriter, r *http.Request) {
@@ -273,7 +287,7 @@ func (s *Server) handleDeletePlan(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondInterviewOverview(w, r, nil)
+	s.respondInterviewMutated(w, r, nil)
 }
 
 // --- Bank Interview Sessions ---
@@ -293,6 +307,35 @@ func buildQuestionEvent(index int, q library.Record, now time.Time) library.Reco
 	}
 }
 
+func validPracticeScope(w http.ResponseWriter, bank library.Record, plan interview.Plan, sections, projects, experiences []string, memo bool) bool {
+	ids := bank.Strings("memorization_bank_ids")
+	if len(ids) == 0 || len(sections) == 0 {
+		writeJSON(w, 400, map[string]string{"error": "请先加入背诵题库并选择至少一个分区"})
+		return false
+	}
+	if len(plan.Items) == 0 {
+		return true
+	}
+	allowed := map[string]bool{}
+	selected := map[string]bool{}
+	for _, id := range ids {
+		selected[id] = true
+	}
+	for _, q := range bank.Records("questions") {
+		sec, id := q.Str("section"), q.Str("id")
+		allowed[id] = selected[id] && slices.Contains(sections, sec) && (memo || sec != "算法") &&
+			(sec != "项目" || slices.Contains(projects, q.Str("project_id"))) &&
+			(sec != "实习/正职" || slices.Contains(experiences, q.Str("experience_id")))
+	}
+	for _, id := range plan.Items {
+		if !allowed[id] {
+			writeJSON(w, 400, map[string]string{"error": "试卷含当前范围外的题目，请重新选择"})
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) handleStartBankSession(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Role           string   `json:"role"`
@@ -304,7 +347,9 @@ func (s *Server) handleStartBankSession(w http.ResponseWriter, r *http.Request) 
 		ExperienceIDs  []string `json:"experienceIds"`
 		Total          int      `json:"total"`
 		ReviewLimit    int      `json:"reviewLimit"`
+		NewCount       *int     `json:"newCount"`
 		PracticalRatio *float64 `json:"practicalRatio"`
+		StudyDay       int      `json:"studyDay"`
 		SavePlan       bool     `json:"savePlan"`
 	}
 	if !decodeBody(w, r, &req) {
@@ -359,6 +404,13 @@ func (s *Server) handleStartBankSession(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
+	if len(req.CustomItems) == 0 && !validPracticeScope(w, bank, plan, req.Sections, req.ProjectIDs, req.ExperienceIDs, false) {
+		return
+	}
+	if (req.PlanID != "" || len(req.CustomItems) > 0) && len(plan.Items) == 0 {
+		writeJSON(w, 400, map[string]string{"error": "试卷已不存在，请重新选择"})
+		return
+	}
 	if len(plan.Items) == 0 {
 		ratio := 0.5
 		if req.PracticalRatio != nil {
@@ -379,6 +431,7 @@ func (s *Server) handleStartBankSession(w http.ResponseWriter, r *http.Request) 
 			ExperienceIDs:     req.ExperienceIDs,
 			Total:             total,
 			ReviewLimit:       req.ReviewLimit,
+			NewCount:          req.NewCount,
 			PracticalRatio:    ratio,
 			IncludeAlgorithms: false,
 			AllowRecycle:      true,
@@ -402,6 +455,7 @@ func (s *Server) handleStartBankSession(w http.ResponseWriter, r *http.Request) 
 		"status":         "active",
 		"created_at":     now.Format(time.RFC3339Nano),
 		"role":           role,
+		"study_day":      float64(min(365, max(1, req.StudyDay))),
 		"project_ids":    toStrAnySlice(req.ProjectIDs),
 		"experience_ids": toStrAnySlice(req.ExperienceIDs),
 		"sections":       toStrAnySlice(req.Sections),
@@ -417,7 +471,7 @@ func (s *Server) handleStartBankSession(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondInterviewOverview(w, r, map[string]any{"sessionId": sessionID, "session": sess})
+	s.respondInterviewMutated(w, r, map[string]any{"sessionId": sessionID, "session": sess})
 }
 
 func (s *Server) handleAnswerBankSession(w http.ResponseWriter, r *http.Request) {
@@ -432,6 +486,10 @@ func (s *Server) handleAnswerBankSession(w http.ResponseWriter, r *http.Request)
 	sess, err := s.store.LoadSession(id)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "面试场次不存在"})
+		return
+	}
+	if sess.Str("status") != "active" {
+		writeJSON(w, 400, map[string]string{"error": "场次已结束"})
 		return
 	}
 	events := sess.Records("events")
@@ -474,7 +532,7 @@ func (s *Server) handleAnswerBankSession(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondInterviewOverview(w, r, map[string]any{"session": sess})
+	s.respondInterviewMutated(w, r, map[string]any{"session": sess})
 }
 
 func (s *Server) handleNextBankQuestion(w http.ResponseWriter, r *http.Request) {
@@ -482,6 +540,10 @@ func (s *Server) handleNextBankQuestion(w http.ResponseWriter, r *http.Request) 
 	sess, err := s.store.LoadSession(id)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "面试场次不存在"})
+		return
+	}
+	if sess.Str("status") != "active" {
+		writeJSON(w, 400, map[string]string{"error": "场次已结束"})
 		return
 	}
 	events := sess.Records("events")
@@ -509,7 +571,7 @@ func (s *Server) handleNextBankQuestion(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var nextQ library.Record
-	if planMap, ok := sess["plan"].(map[string]any); ok {
+	if planMap, ok := sess["plan"].(map[string]any); ok && r.URL.Query().Get("extra") != "1" {
 		planRec := library.Record(planMap)
 		for _, qid := range planRec.Strings("items") {
 			if !asked[qid] {
@@ -538,7 +600,7 @@ func (s *Server) handleNextBankQuestion(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondInterviewOverview(w, r, map[string]any{"session": sess})
+	s.respondInterviewMutated(w, r, map[string]any{"session": sess})
 }
 
 func (s *Server) handleAddBankFollowup(w http.ResponseWriter, r *http.Request) {
@@ -560,7 +622,17 @@ func (s *Server) handleAddBankFollowup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "面试场次不存在"})
 		return
 	}
+	if sess.Str("status") != "active" {
+		writeJSON(w, 400, map[string]string{"error": "场次已结束"})
+		return
+	}
 	events := sess.Records("events")
+	for _, event := range events {
+		if event.Str("disposition") == "" {
+			writeJSON(w, 400, map[string]string{"error": "请先完成当前题目"})
+			return
+		}
+	}
 	now := time.Now()
 	ev := library.Record{
 		"event_id":           fmt.Sprintf("Q%03d", len(events)+1),
@@ -580,7 +652,7 @@ func (s *Server) handleAddBankFollowup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondInterviewOverview(w, r, map[string]any{"session": sess})
+	s.respondInterviewMutated(w, r, map[string]any{"session": sess})
 }
 
 func (s *Server) handleFinishBankSession(w http.ResponseWriter, r *http.Request) {
@@ -588,18 +660,32 @@ func (s *Server) handleFinishBankSession(w http.ResponseWriter, r *http.Request)
 	var req struct {
 		GradeWithAI bool `json:"gradeWithAI"`
 	}
-	_ = decodeBody(w, r, &req)
+	if !decodeBody(w, r, &req) {
+		return
+	}
 	sess, err := s.store.LoadSession(id)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "面试场次不存在"})
 		return
 	}
+	if sess.Str("status") != "active" {
+		writeJSON(w, 400, map[string]string{"error": "场次已结束"})
+		return
+	}
 	events := sess.Records("events")
 	// Drop trailing unanswered pending event if user clicks finish directly
 	if len(events) > 0 && events[len(events)-1].Str("disposition") == "" {
+		if req.GradeWithAI {
+			writeJSON(w, 400, map[string]string{"error": "请先回答或跳过当前问题"})
+			return
+		}
 		events = events[:len(events)-1]
 	}
 
+	if len(events) == 0 {
+		writeJSON(w, 400, map[string]string{"error": "尚未作答，请暂存或放弃本场"})
+		return
+	}
 	if req.GradeWithAI {
 		var toGrade []map[string]any
 		var expectedIDs []string
@@ -677,7 +763,7 @@ func (s *Server) handleFinishBankSession(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondInterviewOverview(w, r, map[string]any{"session": sess})
+	s.respondInterviewMutated(w, r, map[string]any{"session": sess})
 }
 
 func (s *Server) handleDeleteBankSession(w http.ResponseWriter, r *http.Request) {
@@ -685,7 +771,7 @@ func (s *Server) handleDeleteBankSession(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondInterviewOverview(w, r, nil)
+	s.respondInterviewMutated(w, r, nil)
 }
 
 // --- Direct Memorization Lists ---
@@ -699,6 +785,7 @@ func (s *Server) handleCreateMemorization(w http.ResponseWriter, r *http.Request
 		ExperienceIDs  []string `json:"experienceIds"`
 		Total          int      `json:"total"`
 		ReviewLimit    int      `json:"reviewLimit"`
+		NewCount       *int     `json:"newCount"`
 		PracticalRatio *float64 `json:"practicalRatio"`
 	}
 	if !decodeBody(w, r, &req) {
@@ -734,6 +821,13 @@ func (s *Server) handleCreateMemorization(w http.ResponseWriter, r *http.Request
 			}
 		}
 	}
+	if !validPracticeScope(w, bank, plan, req.Sections, req.ProjectIDs, req.ExperienceIDs, true) {
+		return
+	}
+	if req.PlanID != "" && len(plan.Items) == 0 {
+		writeJSON(w, 400, map[string]string{"error": "试卷已不存在，请重新选择"})
+		return
+	}
 	if len(plan.Items) == 0 {
 		avoid := map[string]bool{}
 		for _, m := range existingMems {
@@ -756,6 +850,7 @@ func (s *Server) handleCreateMemorization(w http.ResponseWriter, r *http.Request
 			ExperienceIDs:     req.ExperienceIDs,
 			Total:             total,
 			ReviewLimit:       req.ReviewLimit,
+			NewCount:          req.NewCount,
 			PracticalRatio:    ratio,
 			IncludeAlgorithms: true,
 			AllowRecycle:      true,
@@ -790,11 +885,219 @@ func (s *Server) handleCreateMemorization(w http.ResponseWriter, r *http.Request
 		"reviews":         toStrAnySlice(plan.Reviews),
 		"questions":       toAnySlice(qSnaps),
 	}
+	if req.NewCount != nil {
+		rec["fresh"] = float64(*req.NewCount)
+	}
+	if req.PracticalRatio != nil {
+		rec["ratio"] = *req.PracticalRatio
+	}
 	if err := s.store.SaveMemorization(memID, rec); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondInterviewOverview(w, r, map[string]any{"memorizationId": memID})
+	s.respondInterviewMutated(w, r, map[string]any{"memorizationId": memID})
+}
+
+type jdMemorizationRequest struct {
+	JDID           string   `json:"jdId"`
+	Company        string   `json:"company"`
+	Role           string   `json:"role"`
+	JobDescription string   `json:"jobDescription"`
+	Sections       []string `json:"sections"`
+	ProjectIDs     []string `json:"projectIds"`
+	ExperienceIDs  []string `json:"experienceIds"`
+	MaxTotal       int      `json:"maxTotal"`
+	RawResponse    string   `json:"rawResponse"`
+}
+
+func (s *Server) resolveJDSelectionInput(req jdMemorizationRequest) (interview.JDSelectionInput, library.Record, string, string, string, int, int, error) {
+	bank, err := s.store.LoadBank()
+	if err != nil {
+		return interview.JDSelectionInput{}, nil, "", "", "", 0, http.StatusInternalServerError, err
+	}
+	cfg, _ := s.store.LoadCoachConfig()
+	company := strings.TrimSpace(req.Company)
+	role := strings.TrimSpace(req.Role)
+	jdContent := strings.TrimSpace(req.JobDescription)
+	if req.JDID != "" {
+		jds, _ := s.store.LoadJobDescriptions()
+		for _, j := range jds {
+			if j.ID == req.JDID {
+				if company == "" {
+					company = j.Company
+				}
+				if role == "" {
+					role = j.Role
+				}
+				if jdContent == "" {
+					jdContent = j.Content
+				}
+				break
+			}
+		}
+	}
+	if role == "" {
+		role = cfg.StrFallback("default_role", "后端工程师")
+	}
+	if jdContent == "" {
+		return interview.JDSelectionInput{}, nil, "", "", "", 0, http.StatusBadRequest, fmt.Errorf("请先选择或粘贴岗位 JD 内容。")
+	}
+	if len(req.Sections) == 0 {
+		return interview.JDSelectionInput{}, nil, "", "", "", 0, http.StatusBadRequest, fmt.Errorf("请至少选择一个分区。")
+	}
+	for _, sec := range req.Sections {
+		if sec == "项目" && len(req.ProjectIDs) == 0 {
+			return interview.JDSelectionInput{}, nil, "", "", "", 0, http.StatusBadRequest, fmt.Errorf("包含项目题时请至少选择一个项目。")
+		}
+		if sec == "实习/正职" && len(req.ExperienceIDs) == 0 && len(bank.Records("experiences")) > 0 {
+			return interview.JDSelectionInput{}, nil, "", "", "", 0, http.StatusBadRequest, fmt.Errorf("包含实习/正职题时请至少选择一段经历。")
+		}
+	}
+	maxTotal := req.MaxTotal
+	if maxTotal <= 0 {
+		maxTotal = 20
+	}
+	input := interview.JDSelectionInput{
+		Company:        company,
+		Role:           role,
+		JobDescription: jdContent,
+		Bank:           bank,
+		Sections:       req.Sections,
+		ProjectIDs:     req.ProjectIDs,
+		ExperienceIDs:  req.ExperienceIDs,
+		HasExperiences: len(req.ExperienceIDs) > 0,
+		MaxCount:       maxTotal,
+	}
+	return input, bank, company, role, jdContent, maxTotal, http.StatusOK, nil
+}
+
+func (s *Server) persistJDMemorization(
+	w http.ResponseWriter, r *http.Request,
+	bank library.Record, req jdMemorizationRequest,
+	company, role, jdContent string, maxTotal int,
+	sel interview.JDSelectionResult,
+) {
+	loc := clientLocation(r)
+	now := time.Now().In(loc)
+	savedJD, _ := s.upsertJobDescription(company, role, jdContent)
+	jdTitle := role
+	if company != "" {
+		jdTitle = company + " · " + role
+	}
+	qMap := map[string]library.Record{}
+	for _, q := range bank.Records("questions") {
+		qMap[q.Str("id")] = q
+	}
+	var qSnaps []library.Record
+	for _, id := range sel.QuestionIDs {
+		if q, ok := qMap[id]; ok {
+			qSnaps = append(qSnaps, q.Clone())
+		}
+	}
+	if len(qSnaps) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "未能从当前知识库加载所选题目。"})
+		return
+	}
+	matchesObj := map[string]any{}
+	for id, m := range sel.Matches {
+		matchesObj[id] = map[string]any{
+			"score":       float64(m.Score),
+			"requirement": m.Requirement,
+			"reason":      m.Reason,
+		}
+	}
+	memID := newSessionID("", now)
+	rec := library.Record{
+		"record_version":  float64(1),
+		"memorization_id": memID,
+		"day":             quota.DayKey(now, loc),
+		"created_at":      now.Format(time.RFC3339Nano),
+		"source_mode":     "jd",
+		"title":           jdTitle + " · JD 背诵试卷",
+		"role":            role,
+		"jd_id":           savedJD.ID,
+		"jd_title":        jdTitle,
+		"jd_summary":      sel.JDSummary,
+		"jd_requirements": toStrAnySlice(sel.CoreRequirements),
+		"jd_gaps":         toStrAnySlice(sel.Gaps),
+		"jd_matches":      matchesObj,
+		"projects":        toStrAnySlice(req.ProjectIDs),
+		"experiences":     toStrAnySlice(req.ExperienceIDs),
+		"sections":        toStrAnySlice(req.Sections),
+		"total":           float64(len(qSnaps)),
+		"max_total":       float64(maxTotal),
+		"candidate_count": float64(sel.CandidateCount),
+		"review_limit":    float64(0),
+		"plan_id":         "",
+		"reviews":         []any{},
+		"questions":       toAnySlice(qSnaps),
+	}
+	if err := s.store.SaveMemorization(memID, rec); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	s.respondInterviewMutated(w, r, map[string]any{"memorizationId": memID})
+}
+
+func (s *Server) handleCreateJDMemorization(w http.ResponseWriter, r *http.Request) {
+	var req jdMemorizationRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	input, bank, company, role, jdContent, maxTotal, status, err := s.resolveJDSelectionInput(req)
+	if err != nil {
+		writeJSON(w, status, map[string]any{"error": err.Error()})
+		return
+	}
+	prof, key, err := s.activeAIProfileAndKey()
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	sel, err := interview.SelectJDQuestions(r.Context(), input, func(ctx context.Context, system, payload string) (string, error) {
+		return ai.Request(ctx, prof, key, system, payload, 2)
+	})
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	s.persistJDMemorization(w, r, bank, req, company, role, jdContent, maxTotal, sel)
+}
+
+func (s *Server) handleBuildJDExternalPrompt(w http.ResponseWriter, r *http.Request) {
+	var req jdMemorizationRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	input, _, _, _, _, _, status, err := s.resolveJDSelectionInput(req)
+	if err != nil {
+		writeJSON(w, status, map[string]any{"error": err.Error()})
+		return
+	}
+	built, err := interview.BuildJDExternalPrompt(input)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, built)
+}
+
+func (s *Server) handleImportJDExternalMemorization(w http.ResponseWriter, r *http.Request) {
+	var req jdMemorizationRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	input, bank, company, role, jdContent, maxTotal, status, err := s.resolveJDSelectionInput(req)
+	if err != nil {
+		writeJSON(w, status, map[string]any{"error": err.Error()})
+		return
+	}
+	sel, err := interview.ParseJDExternalResponse(req.RawResponse, input)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	s.persistJDMemorization(w, r, bank, req, company, role, jdContent, maxTotal, sel)
 }
 
 func (s *Server) handleDeleteMemorization(w http.ResponseWriter, r *http.Request) {
@@ -802,5 +1105,5 @@ func (s *Server) handleDeleteMemorization(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	s.respondInterviewOverview(w, r, nil)
+	s.respondInterviewMutated(w, r, nil)
 }

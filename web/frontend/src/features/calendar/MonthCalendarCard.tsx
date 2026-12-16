@@ -72,7 +72,10 @@ export function MonthCalendarCard({
         nextHelp={t('下月', 'Next month')}
         onPrevious={() => onMonthChange(formatLocalDayKey(new Date(year, monthIdx - 1, 1)))}
         onNext={() => onMonthChange(formatLocalDayKey(new Date(year, monthIdx + 1, 1)))}
-        onCurrent={() => onMonthChange(currentDayKey)}
+        onCurrent={() => {
+          onMonthChange(currentDayKey)
+          onSelectDay(currentDayKey)
+        }}
       />
 
       <div className="grid grid-cols-7 gap-1">

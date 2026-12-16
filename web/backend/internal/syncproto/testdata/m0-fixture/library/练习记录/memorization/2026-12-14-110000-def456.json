@@ -1,0 +1,17 @@
+{
+  "record_version": 1,
+  "memorization_id": "2026-12-14-110000-def456",
+  "day": "2026-12-14",
+  "created_at": "2026-12-14T03:00:00Z",
+  "role": "后端工程师",
+  "projects": ["demo-orderflow"],
+  "experiences": ["exp-intern-1"],
+  "sections": ["项目", "八股"],
+  "total": 2,
+  "review_limit": 1,
+  "fresh": 1,
+  "ratio": 0.5,
+  "plan_id": "",
+  "reviews": ["BG-001"],
+  "questions": [{"id": "BG-001", "title": "缓存穿透如何处理？", "section": "八股", "topic": "Redis"}]
+}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Calendar, CheckCircle2, Play, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { DQButton, DQDialog, DQIconButton, DQInput, FieldError, FieldLabel } from '@/components/dq'
 import { quotaApi } from '@/lib/quotaApi'
@@ -20,13 +20,34 @@ export function GoalAndCategoryModals() {
   const [phaseName, setPhaseName] = useState('')
   const [phaseNote, setPhaseNote] = useState('')
   const [err, setErr] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
+  const initKeyRef = useRef<string | null>(null)
+
+  const sheetKey =
+    sheet?.kind === 'newGoal' || sheet?.kind === 'newCategory' || sheet?.kind === 'managePhases'
+      ? sheet.kind
+      : sheet?.kind === 'editGoal' || sheet?.kind === 'goalJournal'
+        ? `${sheet.kind}:${sheet.goalId}`
+        : sheet?.kind === 'renameCategory'
+          ? `renameCategory:${sheet.categoryId}`
+          : null
 
   useEffect(() => {
+    if (!sheetKey || !sheet) {
+      initKeyRef.current = null
+      submittingRef.current = false
+      setSubmitting(false)
+      return
+    }
+    if (initKeyRef.current === sheetKey) return
+    if (sheet.kind === 'editGoal' && !workspace) return
+    if (sheet.kind === 'renameCategory' && !workspace) return
+    initKeyRef.current = sheetKey
     setErr(null)
     setNoteInput('')
     setPhaseName('')
     setPhaseNote('')
-    if (!sheet) return
     if (sheet.kind === 'newGoal' || sheet.kind === 'newCategory') {
       setTitle('')
     } else if (sheet.kind === 'editGoal') {
@@ -34,7 +55,7 @@ export function GoalAndCategoryModals() {
     } else if (sheet.kind === 'renameCategory') {
       setTitle(workspace?.categories.find((c) => c.id === sheet.categoryId)?.name ?? '')
     }
-  }, [sheet, workspace])
+  }, [sheetKey, sheet, workspace])
 
   const goalForJournal =
     sheet?.kind === 'goalJournal' ? workspace?.goals.find((g) => g.id === sheet.goalId) ?? null : null
@@ -51,18 +72,27 @@ export function GoalAndCategoryModals() {
             <DQButton onClick={() => setSheet(null)}>{t('取消', 'Cancel')}</DQButton>
             <DQButton
               prominent
+              disabled={submitting}
               onClick={async () => {
+                if (submittingRef.current) return
                 if (!title.trim()) {
                   setErr(t('请输入目标名称', 'Please enter a goal title'))
                   return
                 }
-                const ok =
-                  sheet?.kind === 'editGoal'
-                    ? await run(() => quotaApi.renameGoal(sheet.goalId, title))
-                    : await run(() => quotaApi.addGoal(title), t('已创建并切换到新目标', 'Goal created'))
-                if (ok) {
-                  setSheet(null)
-                  if (sheet?.kind === 'newGoal') setRoute({ kind: 'workspace' })
+                submittingRef.current = true
+                setSubmitting(true)
+                try {
+                  const ok =
+                    sheet?.kind === 'editGoal'
+                      ? await run(() => quotaApi.renameGoal(sheet.goalId, title))
+                      : await run(() => quotaApi.addGoal(title), t('已创建并切换到新目标', 'Goal created'))
+                  if (ok) {
+                    setSheet(null)
+                    if (sheet?.kind === 'newGoal') setRoute({ kind: 'workspace' })
+                  }
+                } finally {
+                  submittingRef.current = false
+                  setSubmitting(false)
                 }
               }}
             >
@@ -93,16 +123,25 @@ export function GoalAndCategoryModals() {
             <DQButton onClick={() => setSheet(null)}>{t('取消', 'Cancel')}</DQButton>
             <DQButton
               prominent
+              disabled={submitting}
               onClick={async () => {
+                if (submittingRef.current) return
                 if (!title.trim()) {
                   setErr(t('请输入集合名称', 'Please enter a collection name'))
                   return
                 }
-                const ok =
-                  sheet?.kind === 'renameCategory'
-                    ? await run(() => quotaApi.renameCategory(sheet.categoryId, title))
-                    : await run(() => quotaApi.addCategory(title))
-                if (ok) setSheet(null)
+                submittingRef.current = true
+                setSubmitting(true)
+                try {
+                  const ok =
+                    sheet?.kind === 'renameCategory'
+                      ? await run(() => quotaApi.renameCategory(sheet.categoryId, title))
+                      : await run(() => quotaApi.addCategory(title))
+                  if (ok) setSheet(null)
+                } finally {
+                  submittingRef.current = false
+                  setSubmitting(false)
+                }
               }}
             >
               {sheet?.kind === 'renameCategory' ? t('保存', 'Save') : t('创建', 'Create')}

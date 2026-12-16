@@ -69,6 +69,9 @@ func validateDraft(d TaskDraft, phases []GoalPhase) (title string, cu *string, o
 			if act == "" {
 				act = TaskOptionActionNone
 			}
+			if act != TaskOptionActionNone && act != TaskOptionActionInterview && act != TaskOptionActionMemorize {
+				return "", nil, nil, nil, errors.New("无效的选项动作")
+			}
 			opts = append(opts, TaskOption{ID: oid, Title: ot, Action: act})
 		}
 	}
@@ -96,7 +99,7 @@ func (w *WorkspaceData) AddTask(d TaskDraft, now time.Time, loc *time.Location) 
 	}
 	sched := now
 	if d.ScheduledDate != nil && !d.ScheduledDate.Time.IsZero() {
-		sched = d.ScheduledDate.Time
+		sched = d.ScheduledDate.ResolveIn(loc)
 	}
 	activeTarget := 0
 	if d.Daily || SameDay(sched, now, loc) {
@@ -157,7 +160,7 @@ func (w *WorkspaceData) UpdateTask(id string, d TaskDraft, workConversions []Tas
 	}
 	sched := orig.ScheduledDate.Time
 	if d.ScheduledDate != nil && !d.ScheduledDate.Time.IsZero() {
-		sched = d.ScheduledDate.Time
+		sched = d.ScheduledDate.ResolveIn(loc)
 	}
 	upd := orig
 	upd.Title = title
@@ -325,14 +328,23 @@ func (w *WorkspaceData) SetOptionProgress(id string, optionValues map[string]int
 	return false
 }
 
-func (w *WorkspaceData) ToggleComplete(id string, loc *time.Location) bool {
+func (w *WorkspaceData) SetComplete(id string, done bool, loc *time.Location) bool {
 	for _, t := range w.Tasks {
 		if t.ID == id && t.IsLearningActive() {
 			next := 0
-			if !t.IsDone() {
+			if done {
 				next = max(t.Completed, min(t.TotalTarget(), 1_000_000))
 			}
 			return w.SetProgress(id, next, nil, loc)
+		}
+	}
+	return false
+}
+
+func (w *WorkspaceData) ToggleComplete(id string, loc *time.Location) bool {
+	for _, t := range w.Tasks {
+		if t.ID == id && t.IsLearningActive() {
+			return w.SetComplete(id, !t.IsDone(), loc)
 		}
 	}
 	return false
@@ -448,6 +460,9 @@ func (w *WorkspaceData) ReorderTasks(orderedIDs []string) bool {
 }
 
 func (w *WorkspaceData) StopLearning(id string, state TaskLearningState, now time.Time, loc *time.Location) bool {
+	if state != TaskLearningStatePaused && state != TaskLearningStateFinished {
+		return false
+	}
 	w.AdvanceDay(now, true, loc)
 	for i := range w.Tasks {
 		if w.Tasks[i].ID == id && w.Tasks[i].Daily && w.Tasks[i].IsLearningActive() {
@@ -610,6 +625,10 @@ func (w *WorkspaceData) SetOptionAllocations(taskID string, unit TaskUnit, count
 }
 
 func (w *WorkspaceData) ReconcileOptionAllocations(taskID string, loc *time.Location) {
+	w.ReconcileOptionAllocationsWithDeductions(taskID, nil, nil, loc)
+}
+
+func (w *WorkspaceData) ReconcileOptionAllocationsWithDeductions(taskID string, preferredDeductions map[string]map[string]int, previousPools map[string]int, loc *time.Location) {
 	if len(w.TaskOptionAllocations) == 0 {
 		return
 	}
@@ -617,6 +636,40 @@ func (w *WorkspaceData) ReconcileOptionAllocations(taskID string, loc *time.Loca
 	pools := make(map[string]int, len(acc.OptionBreakdowns))
 	for _, b := range acc.OptionBreakdowns {
 		pools[b.ID] = b.UnattributedPool
+	}
+	if len(preferredDeductions) > 0 {
+		// Only deduct up to each unit's actual unattributed-pool shrinkage so backfilling new attributed work leaves manual allocations intact.
+		var budgetByUnit map[string]int
+		if previousPools != nil {
+			budgetByUnit = make(map[string]int, len(preferredDeductions))
+			for uk := range preferredDeductions {
+				budgetByUnit[uk] = max(0, previousPools[uk]-pools[uk])
+			}
+		}
+		for i := range w.TaskOptionAllocations {
+			if w.TaskOptionAllocations[i].TaskID != taskID {
+				continue
+			}
+			uk := w.TaskOptionAllocations[i].UnitKey()
+			byOpt := preferredDeductions[uk]
+			if byOpt == nil {
+				continue
+			}
+			delta := byOpt[w.TaskOptionAllocations[i].OptionID]
+			if delta <= 0 {
+				continue
+			}
+			take := min(w.TaskOptionAllocations[i].Amount, delta)
+			if budgetByUnit != nil {
+				take = min(take, budgetByUnit[uk])
+				budgetByUnit[uk] -= take
+			}
+			w.TaskOptionAllocations[i].Amount -= take
+		}
+		w.TaskOptionAllocations = slices.DeleteFunc(w.TaskOptionAllocations, func(a TaskOptionAllocation) bool { return a.Amount <= 0 })
+		if len(w.TaskOptionAllocations) == 0 {
+			return
+		}
 	}
 	unitKeys := make(map[string]bool)
 	for _, a := range w.TaskOptionAllocations {

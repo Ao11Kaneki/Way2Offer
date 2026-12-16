@@ -224,9 +224,9 @@ export function QuickNoteAgentPromptModal() {
               onChange={setScope}
               options={[
                 { value: 'single', title: '单个' },
-                { value: 'selected', title: '已勾选' },
+                { value: 'selected', title: `已勾选(${selectedIds.length})` },
                 { value: 'day', title: '按日期' },
-                { value: 'all', title: '全部' },
+                { value: 'all', title: `全部(${notes.length})` },
               ]}
             />
             {scope === 'single' && (
@@ -256,18 +256,37 @@ export function QuickNoteAgentPromptModal() {
               </select>
             )}
             {scope === 'selected' && (
-              <div className="max-h-[110px] space-y-1 overflow-y-auto rounded-[8px] border border-dq-line bg-dq-canvas p-1.5">
-                {notes.map((n) => (
-                  <label key={n.id} className="flex items-center gap-1.5 px-1 py-0.5 text-[11.5px] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedIds.includes(n.id)}
-                      onChange={() => toggleItem(selectedIds, n.id, setSelectedIds)}
-                      className="accent-dq-accent"
-                    />
-                    <span className="truncate text-dq-ink">{quickNoteDisplayTitle(n)}</span>
-                  </label>
-                ))}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-end gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds(notes.map((n) => n.id))}
+                    className="text-dq-accent hover:underline cursor-pointer"
+                  >
+                    全选
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds([])}
+                    className="text-dq-secondary hover:underline cursor-pointer"
+                  >
+                    清空
+                  </button>
+                </div>
+                <div className="max-h-[110px] space-y-1 overflow-y-auto rounded-[8px] border border-dq-line bg-dq-canvas p-1.5">
+                  {notes.map((n) => (
+                    <label key={n.id} className="flex items-center gap-1.5 px-1 py-0.5 text-[11.5px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(n.id)}
+                        onChange={() => toggleItem(selectedIds, n.id, setSelectedIds)}
+                        className="accent-dq-accent"
+                      />
+                      <span className="min-w-0 flex-1 truncate text-dq-ink">{quickNoteDisplayTitle(n)}</span>
+                      <span className="dq-tabular shrink-0 text-[10px] text-dq-secondary">{n.dayKey}</span>
+                    </label>
+                  ))}
+                </div>
               </div>
             )}
           </DQCard>

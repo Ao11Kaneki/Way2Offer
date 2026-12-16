@@ -114,6 +114,69 @@ func SeenCount(q Record) int {
 	return len(uniq)
 }
 
+func PersonalSeenCount(q Record) int {
+	if q.Str("section") == "算法" {
+		return 0
+	}
+	uniq := map[string]struct{}{}
+	for _, s := range q.Strings("personal_seen_in") {
+		uniq[s] = struct{}{}
+	}
+	return len(uniq)
+}
+
+func RankQuestions(questions []Record) []Record {
+	out := make([]Record, len(questions))
+	copy(out, questions)
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		aAlg, bAlg := a.Str("section") == "算法", b.Str("section") == "算法"
+		if aAlg && bAlg {
+			ca, okA := a.Int("codetop_rank")
+			cb, okB := b.Int("codetop_rank")
+			if !okA {
+				ca = 1 << 30
+			}
+			if !okB {
+				cb = 1 << 30
+			}
+			if ca != cb {
+				return ca < cb
+			}
+			return a.Str("id") < b.Str("id")
+		}
+		pa, pb := PersonalSeenCount(a), PersonalSeenCount(b)
+		if pa != pb {
+			return pa > pb
+		}
+		sa, sb := SeenCount(a), SeenCount(b)
+		if sa != sb {
+			return sa > sb
+		}
+		if (a.Str("section") == "项目" || a.Str("section") == "实习/正职") && a.Str("section") == b.Str("section") {
+			na, okA := a.Int("display_number")
+			if !okA {
+				na, okA = a.Int("interview_rank")
+			}
+			if !okA {
+				na = 1 << 30
+			}
+			nb, okB := b.Int("display_number")
+			if !okB {
+				nb, okB = b.Int("interview_rank")
+			}
+			if !okB {
+				nb = 1 << 30
+			}
+			if na != nb {
+				return na < nb
+			}
+		}
+		return a.Str("id") < b.Str("id")
+	})
+	return out
+}
+
 func GroupOf(q Record, projects, experiences []Record, catalog map[string][]string) BankGroup {
 	sec := q.Str("section")
 	switch sec {

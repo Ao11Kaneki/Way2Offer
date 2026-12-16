@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "link_questions": false,
+  "documents": [
+    {
+      "id": "exp-doc-1",
+      "experience_id": "exp-intern-1",
+      "title": "实习复盘",
+      "mode": "copied",
+      "stored_file": "实习复盘.md",
+      "added_at": "2026-12-14T00:00:00Z",
+      "updated_at": "2026-12-14T08:30:00Z"
+    }
+  ]
+}

@@ -181,8 +181,6 @@ struct InterviewProjectRegistrationSheet: View {
                         }
                     }
                 }
-                Text("仅单向同步，不改动原文件。")
-                    .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
             }
             HStack {
                 Spacer()
@@ -418,9 +416,6 @@ struct InterviewAgentWorkspaceSheet: View {
                 options: InterviewKnowledgeBankMode.allCases.map { ($0, $0.title) },
                 fill: true
             )
-            Text(knowledgeMode.hint)
-                .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
-                .fixedSize(horizontal: false, vertical: true)
 
             if knowledgeMode == .optimizeAndLinkProjects {
                 HStack(spacing: 16) {
@@ -504,7 +499,7 @@ struct InterviewAgentWorkspaceSheet: View {
         )
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text("项目源码建库（分步精做）").font(.system(size: 14, weight: .semibold))
+                Text("项目源码建库").font(.system(size: 14, weight: .semibold))
                 Spacer()
                 Button("登记项目…") { registeringProject = true }
                     .buttonStyle(DQButtonStyle())
@@ -559,9 +554,6 @@ struct InterviewAgentWorkspaceSheet: View {
                     options: InterviewBootstrapStage.allCases.map { ($0, $0.title) },
                     fill: true
                 )
-                Text(bootstrapOptions.stage.hint)
-                    .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if bootstrapOptions.stage == .allInOne {
@@ -643,7 +635,7 @@ struct InterviewAgentWorkspaceSheet: View {
     private var projectDocsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Text("项目文档（同步至 02_项目文档）").font(.system(size: 14, weight: .semibold))
+                Text("项目文档").font(.system(size: 14, weight: .semibold))
                 Spacer()
                 Toggle("题号转双链", isOn: Binding(
                     get: { store.projectDocs.linkQuestions },

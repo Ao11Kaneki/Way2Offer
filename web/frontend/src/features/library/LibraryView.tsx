@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Briefcase,
+  BookText,
   Check,
-  ChevronDown,
-  Cuboid,
-  FileText,
   Pencil,
   Plus,
-  RefreshCw,
+  RotateCw,
+  Sparkles,
+  SlidersHorizontal,
   RotateCcw,
   Search,
   Settings2,
@@ -60,7 +59,6 @@ export function LibraryView() {
   const [leftCollapsed, setLeftCollapsed] = useState(false)
   const [middleCollapsed, setMiddleCollapsed] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(false)
-  const [createMenuOpen, setCreateMenuOpen] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -119,13 +117,6 @@ export function LibraryView() {
     return () => window.removeEventListener('keydown', onKey)
   }, [route.kind])
 
-  useEffect(() => {
-    if (!createMenuOpen) return
-    const close = () => setCreateMenuOpen(false)
-    window.addEventListener('click', close)
-    return () => window.removeEventListener('click', close)
-  }, [createMenuOpen])
-
   const questionsById = useMemo(
     () => new Map((snapshot?.bank.questions ?? []).map((q) => [q.id, q])),
     [snapshot?.bank.questions],
@@ -177,7 +168,7 @@ export function LibraryView() {
     ) : scope.kind === 'personalInterviews' ? (
       <PersonalInterviewDetailColumn onCollapse={() => setRightCollapsed(true)} />
     ) : (
-      <div className="flex h-full flex-col bg-dq-surface">
+      <div className="flex h-full flex-col bg-dq-canvas">
         <DetailTabBar
           tabs={tabs}
           activeTabKey={activeTabKey}
@@ -212,8 +203,8 @@ export function LibraryView() {
             />
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2 text-[13px] text-dq-secondary">
-              <span>从左侧列表选择题目或全景文档开始浏览</span>
-              <span className="text-[11.5px]">单击替换当前标签页 · 双击在新标签页打开</span>
+              <BookText className="h-8 w-8" />
+              <span className="text-[16px] font-semibold text-dq-ink">选择一道题或文档</span>
             </div>
           )}
         </div>
@@ -228,13 +219,13 @@ export function LibraryView() {
   return (
     <div className="flex h-full flex-col overflow-hidden bg-dq-canvas">
       {/* Top Header matching macOS InterviewLibraryViews.swift topHeader */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-dq-line bg-dq-surface/80 px-[18px] pt-[12px] pb-[10px]">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-dq-line bg-dq-canvas px-[18px] pt-[13px] pb-[13px]">
         <div className="flex flex-wrap items-center gap-2.5 min-w-0">
           <h1 className="text-[16px] font-semibold tracking-[-0.4px] text-dq-ink">知识库</h1>
-          <span className="dq-tabular rounded-full bg-dq-soft px-2.5 py-0.5 text-[11px] font-medium text-dq-accent">
-            已导入 {importedCount} 场面经
+          <span className="dq-tabular text-[12px] text-dq-secondary">
+            已导入 <strong className="rounded-full bg-dq-soft px-1.5 text-[14px] text-dq-accent">{importedCount}</strong> 场面经
           </span>
-          <div className="flex h-[30px] w-[220px] sm:w-[270px] items-center gap-1.5 rounded-[8px] border border-dq-line bg-dq-surface px-2.5 focus-within:border-dq-accent">
+          <div className="flex h-[30px] w-[220px] sm:w-[270px] xl:w-[320px] items-center gap-1.5 rounded-[8px] border border-dq-line bg-dq-surface px-2.5 focus-within:border-dq-accent">
             <Search className="h-3.5 w-3.5 shrink-0 text-dq-secondary" />
             <input
               ref={searchRef}
@@ -263,92 +254,39 @@ export function LibraryView() {
 
         <div className="flex flex-wrap items-center gap-1.5">
           <DQButton
-            icon={<Upload className="h-3.5 w-3.5" />}
-            onClick={() => setModal({ kind: 'importWorkbench' })}
-            className="!px-2.5 !py-1.5 !text-[12.5px]"
-          >
-            导入
-          </DQButton>
-          <DQButton
-            prominent
             icon={<Plus className="h-3.5 w-3.5" />}
             onClick={() => setModal({ kind: 'newQuestion' })}
-            className="!px-2.5 !py-1.5 !text-[12.5px]"
+            className="!text-[13px]"
           >
             新建题目
           </DQButton>
 
-          <div className="relative" onClick={(e) => e.stopPropagation()}>
-            <DQButton
-              onClick={() => setCreateMenuOpen((v) => !v)}
-              className="!px-2.5 !py-1.5 !text-[12.5px]"
-            >
-              <span>新建资料</span>
-              <ChevronDown className="h-3 w-3 text-dq-secondary" />
-            </DQButton>
-            {createMenuOpen && (
-              <div className="absolute right-0 top-full z-40 mt-1 w-44 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] text-dq-ink shadow-xl">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreateMenuOpen(false)
-                    setModal({ kind: 'newProject' })
-                  }}
-                  className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 hover:bg-dq-hover cursor-pointer"
-                >
-                  <Cuboid className="h-3.5 w-3.5 text-dq-accent" />
-                  新建项目
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreateMenuOpen(false)
-                    setModal({ kind: 'newDoc', docKind: 'project' })
-                  }}
-                  className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 hover:bg-dq-hover cursor-pointer"
-                >
-                  <FileText className="h-3.5 w-3.5 text-dq-accent" />
-                  新建 / 上传项目文档
-                </button>
-                <div className="my-1 h-px bg-dq-line" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreateMenuOpen(false)
-                    setModal({ kind: 'newExperience' })
-                  }}
-                  className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 hover:bg-dq-hover cursor-pointer"
-                >
-                  <Briefcase className="h-3.5 w-3.5 text-dq-accent" />
-                  新建实习 / 正职经历
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreateMenuOpen(false)
-                    setModal({ kind: 'newDoc', docKind: 'experience' })
-                  }}
-                  className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 hover:bg-dq-hover cursor-pointer"
-                >
-                  <FileText className="h-3.5 w-3.5 text-dq-accent" />
-                  新建 / 上传复盘文档
-                </button>
-              </div>
-            )}
-          </div>
-
           <DQButton
             icon={editMode ? <Check className="h-3.5 w-3.5 text-dq-success" /> : <Pencil className="h-3.5 w-3.5" />}
             onClick={() => setEditMode(!editMode)}
-            className="!px-2.5 !py-1.5 !text-[12.5px]"
+            className="!text-[13px]"
           >
             {editMode ? '完成编辑' : '编辑题库'}
           </DQButton>
 
+          <DQButton icon={<Sparkles className="size-3.5" />}
+            onClick={() => setModal({ kind: 'importWorkbench', optimize: true })}>
+            Agent 优化
+          </DQButton>
+          <DQButton
+            icon={<Upload className="h-3.5 w-3.5" />}
+            onClick={() => setModal({ kind: 'importWorkbench' })}
+            className="!text-[13px]"
+          >
+            导入面经
+          </DQButton>
           <QuickNoteEntryButton />
 
           <DQIconButton disabled={loading} onClick={() => void load()} title="刷新资料库">
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <RotateCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </DQIconButton>
+          <DQIconButton title="设置" onClick={() => useAppStore.getState().setRoute({ kind: 'settings' })}>
+            <SlidersHorizontal className="size-3.5" />
           </DQIconButton>
         </div>
       </div>
@@ -356,9 +294,7 @@ export function LibraryView() {
       {/* Edit Mode Status Banner */}
       {editMode && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dq-line bg-[color-mix(in_srgb,var(--dq-soft)_65%,transparent)] px-[22px] py-2 text-[12px]">
-          <span className="font-semibold text-dq-accent">
-            编辑模式 · 可调整分类与题序、直接编辑或删除题目
-          </span>
+          <span className="font-semibold text-dq-accent">编辑模式</span>
           <div className="flex flex-wrap items-center gap-2">
             {(snapshot.bank.group_order?.length ?? 0) > 0 && (
               <DQIconButton

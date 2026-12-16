@@ -85,3 +85,6 @@ web/backend/internal/httpapi/dist/*
 web/data/
 web/obsidian/
 *.tsbuildinfo
+
+# 本地临时脚本与去重工作目录
+/.tmp-*/

@@ -95,10 +95,87 @@ enum InterviewQuestionAnswerGenerator {
         return """
         在 Way2Offer 资料库目录「\(rootPath)」内，自动使用内置 way2offer-import Skill 为以下新建题目编写高质量单答案并入库（或输出 Markdown 答案供我粘贴）：
 
-        先读取 .agents/skills/way2offer-import/SKILL.md 与 AGENT.md 的单答案写作规范（开篇一句话说人话直给痛点与核心思路，按题量弹性控篇幅——单点小题 250–450 字、综合大题 600–950 字，拒绝压缩电报体也防啰嗦铺垫；分点限 1–2 句，抽象概念配极简小例子并讲清高频“为什么”，代码符号用反引号，末尾加 1 句「**避坑**」或「**注意**」；项目题附两条有源码依据的追问与回答）。
+        先读取 .agents/skills/way2offer-import/SKILL.md 与 AGENT.md 的单答案写作规范（开篇一句话说人话直给痛点与核心思路，按题量弹性控篇幅——单点小题 250–450 字、综合大题 600–950 字，拒绝压缩电报体也防啰嗦铺垫；分点限 1–2 句，抽象概念配极简小例子并讲清高频“为什么”，代码符号用反引号，末尾加 1 句「**避坑**」或「**注意**」；项目题附至少两条有源码依据的追问与回答，八股题按需支持无上限追问）。
 
         - 题干：\(title.isEmpty ? "（请补充题干）" : title)
         - 分类：\(targetDesc)\(projectLinkageLine)
+        """
+    }
+
+    static func generatePersonalAnswer(
+        rawQuestion: String,
+        existingDraft: String,
+        company: String,
+        role: String,
+        round: String,
+        projectIDs: [String],
+        experienceIDs: [String],
+        settings: InterviewAISettings,
+        apiKey: String,
+        libraryRoot: URL?,
+        projects: [InterviewRecord],
+        projectDocs: [InterviewProjectDoc],
+        experiences: [InterviewRecord],
+        experienceDocs: [InterviewExperienceDoc],
+        resumes: [InterviewResume]
+    ) async throws -> String {
+        let question = rawQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty else {
+            throw InterviewError.message("问题内容为空，无法生成参考回答。")
+        }
+        let context = loadPersonalBackgroundContext(
+            rawQuestion: question,
+            projectIDs: projectIDs,
+            experienceIDs: experienceIDs,
+            libraryRoot: libraryRoot,
+            projects: projects,
+            projectDocs: projectDocs,
+            experiences: experiences,
+            experienceDocs: experienceDocs,
+            resumes: resumes
+        )
+        let system = """
+        你是面试复盘教练，帮助候选人为「个人真实面经」中尚未入库的问题（如自我介绍、项目动机、行为面、或未收录的技术/业务题）撰写一份可直接背诵与微调的第一人称参考回答。
+        严格规则：
+        1. 开篇 1-2 句定调核心结论，主体用 `- **关键词**：说明` 或 `1. **要点**：说明` 分层展开，篇幅克制（一般 200-500 字），口语自然、上场能直接讲；
+        2. 涉及个人经历、项目动机、技术栈或指标时，**必须严格忠于提供的 background_context（个人简历、已登记项目与经历）**，绝不编造不存在的公司、数字或架构；若上下文缺失某项事实，用 `[补充：...]` 留出占位方便用户手改；
+        3. 若用户提供了 existing_draft，优先在其基础上润色与结构化，保留用户原意；
+        4. 直接输出干净 Markdown 正文（不要输出 JSON、不要包裹外层代码块）。
+        """
+        var payloadObj: [String: String] = ["question": question]
+        let meta = [company, role, round].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " · ")
+        if !meta.isEmpty { payloadObj["interview_context"] = meta }
+        if !existingDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payloadObj["existing_draft"] = existingDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if !context.isEmpty { payloadObj["background_context"] = context }
+        let payloadData = try JSONSerialization.data(withJSONObject: payloadObj, options: [.sortedKeys])
+        let client = InterviewAIClient(settings: settings, key: apiKey)
+        var text = try await client.request(system: system, payload: String(decoding: payloadData, as: UTF8.self))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("```") {
+            var lines = text.components(separatedBy: "\n")
+            lines.removeFirst()
+            if lines.last?.trimmingCharacters(in: .whitespacesAndNewlines) == "```" { lines.removeLast() }
+            text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return text
+    }
+
+    static func externalPersonalAnswerPrompt(
+        rawQuestion: String,
+        company: String,
+        role: String,
+        round: String,
+        libraryRoot: URL?
+    ) -> String {
+        let rootPath = libraryRoot?.path ?? "~/Library/Application Support/Way2Offer/InterviewLibrary"
+        let meta = [company, role, round].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return """
+        请结合我在 Way2Offer 资料库「\(rootPath)」里已登记的个人简历（`个人简历/`）、项目文档（`项目文档/`）与 `data/bank.json` 中的项目/经历信息，帮我为下面这道真实面试问题写一份第一人称口述版参考回答（Markdown，200-500 字，结构清晰、严禁编造经历，缺事实处用 `[补充：...]` 标出）：
+
+        - 面试场次：\(meta.isEmpty ? "个人面经" : meta)
+        - 面试官原问：\(rawQuestion)
         """
     }
 }
@@ -112,10 +189,10 @@ extension InterviewQuestionAnswerGenerator {
               """
         } else if hasProjectContext {
             projectExtra = """
-              这是八股/场景题：聚焦高频面试必答主线、核心机制与工程取舍，不需要追问字段。如果提供的 project_context 中某个已登记项目确实真实落地了该考点，请在末尾追加 2–4 句「**项目实战联动（<项目名>）**：...」（写清场景、真实配置/选型与兜底）；若 project_context 中没有该技术点的真实依据，严禁硬凑或编造，直接输出干净通用答案即可。
+              这是八股/场景题：聚焦高频面试必答主线、核心机制与工程取舍，追问字段可选（无上限，通常留空，仅在有密切相关但主答案未直接覆盖的延伸追问时补充）。如果提供的 project_context 中某个已登记项目确实真实落地了该考点，请在末尾追加 2–4 句「**项目实战联动（<项目名>）**：...」（写清场景、真实配置/选型与兜底）；若 project_context 中没有该技术点的真实依据，严禁硬凑或编造，直接输出干净通用答案即可。
               """
         } else {
-            projectExtra = "这是八股/场景题：聚焦高频面试必答主线、核心机制与工程取舍，不需要追问字段。"
+            projectExtra = "这是八股/场景题：聚焦高频面试必答主线、核心机制与工程取舍，追问字段可选（无上限，通常留空，仅在有密切相关但主答案未直接覆盖的延伸追问时补充）。"
         }
 
         return """
@@ -317,5 +394,53 @@ extension InterviewQuestionAnswerGenerator {
             chunks.append(lines.joined(separator: "\n"))
         }
         return String(chunks.joined(separator: "\n\n").prefix(4500))
+    }
+
+    private static func loadPersonalBackgroundContext(
+        rawQuestion: String,
+        projectIDs: [String],
+        experienceIDs: [String],
+        libraryRoot: URL?,
+        projects: [InterviewRecord],
+        projectDocs: [InterviewProjectDoc],
+        experiences: [InterviewRecord],
+        experienceDocs: [InterviewExperienceDoc],
+        resumes: [InterviewResume]
+    ) -> String {
+        var sections: [String] = []
+        if let root = libraryRoot {
+            for resume in resumes {
+                guard let url = InterviewResumes.resolvedFileURL(for: resume, libraryRoot: root),
+                      let extracted = ExternalAIInterviewPrompt.extractResumeText(from: url, fileExtension: resume.fileExtension, maxCharacters: 4500) else {
+                    continue
+                }
+                sections.append("【个人简历（\(resume.title)）】\n\(extracted.text)")
+                break
+            }
+        }
+        if !projectIDs.isEmpty {
+            for pid in projectIDs.prefix(3) {
+                let ctx = loadProjectContext(projectID: pid, title: rawQuestion, libraryRoot: libraryRoot, projects: projects, projectDocs: projectDocs)
+                if !ctx.isEmpty { sections.append(ctx) }
+            }
+        } else {
+            let overview = loadRegisteredProjectsLinkageContext(title: rawQuestion, topic: "", libraryRoot: libraryRoot, projects: projects, projectDocs: projectDocs)
+            if !overview.isEmpty { sections.append(overview) }
+        }
+        if !experienceIDs.isEmpty {
+            for eid in experienceIDs.prefix(3) {
+                let ctx = loadExperienceContext(experienceID: eid, title: rawQuestion, libraryRoot: libraryRoot, experiences: experiences, experienceDocs: experienceDocs)
+                if !ctx.isEmpty { sections.append(ctx) }
+            }
+        } else if !experiences.isEmpty {
+            let expSummary = experiences.prefix(3).map { exp -> String in
+                let kind = (InterviewExperienceKind(rawValue: exp.text("kind")) ?? .internship).title
+                let role = [exp.text("company"), exp.text("role"), exp.text("period")].filter { !$0.isEmpty }.joined(separator: " · ")
+                let stack = exp.strings("tech_stack").joined(separator: "、")
+                return "[\(kind)] \(exp.text("name"))" + (role.isEmpty ? "" : "（\(role)）") + (stack.isEmpty ? "" : "｜技术栈：\(stack)")
+            }.joined(separator: "\n")
+            sections.append("【已登记经历】\n\(expSummary)")
+        }
+        return String(sections.joined(separator: "\n\n").prefix(9000))
     }
 }

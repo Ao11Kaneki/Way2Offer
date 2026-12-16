@@ -1,3 +1,4 @@
+import { recordKnownRevision } from './syncEvents'
 import type { QuickNote } from './libraryTypes'
 
 const tzHeader = () => ({
@@ -9,6 +10,7 @@ export interface QuickNotesResponse {
   todayKey: string
   todayCount: number
   note?: QuickNote
+  revision?: string
 }
 
 async function reqQN(url: string, method = 'GET', body?: unknown): Promise<QuickNotesResponse> {
@@ -23,6 +25,7 @@ async function reqQN(url: string, method = 'GET', body?: unknown): Promise<Quick
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+  recordKnownRevision(data.revision)
   return data as QuickNotesResponse
 }
 

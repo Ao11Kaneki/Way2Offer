@@ -72,6 +72,7 @@ final class InterviewStore: ObservableObject {
     @Published var freeStreamingText = ""
     @Published var freeStreamError: String?
     var freeStreamTask: Task<Void, Never>?
+    var onLibraryMutated: (() -> Void)?
     private var repository: InterviewRepository?
     let preferences: UserDefaults
     init(preferences: UserDefaults = .standard) {
@@ -315,6 +316,10 @@ final class InterviewStore: ObservableObject {
         }
         try reload()
     }
+    func reloadFromRemoteSync() throws {
+        guard !freeStreaming, !busy else { return }
+        try reload()
+    }
     func refresh() {
         perform {
             if repository == nil {
@@ -342,6 +347,7 @@ final class InterviewStore: ObservableObject {
         if let index { memorizationLists[index] = list }
         else { memorizationLists.insert(list, at: 0) }
         publishWidgetSnapshot()
+        onLibraryMutated?()
     }
     private func save(_ session: InterviewSession, create: Bool = false) throws {
         let repo = try requireRepository()
@@ -351,6 +357,7 @@ final class InterviewStore: ObservableObject {
                                  allowedQuestionIDs: memorizationBankIDs.isEmpty ? nil : memorizationBankIDs)
         selectedSessionID = session.id
         publishWidgetSnapshot()
+        onLibraryMutated?()
     }
 
     func publishWidgetSnapshot() {
@@ -409,6 +416,7 @@ final class InterviewStore: ObservableObject {
         let repo = try requireRepository(); let filename = plan.id + ".json"
         try repo.write(plan.raw, path: "data/plans/" + filename, create: true)
         var stored = plan; stored.id = filename; plans.insert(stored, at: 0)
+        onLibraryMutated?()
         notice = "已生成 \(plan.items.count) 题：\(plan.title)"; return stored
     }
     func start(role: String, projects: [String], experiences: [String]? = nil, sections: [String], mode: String = "daily", plan: InterviewPlan?) throws {
@@ -889,7 +897,7 @@ final class InterviewStore: ObservableObject {
         syncRequested = true
         guard !syncing else { return }
         guard let local = localOutputFolder, outputFolder != nil else {
-            syncRequested = false; syncError = "请先选择 iCloud / Obsidian 同步目录。"; return
+            syncRequested = false; syncError = "请先选择 Obsidian 同步目录。"; return
         }
         syncing = true; defer { syncing = false }
         repeat {
@@ -973,7 +981,7 @@ final class InterviewStore: ObservableObject {
                     notice = "已同步至 Obsidian（\(missingCount) 份关联文档的源文件暂未找到，已保留原副本）。"
                 }
             } catch {
-                syncError = error.localizedDescription; notice = "已保存在本地，iCloud 同步未完成。"
+                syncError = error.localizedDescription; notice = "已保存在本地，Obsidian 同步未完成。"
                 syncRequested = false
             }
         } while syncRequested
@@ -1017,7 +1025,7 @@ final class InterviewStore: ObservableObject {
     }
     func chooseOutputFolder() {
         let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.canCreateDirectories = true
-        panel.message = "选择 iCloud / Obsidian 的父目录，将在其中维护 Way2Offer知识库（总题库、项目文档、项目题库、八股题库、背诵题库、背诵清单、个人面经）。也可直接选择已有 Way2Offer知识库。"
+        panel.message = "选择 Obsidian 的父目录，将在其中维护 Way2Offer知识库（总题库、项目文档、项目题库、八股题库、背诵题库、背诵清单、个人面经）。也可直接选择已有 Way2Offer知识库。"
         if panel.runModal() == .OK, let folder = panel.url {
             let destination = InterviewBankExport.resolveSyncDestination(for: folder)
             perform { try saveOutputFolder(destination) }

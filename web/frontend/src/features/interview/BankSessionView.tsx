@@ -1,3 +1,4 @@
+import { exportPlan } from './interviewExport'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
@@ -5,7 +6,7 @@ import {
   ChevronDown,
   MessageSquareQuote,
   MoreHorizontal,
-  Send,
+  ArrowUp,
   Sparkles,
   Trash2,
 } from 'lucide-react'
@@ -20,9 +21,14 @@ export function BankSessionView({ session }: { session: BankSession }) {
   const run = useInterviewStore((s) => s.run)
   const setActiveBankSessionId = useInterviewStore((s) => s.setActiveBankSessionId)
   const openHistoryItem = useInterviewStore((s) => s.openHistoryItem)
-  const aiProfiles = useInterviewStore((s) => s.aiProfiles)
 
-  const [answer, setAnswer] = useState('')
+  const draftKey = 'interview:' + session.session_id + ':' + session.events?.find((e) => !e.disposition)?.event_id
+  const [answer, setAnswer] = useState(() => sessionStorage.getItem(draftKey) ?? '')
+  function updateAnswer(value: string) {
+    setAnswer(value)
+    if (value) sessionStorage.setItem(draftKey, value)
+    else sessionStorage.removeItem(draftKey)
+  }
   const [submitting, setSubmitting] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [followupMenuOpen, setFollowupMenuOpen] = useState(false)
@@ -30,17 +36,21 @@ export function BankSessionView({ session }: { session: BankSession }) {
 
   const events = session.events ?? []
   const pending = events.find((e) => !e.disposition) ?? null
-  const lastEvent = events[events.length - 1] ?? null
+  const questions = events.filter((e) => e.section !== '追问')
+  const lastEvent = questions.at(-1)
+  const numbers = new Map(questions.map((q, i) => [q.event_id, i + 1]))
   const planTotal = session.plan?.items?.length ?? 0
   const reviewSet = new Set(session.plan?.reviews ?? [])
-  const hasAI = (aiProfiles?.profiles?.length ?? 0) > 0
 
   const askedIds = new Set(events.map((e) => e.question_id).filter(Boolean))
   const hasMoreInPlan = planTotal > 0 && (session.plan?.items ?? []).some((id) => !askedIds.has(id))
   const cardFollowups =
     lastEvent && !pending && lastEvent.reference_snapshot
       ? questionFollowups(lastEvent.reference_snapshot).filter(
-          (f) => !events.some((e) => e.section === '追问' && e.title === f.q),
+          (f) =>
+            !events.some(
+              (e) => e.section === '追问' && e.parent_question_id === lastEvent.question_id && e.title === f.q,
+            ),
         )
       : []
 
@@ -68,28 +78,45 @@ export function BankSessionView({ session }: { session: BankSession }) {
           answerText: disposition === 'answered' ? answer.trim() : '',
         }),
       )
-      if (ov) setAnswer('')
+      if (ov) updateAnswer('')
     } finally {
       setSubmitting(false)
     }
   }
 
-  const handleNext = async () => {
+  const handleNext = async (extra = false) => {
     setSubmitting(true)
     try {
-      await run(() => interviewApi.nextBankQuestion(session.session_id))
+      await run(() => interviewApi.nextBankQuestion(session.session_id, extra))
     } finally {
       setSubmitting(false)
     }
   }
 
   const handleFinish = async (gradeWithAI: boolean) => {
+    if (!gradeWithAI) {
+      const empty = !events.some((e) => e.disposition)
+      if (
+        !window.confirm(
+          empty ? '尚未作答，结束后将删除本场。确定结束？' : '确定不评分并结束本场？未作答的问题不会保存。',
+        )
+      )
+        return
+      if (empty) {
+        if (await run(() => interviewApi.deleteBankSession(session.session_id))) {
+          updateAnswer('')
+          setActiveBankSessionId(null)
+        }
+        return
+      }
+    }
     const ov = await run(
       () => interviewApi.finishBankSession(session.session_id, gradeWithAI),
       gradeWithAI ? '本场评分与复盘已生成' : '本场记录已保存',
-      gradeWithAI ? '正在按 way2offer-interview-1 标准整理本场评分…' : undefined,
+      gradeWithAI ? '正在生成评分与复盘…' : undefined,
     )
     if (ov) {
+      updateAnswer('')
       openHistoryItem(`bank:${session.session_id}`)
     }
   }
@@ -97,24 +124,23 @@ export function BankSessionView({ session }: { session: BankSession }) {
   return (
     <div className="flex h-full flex-col overflow-hidden bg-dq-canvas">
       {/* Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dq-line bg-dq-surface/85 px-5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-4">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="h-2 w-2 shrink-0 rounded-full bg-dq-success" />
           <span className="truncate text-[13.5px] font-semibold text-dq-ink">{session.role}</span>
           <span className="dq-tabular rounded-full bg-dq-soft px-2.5 py-0.5 text-[11px] font-medium text-dq-accent">
-            {planTotal > 0 ? `${events.length} / ${planTotal} 题` : `第 ${events.length} 题`}
+            {planTotal > 0 ? `${questions.length} / ${planTotal} 题` : `第 ${questions.length} 题`}
           </span>
         </div>
 
         <div className="flex items-center gap-2">
           <DQButton onClick={() => setActiveBankSessionId(null)}>暂存退出</DQButton>
           <DQButton
-            prominent
-            disabled={pending !== null && events.length <= 1}
+            disabled={!!pending || submitting}
             icon={<Sparkles className="h-3.5 w-3.5" />}
-            onClick={() => void handleFinish(hasAI)}
+            onClick={() => void handleFinish(true)}
           >
-            {hasAI ? '结束并评分' : '结束并保存'}
+            结束并评分
           </DQButton>
 
           <div className="relative" onClick={(e) => e.stopPropagation()}>
@@ -123,12 +149,22 @@ export function BankSessionView({ session }: { session: BankSession }) {
             </DQIconButton>
             {menuOpen && (
               <div className="absolute right-0 top-full z-40 mt-1 w-44 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] text-dq-ink shadow-xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    exportPlan(session)
+                  }}
+                  className="flex w-full rounded-[6px] px-2.5 py-1.5 hover:bg-dq-hover cursor-pointer"
+                >
+                  导出背诵清单
+                </button>
                 {!pending && (
                   <button
                     type="button"
                     onClick={() => {
                       setMenuOpen(false)
-                      void handleNext()
+                      void handleNext(true)
                     }}
                     className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
                   >
@@ -150,8 +186,13 @@ export function BankSessionView({ session }: { session: BankSession }) {
                   type="button"
                   onClick={async () => {
                     setMenuOpen(false)
-                    await run(() => interviewApi.deleteBankSession(session.session_id), '已放弃并删除本场面试')
-                    setActiveBankSessionId(null)
+                    if (
+                      window.confirm('放弃并删除本场面试？此操作无法撤销。') &&
+                      (await run(() => interviewApi.deleteBankSession(session.session_id), '已放弃并删除本场面试'))
+                    ) {
+                      updateAnswer('')
+                      setActiveBankSessionId(null)
+                    }
                   }}
                   className="flex w-full items-center gap-1.5 rounded-[6px] px-2.5 py-1.5 text-left text-dq-danger hover:bg-dq-hover cursor-pointer"
                 >
@@ -165,9 +206,9 @@ export function BankSessionView({ session }: { session: BankSession }) {
       </div>
 
       {/* Conversation Transcript */}
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
-        <div className="mx-auto max-w-[820px] space-y-6">
-          {events.map((ev, idx) => {
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-0.5 py-3">
+        <div className="w-full space-y-6">
+          {events.map((ev) => {
             const isFollowup = ev.section === '追问'
             const isReview = Boolean(ev.question_id && reviewSet.has(ev.question_id))
             const respLabel =
@@ -187,18 +228,15 @@ export function BankSessionView({ session }: { session: BankSession }) {
                   <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-dq-soft text-dq-accent">
                     <MessageSquareQuote className="h-3.5 w-3.5" />
                   </div>
-                  <DQCard radius={14} className="min-w-0 flex-1 space-y-1.5 px-4 py-3">
+                  <DQCard radius={14} className="min-w-0 max-w-[90%] space-y-2 p-3.5">
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                       <span className="font-semibold text-dq-accent">
-                        {isFollowup ? '题卡追问' : `问题 ${idx + 1}${isReview ? ' · 到期复述' : ''}`}
+                        {isFollowup
+                          ? '题卡追问'
+                          : `问题 ${numbers.get(ev.event_id)}${isReview ? ' · 到期复述' : ''}`}
                       </span>
-                      {ev.topic && !isFollowup && (
-                        <span className="rounded-full bg-dq-canvas px-2 py-0.5 text-dq-secondary">
-                          {ev.section} · {ev.topic}
-                        </span>
-                      )}
                     </div>
-                    <div className="text-[15px] font-medium leading-[1.55] text-dq-ink">{ev.title}</div>
+                    <div className="text-[15px] font-normal leading-[1.55] text-dq-ink">{ev.title}</div>
                   </DQCard>
                 </div>
 
@@ -214,15 +252,26 @@ export function BankSessionView({ session }: { session: BankSession }) {
                   </div>
                 )}
 
-                {/* Quick reference peek after self-assess unknown */}
-                {ev.disposition === 'unknown' && ev.reference_snapshot?.answer && (
-                  <div className="pl-10">
-                    <div className="rounded-[10px] border border-dq-line bg-dq-surface/75 p-3">
-                      <div className="mb-1 text-[11px] font-semibold text-dq-secondary">参考要点</div>
-                      <MarkdownRenderer markdown={ev.reference_snapshot.answer} compact />
-                    </div>
-                  </div>
-                )}
+                {ev.disposition &&
+                  ((ev.section === '追问' && ev.reference_answer) ||
+                    ev.reference_snapshot?.answer ||
+                    ev.reference_answer) && (
+                    <details className="ml-10 text-[12px] text-dq-secondary" open={ev.disposition === 'unknown'}>
+                      <summary className="cursor-pointer">
+                        {ev.section === '追问' && ev.reference_answer ? '追问参考答案' : '参考答案'}
+                      </summary>
+                      <div className="mt-2 rounded-[10px] border border-dq-line bg-dq-surface p-3">
+                        <MarkdownRenderer
+                          markdown={
+                            (ev.section === '追问' && ev.reference_answer
+                              ? ev.reference_answer
+                              : ev.reference_snapshot?.answer || ev.reference_answer) || ''
+                          }
+                          compact
+                        />
+                      </div>
+                    </details>
+                  )}
               </div>
             )
           })}
@@ -230,21 +279,21 @@ export function BankSessionView({ session }: { session: BankSession }) {
       </div>
 
       {/* Bottom Input / Next Bar */}
-      <div className="border-t border-dq-line bg-dq-surface/85 px-5 py-3">
-        <div className="mx-auto max-w-[820px]">
+      <div className="pt-4">
+        <div className="w-full">
           {pending ? (
             <DQCard radius={14} className="p-3 space-y-2">
               <textarea
-                rows={3}
+                rows={4}
                 value={answer}
-                onChange={(e) => setAnswer(e.target.value)}
+                onChange={(e) => updateAnswer(e.target.value)}
                 onKeyDown={(e) => {
                   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && answer.trim() && !submitting) {
                     e.preventDefault()
                     void submitAnswer('answered')
                   }
                 }}
-                placeholder="输入你的口述思路或要点（支持 ⌘/Ctrl + Enter 发送）…"
+                placeholder="输入你的回答…"
                 className="w-full resize-none bg-transparent text-[13.5px] leading-[1.6] text-dq-ink outline-none placeholder:text-dq-secondary/60"
                 autoFocus
               />
@@ -268,7 +317,7 @@ export function BankSessionView({ session }: { session: BankSession }) {
                   title="发送回答 (⌘/Ctrl + Enter)"
                   className="flex h-[32px] w-[32px] items-center justify-center rounded-full bg-dq-accent-fill text-white shadow-sm hover:opacity-90 disabled:opacity-40 cursor-pointer"
                 >
-                  <Send className="h-3.5 w-3.5" />
+                  <ArrowUp className="h-3.5 w-3.5" />
                 </button>
               </div>
             </DQCard>
@@ -282,7 +331,7 @@ export function BankSessionView({ session }: { session: BankSession }) {
                       <ChevronDown className="h-3.5 w-3.5 text-dq-secondary" />
                     </DQButton>
                     {followupMenuOpen && (
-                      <div className="absolute bottom-full left-0 z-40 mb-1.5 w-[360px] rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] shadow-2xl">
+                      <div className="absolute bottom-full left-0 z-40 mb-1.5 max-h-[40vh] overflow-y-auto w-[min(360px,75vw)] rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] shadow-2xl">
                         {cardFollowups.map((f, i) => (
                           <button
                             key={i}
@@ -320,15 +369,12 @@ export function BankSessionView({ session }: { session: BankSession }) {
                   </DQButton>
                 ) : (
                   <>
-                    <DQButton disabled={submitting} onClick={() => void handleNext()}>
-                      追加一题
-                    </DQButton>
                     <DQButton
                       prominent
                       icon={<Sparkles className="h-3.5 w-3.5" />}
-                      onClick={() => void handleFinish(hasAI)}
+                      onClick={() => void handleFinish(true)}
                     >
-                      {hasAI ? '结束并评分' : '结束并保存'}
+                      结束并评分
                     </DQButton>
                   </>
                 )}

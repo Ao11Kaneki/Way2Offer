@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { MinusCircle, Plus, X } from 'lucide-react'
 import {
   DQButton,
@@ -61,9 +61,27 @@ export function TaskEditorModal() {
 
   const [pendingConversions, setPendingConversions] = useState<TaskWorkUnitTotal[] | null>(null)
   const [conversionValues, setConversionValues] = useState<Record<string, string>>({})
+  const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
+  const initKeyRef = useRef<string | null>(null)
+
+  const sheetKey =
+    sheet?.kind === 'editTask'
+      ? `edit:${sheet.taskId}`
+      : sheet?.kind === 'newTask'
+        ? `new:${sheet.defaultCategoryId ?? ''}`
+        : null
 
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen || !sheetKey) {
+      initKeyRef.current = null
+      submittingRef.current = false
+      setSubmitting(false)
+      return
+    }
+    if (sheet?.kind === 'editTask' && !editingTask) return
+    if (initKeyRef.current === sheetKey) return
+    initKeyRef.current = sheetKey
     setError(null)
     setCreatingCategory(false)
     setNewCategoryName('')
@@ -93,11 +111,11 @@ export function TaskEditorModal() {
       setScheduledDate(toDateInputValue(new Date()))
       setCategoryID(sheet?.kind === 'newTask' && sheet.defaultCategoryId ? sheet.defaultCategoryId : '')
       setCompletionRequired(true)
-      setPhaseIDs(workspace?.activePhaseID ? [workspace.activePhaseID] : [])
+      setPhaseIDs([])
       setUseOptions(false)
       setOptions([])
     }
-  }, [isOpen, editingTask, sheet, workspace?.activePhaseID])
+  }, [isOpen, sheetKey, editingTask, sheet])
 
   const unitLocked =
     Boolean(editingTask) &&
@@ -145,7 +163,7 @@ export function TaskEditorModal() {
       target: parsedTarget,
       goalTarget: parsedGoal,
       daily,
-      scheduledDate: daily ? null : `${scheduledDate}T00:00:00Z`,
+      scheduledDate: daily ? null : scheduledDate,
       completionRequired,
       options: normalizedOpts,
       phaseIDs,
@@ -153,6 +171,7 @@ export function TaskEditorModal() {
   }
 
   const handleSave = async () => {
+    if (submittingRef.current) return
     setError(null)
     const draft = buildDraft()
     if (!draft) return
@@ -171,27 +190,34 @@ export function TaskEditorModal() {
       }
     }
 
-    const ok = editingTask
-      ? await run(
-          () =>
-            quotaApi.updateTask(
-              editingTask.id,
-              draft,
-              pendingConversions
-                ? pendingConversions.map((src) => ({
-                    source: src,
-                    convertedTotal: Math.max(
-                      0,
-                      parseInt(conversionValues[unitKeyOf(src.unit, src.countUnit)] || '0', 10) || 0,
-                    ),
-                  }))
-                : undefined,
-            ),
-          t('已更新待办', 'Task updated'),
-        )
-      : await run(() => quotaApi.addTask(draft), t('已新建待办', 'Task created'))
+    submittingRef.current = true
+    setSubmitting(true)
+    try {
+      const ok = editingTask
+        ? await run(
+            () =>
+              quotaApi.updateTask(
+                editingTask.id,
+                draft,
+                pendingConversions
+                  ? pendingConversions.map((src) => ({
+                      source: src,
+                      convertedTotal: Math.max(
+                        0,
+                        parseInt(conversionValues[unitKeyOf(src.unit, src.countUnit)] || '0', 10) || 0,
+                      ),
+                    }))
+                  : undefined,
+              ),
+            t('已更新待办', 'Task updated'),
+          )
+        : await run(() => quotaApi.addTask(draft), t('已新建待办', 'Task created'))
 
-    if (ok) setSheet(null)
+      if (ok) setSheet(null)
+    } finally {
+      submittingRef.current = false
+      setSubmitting(false)
+    }
   }
 
   const togglePhase = (id: string) => {
@@ -209,15 +235,15 @@ export function TaskEditorModal() {
       footer={
         pendingConversions ? (
           <>
-            <DQButton onClick={() => setPendingConversions(null)}>{t('返回修改', 'Back')}</DQButton>
-            <DQButton prominent onClick={() => void handleSave()}>
+            <DQButton disabled={submitting} onClick={() => setPendingConversions(null)}>{t('返回修改', 'Back')}</DQButton>
+            <DQButton prominent disabled={submitting} onClick={() => void handleSave()}>
               {t('确认换算并保存', 'Confirm & Save')}
             </DQButton>
           </>
         ) : (
           <>
-            <DQButton onClick={() => setSheet(null)}>{t('取消', 'Cancel')}</DQButton>
-            <DQButton prominent onClick={() => void handleSave()}>
+            <DQButton disabled={submitting} onClick={() => setSheet(null)}>{t('取消', 'Cancel')}</DQButton>
+            <DQButton prominent disabled={submitting} onClick={() => void handleSave()}>
               {editingTask ? t('保存', 'Save') : t('创建', 'Create')}
             </DQButton>
           </>
@@ -227,12 +253,6 @@ export function TaskEditorModal() {
       {pendingConversions ? (
         <div className="space-y-3 pt-1">
           <FormHeading title={t('换算历史累计', 'Convert historical totals')} />
-          <p className="text-[12px] text-dq-secondary">
-            {t(
-              '该待办在其他计量单位下已有历史累计，请填写换算为新单位后的数量（填 0 表示从累计中舍弃，不影响原每日记录）：',
-              'This task has historical work under other units. Enter converted amounts (0 discards from totals without altering daily history):',
-            )}
-          </p>
           {pendingConversions.map((src) => {
             const key = unitKeyOf(src.unit, src.countUnit)
             return (
@@ -421,22 +441,15 @@ export function TaskEditorModal() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {/* Left column */}
             <div className="space-y-3">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13px] font-medium text-dq-ink">
-                    {t('计入每日达标', 'Count toward daily achievement')}
-                  </span>
-                  <DQSwitch
-                    checked={completionRequired}
-                    onChange={setCompletionRequired}
-                    ariaLabel={t('计入每日达标', 'Count toward daily achievement')}
-                  />
-                </div>
-                <p className="text-[11px] leading-relaxed text-dq-secondary">
-                  {completionRequired
-                    ? t('基本量参与达标，未完成部分自动结转。', 'The baseline counts toward daily achievement. Unfinished work carries over.')
-                    : t('按需完成，不影响达标，不新增结转。已有结转和学习记录保留。', 'Work as needed without affecting achievement or adding carryover.')}
-                </p>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] font-medium text-dq-ink">
+                  {t('计入每日达标', 'Count toward daily achievement')}
+                </span>
+                <DQSwitch
+                  checked={completionRequired}
+                  onChange={setCompletionRequired}
+                  ariaLabel={t('计入每日达标', 'Count toward daily achievement')}
+                />
               </div>
 
               {(workspace?.phases ?? []).length > 0 && (
@@ -474,41 +487,27 @@ export function TaskEditorModal() {
                       )
                     })}
                   </div>
-                  <p className="text-[10.5px] text-dq-secondary">
-                    {t('仅在所选状态下计入达标与结转；不选则在所有状态生效。', 'Counts toward achievement only in selected phases.')}
-                  </p>
                 </div>
-              )}
-
-              {editingTask && (
-                <p className="text-[11px] text-dq-secondary">
-                  {t('在原待办上编辑，保留累计、学习记录和备注。', 'Update this task and keep its totals, learning records, and notes.')}
-                </p>
               )}
             </div>
 
             {/* Right column: Internal Options */}
             <div className="space-y-2.5">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13px] font-medium text-dq-ink">{t('内部选项', 'Task options')}</span>
-                  <DQSwitch
-                    checked={useOptions}
-                    onChange={(next) => {
-                      setUseOptions(next)
-                      if (next && options.length < 2) {
-                        setOptions([
-                          { id: crypto.randomUUID().toUpperCase(), title: '', action: 'none' },
-                          { id: crypto.randomUUID().toUpperCase(), title: '', action: 'none' },
-                        ])
-                      }
-                    }}
-                    ariaLabel={t('内部选项', 'Task options')}
-                  />
-                </div>
-                <p className="text-[11px] leading-relaxed text-dq-secondary">
-                  {t('提供多种执行方式，共用完成进度。', 'Different ways to work, sharing the same progress.')}
-                </p>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] font-medium text-dq-ink">{t('内部选项', 'Task options')}</span>
+                <DQSwitch
+                  checked={useOptions}
+                  onChange={(next) => {
+                    setUseOptions(next)
+                    if (next && options.length < 2) {
+                      setOptions([
+                        { id: crypto.randomUUID().toUpperCase(), title: '', action: 'none' },
+                        { id: crypto.randomUUID().toUpperCase(), title: '', action: 'none' },
+                      ])
+                    }
+                  }}
+                  ariaLabel={t('内部选项', 'Task options')}
+                />
               </div>
 
               {useOptions && (

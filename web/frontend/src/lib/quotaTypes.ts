@@ -334,7 +334,7 @@ export interface TaskDraftInput {
   target: number
   goalTarget?: number | null
   daily: boolean
-  scheduledDate?: string | null
+  scheduledDate?: string | number | null
   completionRequired: boolean
   options?: TaskOption[]
   phaseIDs?: string[]

@@ -22,14 +22,22 @@ export function detailTabKey(tab: DetailTab): string {
 }
 
 export type LibraryModal =
-  | { kind: 'newQuestion'; defaultSection?: string; defaultEntityId?: string; defaultTopic?: string }
+  | {
+      kind: 'newQuestion'
+      defaultSection?: string
+      defaultEntityId?: string
+      defaultTopic?: string
+      defaultTitle?: string
+      defaultAnswer?: string
+      onCreated?: (questionId: string) => void
+    }
   | { kind: 'editQuestion'; questionId: string }
   | { kind: 'topicManager' }
   | { kind: 'newProject' }
   | { kind: 'newExperience' }
   | { kind: 'newDoc'; docKind: 'project' | 'experience'; defaultEntityId?: string }
   | { kind: 'newPersonalInterview' }
-  | { kind: 'importWorkbench' }
+  | { kind: 'importWorkbench'; optimize?: boolean; personal?:boolean }
   | null
 
 interface LibraryStoreState {
@@ -107,12 +115,6 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
     let nextActive = state.activeTabKey
     if (nextActive && !validTabs.some((t) => detailTabKey(t) === nextActive)) {
       nextActive = validTabs[validTabs.length - 1] ? detailTabKey(validTabs[validTabs.length - 1]) : null
-    }
-    // Auto-select first question on very first load if nothing open
-    if (!state.snapshot && validTabs.length === 0 && snap.bank.questions[0]) {
-      const first: DetailTab = { kind: 'question', id: snap.bank.questions[0].id }
-      validTabs.push(first)
-      nextActive = detailTabKey(first)
     }
     const nextResume =
       state.selectedResumeId && snap.resumes.some((r) => r.id === state.selectedResumeId)

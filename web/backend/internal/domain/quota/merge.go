@@ -48,7 +48,14 @@ func (w *WorkspaceData) MergeTasks(plan TaskMergePlan, now time.Time, loc *time.
 	insertIdx := min(pIdx, sIdx)
 	sched := now
 	if plan.Draft.ScheduledDate != nil && !plan.Draft.ScheduledDate.Time.IsZero() {
-		sched = plan.Draft.ScheduledDate.Time
+		sched = plan.Draft.ScheduledDate.ResolveIn(loc)
+	} else if !plan.Draft.Daily {
+		switch plan.HistorySource {
+		case MergeKeepSecondary:
+			sched = secondary.ScheduledDate.Time
+		case MergeKeepPrimary, MergeCombineBoth:
+			sched = primary.ScheduledDate.Time
+		}
 	}
 	sameMeasure := func(t LearningTask) bool {
 		return t.Unit == plan.Draft.Unit && (plan.Draft.Unit != TaskUnitCount || equalStrPtr(t.CountUnit, cu))
@@ -357,6 +364,36 @@ func combineDayRow(a, b DayTaskRecord, title string, rec DayLearningRecord) DayT
 	}
 	if a.CompletionRequired != nil || b.CompletionRequired != nil {
 		c.CompletionRequired = ptrBool(a.IsRequired() || b.IsRequired())
+	}
+	var mergedOpts []TaskOption
+	seenOptIDs := make(map[string]bool)
+	for _, opt := range append(append([]TaskOption(nil), a.Options...), b.Options...) {
+		if !seenOptIDs[opt.ID] {
+			seenOptIDs[opt.ID] = true
+			mergedOpts = append(mergedOpts, opt)
+		}
+	}
+	c.Options = mergedOpts
+
+	var progOrder []string
+	progByID := make(map[string]TaskOptionProgress)
+	for _, entry := range append(append([]TaskOptionProgress(nil), a.OptionProgress...), b.OptionProgress...) {
+		if existing, ok := progByID[entry.ID]; ok {
+			existing.Completed = min(1_000_000, existing.Completed+entry.Completed)
+			progByID[entry.ID] = existing
+		} else {
+			progOrder = append(progOrder, entry.ID)
+			progByID[entry.ID] = entry
+		}
+	}
+	if len(progOrder) > 0 {
+		mergedProg := make([]TaskOptionProgress, 0, len(progOrder))
+		for _, id := range progOrder {
+			mergedProg = append(mergedProg, progByID[id])
+		}
+		c.OptionProgress = mergedProg
+	} else {
+		c.OptionProgress = nil
 	}
 	return c
 }

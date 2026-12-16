@@ -322,7 +322,7 @@ struct TaskListView: View {
                 .background(DayStatus.leave.color.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
             } else if store.isRestDay(on: viewingDate) {
                 HStack(spacing: 8) {
-                    Label(store.text("当天休息 · 如有学习量仍会计入已学习天数", "Rest day · Logged work still counts toward study days"), systemImage: "moon.stars")
+                    Label(store.text("当天休息", "Rest day"), systemImage: "moon.stars")
                         .font(.system(size: 12)).foregroundStyle(DayStatus.rest.color)
                     Spacer(minLength: 0)
                 }
@@ -477,8 +477,7 @@ struct TaskListView: View {
 
     private var activeRestBanner: some View {
         HStack(spacing: 10) {
-            Label(store.text("今日休息 · 放松充电，如有学习量仍会计入已学习天数",
-                             "Rest day today · Recharge; any logged work still counts toward study days"),
+            Label(store.text("今日休息", "Rest day today"),
                   systemImage: "moon.stars")
                 .font(.system(size: 12, weight: .medium)).foregroundStyle(DayStatus.rest.color)
             Spacer(minLength: 8)

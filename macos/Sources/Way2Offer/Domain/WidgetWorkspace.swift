@@ -74,6 +74,10 @@ struct WidgetPendingTaskAction: Codable, Identifiable, Equatable {
     var taskID: UUID
     var day: String
     var completed: Int
+    var opID: String?
+    var kind: String?
+    var delta: Int?
+    var targetCompleted: Bool?
 }
 
 enum WidgetActionQueue {
@@ -104,8 +108,23 @@ enum WidgetActionQueue {
             let task = workspace.tasks[taskIndex]
             let completed = action.amount(for: task)
             guard completed != task.completed else { return true }
+            let opID = "widget-\(UUID().uuidString.lowercased())"
+            let kind: String
+            var delta: Int?
+            var targetCompleted: Bool?
+            switch action {
+            case .increment:
+                kind = "task.progress.add"
+                delta = task.unit.incrementStep
+            case .setCompletion(let done):
+                kind = "task.complete.set"
+                targetCompleted = done
+            }
             var actions = try readUnlocked(in: folder)
-            actions.append(WidgetPendingTaskAction(goalID: goalID, taskID: taskID, day: day, completed: completed))
+            actions.append(WidgetPendingTaskAction(
+                goalID: goalID, taskID: taskID, day: day, completed: completed,
+                opID: opID, kind: kind, delta: delta, targetCompleted: targetCompleted
+            ))
             try writeUnlocked(actions, to: folder)
             return true
         }

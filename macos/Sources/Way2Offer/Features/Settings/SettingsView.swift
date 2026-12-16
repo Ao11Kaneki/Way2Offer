@@ -17,7 +17,7 @@ struct SettingsView: View {
         ScrollViewReader { proxy in
             ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                PageHeader(title: store.text("设置", "Settings"), subtitle: store.text("通用、存储与模拟面试", "General, storage and interview"))
+                PageHeader(title: store.text("设置", "Settings"))
                 VStack(spacing: 0) {
                     HStack {
                         Label(store.text("开机自启", "Launch at login"), systemImage: "power")
@@ -57,11 +57,6 @@ struct SettingsView: View {
                             }
                             .buttonStyle(DQButtonStyle())
                         }
-                        Text(store.text(
-                            "统一导出或恢复工作区、便签与面试知识库（不含钥匙串密钥）。",
-                            "Export or restore workspace, quick notes, and interview library (excludes Keychain keys)."
-                        ))
-                        .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                         HStack(alignment: .top, spacing: 10) {
                             Text(store.storageURL.deletingLastPathComponent().path)
                                 .font(.system(size: 11, design: .monospaced)).foregroundStyle(DQStyle.secondary)
@@ -84,6 +79,7 @@ struct SettingsView: View {
                         }
                     }.padding(18)
                 }.font(.system(size: 13)).dqCard(radius: 12)
+                MultiDeviceSyncSection()
                 InterviewPreferencesView()
             }.padding(.horizontal, 22).padding(.vertical, 16).frame(maxWidth: 620, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
         }

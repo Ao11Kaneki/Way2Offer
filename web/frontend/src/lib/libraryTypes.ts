@@ -49,7 +49,7 @@ export interface BankProject {
   id: string
   name: string
   prefix?: string
-  tech_stack?: string
+  tech_stack?: string[] | string
   source_root?: string
   [key: string]: unknown
 }
@@ -63,15 +63,30 @@ export interface BankExperience {
   role?: string
   period?: string
   prefix?: string
-  tech_stack?: string
+  tech_stack?: string[] | string
   workspace_root?: string
   [key: string]: unknown
 }
 
 export interface PersonalInterviewItem {
+  id?: string
   raw_question: string
   question_id?: string
+  linked_question_ids?: string[]
+  project_ids?: string[]
+  experience_ids?: string[]
   note?: string
+}
+
+export function personalItemLinkedIds(item: PersonalInterviewItem): string[] {
+  const out: string[] = []
+  for (const id of item.linked_question_ids ?? []) {
+    if (id && !out.includes(id)) out.push(id)
+  }
+  if (item.question_id && !out.includes(item.question_id)) {
+    out.unshift(item.question_id)
+  }
+  return out
 }
 
 export interface PersonalInterview {
@@ -85,6 +100,8 @@ export interface PersonalInterview {
   interview_date?: string
   result?: string
   project_ids?: string[]
+  experience_ids?: string[]
+  project_review_status?: 'pending' | 'confirmed'
   notes?: string
   raw_text?: string
   created_at?: string
@@ -182,6 +199,9 @@ export interface LibrarySnapshot {
   codetopCompanies: CodeTopCompany[]
   codetopMeta: CatalogMeta
   hot100Meta: CatalogMeta
+  docFiles?: Record<string, { path: string; available: boolean }>
+  projectDocsLinkQuestions?: boolean
+  experienceDocsLinkQuestions?: boolean
   libraryDir: string
   createdId?: string
   createdDocId?: string
@@ -288,6 +308,9 @@ export function rankQuestions(questions: BankQuestion[], customOrder: string[] =
       const hb = b.hot100_rank ?? Number.MAX_SAFE_INTEGER
       return ha !== hb ? ha - hb : stdCmp(a.id, b.id)
     }
+    const pa = questionPersonalSeenCount(a)
+    const pb = questionPersonalSeenCount(b)
+    if (pa !== pb) return pb - pa
     const sa = questionSeenCount(a)
     const sb = questionSeenCount(b)
     if (sa !== sb) return sb - sa
@@ -332,6 +355,7 @@ export function matchesQuestionSearch(q: BankQuestion, query: string): boolean {
     q.answer ?? '',
     q.memorization_answer ?? '',
     ...(q.aliases ?? []),
+    ...questionFollowups(q).flatMap((f) => [f.q, f.a]),
     ...(q.solutions ?? []).flatMap((s) => [s.name, s.note ?? '']),
   ]
   return hay.some((s) => s.toLowerCase().includes(needle))
@@ -350,7 +374,11 @@ export function personalInterviewDate(pi: PersonalInterview): string {
 export function quickNoteDisplayTitle(note: QuickNote): string {
   const t = note.title.trim()
   if (t) return t
-  const firstLine = note.content.trim().split(/\r?\n/).find((l) => l.trim().length > 0)?.trim()
+  const firstLine = note.content
+    .trim()
+    .split(/\r?\n/)
+    .find((l) => l.trim().length > 0)
+    ?.trim()
   if (firstLine) return firstLine.slice(0, 36)
   return '无标题便签'
 }

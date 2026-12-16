@@ -123,6 +123,14 @@ extension InterviewStore {
                 var copy = iv
                 let eids = copy.strings("experience_ids")
                 if eids.contains(id) { copy["experience_ids"] = .strings(eids.filter { $0 != id }) }
+                if case .array = copy["items"] {
+                    let updatedItems = copy.records("items").map { itemRec -> InterviewValue in
+                        var item = PersonalInterviewItem(raw: itemRec)
+                        item.experienceIDs.removeAll { $0 == id }
+                        return .object(item.record)
+                    }
+                    copy["items"] = .array(updatedItems)
+                }
                 return .object(copy)
             })
         }

@@ -4,6 +4,7 @@ import SwiftUI
 struct InterviewJobDescriptionsSheet: View {
     @ObservedObject var store: InterviewStore
     var startFreeInterview: (String) -> Void
+    var startJDMemorization: ((String) -> Void)? = nil
     var openFreeSession: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -158,6 +159,9 @@ private extension InterviewJobDescriptionsSheet {
                     .tag(jd.id)
                     .contextMenu {
                         Button("用此 JD 开始自由面试") { launchInterview(with: jd) }
+                        if startJDMemorization != nil {
+                            Button("用此 JD 生成背诵试卷") { launchJDMemorization(with: jd) }
+                        }
                         Button("编辑") { beginEdit(jd) }
                         Button("复制正文") { copyJD(jd) }
                         Divider()
@@ -205,6 +209,12 @@ private extension InterviewJobDescriptionsSheet {
                     .buttonStyle(DQIconButtonStyle()).help("复制 JD 正文")
                 Button { beginEdit(jd) } label: { Label("编辑", systemImage: "pencil") }
                     .buttonStyle(DQButtonStyle())
+                if startJDMemorization != nil {
+                    Button { launchJDMemorization(with: jd) } label: {
+                        Label("背诵试卷", systemImage: "text.book.closed")
+                    }
+                    .buttonStyle(DQButtonStyle())
+                }
                 Button { launchInterview(with: jd) } label: {
                     Label("用此 JD 开始自由面试", systemImage: "play.fill")
                 }
@@ -281,7 +291,7 @@ private extension InterviewJobDescriptionsSheet {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
                     FieldLabel(title: "目标公司（可选）")
-                    TextField("如：字节跳动 / 富辰方舟", text: $draftCompany).dqInput()
+                    TextField("如：字节跳动 / 腾讯", text: $draftCompany).dqInput()
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     FieldLabel(title: "目标岗位")
@@ -314,7 +324,7 @@ private extension InterviewJobDescriptionsSheet {
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DQStyle.line))
                     .overlay(alignment: .topLeading) {
                         if draftContent.isEmpty {
-                            Text("粘贴目标岗位的职位职责与任职要求…\n保存后可在「自由 AI 面试」和「导入外部回执」中直接选用。")
+                            Text("粘贴目标岗位的职位职责与任职要求…")
                                 .font(.system(size: 12.5)).lineSpacing(5)
                                 .foregroundStyle(DQStyle.secondary)
                                 .padding(.horizontal, 15).padding(.vertical, 16)
@@ -393,5 +403,10 @@ private extension InterviewJobDescriptionsSheet {
     func launchInterview(with jd: InterviewJobDescription) {
         dismiss()
         startFreeInterview(jd.id)
+    }
+
+    func launchJDMemorization(with jd: InterviewJobDescription) {
+        dismiss()
+        startJDMemorization?(jd.id)
     }
 }

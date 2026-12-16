@@ -437,6 +437,36 @@ struct ExternalAIReceiptImportTests {
         #expect(snapshot.freeSessionsCount == 1)
     }
 
+    @Test func promptRequestsFollowUpAnswersAndParserPreservesAndExportsThem() {
+        let prompt = ExternalAIInterviewPrompt.build(
+            config: ExternalInterviewConfig(role: "后端工程师"),
+            resume: .embedded(title: "主简历", text: "熟悉 Redis 集群", truncated: false)
+        )
+        #expect(prompt.contains("follow_up_answers"))
+
+        let receipt = """
+        ```way2offer-receipt
+        {"overall_score":84,"questions":[{"title":"Redis 集群","topic":"八股","score":84,"asked_question":"Redis Cluster 如何分片？","follow_ups":["迁移 slot 时请求怎么处理？"],"follow_up_answers":[{"question":"迁移 slot 时请求怎么处理？","answer":"源节点对未迁移 key 正常处理，已迁移或不存在则返回 ASK 重定向，客户端先发 ASKING 再请求目标节点。"}],"reference_answer":"16384 个槽位按 CRC16 取模分配。"}]}
+        ```
+        """
+        let parsed = FreeAIInterviewReceiptParser.parse(from: receipt)
+        let q = parsed.summary?.questions?.first
+        #expect(q?.followUps == ["迁移 slot 时请求怎么处理？"])
+        #expect(q?.followUpAnswers?.count == 1)
+        #expect(q?.followUpAnswers?.first?.answer.contains("ASKING") == true)
+
+        let session = FreeAIInterviewSession(
+            id: "free-test-1", createdAt: "2026-12-15T10:00:00Z",
+            role: "后端工程师", roundTitle: "一面", questionCount: 1,
+            topicsSummary: "八股", resumeTitle: nil, profileID: "p1",
+            providerName: "OpenAI", modelName: "m", systemPrompt: "",
+            messages: [], active: false, resultSummary: parsed.summary
+        )
+        let md = session.transcriptMarkdown
+        #expect(md.contains("主问题标准答案"))
+        #expect(md.contains("追问 1（迁移 slot 时请求怎么处理？）标准答案"))
+    }
+
     @Test func buildsThreeTierProjectGroundingAndInjectsHonestBoundaryRules() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Way2OfferProjGround-\(UUID())")
         let docDir = dir.appendingPathComponent("项目文档", isDirectory: true)

@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Testing
 @testable import Way2Offer
 
@@ -710,7 +711,8 @@ struct InterviewAnswerEditionTests {
         #expect(full.contains("**总结**")); #expect(full.contains("**详细**"))
         #expect(full.contains(q.answer)); #expect(full.contains(q.memorizationAnswer))
         #expect(!full.contains("**要点**")); #expect(full.contains("**边界**"))
-        // Follow-ups stay in the unified layout for project questions only.
+        // Follow-ups render in the unified layout for both 八股 and project questions.
+        #expect(full.contains("**边界**\n\n- 以项目实现为准\n\n**追问 1 · 额外追问**\n\n追问细节"))
         var projectRaw = card("P1").raw; projectRaw["section"] = .string("项目"); projectRaw["project_id"] = .string("p1")
         let project = InterviewDocuments.cards([InterviewQuestion(raw: projectRaw)], tag: "")
         #expect(project.contains("**边界**\n\n- 以项目实现为准\n\n**追问 1 · 额外追问**\n\n追问细节"))
@@ -743,7 +745,10 @@ struct InterviewAnswerEditionTests {
             "date": .string("2026-12-01"),
             "result": .string("通过"),
             "notes": .string("Redis 问得较深"),
-            "items": .array([.object(["raw_question": .string("Redis 穿透怎么解？"), "question_id": .string("BG-001")])])
+            "items": .array([
+                .object(["raw_question": .string("Redis 穿透怎么解？"), "question_id": .string("BG-001")]),
+                .object(["raw_question": .string("自我介绍一下"), "note": .string("- **背景**：Java/AI 工程方向\n- **亮点**：主导网关与 Agent 项目")])
+            ])
         ])
         let docs = InterviewBankExport.documents(questions: [parsed], projects: [], selected: [], tag: "", personalInterviews: [interview])
         let piPath = try #require(docs.keys.first { $0.hasPrefix("07_个人面经/") })
@@ -752,6 +757,10 @@ struct InterviewAnswerEditionTests {
         #expect(piText.contains("岗位：后端开发"))
         #expect(piText.contains("Redis 问得较深"))
         #expect(piText.contains("面试官原问：Redis 穿透怎么解？"))
+        #expect(piText.contains("**个人回答 / 复盘笔记**\n\n- **背景**：Java/AI 工程方向"))
+        let prefilled = InterviewQuestionDraft(section: "八股", topic: "Redis", title: "自我介绍一下", answer: "第一人称口述稿")
+        #expect(prefilled.title == "自我介绍一下")
+        #expect(prefilled.answer == "第一人称口述稿")
     }
     @Test func oldSnapshotsCanUseNewShortAnswerOnlyForUnchangedDetailedReference() {
         let old = card(short: nil); let s = completed(old)
@@ -993,5 +1002,245 @@ struct MemorizationReviewTests {
         try fixture.repo.write(raw, path: path)
         #expect(throws: InterviewError.self) { try store.deleteMemorization(list) }
         #expect(try fixture.repo.read(path) == raw)
+    }
+}
+
+struct JDMemorizationTests {
+    @Test func selectorEnforcesStrictScoreFloorAndNoPadding() async throws {
+        let qs = [
+            question("BG1", topic: "Redis"),
+            question("BG2", topic: "MySQL"),
+            question("BG3", topic: "JVM"),
+            question("P1", section: "项目", project: "p1", topic: "RAG 检索")
+        ]
+        let input = InterviewJDSelectionInput(
+            company: "星云科技",
+            role: "AI Agent 工程师",
+            jobDescription: "负责 RAG 检索与 Redis 高并发缓存架构",
+            projects: [["id": .string("p1"), "name": .string("AgentHub"), "stacks": .strings(["Python", "RAG"])]],
+            experiences: [],
+            questions: qs,
+            selectedProjects: ["p1"],
+            selectedSections: ["项目", "八股"],
+            maxCount: 20
+        )
+        let result = try await InterviewJDMemorizationSelector.select(input: input) { _, _ in
+            """
+            ```json
+            {
+              "jd_summary": "聚焦 RAG 检索与 Redis 缓存",
+              "core_requirements": ["RAG 检索", "Redis 缓存"],
+              "selected": [
+                {"id": "BG1", "score": 92, "jd_requirement": "Redis 缓存", "reason": "直接对应高并发缓存"},
+                {"id": "BG1", "score": 90, "jd_requirement": "重复", "reason": "重复项"},
+                {"id": "BG3", "score": 68, "jd_requirement": "通用基础", "reason": "低于80分应过滤"},
+                {"id": "FAKE-1", "score": 99, "jd_requirement": "不存在", "reason": "幻觉ID"},
+                {"id": "P1", "score": 95, "jd_requirement": "RAG 检索", "reason": "直接对应 RAG 项目落地"}
+              ],
+              "gaps": ["Kubernetes"]
+            }
+            ```
+            """
+        }
+        #expect(result.questionIDs == ["P1", "BG1"])
+        #expect(result.matches["P1"]?.score == 95)
+        #expect(result.gaps == ["Kubernetes"])
+    }
+
+    @Test func selectorStopsImmediatelyWhenTwoStageFindsNoMatchingGroups() async {
+        let qs = (1...150).map { i in question(String(format: "Q%03d", i), topic: i % 2 == 0 ? "JVM" : "Redis") }
+        let input = InterviewJDSelectionInput(
+            role: "FPGA 芯片验证",
+            jobDescription: "熟悉 Verilog 与芯片仿真验证",
+            projects: [],
+            experiences: [],
+            questions: qs,
+            selectedProjects: [],
+            selectedSections: ["八股"],
+            maxCount: 10
+        )
+        await #expect(throws: InterviewError.self) {
+            _ = try await InterviewJDMemorizationSelector.select(input: input) { _, _ in
+                #"{"jd_summary":"FPGA","core_requirements":["Verilog"],"excluded_stacks":["Java","Redis"],"selected_groups":[],"keywords":["Verilog"]}"#
+            }
+        }
+    }
+
+    @MainActor
+    @Test func storeGeneratesJDPaperFromFullBankAndExportsNotes() async throws {
+        let fixture = try InterviewFixture(); defer { fixture.remove() }
+        // Keep memorization_bank_ids limited to BG2 to verify JD mode searches full knowledge base (BG1)
+        var bank = try fixture.repo.read("data/bank.json")
+        bank["memorization_bank_ids"] = .strings(["BG2"])
+        try fixture.repo.write(bank, path: "data/bank.json")
+
+        let store = InterviewStore(preferences: UserDefaults(suiteName: UUID().uuidString)!)
+        store.connect(fixture.root)
+        let list = try await store.generateJDMemorization(
+            company: "字节跳动",
+            role: "后端研发工程师",
+            jobDescription: "熟悉 Redis 高并发缓存架构设计",
+            projects: ["p1"],
+            sections: ["项目", "八股"],
+            maxCount: 10
+        ) { _, _ in
+            #"{"jd_summary":"聚焦 Redis 高并发缓存","core_requirements":["Redis 缓存"],"selected":[{"id":"BG1","score":94,"jd_requirement":"Redis 缓存","reason":"直接命中 Redis 核心考点"},{"id":"BG2","score":70,"jd_requirement":"泛基础","reason":"低于门槛应被剔除"}],"gaps":["Go 并发"]}"#
+        }
+        #expect(list.isJDTargeted)
+        #expect(list.questions.map(\.id) == ["BG1"])
+        #expect(list.jdTitle == "字节跳动 · 后端研发工程师")
+        #expect(list.jdGaps == ["Go 并发"])
+        #expect(store.jobDescriptions.contains { $0.company == "字节跳动" && $0.role == "后端研发工程师" })
+        let exported = try String(contentsOf: #require(store.dailyMemorizationURL()), encoding: .utf8)
+        #expect(exported.contains("JD 背诵试卷"))
+        #expect(exported.contains("相关性 94"))
+        #expect(exported.contains("Go 并发"))
+    }
+
+    @MainActor
+    @Test func externalJDSelectionAndPersonalInterviewStandaloneLinkPriorityWorkEndToEnd() throws {
+        let fixture = try InterviewFixture(); defer { fixture.remove() }
+        // Seed BG1 with 3 others' interviews and BG2 with 0; then link BG2 from personal interview -> BG2 MUST rank first
+        var bank = try fixture.repo.read("data/bank.json")
+        var qs = bank.records("questions")
+        for i in qs.indices where qs[i].text("id") == "BG1" {
+            qs[i]["seen_in"] = .strings(["面经1", "面经2", "面经3"])
+        }
+        bank["questions"] = .array(qs.map(InterviewValue.object))
+        try fixture.repo.write(bank, path: "data/bank.json")
+
+        let store = InterviewStore(preferences: UserDefaults(suiteName: UUID().uuidString)!)
+        store.connect(fixture.root)
+
+        let extracted = PersonalInterviewExtractor.extractLocally(
+            rawText: "1. 讲一下 BG2\n2. 题库里没有的新问题（应独立保留）",
+            questions: store.questions
+        )
+        #expect(extracted.count == 2)
+        var tagged = extracted
+        tagged[0].linkedQuestionIDs = ["BG2"]
+        tagged[0].questionID = "BG2"
+        tagged[1].projectIDs = ["p1"]
+        let beforeCount = store.questions.count
+        let created = try store.createPersonalInterview(
+            company: "字节跳动", role: "后端", round: "一面", date: "2026-12-15",
+            result: "通过", notes: "", rawText: "1. 讲一下 BG2\n2. 题库里没有的新问题（应独立保留）",
+            items: tagged
+        )
+        // Must NOT create any new bank question, and must keep both items standalone
+        #expect(store.questions.count == beforeCount)
+        #expect(created.items.count == 2)
+        #expect(created.items[1].linkedQuestionIDs.isEmpty)
+        #expect(created.items[1].projectIDs == ["p1"])
+        // BG2 (personalSeen == 1) must rank ahead of BG1 (seen == 3, personalSeen == 0)
+        let bgRanked = InterviewBankCatalog.ranked(store.questions.filter { $0.section == "八股" })
+        #expect(bgRanked.first?.id == "BG2")
+
+        // External JD prompt + response import works without API key
+        let jdInput = InterviewJDSelectionInput(
+            company: "美团", role: "后端", jobDescription: "熟悉 BG2 核心考点",
+            projects: store.projects, experiences: store.experiences, questions: store.questions,
+            selectedProjects: ["p1"], selectedSections: ["八股"], maxCount: 10
+        )
+        let built = try InterviewJDMemorizationSelector.buildExternalPrompt(input: jdInput)
+        #expect(built.prompt.contains("BG2"))
+        #expect(built.prompt.contains("个人面经1次"))
+        let externalReply = """
+        ```json
+        {"jd_summary":"BG2","core_requirements":["BG2"],"selected":[{"id":"BG2","score":96,"jd_requirement":"BG2","reason":"直接命中"}],"gaps":[]}
+        ```
+        """
+        let imported = try store.importExternalJDMemorization(
+            rawResponse: externalReply,
+            company: "美团", role: "后端", jobDescription: "熟悉 BG2 核心考点",
+            projects: ["p1"], sections: ["八股"], maxCount: 10
+        )
+        #expect(imported.isJDTargeted)
+        #expect(imported.questions.map(\.id) == ["BG2"])
+
+        // Deleting BG2 must preserve personal interview standalone item while clearing its link
+        if let bg2 = store.questions.first(where: { $0.id == "BG2" }) {
+            try store.deleteQuestion(bg2)
+            let refreshedPI = store.personalInterviews.first { $0.id == created.id }
+            #expect(refreshedPI?.items.count == 2)
+            #expect(refreshedPI?.items[0].linkedQuestionIDs.isEmpty == true)
+        }
+    }
+}
+
+@Suite(.serialized)
+struct InterviewSecretVaultTests {
+    private final class MockStore: @unchecked Sendable {
+        var items: [String: Data] = [:]
+        var readAccounts: [String] = []
+        var denyVault = false
+        var backend: InterviewSecret.KeychainBackend {
+            InterviewSecret.KeychainBackend(
+                read: { _, account in
+                    self.readAccounts.append(account)
+                    if self.denyVault && account == InterviewSecret.vaultAccount {
+                        return (errSecAuthFailed, nil)
+                    }
+                    if let d = self.items[account] { return (errSecSuccess, d) }
+                    return (errSecItemNotFound, nil)
+                },
+                delete: { _, account in
+                    self.items.removeValue(forKey: account)
+                    return errSecSuccess
+                },
+                add: { _, account, data in
+                    self.items[account] = data
+                    return errSecSuccess
+                }
+            )
+        }
+    }
+
+    @Test func consolidatesSecretsIntoSingleVaultAndSkipsUnsavedProbes() throws {
+        let suite = "InterviewSecretVaultTests.\(UUID().uuidString)"
+        let defs = try #require(UserDefaults(suiteName: suite))
+        let mock = MockStore()
+        InterviewSecret.configureForTesting(backend: mock.backend, defaults: defs)
+        defer { InterviewSecret.resetToLiveForTesting(); defs.removePersistentDomain(forName: suite) }
+
+        try InterviewSecret.save("pass-1", account: "sync.passphrase")
+        try InterviewSecret.save("webdav-2", account: "sync.webdav.password")
+        try InterviewSecret.save("sk-ai-3", account: InterviewSecret.defaultAccount)
+        #expect(Set(mock.items.keys) == [InterviewSecret.vaultAccount])
+
+        // Simulate app restart (empty RAM cache, persisted UserDefaults + single Keychain vault)
+        mock.readAccounts.removeAll()
+        InterviewSecret.configureForTesting(backend: mock.backend, defaults: defs)
+        #expect(InterviewSecret.load(account: "sync.passphrase") == "pass-1")
+        #expect(InterviewSecret.load(account: "sync.webdav.password") == "webdav-2")
+        #expect(InterviewSecret.load(account: "sync.recoveryKey") == "")
+        #expect(InterviewSecret.load(account: InterviewSecret.defaultAccount) == "sk-ai-3")
+        // Entire launch + AI load performs ONLY ONE Keychain read!
+        #expect(mock.readAccounts == [InterviewSecret.vaultAccount])
+    }
+
+    @Test func migratesLegacyItemAndDoesNotLoopOrClobberOnDenial() throws {
+        let suite = "InterviewSecretVaultTests.\(UUID().uuidString)"
+        let defs = try #require(UserDefaults(suiteName: suite))
+        let mock = MockStore()
+        mock.items["sync.passphrase"] = Data("legacy-secret".utf8)
+        defs.set(true, forKey: "interview.ai.keyStored.sync.passphrase")
+        InterviewSecret.configureForTesting(backend: mock.backend, defaults: defs)
+        defer { InterviewSecret.resetToLiveForTesting(); defs.removePersistentDomain(forName: suite) }
+
+        #expect(InterviewSecret.load(account: "sync.passphrase") == "legacy-secret")
+        #expect(mock.items["sync.passphrase"] == nil)
+        #expect(mock.items[InterviewSecret.vaultAccount] != nil)
+
+        // Simulate restart where user denies vault access: no repeated prompts, and save refuses clobbering
+        mock.denyVault = true
+        mock.readAccounts.removeAll()
+        InterviewSecret.configureForTesting(backend: mock.backend, defaults: defs)
+        #expect(InterviewSecret.load(account: "sync.passphrase") == "")
+        #expect(InterviewSecret.load(account: "sync.passphrase") == "")
+        #expect(mock.readAccounts == [InterviewSecret.vaultAccount, "sync.passphrase"])
+        #expect(throws: InterviewError.self) {
+            try InterviewSecret.save("sk-new", account: InterviewSecret.defaultAccount)
+        }
     }
 }

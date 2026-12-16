@@ -9,15 +9,14 @@ DST_FRONTEND="$ROOT_DIR/web/frontend/public"
 
 mkdir -p "$DST_BACKEND/schemas" "$DST_BACKEND/templates" "$DST_FRONTEND"
 
-for file in codetop.json hot100.json topics.json; do
+for file in codetop.json hot100.json topics.json AGENT.md AGENTS.md CLAUDE.md GEMINI.md 资料格式.md tools/library.py; do
+  mkdir -p "$DST_BACKEND/$(dirname "$file")"
   cp "$SRC_AGENT/$file" "$DST_BACKEND/$file"
 done
-
-cp "$SRC_AGENT/templates/demo-bank.json" "$DST_BACKEND/templates/demo-bank.json"
-cp "$SRC_AGENT/templates/导入包.json" "$DST_BACKEND/templates/导入包.json"
-cp "$SRC_AGENT/templates/项目学习文档模板.md" "$DST_BACKEND/templates/项目学习文档模板.md"
-cp "$SRC_AGENT/templates/实习正职复盘文档模板.md" "$DST_BACKEND/templates/实习正职复盘文档模板.md"
-cp "$SRC_AGENT/schemas/"*.json "$DST_BACKEND/schemas/"
+for dir in .agents .cursor .github schemas templates; do
+  mkdir -p "$DST_BACKEND/$dir"
+  rsync -a --exclude='.DS_Store' --exclude='__pycache__' "$SRC_AGENT/$dir/" "$DST_BACKEND/$dir/"
+done
 cp "$SRC_ICON" "$DST_FRONTEND/way2offer-icon.png"
 
 echo "Synced shared assets to web/backend/assets and web/frontend/public"

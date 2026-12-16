@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "link_questions": true,
+  "documents": [
+    {
+      "id": "doc-of-1",
+      "project_id": "demo-orderflow",
+      "title": "OrderFlow全景",
+      "mode": "copied",
+      "stored_file": "OrderFlow全景.md",
+      "added_at": "2026-12-14T00:00:00Z",
+      "updated_at": "2026-12-14T08:30:00Z",
+      "source_commit": "abc1234"
+    },
+    {
+      "id": "doc-of-linked",
+      "project_id": "demo-orderflow",
+      "title": "源码关联设计稿",
+      "mode": "linked",
+      "source_path": "/Users/demo-mac/Code/OrderFlow/wiki/design.md",
+      "added_at": "2026-12-14T00:00:00Z"
+    }
+  ]
+}

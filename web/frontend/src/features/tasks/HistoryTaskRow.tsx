@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -51,7 +51,21 @@ export function HistoryTaskRow({
   const t = useT()
 
   const [menuOpen, setMenuOpen] = useState(false)
+  const [noteOpen, setNoteOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const actionsRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!menuOpen && !noteOpen) return
+    const onDoc = (e: MouseEvent) => {
+      if (actionsRef.current && !actionsRef.current.contains(e.target as Node)) {
+        setMenuOpen(false)
+        setNoteOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDoc)
+    return () => document.removeEventListener('mousedown', onDoc)
+  }, [menuOpen, noteOpen])
 
   const hasProgress = dayRecordHasProgress(record, row)
   const totalTarget = dayTaskTotalTarget(row)
@@ -183,15 +197,40 @@ export function HistoryTaskRow({
           )}
         </div>
 
-        <div className="relative flex shrink-0 items-center gap-0.5">
+        <div ref={actionsRef} className="relative flex shrink-0 items-center gap-0.5">
           {notes.length > 0 && (
-            <DQIconButton active title={notes.map((n) => n.content).join('\n')}>
-              <StickyNote className="h-3.5 w-3.5" />
-            </DQIconButton>
+            <>
+              <DQIconButton
+                active
+                onClick={() => {
+                  setMenuOpen(false)
+                  setNoteOpen((v) => !v)
+                }}
+                title={t('查看当天备注', 'View day note')}
+              >
+                <StickyNote className="h-3.5 w-3.5" />
+              </DQIconButton>
+              {noteOpen && (
+                <div className="absolute right-0 top-full z-30 mt-1 w-72 space-y-2 rounded-[10px] border border-dq-line bg-dq-surface p-3 shadow-xl">
+                  <div className="text-[12px] font-semibold text-dq-ink">{t('当天备注', 'Day note')}</div>
+                  <div className="max-h-48 space-y-1.5 overflow-y-auto text-[12px] text-dq-secondary select-text whitespace-pre-wrap">
+                    {notes.map((n) => (
+                      <div key={n.id}>{n.content}</div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
           )}
           {canEdit && (
             <>
-              <DQIconButton onClick={() => setMenuOpen((v) => !v)} title={t('更多操作', 'More actions')}>
+              <DQIconButton
+                onClick={() => {
+                  setNoteOpen(false)
+                  setMenuOpen((v) => !v)
+                }}
+                title={t('更多操作', 'More actions')}
+              >
                 <MoreHorizontal className="h-3.5 w-3.5" />
               </DQIconButton>
               {menuOpen && (

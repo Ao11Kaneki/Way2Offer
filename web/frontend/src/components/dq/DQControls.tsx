@@ -43,7 +43,7 @@ export function DQSegmented<T extends string>({
             aria-selected={selected}
             onClick={() => onChange(opt.value)}
             className={[
-              'relative inline-flex h-[24px] items-center justify-center rounded-[6px] px-[12px] text-[12px] leading-none whitespace-nowrap select-none cursor-pointer transition-colors duration-120',
+              'relative inline-flex h-[24px] items-center justify-center rounded-[6px] px-[12px] text-[12px] leading-[1.2] whitespace-nowrap select-none cursor-pointer transition-colors duration-120',
               fill ? 'flex-1' : '',
               selected ? 'font-semibold text-dq-ink' : 'font-medium text-dq-secondary hover:text-dq-ink',
             ].join(' ')}

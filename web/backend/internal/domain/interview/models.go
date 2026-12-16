@@ -20,21 +20,27 @@ type FreeTurn struct {
 	CreatedAt string `json:"createdAt"`
 }
 
+type FreeFollowUpAnswer struct {
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
+}
+
 // FreeQuestionReview mirrors FreeAIInterviewQuestionReview (camelCase).
 type FreeQuestionReview struct {
-	ID              string   `json:"id"`
-	Title           string   `json:"title"`
-	Topic           string   `json:"topic,omitempty"`
-	Score           *int     `json:"score,omitempty"`
-	AskedQuestion   string   `json:"askedQuestion,omitempty"`
-	FollowUps       []string `json:"followUps,omitempty"`
-	CoveredPoints   []string `json:"coveredPoints,omitempty"`
-	AnswerSummary   string   `json:"answerSummary,omitempty"`
-	Feedback        string   `json:"feedback,omitempty"`
-	Missed          []string `json:"missed,omitempty"`
-	ReferenceAnswer string   `json:"referenceAnswer,omitempty"`
-	Improved        string   `json:"improved,omitempty"`
-	Mastered        *bool    `json:"mastered,omitempty"`
+	ID              string               `json:"id"`
+	Title           string               `json:"title"`
+	Topic           string               `json:"topic,omitempty"`
+	Score           *int                 `json:"score,omitempty"`
+	AskedQuestion   string               `json:"askedQuestion,omitempty"`
+	FollowUps       []string             `json:"followUps,omitempty"`
+	FollowUpAnswers []FreeFollowUpAnswer `json:"followUpAnswers,omitempty"`
+	CoveredPoints   []string             `json:"coveredPoints,omitempty"`
+	AnswerSummary   string               `json:"answerSummary,omitempty"`
+	Feedback        string               `json:"feedback,omitempty"`
+	Missed          []string             `json:"missed,omitempty"`
+	ReferenceAnswer string               `json:"referenceAnswer,omitempty"`
+	Improved        string               `json:"improved,omitempty"`
+	Mastered        *bool                `json:"mastered,omitempty"`
 }
 
 type FreeWeakNote struct {

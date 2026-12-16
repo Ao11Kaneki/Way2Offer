@@ -9,14 +9,15 @@ RUN npm run build
 
 FROM golang:1.24-alpine AS backend
 WORKDIR /app/backend
-COPY backend/go.mod ./
+COPY backend/go.mod backend/go.sum ./
+RUN go mod download
 COPY backend/ ./
 RUN rm -rf internal/httpapi/dist && mkdir -p internal/httpapi/dist
 COPY --from=frontend /app/frontend/dist/ ./internal/httpapi/dist/
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/way2offer-web ./cmd/way2offer-web
 
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates tzdata \
+RUN apk add --no-cache ca-certificates tzdata python3 \
     && adduser -D -u 10001 way2offer \
     && mkdir -p /data \
     && chown -R way2offer:way2offer /data

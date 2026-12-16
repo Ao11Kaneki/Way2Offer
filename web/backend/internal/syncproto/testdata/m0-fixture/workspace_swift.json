@@ -1,0 +1,112 @@
+{
+  "version": 2,
+  "language": "zh",
+  "selectedGoalID": "11111111-1111-4111-8111-111111111111",
+  "studyDaysBeforeCurrentDay": 12,
+  "restPromptDismissedDay": "2026-12-14",
+  "currentDay": 818899200,
+  "activePhaseID": "33333333-3333-4333-8333-333333333333",
+  "categories": [{"id": "44444444-4444-4444-8444-444444444444", "name": "后端核心"}],
+  "tasks": [
+    {
+      "id": "55555555-5555-4555-8555-555555555555",
+      "title": "八股背诵",
+      "categoryID": "44444444-4444-4444-8444-444444444444",
+      "unit": "count",
+      "countUnit": "题",
+      "target": 10,
+      "recommendedTarget": 15,
+      "daily": true,
+      "scheduledDate": 817776000,
+      "createdAt": 817776000,
+      "completed": 12,
+      "carryOver": 2,
+      "activeTarget": 10,
+      "advanceCredit": 1,
+      "advanceDate": 818985600,
+      "activeAdvance": 0,
+      "advanceSent": 1,
+      "options": [
+        {"id": "66666666-6666-4666-8666-666666666661", "title": "完整面试", "action": "interview"},
+        {"id": "66666666-6666-4666-8666-666666666662", "title": "直接背诵", "action": "memorize"}
+      ],
+      "selectedOptionID": "66666666-6666-4666-8666-666666666661",
+      "optionCompleted": ["66666666-6666-4666-8666-666666666661", 5, "66666666-6666-4666-8666-666666666662", 7],
+      "completionRequired": true,
+      "phaseIDs": ["33333333-3333-4333-8333-333333333333"]
+    }
+  ],
+  "leaves": [
+    {"id": "77777777-7777-4777-8777-777777777777", "start": 817776000, "days": 1, "reason": "体检", "carryForward": false}
+  ],
+  "history": {"2026-12-13": "extra"},
+  "dayRecords": {
+    "2026-12-13": {
+      "date": 818812800,
+      "onLeave": false,
+      "skipFreshQuota": false,
+      "inferred": false,
+      "updatedAt": 818899200,
+      "legacyCredit": ["55555555-5555-4555-8555-555555555555", 3],
+      "originalStatus": "extra",
+      "deletedTaskIDs": ["99999999-9999-4999-8999-999999999999"],
+      "onRest": false,
+      "tasks": [
+        {
+          "id": "55555555-5555-4555-8555-555555555555",
+          "title": "八股背诵",
+          "unit": "count",
+          "countUnit": "题",
+          "baseline": 10,
+          "goal": 15,
+          "carryOver": 0,
+          "completed": 16,
+          "progressRecorded": true,
+          "advanceSent": 1,
+          "advanceReceived": 0,
+          "completionRequired": true,
+          "options": [{"id": "66666666-6666-4666-8666-666666666661", "title": "完整面试", "action": "interview"}],
+          "optionProgress": [{"id": "66666666-6666-4666-8666-666666666661", "title": "完整面试", "completed": 16}]
+        }
+      ]
+    }
+  },
+  "taskLifecycleRecords": [
+    {"id": "88888888-8888-4888-8888-888888888881", "taskID": "55555555-5555-4555-8555-555555555555", "title": "八股背诵", "date": 818812800, "action": "resumed", "unit": "count", "countUnit": "题", "completed": 16, "totalTarget": 10, "carryOver": 0}
+  ],
+  "taskNotes": [
+    {"id": "88888888-8888-4888-8888-888888888882", "taskID": "55555555-5555-4555-8555-555555555555", "title": "八股背诵", "day": 818812800, "content": "复习 Redis 持久化", "updatedAt": 818929800}
+  ],
+  "taskWorkConversions": [
+    {"taskID": "55555555-5555-4555-8555-555555555555", "throughDay": 818812800, "source": {"unit": "minutes", "total": 60}, "unit": "count", "countUnit": "题", "convertedTotal": 6}
+  ],
+  "taskOptionAllocations": [
+    {"taskID": "55555555-5555-4555-8555-555555555555", "unit": "count", "countUnit": "题", "optionID": "66666666-6666-4666-8666-666666666661", "optionTitle": "完整面试", "amount": 4}
+  ],
+  "restDays": ["2026-12-07"],
+  "goalPhases": [
+    {"id": "33333333-3333-4333-8333-333333333333", "name": "冲刺期", "note": "刷高频题", "intervals": [{"start": 817776000}]}
+  ],
+  "goals": [
+    {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "title": "秋招冲刺",
+      "createdAt": 817776000,
+      "records": [{"id": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", "date": 817776000, "kind": "created", "content": ""}]
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222222",
+      "title": "算法专项",
+      "createdAt": 818812800,
+      "records": [{"id": "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB", "date": 818812800, "kind": "created", "content": "刷 Hot100"}],
+      "workspace": {
+        "categories": [],
+        "tasks": [{"id": "CCCCCCCC-CCCC-4CCC-8CCC-CCCCCCCCCCCC", "title": "Hot100", "unit": "count", "target": 3, "daily": true, "scheduledDate": 818812800, "createdAt": 818812800, "completed": 2, "carryOver": 0}],
+        "leaves": [],
+        "history": {},
+        "currentDay": 818899200,
+        "restPromptDismissedDay": "2026-12-13"
+      }
+    }
+  ]
+}

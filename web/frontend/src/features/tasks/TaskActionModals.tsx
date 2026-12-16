@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, PauseCircle, RotateCcw, Trash2 } from 'lucide-react'
 import { ChoiceButton, DQButton, DQDialog, DQIconButton, DQInput, DQSegmented, FieldLabel } from '@/components/dq'
 import { quotaApi } from '@/lib/quotaApi'
@@ -7,7 +7,22 @@ import {
   formatUnitLabel,
   type TaskLearningState,
   type TaskMergeHistorySource,
+  type TaskOption,
 } from '@/lib/quotaTypes'
+
+function mergedTaskOptions(a?: TaskOption[], b?: TaskOption[]): TaskOption[] | undefined {
+  const out: TaskOption[] = []
+  const seen = new Set<string>()
+  for (const opt of [...(a ?? []), ...(b ?? [])]) {
+    const title = opt.title.trim()
+    if (!title) continue
+    const key = title.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ ...opt, title })
+  }
+  return out.length >= 2 && out.length <= 8 ? out : a
+}
 import { useAppStore, useT } from '@/stores/useAppStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
 
@@ -38,8 +53,36 @@ export function TaskActionModals() {
   const [mergeTitle, setMergeTitle] = useState('')
   const [mergeTarget, setMergeTarget] = useState('3')
   const [mergeHistory, setMergeHistory] = useState<TaskMergeHistorySource>('combineBoth')
+  const [merging, setMerging] = useState(false)
+  const initKeyRef = useRef<string | null>(null)
+
+  const sheetKey =
+    sheet?.kind === 'taskNote'
+      ? `taskNote:${sheet.taskId}`
+      : sheet?.kind === 'advanceTask'
+        ? `advanceTask:${sheet.taskId}`
+        : sheet?.kind === 'stopTask'
+          ? `stopTask:${sheet.taskId}`
+          : sheet?.kind === 'taskWork'
+            ? `taskWork:${sheet.taskId}`
+            : sheet?.kind === 'mergeTasks'
+              ? `mergeTasks:${sheet.primaryId}:${sheet.secondaryId}`
+              : null
 
   useEffect(() => {
+    if (!sheetKey) {
+      initKeyRef.current = null
+      setMerging(false)
+      return
+    }
+    if (initKeyRef.current === sheetKey) return
+    if (sheet?.kind === 'taskNote' && !taskForNote) return
+    if (sheet?.kind === 'advanceTask' && !taskForAdvance) return
+    if (sheet?.kind === 'stopTask' && !taskForStop) return
+    if (sheet?.kind === 'taskWork' && !taskForWork) return
+    if (sheet?.kind === 'mergeTasks' && !mergePrimary) return
+    initKeyRef.current = sheetKey
+
     if (taskForNote) setNoteContent(taskForNote.todayNote?.content ?? '')
     if (taskForAdvance) setAdvanceAmount(String(Math.max(1, taskForAdvance.advanceLimit)))
     if (taskForStop) setStopState('paused')
@@ -59,7 +102,7 @@ export function TaskActionModals() {
       setMergeTarget(String(mergePrimary.target))
       setMergeHistory('combineBoth')
     }
-  }, [sheet, taskForNote, taskForAdvance, taskForStop, taskForWork, mergePrimary])
+  }, [sheetKey, sheet, taskForNote, taskForAdvance, taskForStop, taskForWork, mergePrimary])
 
   const taskHistoricalNotes = taskForNote
     ? (workspace?.allNotes ?? [])
@@ -100,7 +143,7 @@ export function TaskActionModals() {
       >
         <div className="space-y-3">
           <div className="space-y-1">
-            <FieldLabel title={t('今日学习记录（清空保存将移除当日备注）', "Today's note (clear to remove)")} />
+            <FieldLabel title={t('今日学习记录', "Today's note")} />
             <textarea
               rows={5}
               maxLength={10000}
@@ -157,10 +200,10 @@ export function TaskActionModals() {
       >
         {taskForAdvance && (
           <div className="space-y-3">
-            <p className="text-[12.5px] text-dq-secondary">
+            <p className="dq-tabular text-[12.5px] text-dq-secondary">
               {t(
-                `可将今日超出基本量的完成量主动预付给明天（最多 ${taskForAdvance.advanceLimit} ${formatUnitLabel(taskForAdvance.unit, taskForAdvance.countUnit, language)}），次日基本量与目标量将自动抵扣，不影响旧欠账。`,
-                `Prepay up to ${taskForAdvance.advanceLimit} ${formatUnitLabel(taskForAdvance.unit, taskForAdvance.countUnit, language)} of today's surplus to tomorrow.`,
+                `可延顺 ${taskForAdvance.advanceLimit} ${formatUnitLabel(taskForAdvance.unit, taskForAdvance.countUnit, language)}`,
+                `Up to ${taskForAdvance.advanceLimit} ${formatUnitLabel(taskForAdvance.unit, taskForAdvance.countUnit, language)}`,
               )}
             </p>
             <div className="space-y-1">
@@ -205,13 +248,13 @@ export function TaskActionModals() {
       >
         <div className="space-y-2.5">
           <ChoiceButton
-            title={t('暂停学习（可随时在归档中恢复）', 'Pause learning (resume anytime)')}
+            title={t('暂停学习', 'Pause learning')}
             icon={<PauseCircle className="h-4 w-4" />}
             selected={stopState === 'paused'}
             onClick={() => setStopState('paused')}
           />
           <ChoiceButton
-            title={t('已学完（归档并保留全部历史记录）', 'Finished (archive with full history)')}
+            title={t('已学完', 'Finished')}
             icon={<CheckCircle2 className="h-4 w-4" />}
             selected={stopState === 'finished'}
             onClick={() => setStopState('finished')}
@@ -417,33 +460,46 @@ export function TaskActionModals() {
             <DQButton onClick={() => setSheet(null)}>{t('取消', 'Cancel')}</DQButton>
             <DQButton
               prominent
-              disabled={!mergeSecondaryId || !mergeTitle.trim()}
+              disabled={merging || !mergeSecondaryId || !mergeTitle.trim()}
               onClick={async () => {
-                if (!mergePrimary || !mergeSecondaryId) return
+                if (merging || !mergePrimary || !mergeSecondaryId) return
                 const parsed = parseInt(mergeTarget, 10)
                 if (Number.isNaN(parsed) || parsed < 1) return
-                const ok = await run(
-                  () =>
-                    quotaApi.mergeTasks(
-                      mergePrimary.id,
-                      mergeSecondaryId,
-                      {
-                        title: mergeTitle.trim(),
-                        categoryID: mergePrimary.categoryID ?? null,
-                        unit: mergePrimary.unit,
-                        countUnit: mergePrimary.countUnit ?? null,
-                        target: parsed,
-                        goalTarget: mergePrimary.recommendedTarget ?? null,
-                        daily: mergePrimary.daily,
-                        completionRequired: mergePrimary.isRequired,
-                        options: mergePrimary.options,
-                        phaseIDs: mergePrimary.phaseIDs,
-                      },
-                      mergeHistory,
-                    ),
-                  t('已合并待办', 'Tasks merged'),
-                )
-                if (ok) setSheet(null)
+                const mergeSecondary = otherMergeCandidates.find((c) => c.id === mergeSecondaryId)
+                const mergedOpts =
+                  mergeHistory === 'keepPrimary'
+                    ? mergePrimary.options
+                    : mergeHistory === 'keepSecondary'
+                      ? mergeSecondary?.options
+                      : mergedTaskOptions(mergePrimary.options, mergeSecondary?.options)
+                setMerging(true)
+                try {
+                  const ok = await run(
+                    () =>
+                      quotaApi.mergeTasks(
+                        mergePrimary.id,
+                        mergeSecondaryId,
+                        {
+                          title: mergeTitle.trim(),
+                          categoryID: mergePrimary.categoryID ?? null,
+                          unit: mergePrimary.unit,
+                          countUnit: mergePrimary.countUnit ?? null,
+                          target: parsed,
+                          goalTarget: mergePrimary.recommendedTarget ?? null,
+                          daily: mergePrimary.daily,
+                          scheduledDate: mergePrimary.daily ? null : mergePrimary.scheduledDate,
+                          completionRequired: mergePrimary.isRequired,
+                          options: mergedOpts,
+                          phaseIDs: mergePrimary.phaseIDs,
+                        },
+                        mergeHistory,
+                      ),
+                    t('已合并待办', 'Tasks merged'),
+                  )
+                  if (ok) setSheet(null)
+                } finally {
+                  setMerging(false)
+                }
               }}
             >
               {t('确认合并', 'Merge')}

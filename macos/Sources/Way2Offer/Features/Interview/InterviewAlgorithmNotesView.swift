@@ -699,12 +699,9 @@ struct InterviewCodeTopPickerView: View {
             .padding(.horizontal, 10).padding(.vertical, 7)
             .background(DQStyle.track.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
 
-            HStack {
-                Text(company == nil ? "调小时保留已写笔记与收藏题目。" : "自动复用已有笔记与收藏，调小保留已标注题目。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(DQStyle.secondary)
-                Spacer()
-                if company != nil && store.codetopCompanyTopN > 0 {
+            if company != nil && store.codetopCompanyTopN > 0 {
+                HStack {
+                    Spacer()
                     Button("全部已入库") {
                         store.clearCodeTopCompanyTopNCap()
                         dismiss()

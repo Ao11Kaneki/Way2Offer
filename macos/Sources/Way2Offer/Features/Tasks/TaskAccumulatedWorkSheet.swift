@@ -74,10 +74,6 @@ struct TaskAccumulatedWorkSheet: View {
                 .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(DQStyle.line))
             }
-            if !work.conversions.isEmpty {
-                Text(store.text("累计已合并单位，下方保留原始每日记录。", "Totals reflect merged units. Original daily records stay below."))
-                    .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-            }
             if hasCurrentOptions || !work.optionTotals.isEmpty {
                 optionBreakdownSection
             }

@@ -72,10 +72,12 @@ struct TaskDraft {
         guard let value = normalizedCountUnit else { return true }
         return value.count <= 12 && value.rangeOfCharacter(from: .newlines) == nil
     }
-    mutating func selectUnit(_ value: TaskUnit) {
+    mutating func selectUnit(_ value: TaskUnit, resetDefaults: Bool = true) {
         unit = value
-        amount = String(value.defaultTarget)
-        goalAmount = ""
+        if resetDefaults {
+            amount = String(value.defaultTarget)
+            goalAmount = ""
+        }
     }
 }
 
