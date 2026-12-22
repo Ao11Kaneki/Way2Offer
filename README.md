@@ -52,11 +52,34 @@ Way2Offer 是面向开发者的个人面试准备工具，集 **每日按量打�
 
 ### 更多实用能力
 
-- **投递进度多维表格与时间线**：在「模拟面试 → 投递进度」中用仿飞书多维表格管理暑期、日常、秋招等多分表，支持彩色标签胶囊、自定义字段与默认值、统一进度时间线与待面日程高亮、批量编辑、CSV 导出及按需关联岗位 JD。
-- **多轮连续模拟面试与公司高频联动**：支持「一面 → 二面 → 三面」跨轮续面，自动衔接上一轮面评交接单避免原题重复并复核薄弱点；输入目标公司并命中题单时，自动推荐该公司高频考点。
-- **公司题单与个人面经串联**：知识库新增「公司题单」，支持 38 个常见公司家族（含子公司/事业群自动归集）与任意公司检索并一键加入背诵；个人真实面经支持关联岗位 JD 与多轮流程可视化串联。
-- **图文题库与高效编排**：题目答案、追问、复盘笔记及全景文档均支持 `⌘V` 粘贴或拖拽插入图片（哈希去重、灯箱缩放并支持多端同步），支持单题置顶、全场景拖拽排序及代码块语法高亮。
-- **面经完整原文留存与整场导出**：导入工具强制留存脱敏原文并内置场次与题目/追问双层防重；支持 `export-interviews` 按公司无损导出完整面经（`--shareable` 可直接生成不含个人记录的分享版）与 `compact-storage` 存储瘦身。
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>投递进度多维表格与时间线</strong>
+      <p>仿飞书多分表、彩色标签胶囊、自定义字段、待面日程高亮与右侧进度时间线，支持按需关联 JD 发起定向演练。</p>
+      <a href="docs/images/job-board.png"><img src="docs/images/job-board.png" width="100%" alt="投递进度多维表格与右侧进度时间线、已关联 JD 卡片"></a>
+    </td>
+    <td width="50%" valign="top">
+      <strong>公司题单与图文题库</strong>
+      <p>支持 38 个公司家族自动归集与按频次排序；单题置顶、全场景拖拽排序，答案与文档支持 ⌘V 粘贴插图及代码块高亮。</p>
+      <a href="docs/images/company-bank.png"><img src="docs/images/company-bank.png" width="100%" alt="腾讯公司题单归集、单题置顶、嵌入架构图与 Lua 代码高亮"></a>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>多轮连续模拟面试</strong>
+      <p>支持一面 → 二面 → 三面跨轮续面，自动注入上轮面评交接单并联动目标公司题单高频考点。</p>
+      <a href="docs/images/multi-round.png"><img src="docs/images/multi-round.png" width="100%" alt="深色模式下的技术二面配置，衔接上一轮面评并联动目标公司高频考点"></a>
+    </td>
+    <td width="50%" valign="top">
+      <strong>个人面经多轮串联</strong>
+      <p>真实面经支持关联岗位 JD 与一面 → 二面 → 三面流程可视化串联，一键续录下一轮并回溯对应题卡。</p>
+      <a href="docs/images/personal-chain.png"><img src="docs/images/personal-chain.png" width="100%" alt="个人面经 3 轮面试流程串联步骤条、关联 JD 与题目复盘记录"></a>
+    </td>
+  </tr>
+</table>
+
+> 命令行导入工具同步支持完整脱敏原文留存、场次与题目/追问双层内容防重、`export-interviews [--shareable]` 按公司无损导出（含对外分享版）及 `compact-storage` 存储瘦身。
 
 ## 快速开始
 
