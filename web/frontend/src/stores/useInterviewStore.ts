@@ -7,7 +7,7 @@ export type InterviewModal =
   | {
       kind: 'setup'
       initialMode: 'interview' | 'memorization'
-      initialSource?: 'daily' | 'jd'
+      initialSource?: 'daily' | 'jd' | 'ai'
       preselectedJdId?: string
     }
   | { kind: 'jds' }

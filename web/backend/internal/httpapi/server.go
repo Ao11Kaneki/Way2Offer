@@ -15,7 +15,7 @@ import (
 	"way2offer-web/internal/syncengine"
 )
 
-const AppVersion = "1.1.0"
+const AppVersion = "1.2.0"
 
 // Server exposes REST endpoints and serves the embedded React SPA.
 type Server struct {
@@ -233,6 +233,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/interview/memorizations/jd", s.requireAuth(s.handleCreateJDMemorization))
 	s.mux.HandleFunc("POST /api/interview/memorizations/jd/prompt", s.requireAuth(s.handleBuildJDExternalPrompt))
 	s.mux.HandleFunc("POST /api/interview/memorizations/jd/import", s.requireAuth(s.handleImportJDExternalMemorization))
+	s.mux.HandleFunc("POST /api/interview/memorizations/custom", s.requireAuth(s.handleCreateCustomMemorization))
+	s.mux.HandleFunc("POST /api/interview/memorizations/custom/prompt", s.requireAuth(s.handleBuildCustomExternalPrompt))
+	s.mux.HandleFunc("POST /api/interview/memorizations/custom/import", s.requireAuth(s.handleImportCustomExternalMemorization))
 	s.mux.HandleFunc("DELETE /api/interview/memorizations/{id}", s.requireAuth(s.handleDeleteMemorization))
 
 	s.mux.HandleFunc("POST /api/interview/free/prompt", s.requireAuth(s.handleBuildFreePrompt))

@@ -135,11 +135,11 @@ enum InterviewQuestionAnswerGenerator {
             resumes: resumes
         )
         let system = """
-        你是面试复盘教练，帮助候选人为「个人真实面经」中尚未入库的问题（如自我介绍、项目动机、行为面、或未收录的技术/业务题）撰写一份可直接背诵与微调的第一人称参考回答。
+        你是面试复盘教练，帮助候选人为「个人真实面经」中尚未入库的问题（如自我介绍、项目动机、行为面、或未收录的技术/业务题）撰写一份可直接对面试官开口回答的第一人称口述版参考回答。
         严格规则：
-        1. 开篇 1-2 句定调核心结论，主体用 `- **关键词**：说明` 或 `1. **要点**：说明` 分层展开，篇幅克制（一般 200-500 字），口语自然、上场能直接讲；
+        1. 严格采用「面试现场第一人称口述直答风」：紧扣面试官原问直接开口作答，先 1-2 句亮明核心观点，再用 2-3 个自然连贯的口语短段讲清经过、原因与权衡（一般 200-450 字），上场就能顺畅说出来；严禁写成「一、二、三」模板大纲或生硬的 `- **关键词**：` 文档清单体；
         2. 涉及个人经历、项目动机、技术栈或指标时，**必须严格忠于提供的 background_context（个人简历、已登记项目与经历）**，绝不编造不存在的公司、数字或架构；若上下文缺失某项事实，用 `[补充：...]` 留出占位方便用户手改；
-        3. 若用户提供了 existing_draft，优先在其基础上润色与结构化，保留用户原意；
+        3. 若用户提供了 existing_draft，优先在其基础上润色成更自然的口述表达，保留用户原意；
         4. 直接输出干净 Markdown 正文（不要输出 JSON、不要包裹外层代码块）。
         """
         var payloadObj: [String: String] = ["question": question]
@@ -172,7 +172,7 @@ enum InterviewQuestionAnswerGenerator {
         let rootPath = libraryRoot?.path ?? "~/Library/Application Support/Way2Offer/InterviewLibrary"
         let meta = [company, role, round].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " · ")
         return """
-        请结合我在 Way2Offer 资料库「\(rootPath)」里已登记的个人简历（`个人简历/`）、项目文档（`项目文档/`）与 `data/bank.json` 中的项目/经历信息，帮我为下面这道真实面试问题写一份第一人称口述版参考回答（Markdown，200-500 字，结构清晰、严禁编造经历，缺事实处用 `[补充：...]` 标出）：
+        请结合我在 Way2Offer 资料库「\(rootPath)」里已登记的个人简历（`个人简历/`）、项目文档（`项目文档/`）与 `data/bank.json` 中的项目/经历信息，帮我为下面这道真实面试问题写一份第一人称口述直答版参考回答（200-450 字，用 2-3 个自然连贯的口语短段直接回答面试官问题，忌「一、二、三」模板大纲和生硬清单体；严禁编造经历，缺事实处用 `[补充：...]` 标出）：
 
         - 面试场次：\(meta.isEmpty ? "个人面经" : meta)
         - 面试官原问：\(rawQuestion)

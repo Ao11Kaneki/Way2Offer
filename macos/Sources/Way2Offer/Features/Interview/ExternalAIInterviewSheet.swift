@@ -284,8 +284,7 @@ private extension ExternalAIInterviewSheet {
                     HStack {
                         FieldLabel(title: "题目数量")
                         Spacer()
-                        Stepper("\(questionCount) 题", value: $questionCount, in: 3...30)
-                            .font(.system(size: 12.5, weight: .semibold)).monospacedDigit()
+                        DQNumberInput(value: $questionCount, in: 3...30, suffix: "题")
                     }
                     HStack(spacing: 6) {
                         ForEach([5, 8, 12, 15], id: \.self) { count in

@@ -136,14 +136,21 @@ function HistoryRecordsSplit() {
       })
     }
     for (const m of overview.memorizations) {
-      const isJD = m.source_mode === 'jd'
+      const sm = m.source_mode ?? ''
+      const isGen = sm === 'ai_generate'
+      const isTargeted = isGen || sm === 'ai_select' || sm === 'jd' || sm === 'custom'
+      const hasJD = Boolean(m.jd_id) || sm === 'jd'
       out.push({
         key: `mem:${m.memorization_id}`,
         kind: 'mem',
         createdAt: m.created_at || m.day,
-        title: isJD ? m.jd_title || `${m.role} JD 试卷` : `${m.role} 背诵清单`,
-        subtitle: isJD ? `${(m.questions ?? []).length} 题 · JD 专项` : `${(m.questions ?? []).length} 题 · ${m.day}`,
-        badge: isJD ? 'JD 背诵' : '背诵',
+        title: isTargeted ? m.jd_title || m.title || `${m.role} 试卷` : `${m.role} 背诵清单`,
+        subtitle: isGen
+          ? `${(m.questions ?? []).length} 题 · 联动出题`
+          : isTargeted
+            ? `${(m.questions ?? []).length} 题 · ${hasJD ? 'JD 精选' : '题库精选'}`
+            : `${(m.questions ?? []).length} 题 · ${m.day}`,
+        badge: isGen ? 'AI 出题' : isTargeted ? 'AI 精选' : '背诵',
         data: m,
       })
     }
@@ -670,22 +677,46 @@ function FreeQuestionCard({ review, index }: { review: FreeQuestionReview; index
 }
 
 function MemorizationListReview({ list, onDelete }: { list: MemorizationList; onDelete: () => void }) {
-  const isJD = list.source_mode === 'jd'
-  const heading = list.title || (isJD ? `${list.jd_title || list.role} · JD 背诵试卷` : '当日背诵清单')
+  const bankQuestions = useLibraryStore((s) => s.snapshot?.bank.questions ?? [])
+  const bankLookup = useMemo(() => new Map(bankQuestions.map((q) => [q.id, q])), [bankQuestions])
+  const [expandedLinked, setExpandedLinked] = useState<Set<string>>(() => new Set())
+  const sm = list.source_mode ?? ''
+  const isGen = sm === 'ai_generate'
+  const isTargeted = isGen || sm === 'ai_select' || sm === 'jd' || sm === 'custom'
+  const heading =
+    list.title ||
+    (isGen
+      ? `${list.jd_title || list.role} · AI 联动试卷`
+      : isTargeted
+        ? `${list.jd_title || list.role} · AI 精选试卷`
+        : '当日背诵清单')
   const matches = list.jd_matches ?? {}
+  const toggleLinked = (key: string) =>
+    setExpandedLinked((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
   return (
     <div className="space-y-5">
       <div className="flex items-start justify-between gap-3">
         <h2 className="text-[22px] font-medium text-dq-ink">{heading}</h2>
         <div className="flex gap-2">
           <ReportActions
-            name={isJD ? `${list.day} · ${list.jd_title || list.role} · JD背诵试卷` : list.day + ' · 背诵清单'}
+            name={
+              isGen
+                ? `${list.day} · ${list.jd_title || list.role} · AI联动试卷`
+                : isTargeted
+                  ? `${list.day} · ${list.jd_title || list.role} · AI精选试卷`
+                  : list.day + ' · 背诵清单'
+            }
             make={() =>
               studyText(
-                isJD ? `${list.day} · ${heading}` : list.day + ' · ' + list.role,
+                isTargeted ? `${list.day} · ${heading}` : list.day + ' · ' + list.role,
                 list.questions,
                 list.reviews,
-                isJD
+                isTargeted
                   ? {
                       summary: list.jd_summary,
                       requirements: list.jd_requirements,
@@ -707,16 +738,16 @@ function MemorizationListReview({ list, onDelete }: { list: MemorizationList; on
         </div>
       </div>
 
-      {isJD && (list.jd_summary || list.jd_requirements?.length || list.jd_gaps?.length) && (
+      {isTargeted && (list.jd_summary || list.jd_requirements?.length || list.jd_gaps?.length) && (
         <DQCard radius={10} className="space-y-2 p-3 text-[12px]">
           {list.jd_summary && <div className="text-[13px] text-dq-ink">{list.jd_summary}</div>}
           {!!list.jd_requirements?.length && (
-            <div className="text-dq-secondary">JD 核心考察：{list.jd_requirements.join(' · ')}</div>
+            <div className="text-dq-secondary">考察维度：{list.jd_requirements.join(' · ')}</div>
           )}
           {!!list.jd_gaps?.length && (
             <div className="flex items-start gap-1.5 text-dq-secondary">
               <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-dq-warning" />
-              <span>知识库未覆盖盲区（未凑数）：{list.jd_gaps.join('、')}</span>
+              <span>建议补充：{list.jd_gaps.join('、')}</span>
             </div>
           )}
         </DQCard>
@@ -725,6 +756,9 @@ function MemorizationListReview({ list, onDelete }: { list: MemorizationList; on
       <div className="divide-y divide-dq-line">
         {(list.questions ?? []).map((q, i) => {
           const match = matches[q.id]
+          const linked = (q.related_ids ?? [])
+            .map((id) => bankLookup.get(id))
+            .filter((x): x is NonNullable<typeof x> => Boolean(x))
           return (
             <div key={q.id || i} className="py-5 first:pt-0 space-y-2.5">
               <div className="text-[11px] font-medium text-dq-accent">
@@ -733,8 +767,57 @@ function MemorizationListReview({ list, onDelete }: { list: MemorizationList; on
               <h3 className="text-[16px] font-medium text-dq-ink">{q.title}</h3>
               {match && (
                 <div className="rounded-[8px] bg-dq-soft/75 px-2.5 py-1.5 text-[11.5px] text-dq-accent">
-                  相关性 {match.score} · {match.requirement ? `命中「${match.requirement}」 · ` : ''}
+                  契合 {match.score} · {match.requirement ? `命中「${match.requirement}」 · ` : ''}
                   {match.reason}
+                </div>
+              )}
+              {linked.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-dq-secondary">联动原题</span>
+                    {linked.map((lq) => {
+                      const key = `${q.id}|${lq.id}`
+                      const open = expandedLinked.has(key)
+                      return (
+                        <button
+                          key={lq.id}
+                          type="button"
+                          title={lq.title}
+                          onClick={() => toggleLinked(key)}
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                            open
+                              ? 'border-dq-accent/45 bg-dq-soft text-dq-accent'
+                              : 'border-dq-line bg-dq-surface text-dq-ink hover:bg-dq-hover'
+                          }`}
+                        >
+                          <span>
+                            {questionDisplayID(lq)} · {lq.title.slice(0, 20)}
+                          </span>
+                          {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {linked
+                    .filter((lq) => expandedLinked.has(`${q.id}|${lq.id}`))
+                    .map((lq) => (
+                      <div key={lq.id} className="rounded-[9px] border border-dq-line bg-dq-canvas p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10.5px] font-semibold text-dq-accent">
+                            {questionDisplayID(lq)} · {lq.section} · {lq.topic || '未分类'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleLinked(`${q.id}|${lq.id}`)}
+                            className="text-[11px] text-dq-secondary hover:text-dq-ink cursor-pointer"
+                          >
+                            收起
+                          </button>
+                        </div>
+                        <div className="text-[13.5px] font-medium text-dq-ink">{lq.title}</div>
+                        <MarkdownRenderer markdown={lq.answer || lq.memorization_answer || '答案待补充。'} compact />
+                      </div>
+                    ))}
                 </div>
               )}
               {q.section === '算法' ? (

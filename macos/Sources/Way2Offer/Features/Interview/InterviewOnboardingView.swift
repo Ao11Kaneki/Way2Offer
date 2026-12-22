@@ -431,8 +431,7 @@ struct InterviewAgentWorkspaceSheet: View {
                         .dqInput()
                     HStack(spacing: 6) {
                         Text("目标题量").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
-                        Stepper("\(knowledgeCount) 题", value: $knowledgeCount, in: 10...80, step: 5)
-                            .font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                        DQNumberInput(value: $knowledgeCount, in: 10...80, suffix: "题")
                     }
                 }
             }
@@ -568,8 +567,7 @@ struct InterviewAgentWorkspaceSheet: View {
                 if bootstrapOptions.stage != .docs {
                     HStack(spacing: 6) {
                         Text("目标题量").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
-                        Stepper("\(bootstrapOptions.questionCount) 题", value: $bootstrapOptions.questionCount, in: 5...30)
-                            .font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                        DQNumberInput(value: $bootstrapOptions.questionCount, in: 5...30, suffix: "题")
                     }
                 }
                 if bootstrapOptions.stage == .docs || (bootstrapOptions.stage == .allInOne && bootstrapMode != .bankOnly) {

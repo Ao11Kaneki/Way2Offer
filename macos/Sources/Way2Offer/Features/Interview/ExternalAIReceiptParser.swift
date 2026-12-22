@@ -35,7 +35,9 @@ enum FreeAIInterviewReceiptParser {
     }
 
     static func parse(from rawText: String) -> ParsedExternalInterviewReceipt {
-        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = rawText
+            .replacingOccurrences(of: "\u{FEFF}", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return ParsedExternalInterviewReceipt(format: .rawTranscript, summary: nil, cleanMarkdown: "")
         }

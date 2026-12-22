@@ -7,9 +7,11 @@ struct InterviewMemorizationReview: View {
     let list: InterviewMemorization
     var delete: () -> Void
     @State private var expanded = Set<String>()
+    @State private var expandedLinked = Set<String>()
     var body: some View {
         let questions = list.questions
         let jdMatches = list.jdMatches
+        let bankLookup = Dictionary(store.questions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         LazyVStack(alignment: .leading, spacing: 22) {
             HStack(alignment: .top) {
                 Text(list.displayTitle).font(.system(size: 22, weight: .medium))
@@ -34,7 +36,7 @@ struct InterviewMemorizationReview: View {
                     }
                 } label: { Image(systemName: "folder") }.buttonStyle(DQIconButtonStyle()).help("查看清单文件")
             }
-            if list.isJDTargeted {
+            if list.isTargetedPaper {
                 VStack(alignment: .leading, spacing: 10) {
                     if !list.jdSummary.isEmpty {
                         Text(list.jdSummary)
@@ -42,7 +44,7 @@ struct InterviewMemorizationReview: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if !list.jdRequirements.isEmpty {
-                        Text("JD 核心考察：\(list.jdRequirements.joined(separator: " · "))")
+                        Text("考察维度：\(list.jdRequirements.joined(separator: " · "))")
                             .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -51,7 +53,7 @@ struct InterviewMemorizationReview: View {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(.system(size: 11)).foregroundStyle(DQStyle.warning)
                                 .padding(.top, 2)
-                            Text("知识库未覆盖盲区（未凑数）：\(list.jdGaps.joined(separator: "、"))")
+                            Text("建议补充：\(list.jdGaps.joined(separator: "、"))")
                                 .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -62,18 +64,66 @@ struct InterviewMemorizationReview: View {
                 .dqCard(radius: 10)
             }
             ForEach(questions) { q in
+                let linkedQuestions = q.raw.strings("related_ids").compactMap { bankLookup[$0] }
                 Divider()
                 VStack(alignment: .leading, spacing: 12) {
                     Text("\(q.displayID) · \(q.section) · \(q.topic)").font(.system(size: 11, weight: .medium)).foregroundStyle(DQStyle.accent)
                     Text(q.title).font(.system(size: 16, weight: .medium)).fixedSize(horizontal: false, vertical: true)
                     if let match = jdMatches[q.id] {
                         let reqPart = match.requirement.isEmpty ? "" : "命中「\(match.requirement)」 · "
-                        Text("相关性 \(match.score) · \(reqPart)\(match.reason)")
+                        Text("契合 \(match.score) · \(reqPart)\(match.reason)")
                             .font(.system(size: 11.5))
                             .foregroundStyle(DQStyle.accent)
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(DQStyle.soft.opacity(0.75), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    if !linkedQuestions.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    Text("联动原题").font(.system(size: 11, weight: .medium)).foregroundStyle(DQStyle.secondary)
+                                    ForEach(linkedQuestions) { lq in
+                                        let key = "\(q.id)|\(lq.id)"
+                                        let isOpen = expandedLinked.contains(key)
+                                        Button {
+                                            if isOpen { expandedLinked.remove(key) } else { expandedLinked.insert(key) }
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                Text("\(lq.displayID) · \(String(lq.title.prefix(20)))")
+                                                Image(systemName: isOpen ? "chevron.up" : "chevron.down").font(.system(size: 8.5))
+                                            }
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(isOpen ? DQStyle.accent : DQStyle.ink)
+                                            .padding(.horizontal, 8).padding(.vertical, 3.5)
+                                            .background(isOpen ? DQStyle.soft : DQStyle.surface, in: Capsule())
+                                            .overlay(Capsule().strokeBorder(isOpen ? DQStyle.accent.opacity(0.45) : DQStyle.line, lineWidth: 0.75))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help(lq.title)
+                                    }
+                                }
+                            }
+                            ForEach(linkedQuestions.filter { expandedLinked.contains("\(q.id)|\($0.id)") }) { lq in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack {
+                                        Text("\(lq.displayID) · \(lq.section) · \(lq.topic)")
+                                            .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(DQStyle.accent)
+                                        Spacer()
+                                        Button {
+                                            expandedLinked.remove("\(q.id)|\(lq.id)")
+                                        } label: { Image(systemName: "xmark").font(.system(size: 9.5)).foregroundStyle(DQStyle.secondary) }
+                                        .buttonStyle(.plain)
+                                    }
+                                    Text(lq.title).font(.system(size: 13.5, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                                    InterviewMarkdownView(text: lq.answer.isEmpty ? "答案待补充。" : lq.answer)
+                                }
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 9))
+                                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(DQStyle.line))
+                            }
+                        }
                     }
                     if q.isAlgorithm {
                         if !q.algorithmMetaLabel.isEmpty {

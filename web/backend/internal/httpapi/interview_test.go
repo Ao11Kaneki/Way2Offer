@@ -313,3 +313,70 @@ func TestExternalJDMemorizationWithoutAIProfile(t *testing.T) {
 		t.Fatalf("external JD import failed (%d): %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestCustomMemorizationPromptImportAndStarredPool(t *testing.T) {
+	store, err := storage.New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(store, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.MutateBank(func(bank library.Record) error {
+		bank["projects"] = []any{
+			map[string]any{"id": "proj-a", "name": "OrderFlow", "tech_stack": []any{"Go", "Redis"}, "summary": "高并发订单系统"},
+		}
+		bank["starred_question_ids"] = []any{"BG-001"}
+		bank["questions"] = []any{
+			map[string]any{"id": "P-001", "section": "项目", "project_id": "proj-a", "topic": "库存", "title": "库存防超卖", "answer": "Lua 预扣减"},
+			map[string]any{"id": "BG-001", "section": "八股", "topic": "Redis", "title": "缓存一致性", "answer": "延时双删"},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Starred pool filters to BG-001 only and includes project overview in prompt
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/interview/memorizations/custom/prompt",
+		strings.NewReader(`{"role":"后端","requirement":"结合八股拷打项目","candidatePool":"starred","sections":["项目","八股"],"projectIds":["proj-a"],"experienceIds":[],"maxTotal":10}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "BG-001") || strings.Contains(rec.Body.String(), "[P-001]") || !strings.Contains(rec.Body.String(), "OrderFlow") {
+		t.Fatalf("unexpected custom starred prompt (%d): %s", rec.Code, rec.Body.String())
+	}
+	// Import preserves AI interleaved order (BG-001 before P-001) and persists source_mode=ai_select
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/interview/memorizations/custom/import",
+		strings.NewReader(`{"title":"八股拷打OrderFlow","role":"后端","requirement":"结合八股拷打项目","candidatePool":"all","sections":["项目","八股"],"projectIds":["proj-a"],"experienceIds":[],"maxTotal":10,"rawResponse":"`+"```json\\n{\\\"paper_title\\\":\\\"ignored\\\",\\\"jd_summary\\\":\\\"先八股后项目\\\",\\\"core_requirements\\\":[\\\"Redis 联动\\\"],\\\"selected\\\":[{\\\"id\\\":\\\"BG-001\\\",\\\"score\\\":90,\\\"jd_requirement\\\":\\\"Redis\\\",\\\"reason\\\":\\\"底层铺垫\\\"},{\\\"id\\\":\\\"P-001\\\",\\\"score\\\":75,\\\"jd_requirement\\\":\\\"项目落地\\\",\\\"reason\\\":\\\"项目拷打\\\"}],\\\"gaps\\\":[]}\\n```"+`"}`)))
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, `"source_mode":"ai_select"`) || !strings.Contains(body, `"八股拷打OrderFlow"`) {
+		t.Fatalf("custom import failed (%d): %s", rec.Code, body)
+	}
+	if strings.Index(body, `"BG-001"`) > strings.Index(body, `"P-001"`) {
+		t.Fatalf("expected AI interleaved order BG-001 before P-001, got: %s", body)
+	}
+
+	// AI free-generation combining JD + requirement: prompt carries both, import strips fabricated related_ids and persists source_mode=ai_generate
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/interview/memorizations/custom/prompt",
+		strings.NewReader(`{"generationMode":"generate","company":"字节","role":"后端","jobDescription":"负责高并发交易与缓存架构","requirement":"结合八股拷打OrderFlow","candidatePool":"all","sections":["项目","八股"],"projectIds":["proj-a"],"experienceIds":[],"maxTotal":6}`)))
+	genPromptBody := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(genPromptBody, "负责高并发交易与缓存架构") || !strings.Contains(genPromptBody, "结合八股拷打OrderFlow") || !strings.Contains(genPromptBody, "OrderFlow") || !strings.Contains(genPromptBody, "### ") || strings.Contains(genPromptBody, "摘要:") {
+		t.Fatalf("unexpected ai_generate prompt (%d): %s", rec.Code, genPromptBody)
+	}
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/interview/memorizations/custom/import",
+		strings.NewReader(`{"generationMode":"generate","company":"字节","role":"后端","jobDescription":"负责高并发交易与缓存架构","requirement":"结合八股拷打OrderFlow","candidatePool":"all","sections":["项目","八股"],"projectIds":["proj-a"],"experienceIds":[],"maxTotal":6,"rawResponse":"`+"```json\\n{\\\"paper_title\\\":\\\"OrderFlow联动深挖\\\",\\\"jd_summary\\\":\\\"项目×缓存一致性\\\",\\\"core_requirements\\\":[\\\"高并发扣减\\\"],\\\"questions\\\":[{\\\"title\\\":\\\"OrderFlow库存预扣减下如何兼顾Redis与MySQL缓存一致性？\\\",\\\"topic\\\":\\\"项目×Redis\\\",\\\"section\\\":\\\"综合联动\\\",\\\"answer\\\":\\\"Lua原子扣减配合异步对账。\\\",\\\"followups\\\":[{\\\"q\\\":\\\"Redis宕机怎么兜底？\\\",\\\"a\\\":\\\"降级DB乐观锁。\\\"}],\\\"related_ids\\\":[\\\"P-001\\\",\\\"FAKE-404\\\",\\\"BG-001\\\"],\\\"jd_requirement\\\":\\\"高并发缓存\\\",\\\"reason\\\":\\\"联动项目与八股\\\"}]}\\n```"+`"}`)))
+	genBody := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(genBody, `"source_mode":"ai_generate"`) || !strings.Contains(genBody, `"AI-01"`) || strings.Contains(genBody, "FAKE-404") || !strings.Contains(genBody, `"Redis宕机怎么兜底？"`) {
+		t.Fatalf("ai_generate import failed (%d): %s", rec.Code, genBody)
+	}
+
+	// Reopened external import without JD/requirement, default generationMode=select, smaller maxTotal=1, auto-detects ai_generate and keeps all questions
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/interview/memorizations/custom/import",
+		strings.NewReader(`{"generationMode":"select","role":"后端","sections":[],"projectIds":[],"maxTotal":1,"rawResponse":"\ufeff{\"paper_title\":\"文件直导联动卷\",\"jd_summary\":\"自动识别\",\"core_requirements\":[\"缓存\"],\"questions\":[{\"title\":\"联动题1\",\"topic\":\"Redis\",\"section\":\"综合联动\",\"answer\":\"答案1\",\"related_ids\":[\"BG-001\"]},{\"title\":\"联动题2\",\"topic\":\"库存\",\"section\":\"综合联动\",\"answer\":\"答案2\",\"related_ids\":[\"P-001\"]}],\"gaps\":[]}"}`)))
+	reopenBody := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(reopenBody, `"source_mode":"ai_generate"`) || !strings.Contains(reopenBody, `"AI-01"`) || !strings.Contains(reopenBody, `"AI-02"`) {
+		t.Fatalf("reopened external json import failed (%d): %s", rec.Code, reopenBody)
+	}
+}

@@ -270,18 +270,29 @@ enum InterviewDocuments {
         let when = sittingTime(list.createdAt)
         let banner = InterviewProjectDocs.relatedDocsBanner(for: list.questions, registry: projectDocs)
         let bannerBlock = banner.isEmpty ? "" : "\(banner)\n\n"
-        if list.isJDTargeted {
+        if list.isTargetedPaper {
+            let isGen = list.isAIGenerated
             var meta: [String] = []
-            if !list.jdSummary.isEmpty { meta.append("- 岗位聚焦：\(list.jdSummary)") }
-            if !list.jdRequirements.isEmpty { meta.append("- 核心要求：\(list.jdRequirements.joined(separator: "、"))") }
-            if !list.jdGaps.isEmpty { meta.append("- 知识库未覆盖盲区：\(list.jdGaps.joined(separator: "、"))") }
+            if !list.jdSummary.isEmpty { meta.append("- \(isGen ? "出题主线" : "组卷聚焦")：\(list.jdSummary)") }
+            if !list.jdRequirements.isEmpty { meta.append("- 考察维度：\(list.jdRequirements.joined(separator: "、"))") }
+            if !list.jdGaps.isEmpty { meta.append("- 建议补充：\(list.jdGaps.joined(separator: "、"))") }
             let metaBlock = meta.isEmpty ? "" : meta.joined(separator: "\n") + "\n\n"
-            let notes = list.jdMatches.mapValues { match -> String in
-                let req = match.requirement.isEmpty ? "" : "命中「\(match.requirement)」 · "
-                return "相关性 \(match.score) · \(req)\(match.reason)"
-            }
+            let notes = Dictionary(uniqueKeysWithValues: list.questions.compactMap { q -> (String, String)? in
+                var parts: [String] = []
+                if let match = list.jdMatches[q.id] {
+                    let req = match.requirement.isEmpty ? "" : "命中「\(match.requirement)」 · "
+                    parts.append("契合 \(match.score) · \(req)\(match.reason)")
+                }
+                let rel = q.raw.strings("related_ids")
+                if !rel.isEmpty {
+                    parts.append("联动原题：\(rel.joined(separator: "、"))")
+                }
+                return parts.isEmpty ? nil : (q.id, parts.joined(separator: "｜"))
+            })
+            let prefix = isGen ? "AI 联动试卷" : "AI 精选试卷"
+            let sectionHead = isGen ? "## AI 联动背诵" : "## AI 专项背诵"
             let head = frontmatter(kind: "daily-memorize", date: list.day, answerEdition: "summary-detail-boundary", sittingID: list.id)
-                + "JD 背诵试卷 · \(list.jdTitle) · \(when) · \(list.questions.count) 题\n\n" + metaBlock + bannerBlock + "## JD 专项背诵\n\n"
+                + "\(prefix) · \(list.jdTitle) · \(when) · \(list.questions.count) 题\n\n" + metaBlock + bannerBlock + "\(sectionHead)\n\n"
             return head + cards(list.questions, tag: tag, notes: notes)
         }
         let head = frontmatter(kind: "daily-memorize", date: list.day, answerEdition: "summary-detail-boundary", sittingID: list.id)

@@ -1,7 +1,7 @@
 import { copyText } from './interviewExport'
 import { InterviewSetupModal } from './InterviewSetupModal'
-import { useEffect, useMemo, useState } from 'react'
-import { Check, ChevronRight, Copy, Download, FileText, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Check, ChevronRight, Copy, Download, FileText, FolderOpen, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
 import {
   DQButton,
   DQCard,
@@ -1022,6 +1022,8 @@ function ExternalReceiptImportModal({ onClose }: { onClose: () => void }) {
   const [roundTitle, setRoundTitle] = useState('技术一面')
   const [qCount, setQCount] = useState(8)
   const [rawText, setRawText] = useState('')
+  const [importedFileName, setImportedFileName] = useState('')
+  const receiptFileRef = useRef<HTMLInputElement | null>(null)
   const [parsed, setParsed] = useState<ParsedReceipt | null>(null)
 
   useEffect(() => {
@@ -1140,12 +1142,51 @@ function ExternalReceiptImportModal({ onClose }: { onClose: () => void }) {
 
         <div className="flex flex-col gap-3">
           <div className="flex flex-1 flex-col">
-            <FieldLabel>粘贴外部 AI 的完整复盘报告或 ```way2offer-receipt``` JSON</FieldLabel>
+            <input
+              ref={receiptFileRef}
+              type="file"
+              accept=".json,.txt,.md,application/json,text/plain"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                e.target.value = ''
+                if (!f) return
+                void f.text().then((text) => {
+                  setRawText(text.replace(/^\uFEFF/, ''))
+                  setImportedFileName(f.name)
+                })
+              }}
+            />
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <FieldLabel>粘贴或导入外部 AI 复盘报告 / JSON 回执文件</FieldLabel>
+              <div className="flex items-center gap-1.5">
+                {rawText && (
+                  <DQButton
+                    onClick={() => {
+                      setRawText('')
+                      setImportedFileName('')
+                    }}
+                  >
+                    清空
+                  </DQButton>
+                )}
+                <DQButton onClick={() => receiptFileRef.current?.click()}>
+                  <FolderOpen className="mr-1 inline h-3.5 w-3.5" />
+                  导入文件
+                </DQButton>
+              </div>
+            </div>
+            {importedFileName && (
+              <div className="mb-1 text-[11px] font-medium text-dq-secondary">已读取：{importedFileName}</div>
+            )}
             <DQTextarea
               rows={11}
               value={rawText}
-              onChange={(e) => setRawText(e.target.value)}
-              placeholder="直接粘贴 ChatGPT / Claude / DeepSeek 输出的复盘报告即可自动提取分数、JD 匹配度与逐题薄弱点…"
+              onChange={(e) => {
+                setRawText(e.target.value)
+                setImportedFileName('')
+              }}
+              placeholder="直接粘贴或导入外部 AI 输出的 JSON 回执（.json）、《模拟面试复盘报告》（.md/.txt）即可自动提取分数、JD 匹配度与逐题薄弱点…"
               className="flex-1 font-mono text-[12px]"
             />
           </div>

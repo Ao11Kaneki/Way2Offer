@@ -256,6 +256,54 @@ export const interviewApi = {
     experienceIds: string[]
     maxTotal: number
   }) => req<InterviewOverview>('/api/interview/memorizations/jd/import', 'POST', payload),
+  createCustomMemorization: (payload: {
+    generationMode?: 'select' | 'generate'
+    title?: string
+    jdId?: string
+    company?: string
+    role?: string
+    jobDescription?: string
+    requirement?: string
+    candidatePool?: 'all' | 'memorization' | 'starred'
+    sections: string[]
+    projectIds: string[]
+    experienceIds: string[]
+    maxTotal: number
+  }) => req<InterviewOverview>('/api/interview/memorizations/custom', 'POST', payload),
+  buildCustomExternalPrompt: (payload: {
+    generationMode?: 'select' | 'generate'
+    title?: string
+    jdId?: string
+    company?: string
+    role?: string
+    jobDescription?: string
+    requirement?: string
+    candidatePool?: 'all' | 'memorization' | 'starred'
+    sections: string[]
+    projectIds: string[]
+    experienceIds: string[]
+    maxTotal: number
+  }) =>
+    req<{ prompt: string; candidateCount: number; totalEligibleCount: number; charCount: number }>(
+      '/api/interview/memorizations/custom/prompt',
+      'POST',
+      payload,
+    ),
+  importCustomExternalMemorization: (payload: {
+    rawResponse: string
+    generationMode?: 'select' | 'generate'
+    title?: string
+    jdId?: string
+    company?: string
+    role?: string
+    jobDescription?: string
+    requirement?: string
+    candidatePool?: 'all' | 'memorization' | 'starred'
+    sections: string[]
+    projectIds: string[]
+    experienceIds: string[]
+    maxTotal: number
+  }) => req<InterviewOverview>('/api/interview/memorizations/custom/import', 'POST', payload),
   deleteMemorization: (id: string) =>
     req<InterviewOverview>(`/api/interview/memorizations/${encodeURIComponent(id)}`, 'DELETE'),
 

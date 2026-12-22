@@ -78,6 +78,7 @@ final class InterviewStore: ObservableObject {
     @Published var freeStreamingText = ""
     @Published var freeStreamError: String?
     var freeStreamTask: Task<Void, Never>?
+    var lastTargetedMemorizationDraft: InterviewTargetedDraft?
     var onLibraryMutated: (() -> Void)?
     private var repository: InterviewRepository?
     let preferences: UserDefaults

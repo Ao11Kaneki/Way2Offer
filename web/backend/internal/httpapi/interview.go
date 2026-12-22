@@ -1452,6 +1452,282 @@ func (s *Server) handleImportJDExternalMemorization(w http.ResponseWriter, r *ht
 	s.persistJDMemorization(w, r, bank, req, company, role, jdContent, maxTotal, sel)
 }
 
+type customMemorizationRequest struct {
+	GenerationMode string   `json:"generationMode"`
+	Title          string   `json:"title"`
+	JDID           string   `json:"jdId"`
+	Company        string   `json:"company"`
+	Role           string   `json:"role"`
+	JobDescription string   `json:"jobDescription"`
+	Requirement    string   `json:"requirement"`
+	CandidatePool  string   `json:"candidatePool"`
+	Sections       []string `json:"sections"`
+	ProjectIDs     []string `json:"projectIds"`
+	ExperienceIDs  []string `json:"experienceIds"`
+	MaxTotal       int      `json:"maxTotal"`
+	RawResponse    string   `json:"rawResponse"`
+}
+
+func (s *Server) resolveCustomSelectionInput(req customMemorizationRequest, requireIntent bool) (interview.JDSelectionInput, library.Record, string, string, string, string, string, int, int, error) {
+	bank, err := s.store.LoadBank()
+	if err != nil {
+		return interview.JDSelectionInput{}, nil, "", "", "", "", "", 0, http.StatusInternalServerError, err
+	}
+	cfg, _ := s.store.LoadCoachConfig()
+	title := strings.TrimSpace(req.Title)
+	company := strings.TrimSpace(req.Company)
+	role := strings.TrimSpace(req.Role)
+	jdContent := strings.TrimSpace(req.JobDescription)
+	if req.JDID != "" {
+		jds, _ := s.store.LoadJobDescriptions()
+		for _, j := range jds {
+			if j.ID == req.JDID {
+				if company == "" {
+					company = j.Company
+				}
+				if role == "" {
+					role = j.Role
+				}
+				if jdContent == "" {
+					jdContent = j.Content
+				}
+				break
+			}
+		}
+	}
+	if role == "" {
+		role = cfg.StrFallback("default_role", "后端工程师")
+	}
+	requirement := strings.TrimSpace(req.Requirement)
+	if requireIntent && jdContent == "" && requirement == "" {
+		return interview.JDSelectionInput{}, nil, "", "", "", "", "", 0, http.StatusBadRequest, fmt.Errorf("请至少选择岗位 JD 或填写个性化需求。")
+	}
+	genMode := strings.TrimSpace(req.GenerationMode)
+	if genMode != "generate" {
+		genMode = "select"
+	}
+	if !requireIntent {
+		genMode = interview.DetectJDExternalGenerationMode(req.RawResponse, genMode)
+	}
+	if requireIntent || genMode != "generate" {
+		if len(req.Sections) == 0 {
+			return interview.JDSelectionInput{}, nil, "", "", "", "", "", 0, http.StatusBadRequest, fmt.Errorf("请至少选择一个分区。")
+		}
+		for _, sec := range req.Sections {
+			if sec == "项目" && len(req.ProjectIDs) == 0 {
+				return interview.JDSelectionInput{}, nil, "", "", "", "", "", 0, http.StatusBadRequest, fmt.Errorf("包含项目题时请至少选择一个项目。")
+			}
+			if sec == "实习/正职" && len(req.ExperienceIDs) == 0 && len(bank.Records("experiences")) > 0 {
+				return interview.JDSelectionInput{}, nil, "", "", "", "", "", 0, http.StatusBadRequest, fmt.Errorf("包含实习/正职题时请至少选择一段经历。")
+			}
+		}
+	}
+	maxTotal := req.MaxTotal
+	if maxTotal <= 0 {
+		if genMode == "generate" {
+			maxTotal = 8
+		} else {
+			maxTotal = 20
+		}
+	}
+	selKind := "jd"
+	if requirement != "" {
+		selKind = "custom"
+	}
+	input := interview.JDSelectionInput{
+		Company:           company,
+		Role:              role,
+		JobDescription:    jdContent,
+		CustomRequirement: requirement,
+		Bank:              bank,
+		Sections:          req.Sections,
+		ProjectIDs:        req.ProjectIDs,
+		ExperienceIDs:     req.ExperienceIDs,
+		HasExperiences:    len(req.ExperienceIDs) > 0,
+		MaxCount:          maxTotal,
+		SelectionKind:     selKind,
+		GenerationMode:    genMode,
+		CustomTitle:       title,
+		CandidatePool:     strings.TrimSpace(req.CandidatePool),
+	}
+	return input, bank, title, company, role, jdContent, requirement, maxTotal, http.StatusOK, nil
+}
+
+func (s *Server) persistCustomMemorization(
+	w http.ResponseWriter, r *http.Request,
+	bank library.Record, req customMemorizationRequest,
+	title, company, role, jdContent, requirement string, maxTotal int,
+	sel interview.JDSelectionResult,
+) {
+	loc := clientLocation(r)
+	now := time.Now().In(loc)
+	isGen := len(sel.GeneratedQuestions) > 0 || strings.TrimSpace(req.GenerationMode) == "generate"
+	savedJDID := ""
+	if jdContent != "" {
+		if savedJD, err := s.upsertJobDescription(req.JDID, company, role, jdContent); err == nil {
+			savedJDID = savedJD.ID
+		}
+	}
+	jdLabel := role
+	if company != "" {
+		jdLabel = company + " · " + role
+	}
+	shortTitle := title
+	if shortTitle == "" {
+		shortTitle = strings.TrimSpace(sel.PaperTitle)
+	}
+	if shortTitle == "" && jdContent != "" {
+		shortTitle = jdLabel
+	}
+	if shortTitle == "" {
+		cleaned := strings.ReplaceAll(strings.TrimSpace(requirement), "\n", " ")
+		runes := []rune(cleaned)
+		if len(runes) > 18 {
+			shortTitle = string(runes[:18])
+		} else if len(runes) > 0 {
+			shortTitle = cleaned
+		} else if isGen {
+			shortTitle = "AI 联动试卷"
+		} else {
+			shortTitle = "AI 精选试卷"
+		}
+	}
+	fullTitle := shortTitle
+	if title == "" && strings.TrimSpace(sel.PaperTitle) == "" {
+		if isGen {
+			fullTitle = shortTitle + " · AI 联动试卷"
+		} else {
+			fullTitle = shortTitle + " · AI 精选试卷"
+		}
+	}
+
+	var qSnaps []library.Record
+	if isGen {
+		qSnaps = sel.GeneratedQuestions
+	} else {
+		qMap := map[string]library.Record{}
+		for _, q := range bank.Records("questions") {
+			qMap[q.Str("id")] = q
+		}
+		for _, id := range sel.QuestionIDs {
+			if q, ok := qMap[id]; ok {
+				qSnaps = append(qSnaps, q.Clone())
+			}
+		}
+	}
+	if len(qSnaps) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "未能加载所选题目，请刷新后重试。"})
+		return
+	}
+	matchesObj := map[string]any{}
+	for id, m := range sel.Matches {
+		matchesObj[id] = map[string]any{
+			"score":       float64(m.Score),
+			"requirement": m.Requirement,
+			"reason":      m.Reason,
+		}
+	}
+	sourceMode := "ai_select"
+	if isGen {
+		sourceMode = "ai_generate"
+	}
+	memID := newSessionID("", now)
+	if len(qSnaps) > maxTotal {
+		maxTotal = len(qSnaps)
+	}
+	rec := library.Record{
+		"record_version":  float64(1),
+		"memorization_id": memID,
+		"day":             quota.DayKey(now, loc),
+		"created_at":      now.Format(time.RFC3339Nano),
+		"source_mode":     sourceMode,
+		"title":           fullTitle,
+		"role":            role,
+		"jd_id":           savedJDID,
+		"jd_title":        shortTitle,
+		"jd_summary":      sel.JDSummary,
+		"jd_requirements": toStrAnySlice(sel.CoreRequirements),
+		"jd_gaps":         toStrAnySlice(sel.Gaps),
+		"jd_matches":      matchesObj,
+		"projects":        toStrAnySlice(req.ProjectIDs),
+		"experiences":     toStrAnySlice(req.ExperienceIDs),
+		"sections":        toStrAnySlice(req.Sections),
+		"total":           float64(len(qSnaps)),
+		"max_total":       float64(maxTotal),
+		"candidate_count": float64(sel.CandidateCount),
+		"review_limit":    float64(0),
+		"plan_id":         "",
+		"reviews":         []any{},
+		"questions":       toAnySlice(qSnaps),
+	}
+	if err := s.store.SaveMemorization(memID, rec); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	s.respondInterviewMutated(w, r, map[string]any{"memorizationId": memID})
+}
+
+func (s *Server) handleCreateCustomMemorization(w http.ResponseWriter, r *http.Request) {
+	var req customMemorizationRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	input, bank, title, company, role, jdContent, requirement, maxTotal, status, err := s.resolveCustomSelectionInput(req, true)
+	if err != nil {
+		writeJSON(w, status, map[string]any{"error": err.Error()})
+		return
+	}
+	prof, key, err := s.activeAIProfileAndKey()
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	sel, err := interview.SelectJDQuestions(r.Context(), input, func(ctx context.Context, system, payload string) (string, error) {
+		return ai.Request(ctx, prof, key, system, payload, 2)
+	})
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	s.persistCustomMemorization(w, r, bank, req, title, company, role, jdContent, requirement, maxTotal, sel)
+}
+
+func (s *Server) handleBuildCustomExternalPrompt(w http.ResponseWriter, r *http.Request) {
+	var req customMemorizationRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	input, _, _, _, _, _, _, _, status, err := s.resolveCustomSelectionInput(req, true)
+	if err != nil {
+		writeJSON(w, status, map[string]any{"error": err.Error()})
+		return
+	}
+	built, err := interview.BuildJDExternalPrompt(input)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, built)
+}
+
+func (s *Server) handleImportCustomExternalMemorization(w http.ResponseWriter, r *http.Request) {
+	var req customMemorizationRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	input, bank, title, company, role, jdContent, requirement, maxTotal, status, err := s.resolveCustomSelectionInput(req, false)
+	if err != nil {
+		writeJSON(w, status, map[string]any{"error": err.Error()})
+		return
+	}
+	sel, err := interview.ParseJDExternalResponse(req.RawResponse, input)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	s.persistCustomMemorization(w, r, bank, req, title, company, role, jdContent, requirement, maxTotal, sel)
+}
+
 func (s *Server) handleDeleteMemorization(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.DeleteMemorization(r.PathValue("id")); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})

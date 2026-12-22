@@ -237,8 +237,7 @@ struct InterviewImportGuide: View {
                 Spacer()
                 HStack(spacing: 6) {
                     Text("单批上限").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
-                    Stepper("\(batchSize) 题", value: $batchSize, in: 10...40, step: 5)
-                        .font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                    DQNumberInput(value: $batchSize, in: 10...40, suffix: "题")
                 }
             }
         }

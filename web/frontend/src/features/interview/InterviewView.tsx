@@ -11,7 +11,6 @@ import {
   MessageSquareQuote,
   MessagesSquare,
   Play,
-  Plus,
   RefreshCw,
   Sparkles,
 } from 'lucide-react'
@@ -105,12 +104,19 @@ export function InterviewView() {
       })
     }
     for (const m of overview.memorizations) {
-      const isJD = m.source_mode === 'jd'
+      const sm = m.source_mode ?? ''
+      const isGen = sm === 'ai_generate'
+      const isTargeted = isGen || sm === 'ai_select' || sm === 'jd' || sm === 'custom'
+      const hasJD = Boolean(m.jd_id) || sm === 'jd'
       items.push({
         key: `mem:${m.memorization_id}`,
-        badge: isJD ? 'JD 背诵' : '背诵',
-        title: isJD ? m.jd_title || `${m.role} JD 试卷` : `${m.role} 背诵清单`,
-        meta: isJD ? `${(m.questions ?? []).length} 题 · JD 专项` : `${(m.questions ?? []).length} 题`,
+        badge: isGen ? 'AI 出题' : isTargeted ? 'AI 精选' : '背诵',
+        title: isTargeted ? m.jd_title || m.title || `${m.role} 试卷` : `${m.role} 背诵清单`,
+        meta: isGen
+          ? `${(m.questions ?? []).length} 题 · 联动出题`
+          : isTargeted
+            ? `${(m.questions ?? []).length} 题 · ${hasJD ? 'JD 精选' : '题库精选'}`
+            : `${(m.questions ?? []).length} 题`,
         date: m.day.slice(5, 10),
         sortKey: m.created_at || m.day,
       })
@@ -148,13 +154,21 @@ export function InterviewView() {
         <div className="flex items-center flex-wrap gap-2">
           <QuickNoteEntryButton />
           {mainTab === 'practice' && (
-            <DQButton
-              prominent
-              icon={<Plus className="h-3.5 w-3.5" />}
-              onClick={() => setModal({ kind: 'setup', initialMode: 'interview' })}
-            >
-              新练习
-            </DQButton>
+            <>
+              <DQButton
+                icon={<BookText className="h-3.5 w-3.5" />}
+                onClick={() => setModal({ kind: 'setup', initialMode: 'memorization' })}
+              >
+                直接背诵
+              </DQButton>
+              <DQButton
+                prominent
+                icon={<MessagesSquare className="h-3.5 w-3.5" />}
+                onClick={() => setModal({ kind: 'setup', initialMode: 'interview' })}
+              >
+                知识库面试
+              </DQButton>
+            </>
           )}
           <DQIconButton
             disabled={loading}

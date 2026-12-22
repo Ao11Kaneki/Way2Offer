@@ -246,6 +246,77 @@ private struct DQInputModifier: ViewModifier {
     }
 }
 
+/// Compact direct-typing numeric input replacing Stepper across forms.
+struct DQNumberInput: View {
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    var prefix: String = ""
+    var suffix: String = ""
+    var width: CGFloat = 58
+    @State private var text: String
+    @FocusState private var focused: Bool
+
+    init(value: Binding<Int>, in range: ClosedRange<Int>, prefix: String = "", suffix: String = "", width: CGFloat = 58) {
+        self._value = value
+        self.range = range
+        self.prefix = prefix
+        self.suffix = suffix
+        self.width = width
+        self._text = State(initialValue: String(value.wrappedValue))
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if !prefix.isEmpty {
+                Text(prefix).font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+            }
+            TextField("", text: $text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13, weight: .medium)).monospacedDigit()
+                .multilineTextAlignment(.trailing)
+                .focused($focused)
+                .frame(width: width)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 7))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7)
+                        .stroke(focused ? DQStyle.accent.opacity(0.6) : DQStyle.line, lineWidth: focused ? 1.5 : 1)
+                        .allowsHitTesting(false)
+                )
+                .onChange(of: text) { _, newValue in
+                    let digits = newValue.filter(\.isNumber)
+                    if digits != newValue {
+                        text = digits
+                        return
+                    }
+                    if let parsed = Int(digits) {
+                        let clamped = min(max(parsed, range.lowerBound), range.upperBound)
+                        if value != clamped { value = clamped }
+                    }
+                }
+                .onChange(of: value) { _, newValue in
+                    let currentClamped = Int(text).map { min(max($0, range.lowerBound), range.upperBound) }
+                    if currentClamped != newValue {
+                        text = String(newValue)
+                    }
+                }
+                .onChange(of: focused) { _, isFocused in
+                    if !isFocused { commit() }
+                }
+                .onSubmit { commit() }
+            if !suffix.isEmpty {
+                Text(suffix).font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+            }
+        }
+    }
+
+    private func commit() {
+        let clamped = Int(text).map { min(max($0, range.lowerBound), range.upperBound) } ?? value
+        if value != clamped { value = clamped }
+        text = String(clamped)
+    }
+}
+
 struct FormHeading: View {
     let title: String
     var body: some View {

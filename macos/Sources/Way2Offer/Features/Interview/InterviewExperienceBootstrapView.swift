@@ -281,8 +281,7 @@ struct InterviewExperienceBootstrapSection: View {
                     if options.stage != .docs {
                         HStack(spacing: 6) {
                             Text("目标题量").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
-                            Stepper("\(options.questionCount) 题", value: $options.questionCount, in: 5...30)
-                                .font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                            DQNumberInput(value: $options.questionCount, in: 5...30, suffix: "题")
                         }
                     }
                     Toggle("核对简历防穿帮", isOn: $options.alignResume)

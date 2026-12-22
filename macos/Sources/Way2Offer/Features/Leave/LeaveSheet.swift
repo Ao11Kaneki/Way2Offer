@@ -113,12 +113,8 @@ struct LeaveSheet: View {
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         VStack(alignment: .leading, spacing: 8) {
                             FieldLabel(title: mode == .leave ? store.text("请假天数", "DAYS AWAY") : store.text("休息天数", "REST DAYS"))
-                            HStack(spacing: 6) {
-                                TextField("1", text: $days).dqInput().monospacedDigit()
-                                Stepper("", value: Binding(get: { Int(days) ?? 1 }, set: { days = String(min(max($0, 1), 365)) }),
-                                        in: 1...365).labelsHidden()
-                            }
-                        }.frame(width: 130)
+                            TextField("1", text: $days).dqInput().monospacedDigit()
+                        }.frame(width: 110)
                     }
                     if mode == .leave {
                         VStack(alignment: .leading, spacing: 8) {

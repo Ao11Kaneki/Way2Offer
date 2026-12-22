@@ -1092,8 +1092,8 @@ struct JDMemorizationTests {
         #expect(list.jdGaps == ["Go 并发"])
         #expect(store.jobDescriptions.contains { $0.company == "字节跳动" && $0.role == "后端研发工程师" })
         let exported = try String(contentsOf: #require(store.dailyMemorizationURL()), encoding: .utf8)
-        #expect(exported.contains("JD 背诵试卷"))
-        #expect(exported.contains("相关性 94"))
+        #expect(exported.contains("AI 精选试卷"))
+        #expect(exported.contains("契合 94"))
         #expect(exported.contains("Go 并发"))
     }
 
@@ -1194,6 +1194,90 @@ struct JDMemorizationTests {
         )
         #expect(imported.isJDTargeted)
         #expect(imported.questions.map(\.id) == ["BG2"])
+
+        // Custom requirement memorization: preserves AI interleaved order, supports starred pool, and uses source_mode = custom
+        let bg1Q = try #require(store.questions.first { $0.id == "BG1" })
+        let bg2Q = try #require(store.questions.first { $0.id == "BG2" })
+        try store.toggleStarred(bg2Q)
+        let starredInput = InterviewJDSelectionInput(
+            role: "后端", jobDescription: "围绕已标记题拷打底层原理",
+            projects: store.projects, experiences: store.experiences, questions: store.questions,
+            selectedProjects: ["p1"], selectedSections: ["八股"], maxCount: 10,
+            selectionKind: .custom, allowedQuestionIDs: store.allowedQuestionIDs(for: .starred)
+        )
+        let starredPrompt = try InterviewJDMemorizationSelector.buildExternalPrompt(input: starredInput)
+        #expect(starredPrompt.candidateCount == 1)
+        #expect(starredPrompt.prompt.contains("BG2"))
+        #expect(!starredPrompt.prompt.contains("[BG1]"))
+
+        let customReply = """
+        ```json
+        {"paper_title":"八股拷打专项","jd_summary":"交叉拷打","core_requirements":["缓存","项目联动"],"selected":[{"id":"BG2","score":88,"jd_requirement":"缓存","reason":"先拷打八股"},{"id":"\(bg1Q.id)","score":72,"jd_requirement":"项目联动","reason":"延伸追问"}],"gaps":[]}
+        ```
+        """
+        let customPaper = try store.importExternalCustomMemorization(
+            rawResponse: customReply,
+            role: "后端", requirement: "结合八股拷打项目", pool: .all,
+            projects: ["p1"], sections: ["八股"], maxCount: 10
+        )
+        #expect(customPaper.isCustomTargeted)
+        #expect(!customPaper.isJDTargeted)
+        #expect(customPaper.displayTitle == "八股拷打专项")
+        #expect(customPaper.questions.map(\.id) == ["BG2", "BG1"])
+
+        // AI free-generation mode combining JD + custom requirement: builds linked prompt, strips fabricated related_ids, preserves followups
+        let genInput = InterviewJDSelectionInput(
+            company: "美团", role: "后端", jobDescription: "熟悉高并发缓存与分布式架构",
+            customRequirement: "一道题联动多道八股深挖",
+            projects: store.projects, experiences: store.experiences, questions: store.questions,
+            selectedProjects: ["p1"], selectedSections: ["八股"], maxCount: 6,
+            selectionKind: .custom, generationMode: .aiGenerate
+        )
+        let genPrompt = try InterviewJDMemorizationSelector.buildExternalPrompt(input: genInput)
+        #expect(genPrompt.prompt.contains("熟悉高并发缓存与分布式架构"))
+        #expect(genPrompt.prompt.contains("一道题联动多道八股深挖"))
+        #expect(genPrompt.prompt.contains("### 八股"))
+        #expect(!genPrompt.prompt.contains("摘要:"))
+        let genReply = """
+        ```json
+        {"paper_title":"JD八股联动卷","jd_summary":"综合拷打","core_requirements":["缓存一致性"],"questions":[{"title":"结合高并发场景深挖缓存一致性与底层原理","topic":"八股联动","section":"综合联动","answer":"先分析读写并发冲突，再给兜底方案。","followups":[{"q":"延时双删失败怎么兜底？","a":"订阅 binlog 异步重试。"}],"related_ids":["BG2","FAKE-999","BG1"],"jd_requirement":"高并发缓存","reason":"联动两道核心八股"}]}
+        ```
+        """
+        let genPaper = try store.importExternalTargetedMemorization(
+            generationMode: .aiGenerate, rawResponse: genReply,
+            company: "美团", role: "后端", jobDescription: "熟悉高并发缓存与分布式架构",
+            requirement: "一道题联动多道八股深挖", pool: .all,
+            projects: ["p1"], sections: ["八股"], maxCount: 6
+        )
+        #expect(genPaper.sourceMode == "ai_generate")
+        #expect(genPaper.isAIGenerated)
+        #expect(genPaper.isJDTargeted)
+        #expect(genPaper.questions.map(\.id) == ["AI-01"])
+        #expect(genPaper.questions.first?.raw.strings("related_ids") == ["BG2", "BG1"])
+        #expect(genPaper.questions.first?.followups.count == 1)
+        let genExported = try String(contentsOf: #require(store.dailyMemorizationURL()), encoding: .utf8)
+        #expect(genExported.contains("AI 联动试卷"))
+        #expect(genExported.contains("联动原题：BG2、BG1"))
+
+        // Reopened external import without JD/requirement, with default bankSelect mode & smaller maxCount, auto-detects aiGenerate without truncating
+        let reopenedReply = "\u{FEFF}" + """
+        {"paper_title":"重进导入联动卷","jd_summary":"自动识别","core_requirements":["缓存"],"questions":[{"title":"联动题一","topic":"缓存","section":"综合联动","answer":"回答一","followups":[{"q":"追问一","a":"答案一"}],"related_ids":["BG2"]},{"title":"联动题二","topic":"锁","section":"综合联动","answer":"回答二","followups":[],"related_ids":["BG1"]}],"gaps":[]}
+        """
+        let reopenedPaper = try store.importExternalTargetedMemorization(
+            generationMode: .bankSelect, rawResponse: reopenedReply,
+            role: "后端", jobDescription: "", requirement: "", pool: .all,
+            projects: [], sections: [], maxCount: 1
+        )
+        #expect(reopenedPaper.sourceMode == "ai_generate")
+        #expect(reopenedPaper.displayTitle == "重进导入联动卷")
+        #expect(reopenedPaper.questions.map(\.id) == ["AI-01", "AI-02"])
+
+        // Pure JSON receipt file with UTF-8 BOM parses directly as structuredJSON
+        let bomReceipt = "\u{FEFF}{\"company\":\"字节跳动\",\"role\":\"后端\",\"round\":\"技术一面\",\"overall_score\":86,\"summary\":\"表现稳健\",\"questions\":[{\"title\":\"Redis缓存\",\"score\":85}]}"
+        let parsedReceipt = FreeAIInterviewReceiptParser.parse(from: bomReceipt)
+        #expect(parsedReceipt.format == .structuredJSON)
+        #expect(parsedReceipt.company == "字节跳动")
+        #expect(parsedReceipt.summary?.overallScore == 86)
 
         // Deleting BG2 must preserve personal interview standalone item while clearing its link
         if let bg2 = store.questions.first(where: { $0.id == "BG2" }) {

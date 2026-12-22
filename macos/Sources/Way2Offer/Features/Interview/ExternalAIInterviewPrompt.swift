@@ -473,23 +473,24 @@ extension ExternalAIInterviewPrompt {
         let jsonRole = config.normalizedRole.replacingOccurrences(of: "\"", with: "\\\"")
         let receiptSectionIndex = hasJD ? "5" : "4"
         let receiptJSONExample = """
-        {"company":"\(jsonCompany)","role":"\(jsonRole)","round":"\(config.round.title)","overall_score":82,"jd_match_score":\(hasJD ? "85" : "null"),"hire_recommendation":"推荐","summary":"2句总评","jd_highlights":\(hasJD ? "[\"契合亮点1\"]" : "[]"),"jd_gaps":\(hasJD ? "[\"能力缺口1\"]" : "[]"),"questions":[{"title":"大点标题（如 项目名：核心机制）","topic":"\(firstTopic)","score":80,"asked_question":"面试官实际提出的主问题","follow_ups":["追问1","追问2"],"follow_up_answers":[{"question":"追问1","answer":"追问1可直接背诵的标准答案（2-4句）"},{"question":"追问2","answer":"追问2可直接背诵的标准答案（2-4句）"}],"covered":["候选人答到的点1"],"missed":["答错或遗漏的点1"],"reference_answer":"主问题可直接背诵的标准答案（3-6句）","feedback":"1-2句简评"}]}
+        {"company":"\(jsonCompany)","role":"\(jsonRole)","round":"\(config.round.title)","overall_score":82,"jd_match_score":\(hasJD ? "85" : "null"),"hire_recommendation":"推荐","summary":"2句总评","jd_highlights":\(hasJD ? "[\"契合亮点1\"]" : "[]"),"jd_gaps":\(hasJD ? "[\"能力缺口1\"]" : "[]"),"questions":[{"title":"大点标题（如 项目名：核心机制）","topic":"\(firstTopic)","score":80,"asked_question":"面试官实际提出的主问题","follow_ups":["追问1","追问2"],"follow_up_answers":[{"question":"追问1","answer":"追问1第一人称口述直答（2-4句，紧扣追问自然接话，忌大纲体）"},{"question":"追问2","answer":"追问2第一人称口述直答（2-4句，紧扣追问自然接话，忌大纲体）"}],"covered":["候选人答到的点1"],"missed":["答错或遗漏的点1"],"reference_answer":"主问题第一人称口述直答（紧扣原问，自然连贯可直接说给面试官听，忌模板分节与百科堆砌）","feedback":"1-2句简评"}]}
         """
         let receiptBlock = """
-        \(receiptSectionIndex). **导入回执（必填，附在报告最末尾）**：单独输出一个 `way2offer-receipt` 合法 JSON 代码块，便于一键导入 Way2Offer 复盘（`score` 统一 0–100 整数，无内容填 `null` 或 `[]`，每条追问都必须在 `follow_up_answers` 给出对应标准答案，无需额外重复输出薄弱题清单）：
+        \(receiptSectionIndex). **导入回执（必填，附在报告最末尾）**：单独输出一个 `way2offer-receipt` 合法 JSON 代码块，便于一键导入 Way2Offer 复盘（`score` 统一 0–100 整数，无内容填 `null` 或 `[]`，每条追问都必须在 `follow_up_answers` 给出对应口述版标准答案，无需额外重复输出薄弱题清单）：
         ```way2offer-receipt
         \(receiptJSONExample)
         ```
         """
+        let answerStyleHint = "所有主问题与追问的标准答案都必须采用「面试现场第一人称口述直答风」——紧扣本场原问直接开口回答，把结论、项目做法、底层原理与权衡自然串成连贯口语短段，上场可直接说出口；严禁写成「一、二、三」模板大纲、分栏条列或生硬拼接的百科笔记"
         let jdReportSection = hasJD ? """
         2. **人岗匹配度评估（对照岗位 JD）**：
            - `JD 契合亮点：` 列出 1–3 条简历与回答高度契合 JD 要求的核心优势（用顿号或分号分隔）。
            - `JD 能力缺口：` 列出 1–3 条 JD 明确要求但候选人尚未覆盖或回答薄弱的关键项（用顿号或分号分隔）。
-        3. **逐题复盘**：每道主问题按「大点标题 + 得分（0–100）→ 面试官主问题与追问 → 答到的点 → 答错与遗漏点 → 主问题标准答案（3–6 句可直接背诵）→ 每条追问的标准答案（每条追问 2–4 句可直接背诵）」清晰列出，不再在文末单独重复罗列薄弱题清单。
+        3. **逐题复盘**：每道主问题按「大点标题 + 得分（0–100）→ 面试官主问题与追问 → 答到的点 → 答错与遗漏点 → 主问题标准答案（3–6 句口述直答）→ 每条追问的标准答案（每条 2–4 句口述直答）」清晰列出，不再在文末单独重复罗列薄弱题清单。\(answerStyleHint)。
         4. **Top 3 薄弱点与补强建议**：按优先级给出具体可执行的补强动作。
         \(receiptBlock)
         """ : """
-        2. **逐题复盘**：每道主问题按「大点标题 + 得分（0–100）→ 面试官主问题与追问 → 答到的点 → 答错与遗漏点 → 主问题标准答案（3–6 句可直接背诵）→ 每条追问的标准答案（每条追问 2–4 句可直接背诵）」清晰列出，不再在文末单独重复罗列薄弱题清单。
+        2. **逐题复盘**：每道主问题按「大点标题 + 得分（0–100）→ 面试官主问题与追问 → 答到的点 → 答错与遗漏点 → 主问题标准答案（3–6 句口述直答）→ 每条追问的标准答案（每条 2–4 句口述直答）」清晰列出，不再在文末单独重复罗列薄弱题清单。\(answerStyleHint)。
         3. **Top 3 薄弱点与补强建议**：按优先级给出具体可执行的补强动作。
         \(receiptBlock)
         """

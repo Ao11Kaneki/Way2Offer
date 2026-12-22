@@ -2518,14 +2518,14 @@ private enum InterviewHistoryItem: Identifiable {
         switch self {
         case .session: "知识库"
         case .freeSession(let session): session.effectiveSource.shortTag
-        case .memorization(let list): list.isJDTargeted ? "JD 背诵" : "背诵"
+        case .memorization(let list): list.modeBadge
         }
     }
     var title: String {
         switch self {
         case .session(let session): session.role
         case .freeSession(let session): session.displayTitle
-        case .memorization(let list): list.isJDTargeted ? list.jdTitle : "直接背诵"
+        case .memorization(let list): list.isTargetedPaper ? list.jdTitle : "直接背诵"
         }
     }
     var subtitle: String {
@@ -2537,7 +2537,7 @@ private enum InterviewHistoryItem: Identifiable {
         case .freeSession(let session):
             return session.compactMetricsSubtitle
         case .memorization(let list):
-            return list.isJDTargeted ? "\(list.questions.count) 题 · JD 专项" : "\(list.questions.count) 题"
+            return list.modeDetailSuffix.isEmpty ? "\(list.questions.count) 题" : "\(list.questions.count) 题 · \(list.modeDetailSuffix)"
         }
     }
 }
