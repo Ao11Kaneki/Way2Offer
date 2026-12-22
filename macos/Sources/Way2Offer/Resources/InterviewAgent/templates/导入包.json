@@ -1,8 +1,13 @@
 {
   "workflow_version": 2,
   "source": {
-    "name": "日期 公司 轮次",
-    "raw_text": "清理敏感信息后的完整面经原文"
+    "name": "YYYY-MM-DD 公司 轮次",
+    "company": "公司名（匿名/未知写「未知」或「某小厂」）",
+    "interview_date": "YYYY-MM-DD",
+    "role": "后端开发",
+    "round": "一面",
+    "kind": "interview",
+    "raw_text": "清理敏感信息后的完整纯文本面经原文（如来源为截图，须逐字完整转写含原回答）"
   },
   "coverage": [
     {

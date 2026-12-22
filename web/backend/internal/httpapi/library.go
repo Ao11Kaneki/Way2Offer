@@ -270,6 +270,15 @@ func (s *Server) handleDeleteQuestion(w http.ResponseWriter, r *http.Request) {
 		bank["questions"] = toAnySlice(questions)
 		memo := slices.DeleteFunc(bank.Strings("memorization_bank_ids"), func(x string) bool { return x == id })
 		bank["memorization_bank_ids"] = toStrAnySlice(memo)
+		pinned := slices.DeleteFunc(bank.Strings("pinned_question_ids"), func(x string) bool { return x == id })
+		bank["pinned_question_ids"] = toStrAnySlice(pinned)
+		if qo, ok := bank["question_order"].(map[string]any); ok {
+			for k := range qo {
+				filtered := slices.DeleteFunc(library.Record(qo).Strings(k), func(x string) bool { return x == id })
+				qo[k] = toStrAnySlice(filtered)
+			}
+			bank["question_order"] = qo
+		}
 		return nil
 	})
 	if err != nil {
@@ -314,14 +323,26 @@ func (s *Server) handleToggleMemorization(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleUpdateOrder(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		GroupOrder    *[]string           `json:"groupOrder"`
-		QuestionOrder map[string][]string `json:"questionOrder"`
-		ResetGroup    string              `json:"resetGroup"`
+		GroupOrder        *[]string           `json:"groupOrder"`
+		QuestionOrder     map[string][]string `json:"questionOrder"`
+		ResetGroup        string              `json:"resetGroup"`
+		PinnedQuestionIDs *[]string           `json:"pinnedQuestionIds"`
+		TogglePin         *struct {
+			ID     string `json:"id"`
+			Pinned bool   `json:"pinned"`
+		} `json:"togglePin"`
+		ReorderPinned []string `json:"reorderPinned"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
 	}
 	_, err := s.store.MutateBank(func(bank library.Record) error {
+		knownIDs := map[string]bool{}
+		for _, q := range bank.Records("questions") {
+			if qid := q.Str("id"); qid != "" {
+				knownIDs[qid] = true
+			}
+		}
 		if req.GroupOrder != nil {
 			bank["group_order"] = toStrAnySlice(*req.GroupOrder)
 		}
@@ -340,6 +361,43 @@ func (s *Server) handleUpdateOrder(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		bank["question_order"] = qo
+
+		if req.PinnedQuestionIDs != nil {
+			cleaned := make([]string, 0, len(*req.PinnedQuestionIDs))
+			seen := map[string]bool{}
+			for _, id := range *req.PinnedQuestionIDs {
+				if id != "" && knownIDs[id] && !seen[id] {
+					seen[id] = true
+					cleaned = append(cleaned, id)
+				}
+			}
+			bank["pinned_question_ids"] = toStrAnySlice(cleaned)
+		}
+		if req.TogglePin != nil && req.TogglePin.ID != "" {
+			id := req.TogglePin.ID
+			cur := slices.DeleteFunc(append([]string(nil), bank.Strings("pinned_question_ids")...), func(x string) bool {
+				return x == id || !knownIDs[x]
+			})
+			if req.TogglePin.Pinned {
+				if !knownIDs[id] {
+					return errMsg("题目不存在")
+				}
+				cur = append([]string{id}, cur...)
+			}
+			bank["pinned_question_ids"] = toStrAnySlice(cur)
+		}
+		if len(req.ReorderPinned) > 0 {
+			cur := slices.DeleteFunc(append([]string(nil), bank.Strings("pinned_question_ids")...), func(x string) bool {
+				return !knownIDs[x]
+			})
+			validSubset := make([]string, 0, len(req.ReorderPinned))
+			for _, id := range req.ReorderPinned {
+				if knownIDs[id] {
+					validSubset = append(validSubset, id)
+				}
+			}
+			bank["pinned_question_ids"] = toStrAnySlice(library.ReorderSubset(validSubset, cur))
+		}
 		return nil
 	})
 	if err != nil {
@@ -565,6 +623,8 @@ func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Re
 		Round               string           `json:"round"`
 		Date                string           `json:"date"`
 		Result              string           `json:"result"`
+		JDID                *string          `json:"jdId"`
+		PreviousInterviewID *string          `json:"previousInterviewId"`
 		Notes               string           `json:"notes"`
 		RawText             string           `json:"rawText"`
 		ProjectReviewStatus string           `json:"projectReviewStatus"`
@@ -596,6 +656,25 @@ func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Re
 						rec["date"] = strings.TrimSpace(req.Date)
 						rec["result"] = result
 						rec["notes"] = req.Notes
+					}
+					if req.JDID != nil {
+						rec["jd_id"] = strings.TrimSpace(*req.JDID)
+					}
+					if req.PreviousInterviewID != nil {
+						prevID := strings.TrimSpace(*req.PreviousInterviewID)
+						if prevID != "" {
+							parent := findPersonalInterviewByID(list, prevID)
+							if parent == nil {
+								return errMsg("所选上一轮面试不存在")
+							}
+							if personalInterviewWouldCycle(list, rec.Str("id"), prevID) {
+								return errMsg("不能形成循环串联，请选择更早的面试轮次")
+							}
+							if req.JDID == nil && strings.TrimSpace(rec.Str("jd_id")) == "" && strings.TrimSpace(parent.Str("jd_id")) != "" {
+								rec["jd_id"] = strings.TrimSpace(parent.Str("jd_id"))
+							}
+						}
+						rec["previous_interview_id"] = prevID
 					}
 					if req.RawText != "" {
 						rec["raw_text"] = req.RawText
@@ -634,6 +713,23 @@ func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Re
 		if req.ProjectReviewStatus == "pending" {
 			reviewStatus = "pending"
 		}
+		jdID := ""
+		if req.JDID != nil {
+			jdID = strings.TrimSpace(*req.JDID)
+		}
+		prevID := ""
+		if req.PreviousInterviewID != nil {
+			prevID = strings.TrimSpace(*req.PreviousInterviewID)
+			if prevID != "" {
+				parent := findPersonalInterviewByID(list, prevID)
+				if parent == nil {
+					return errMsg("所选上一轮面试不存在")
+				}
+				if jdID == "" && strings.TrimSpace(parent.Str("jd_id")) != "" {
+					jdID = strings.TrimSpace(parent.Str("jd_id"))
+				}
+			}
+		}
 		savedID = "PI-" + strings.ToLower(quota.NewUUID()[:8])
 		newRec := library.Record{
 			"id":                    savedID,
@@ -643,6 +739,8 @@ func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Re
 			"round":                 round,
 			"date":                  strings.TrimSpace(req.Date),
 			"result":                result,
+			"jd_id":                 jdID,
+			"previous_interview_id": prevID,
 			"project_ids":           toStrAnySlice(allProj),
 			"experience_ids":        toStrAnySlice(allExp),
 			"project_review_status": reviewStatus,
@@ -673,14 +771,24 @@ func (s *Server) handleDeletePersonalInterview(w http.ResponseWriter, r *http.Re
 	id := r.PathValue("id")
 	_, err := s.store.MutateBank(func(bank library.Record) error {
 		list := bank.Records("personal_interviews")
-		var sourceName string
+		var sourceName, deletedID, deletedParentID string
 		next := make([]library.Record, 0, len(list))
 		for _, rec := range list {
 			if rec.Str("id") == id || rec.Str("source_name") == id {
 				sourceName = rec.StrFallback("source_name", rec.Str("name"))
+				deletedID = rec.Str("id")
+				deletedParentID = strings.TrimSpace(rec.Str("previous_interview_id"))
 				continue
 			}
 			next = append(next, rec)
+		}
+		if deletedID != "" {
+			for i, rec := range next {
+				if strings.TrimSpace(rec.Str("previous_interview_id")) == deletedID {
+					rec["previous_interview_id"] = deletedParentID
+					next[i] = rec
+				}
+			}
 		}
 		bank["personal_interviews"] = toAnySlice(next)
 		if sourceName != "" {
@@ -693,4 +801,40 @@ func (s *Server) handleDeletePersonalInterview(w http.ResponseWriter, r *http.Re
 		return
 	}
 	s.respondLibrary(w)
+}
+
+func findPersonalInterviewByID(list []library.Record, id string) library.Record {
+	for _, rec := range list {
+		if rec.Str("id") == id {
+			return rec
+		}
+	}
+	return nil
+}
+
+func personalInterviewWouldCycle(list []library.Record, selfID, prevID string) bool {
+	if prevID == "" {
+		return false
+	}
+	if prevID == selfID {
+		return true
+	}
+	byID := make(map[string]library.Record, len(list))
+	for _, rec := range list {
+		byID[rec.Str("id")] = rec
+	}
+	visited := map[string]bool{selfID: true}
+	cursor := prevID
+	for cursor != "" {
+		if visited[cursor] {
+			return true
+		}
+		visited[cursor] = true
+		rec, ok := byID[cursor]
+		if !ok {
+			break
+		}
+		cursor = strings.TrimSpace(rec.Str("previous_interview_id"))
+	}
+	return false
 }

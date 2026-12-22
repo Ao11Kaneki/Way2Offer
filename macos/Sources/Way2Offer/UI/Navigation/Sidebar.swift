@@ -1,9 +1,13 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct Sidebar: View {
     @EnvironmentObject private var store: QuotaStore
     @EnvironmentObject private var noteStore: QuickNoteStore
     @State private var pendingDelete: TaskCategory?
+    @State private var draggingCategoryID: String?
+    @State private var draggingCategorySection: String?
+    @State private var dropTargetCategoryID: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(spacing: 5) {
@@ -36,10 +40,26 @@ struct Sidebar: View {
                     .accessibilityLabel(store.text("新建集合", "New collection"))
             }.padding(.trailing, 14).padding(.top, 24).padding(.bottom, 7)
             ScrollView {
+                let categoryIDs = store.categories.map { $0.id.uuidString }
+                let canDragCategories = store.categories.count > 1
                 VStack(spacing: 2) {
                     ForEach(store.categories) { category in
+                        let idStr = category.id.uuidString
                         SidebarItem(title: category.name, icon: "folder", route: .category(category.id),
-                                    count: store.tasks.filter { $0.categoryID == category.id && $0.isLearningActive }.count)
+                                    count: store.tasks.filter { $0.categoryID == category.id && $0.isLearningActive }.count,
+                                    useTapGesture: canDragCategories)
+                        .dragReorderable(
+                            enabled: canDragCategories,
+                            id: idStr,
+                            section: "sidebar-categories",
+                            orderedIDs: categoryIDs,
+                            draggingID: $draggingCategoryID,
+                            draggingSection: $draggingCategorySection,
+                            dropTargetID: $dropTargetCategoryID
+                        ) { nextIDs in
+                            let uuids = nextIDs.compactMap(UUID.init(uuidString:))
+                            _ = store.reorderCategories(uuids)
+                        }
                         .contextMenu {
                             Button { store.sheet = .renameCategory(category.id) } label: {
                                 Label(store.text("重命名", "Rename"), systemImage: "pencil")
@@ -102,26 +122,36 @@ private struct SidebarItem: View {
     let route: Route
     var count: Int? = nil
     var shortcutHelp: String? = nil
+    var useTapGesture: Bool = false
     @State private var hovering = false
     private var selected: Bool { store.route == route }
+    private var rowBody: some View {
+        HStack(spacing: 10) {
+            Image(systemName: selected && icon != "slider.horizontal.3" && icon != "scope" && icon != "note.text" ? "\(icon).fill" : icon)
+                .font(.system(size: 14, weight: .regular)).frame(width: 19)
+            Text(title).font(.system(size: 13, weight: selected ? .medium : .regular)).lineLimit(1)
+            Spacer(minLength: 0)
+            if let count, count > 0 {
+                Text("\(count)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(Capsule().fill(selected ? DQStyle.accent.opacity(0.14) : DQStyle.line))
+                    .contentTransition(.numericText())
+            }
+        }.padding(.horizontal, 11).padding(.vertical, 8)
+            .foregroundStyle(selected ? DQStyle.accent : DQStyle.ink)
+            .background(RoundedRectangle(cornerRadius: 8).fill(selected ? DQStyle.soft : (hovering ? DQStyle.hover : .clear)))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+    }
     var body: some View {
-        Button { store.route = route } label: {
-            HStack(spacing: 10) {
-                Image(systemName: selected && icon != "slider.horizontal.3" && icon != "scope" && icon != "note.text" ? "\(icon).fill" : icon)
-                    .font(.system(size: 14, weight: .regular)).frame(width: 19)
-                Text(title).font(.system(size: 13, weight: selected ? .medium : .regular)).lineLimit(1)
-                Spacer(minLength: 0)
-                if let count, count > 0 {
-                    Text("\(count)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
-                        .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(Capsule().fill(selected ? DQStyle.accent.opacity(0.14) : DQStyle.line))
-                        .contentTransition(.numericText())
-                }
-            }.padding(.horizontal, 11).padding(.vertical, 8)
-                .foregroundStyle(selected ? DQStyle.accent : DQStyle.ink)
-                .background(RoundedRectangle(cornerRadius: 8).fill(selected ? DQStyle.soft : (hovering ? DQStyle.hover : .clear)))
-                .contentShape(RoundedRectangle(cornerRadius: 8))
-        }.buttonStyle(.plain).padding(.horizontal, 10)
+        Group {
+            if useTapGesture {
+                rowBody
+                    .onTapGesture { store.route = route }
+                    .accessibilityAddTraits(.isButton)
+            } else {
+                Button { store.route = route } label: { rowBody }.buttonStyle(.plain)
+            }
+        }.padding(.horizontal, 10)
             .onHover { hovering = $0 }
             .animation(.easeOut(duration: 0.12), value: hovering)
             .animation(.easeOut(duration: 0.12), value: selected)

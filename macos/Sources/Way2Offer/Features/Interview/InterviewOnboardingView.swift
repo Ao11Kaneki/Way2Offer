@@ -141,11 +141,11 @@ struct InterviewProjectRegistrationSheet: View {
                 TextField("例如：OrderFlow / 个人微服务项目", text: $name).dqInput()
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("题号前缀（大写字母/数字，如 OF、MP）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                Text("题号前缀").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                 TextField("例如：OF", text: $prefix).dqInput()
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("本地源码目录（可选）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                Text("本地源码目录").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                 HStack(spacing: 8) {
                     TextField("/path/to/your/project", text: $sourceRoot).dqInput()
                     Button("选择目录…") { chooseSourceFolder() }.buttonStyle(DQButtonStyle())
@@ -153,7 +153,7 @@ struct InterviewProjectRegistrationSheet: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("项目学习文档（可选，Markdown）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                    Text("项目学习文档").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                     Spacer()
                     DQSegmented(selection: $docMode, options: [(.linked, "关联源文件"), (.copied, "复制到资料库")])
                 }
@@ -317,7 +317,7 @@ struct InterviewAgentWorkspaceSheet: View {
                         knowledgeBankSection
                     }
                     skillsSection
-                }.padding(1)
+                }.padding(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 6))
             }
 
             HStack {
@@ -440,7 +440,7 @@ struct InterviewAgentWorkspaceSheet: View {
             TextField(
                 knowledgeMode == .optimizeAndLinkProjects
                     ? "补充联动重点，或单独点名需重写的题号（如：BG-012 仍需补充细节；重点联动线程池、Kafka）"
-                    : "补充联动或出题重点（可选，如：线程池参数配置、Kafka 分区与防堆积、Redis 缓存）",
+                    : "例如：线程池参数配置、Kafka 分区与防堆积、Redis 缓存",
                 text: $knowledgeFocus
             )
             .dqInput()
@@ -580,7 +580,7 @@ struct InterviewAgentWorkspaceSheet: View {
                 Spacer()
             }
 
-            TextField("补充考察重点（可选，如：重点梳理 Agent 调度与容错恢复）", text: $bootstrapOptions.extraFocus)
+            TextField("例如：重点梳理 Agent 调度与容错恢复", text: $bootstrapOptions.extraFocus)
                 .dqInput()
 
             HStack(spacing: 10) {

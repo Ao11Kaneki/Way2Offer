@@ -34,6 +34,49 @@ enum InterviewBankCatalog {
         guard let value = bank["question_order"] else { return [:] }
         return value.object.mapValues { $0.list.map(\.text) }
     }
+    static func pinnedQuestionIDs(in bank: InterviewRecord) -> [String] {
+        var seen = Set<String>()
+        return bank.strings("pinned_question_ids").filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+    static func reorderSubset(_ orderedSubset: [String], in fullOrder: [String]) -> [String] {
+        var seen = Set<String>()
+        let deduped = orderedSubset.filter { !$0.isEmpty && seen.insert($0).inserted }
+        guard !deduped.isEmpty else { return fullOrder }
+        let subsetSet = Set(deduped)
+        var result: [String] = []
+        result.reserveCapacity(max(fullOrder.count, deduped.count))
+        var nextIdx = 0
+        for id in fullOrder {
+            if subsetSet.contains(id) {
+                if nextIdx < deduped.count {
+                    result.append(deduped[nextIdx])
+                    nextIdx += 1
+                }
+            } else {
+                result.append(id)
+            }
+        }
+        while nextIdx < deduped.count {
+            result.append(deduped[nextIdx])
+            nextIdx += 1
+        }
+        return result
+    }
+    static func applyingPinnedOrder(_ questions: [InterviewQuestion], pinnedIDs: [String]) -> [InterviewQuestion] {
+        guard !pinnedIDs.isEmpty, questions.count > 1 else { return questions }
+        let byID = Dictionary(uniqueKeysWithValues: questions.map { ($0.id, $0) })
+        var placed = Set<String>()
+        var result: [InterviewQuestion] = []
+        result.reserveCapacity(questions.count)
+        for id in pinnedIDs where placed.insert(id).inserted {
+            if let q = byID[id] { result.append(q) }
+        }
+        guard !result.isEmpty else { return questions }
+        for q in questions where !placed.contains(q.id) {
+            result.append(q)
+        }
+        return result
+    }
     static func topicKey(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
     static func validTopicName(_ value: String) -> Bool {
         !value.isEmpty && value == value.trimmingCharacters(in: .whitespacesAndNewlines) &&
@@ -97,7 +140,7 @@ enum InterviewBankCatalog {
             return $0.title == $1.title ? $0.id < $1.id : $0.title < $1.title
         }
     }
-    static func ranked(_ questions: [InterviewQuestion], customOrder: [String] = []) -> [InterviewQuestion] {
+    static func ranked(_ questions: [InterviewQuestion], customOrder: [String] = [], pinnedIDs: [String] = []) -> [InterviewQuestion] {
         let frequencyOrder = questions.sorted { a, b in
             if a.isAlgorithm && b.isAlgorithm {
                 let left = a.codetopRank ?? Int.max, right = b.codetopRank ?? Int.max
@@ -138,18 +181,23 @@ enum InterviewBankCatalog {
             offsets[key] = offset + 1
             return rows[offset]
         }
-        guard !customOrder.isEmpty else { return defaultRanked }
-        let byID = Dictionary(uniqueKeysWithValues: defaultRanked.map { ($0.id, $0) })
-        var placed = Set<String>()
-        var result: [InterviewQuestion] = []
-        result.reserveCapacity(defaultRanked.count)
-        for id in customOrder where placed.insert(id).inserted {
-            if let q = byID[id] { result.append(q) }
+        let customRanked: [InterviewQuestion]
+        if customOrder.isEmpty {
+            customRanked = defaultRanked
+        } else {
+            let byID = Dictionary(uniqueKeysWithValues: defaultRanked.map { ($0.id, $0) })
+            var placed = Set<String>()
+            var result: [InterviewQuestion] = []
+            result.reserveCapacity(defaultRanked.count)
+            for id in customOrder where placed.insert(id).inserted {
+                if let q = byID[id] { result.append(q) }
+            }
+            for q in defaultRanked where !placed.contains(q.id) {
+                result.append(q)
+            }
+            customRanked = result
         }
-        for q in defaultRanked where !placed.contains(q.id) {
-            result.append(q)
-        }
-        return result
+        return applyingPinnedOrder(customRanked, pinnedIDs: pinnedIDs)
     }
     static func orderingDescription(_ questions: [InterviewQuestion]) -> String {
         if !questions.isEmpty && questions.allSatisfy(\.isAlgorithm) {
@@ -280,6 +328,7 @@ enum InterviewBankExport {
         personalInterviews: [PersonalInterview] = [],
         groupOrder: [String] = [],
         questionOrder: [String: [String]] = [:],
+        pinnedQuestionIDs: [String] = [],
         enabledSections: Set<InterviewSyncSection>? = nil
     ) -> [String: String] {
         let allGroups = InterviewBankCatalog.groups(questions, projects: projects, experiences: experiences, catalog: catalog, groupOrder: groupOrder)
@@ -310,7 +359,7 @@ enum InterviewBankExport {
             var index = InterviewDocuments.frontmatter(kind: "bank-index") + "# \(directory.dropFirst(3))\n\n共 \(pool.count) 题。\(InterviewBankCatalog.orderingDescription(pool))\n\n"
             if pool.isEmpty { index += directory == memorizationDirectory ? "请在 Way2Offer 资料库中选择单题或整个大类加入背诵题库。\n" : "此题库暂无题目。\n" }
             for group in visibleGroups {
-                let rows = InterviewBankCatalog.ranked(grouped[group]!, customOrder: questionOrder[group.id] ?? [])
+                let rows = InterviewBankCatalog.ranked(grouped[group]!, customOrder: questionOrder[group.id] ?? [], pinnedIDs: pinnedQuestionIDs)
                 let groupFolder = folderName(for: group, in: visibleGroups)
                 if directory == memorizationDirectory {
                     let notes = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.isAlgorithm ? $0.algorithmMetaLabel : $0.frequencyLabel) })
@@ -598,6 +647,249 @@ enum InterviewBankExport {
                 try fm.moveItem(at: file, to: archive)
             }
             if directory != projectsDirectory, (try? fm.contentsOfDirectory(atPath: folder.path))?.isEmpty == true { try fm.removeItem(at: folder) }
+        }
+    }
+}
+
+struct InterviewCompanyFamily: Hashable, Identifiable, Sendable {
+    var id: String { name }
+    let name: String
+    let queryAliases: [String]
+    let keywords: [String]
+    let relatedSummary: String
+}
+
+struct InterviewCompanyOption: Hashable, Identifiable, Sendable {
+    var id: String { name }
+    let name: String
+    let questionCount: Int
+    let sourceCount: Int
+    let relatedSummary: String
+}
+
+struct InterviewCompanyQueryResolution: Hashable, Sendable {
+    let rawQuery: String
+    let displayName: String
+    let family: InterviewCompanyFamily?
+    let parentFamily: InterviewCompanyFamily?
+    let keywords: [String]
+}
+
+struct InterviewCompanyQuestionMatch: Identifiable, Sendable {
+    var id: String { question.id }
+    let question: InterviewQuestion
+    let matchedSources: [String]
+    let matchedPersonalCount: Int
+    var companySeenCount: Int { matchedSources.count }
+}
+
+struct InterviewCompanyQueryResult: Sendable {
+    let resolution: InterviewCompanyQueryResolution
+    let matches: [InterviewCompanyQuestionMatch]
+    let uniqueSourceCount: Int
+}
+
+enum InterviewCompanyCatalog {
+    static let families: [InterviewCompanyFamily] = [
+        .init(name: "腾讯", queryAliases: ["腾讯", "tencent"],
+              keywords: ["腾讯", "腾娱", "天美", "光子", "微信", "微众", "阅文", "tencent", "tme", "wxg", "ieg", "cdg", "csig", "teg", "pcg", "qq"],
+              relatedSummary: "腾娱/IEG、TME/腾讯音乐、WXG/微信、腾讯云智、天美、CDG/CSIG/TEG 等"),
+        .init(name: "字节跳动", queryAliases: ["字节跳动", "字节", "bytedance"],
+              keywords: ["字节", "bytedance", "tiktok", "抖音", "飞书", "今日头条", "头条", "番茄小说", "火山引擎", "懂车帝", "剪映", "小荷健康", "扣子", "豆包", "lark"],
+              relatedSummary: "字节、TikTok、抖音、飞书、番茄小说、火山引擎、小荷健康等"),
+        .init(name: "阿里巴巴", queryAliases: ["阿里巴巴", "阿里", "alibaba"],
+              keywords: ["阿里", "alibaba", "淘天", "淘宝", "天猫", "高德", "饿了么", "钉钉", "菜鸟", "夸克", "盒马", "优酷", "灵犀互娱", "飞猪", "闲鱼", "达摩院", "平头哥", "lazada"],
+              relatedSummary: "淘天/淘宝天猫、阿里云、高德、饿了么、钉钉、菜鸟、夸克等"),
+        .init(name: "蚂蚁集团", queryAliases: ["蚂蚁集团", "蚂蚁", "支付宝", "antgroup"],
+              keywords: ["蚂蚁", "支付宝", "antgroup", "oceanbase"],
+              relatedSummary: "蚂蚁、支付宝、OceanBase 等"),
+        .init(name: "美团", queryAliases: ["美团", "meituan"], keywords: ["美团", "大众点评", "meituan"], relatedSummary: "美团、大众点评等"),
+        .init(name: "百度", queryAliases: ["百度", "baidu"], keywords: ["百度", "baidu"], relatedSummary: ""),
+        .init(name: "京东", queryAliases: ["京东"], keywords: ["京东", "jdy"], relatedSummary: "京东、京东云、京东科技、JDY 等"),
+        .init(name: "快手", queryAliases: ["快手", "kuaishou"], keywords: ["快手", "kuaishou"], relatedSummary: ""),
+        .init(name: "拼多多", queryAliases: ["拼多多", "pdd", "temu"], keywords: ["拼多多", "pdd", "temu"], relatedSummary: "拼多多、PDD、Temu 等"),
+        .init(name: "小红书", queryAliases: ["小红书", "xhs", "rednote"], keywords: ["小红书", "xhs", "rednote"], relatedSummary: ""),
+        .init(name: "滴滴", queryAliases: ["滴滴", "滴滴出行", "didi"], keywords: ["滴滴", "didi"], relatedSummary: ""),
+        .init(name: "华为", queryAliases: ["华为", "huawei"], keywords: ["华为", "huawei", "海思"], relatedSummary: "华为、海思等"),
+        .init(name: "虾皮", queryAliases: ["虾皮", "shopee"], keywords: ["虾皮", "shopee"], relatedSummary: ""),
+        .init(name: "携程", queryAliases: ["携程", "ctrip"], keywords: ["携程", "ctrip"], relatedSummary: ""),
+        .init(name: "小米", queryAliases: ["小米", "xiaomi"], keywords: ["小米", "xiaomi"], relatedSummary: ""),
+        .init(name: "网易", queryAliases: ["网易", "netease"], keywords: ["网易", "netease", "雷火", "有道"], relatedSummary: "网易、雷火、有道等"),
+        .init(name: "哔哩哔哩", queryAliases: ["哔哩哔哩", "bilibili", "b站"], keywords: ["哔哩哔哩", "bilibili", "b站"], relatedSummary: ""),
+        .init(name: "蔚来", queryAliases: ["蔚来", "nio"], keywords: ["蔚来"], relatedSummary: ""),
+        .init(name: "得物", queryAliases: ["得物", "poizon"], keywords: ["得物", "poizon"], relatedSummary: ""),
+        .init(name: "科大讯飞", queryAliases: ["科大讯飞", "讯飞"], keywords: ["科大讯飞", "讯飞"], relatedSummary: ""),
+        .init(name: "度小满", queryAliases: ["度小满"], keywords: ["度小满"], relatedSummary: ""),
+        .init(name: "米哈游", queryAliases: ["米哈游", "mihoyo"], keywords: ["米哈游", "mihoyo"], relatedSummary: ""),
+        .init(name: "去哪儿", queryAliases: ["去哪儿"], keywords: ["去哪儿"], relatedSummary: ""),
+        .init(name: "猿辅导", queryAliases: ["猿辅导"], keywords: ["猿辅导"], relatedSummary: ""),
+        .init(name: "用友", queryAliases: ["用友"], keywords: ["用友"], relatedSummary: "用友、用友金融等"),
+        .init(name: "顺丰", queryAliases: ["顺丰"], keywords: ["顺丰"], relatedSummary: ""),
+        .init(name: "美图", queryAliases: ["美图"], keywords: ["美图"], relatedSummary: ""),
+        .init(name: "比亚迪", queryAliases: ["比亚迪", "byd"], keywords: ["比亚迪", "byd"], relatedSummary: ""),
+        .init(name: "荣耀", queryAliases: ["荣耀"], keywords: ["荣耀"], relatedSummary: ""),
+        .init(name: "金山", queryAliases: ["金山"], keywords: ["金山", "wps"], relatedSummary: "金山、WPS 等"),
+        .init(name: "微博", queryAliases: ["微博", "新浪"], keywords: ["微博", "新浪"], relatedSummary: ""),
+        .init(name: "贝壳", queryAliases: ["贝壳", "链家"], keywords: ["贝壳", "链家"], relatedSummary: ""),
+        .init(name: "微软", queryAliases: ["微软", "microsoft"], keywords: ["微软", "microsoft"], relatedSummary: ""),
+        .init(name: "亚马逊", queryAliases: ["亚马逊", "amazon"], keywords: ["亚马逊", "amazon", "aws"], relatedSummary: "亚马逊、AWS 等"),
+        .init(name: "谷歌", queryAliases: ["谷歌", "google"], keywords: ["谷歌", "google"], relatedSummary: ""),
+        .init(name: "智谱", queryAliases: ["智谱", "zhipu"], keywords: ["智谱", "zhipu"], relatedSummary: ""),
+        .init(name: "月之暗面", queryAliases: ["月之暗面", "kimi"], keywords: ["月之暗面", "kimi"], relatedSummary: ""),
+        .init(name: "DeepSeek", queryAliases: ["deepseek", "深度求索"], keywords: ["deepseek", "深度求索"], relatedSummary: ""),
+    ]
+
+    private static let corporateSuffixes = ["股份有限公司", "有限责任公司", "科技有限公司", "科技集团", "有限公司", "集团", "公司"]
+
+    private static func stripCorporateSuffix(_ value: String) -> String {
+        for suffix in corporateSuffixes where value.hasSuffix(suffix) && value.count > suffix.count {
+            return String(value.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return value
+    }
+
+    private static func isASCIIWord(_ lowered: String) -> Bool {
+        !lowered.isEmpty && lowered.unicodeScalars.allSatisfy {
+            ($0.value >= 97 && $0.value <= 122) || ($0.value >= 48 && $0.value <= 57)
+        }
+    }
+
+    private static func isASCIIAlnum(_ ch: Character) -> Bool {
+        guard ch.unicodeScalars.count == 1, let v = ch.unicodeScalars.first?.value else { return false }
+        return (v >= 97 && v <= 122) || (v >= 65 && v <= 90) || (v >= 48 && v <= 57)
+    }
+
+    private static func matchesPreparedKeyword(loweredText: String, kw: String, isASCII: Bool) -> Bool {
+        guard isASCII else { return loweredText.contains(kw) }
+        var start = loweredText.startIndex
+        while start < loweredText.endIndex, let range = loweredText.range(of: kw, range: start..<loweredText.endIndex) {
+            let beforeOK = range.lowerBound == loweredText.startIndex || !isASCIIAlnum(loweredText[loweredText.index(before: range.lowerBound)])
+            let afterOK = range.upperBound == loweredText.endIndex || !isASCIIAlnum(loweredText[range.upperBound])
+            if beforeOK && afterOK { return true }
+            start = loweredText.index(after: range.lowerBound)
+        }
+        return false
+    }
+
+    static func matchesKeyword(_ text: String, keyword: String) -> Bool {
+        let kw = keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !kw.isEmpty else { return false }
+        return matchesPreparedKeyword(loweredText: text.lowercased(), kw: kw, isASCII: isASCIIWord(kw))
+    }
+
+    static func resolve(_ rawQuery: String) -> InterviewCompanyQueryResolution? {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let core = stripCorporateSuffix(trimmed)
+        let coreNoTech = (core.hasSuffix("科技") && core.count > 2) ? String(core.dropLast(2)) : core
+        let probes = [trimmed, core, coreNoTech].map { $0.lowercased() }
+        if let fam = families.first(where: { f in f.queryAliases.contains(where: { probes.contains($0.lowercased()) }) }) {
+            return .init(rawQuery: trimmed, displayName: fam.name, family: fam, parentFamily: nil, keywords: fam.keywords)
+        }
+        let parent = families.first(where: { f in f.keywords.contains(where: { probes.contains($0.lowercased()) }) })
+        return .init(rawQuery: trimmed, displayName: core, family: nil, parentFamily: parent, keywords: [core])
+    }
+
+    private static func personalCompanyMap(_ personalInterviews: [PersonalInterview]) -> [String: String] {
+        var map: [String: String] = [:]
+        for pi in personalInterviews {
+            let src = pi.sourceName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let comp = pi.company.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !src.isEmpty && !comp.isEmpty { map[src] = comp }
+        }
+        return map
+    }
+
+    static func query(
+        _ rawQuery: String,
+        questions: [InterviewQuestion],
+        personalInterviews: [PersonalInterview] = []
+    ) -> InterviewCompanyQueryResult? {
+        guard let resolution = resolve(rawQuery) else { return nil }
+        let prepared: [(kw: String, isASCII: Bool)] = resolution.keywords.compactMap {
+            let kw = $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return kw.isEmpty ? nil : (kw, isASCIIWord(kw))
+        }
+        guard !prepared.isEmpty else { return nil }
+        let companyBySource = personalCompanyMap(personalInterviews)
+        var sourceMatchCache: [String: Bool] = [:]
+        var scored: [(match: InterviewCompanyQuestionMatch, totalSeen: Int)] = []
+        var uniqueSources = Set<String>()
+        for q in questions where !q.isAlgorithm {
+            let rawSeen = q.raw.strings("seen_in")
+            let rawPersonal = q.personalSeenSources
+            guard !rawSeen.isEmpty || !rawPersonal.isEmpty else { continue }
+            var seenSet = Set<String>()
+            var orderedSources: [String] = []
+            for s in rawSeen {
+                let clean = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty && seenSet.insert(clean).inserted { orderedSources.append(clean) }
+            }
+            let totalSeen = seenSet.count
+            var personalSet = Set<String>()
+            for s in rawPersonal {
+                let clean = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty {
+                    personalSet.insert(clean)
+                    if seenSet.insert(clean).inserted { orderedSources.append(clean) }
+                }
+            }
+            guard !orderedSources.isEmpty else { continue }
+            var matched: [String] = []
+            for src in orderedSources {
+                let hit: Bool
+                if let cached = sourceMatchCache[src] {
+                    hit = cached
+                } else {
+                    let loweredSrc = src.lowercased()
+                    let loweredLinked = companyBySource[src]?.lowercased()
+                    let ok = prepared.contains { item in
+                        matchesPreparedKeyword(loweredText: loweredSrc, kw: item.kw, isASCII: item.isASCII)
+                            || (loweredLinked.map { matchesPreparedKeyword(loweredText: $0, kw: item.kw, isASCII: item.isASCII) } ?? false)
+                    }
+                    sourceMatchCache[src] = ok
+                    hit = ok
+                }
+                if hit { matched.append(src) }
+            }
+            guard !matched.isEmpty else { continue }
+            let personalCount = personalSet.isEmpty ? 0 : matched.filter { personalSet.contains($0) }.count
+            uniqueSources.formUnion(matched)
+            scored.append((.init(question: q, matchedSources: matched, matchedPersonalCount: personalCount), totalSeen))
+        }
+        scored.sort { a, b in
+            if a.match.matchedPersonalCount != b.match.matchedPersonalCount { return a.match.matchedPersonalCount > b.match.matchedPersonalCount }
+            if a.match.companySeenCount != b.match.companySeenCount { return a.match.companySeenCount > b.match.companySeenCount }
+            if a.totalSeen != b.totalSeen { return a.totalSeen > b.totalSeen }
+            return a.match.question.id.localizedStandardCompare(b.match.question.id) == .orderedAscending
+        }
+        return .init(resolution: resolution, matches: scored.map(\.match), uniqueSourceCount: uniqueSources.count)
+    }
+
+    static func availableCompanies(
+        questions: [InterviewQuestion],
+        personalInterviews: [PersonalInterview] = []
+    ) -> [InterviewCompanyOption] {
+        var options: [InterviewCompanyOption] = []
+        var coveredNames = Set<String>()
+        for fam in families {
+            if let res = query(fam.name, questions: questions, personalInterviews: personalInterviews), !res.matches.isEmpty {
+                options.append(.init(name: fam.name, questionCount: res.matches.count, sourceCount: res.uniqueSourceCount, relatedSummary: fam.relatedSummary))
+                coveredNames.insert(fam.name.lowercased())
+            }
+        }
+        for pi in personalInterviews {
+            let comp = pi.company.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !comp.isEmpty, let res = resolve(comp), res.family == nil,
+                  coveredNames.insert(res.displayName.lowercased()).inserted,
+                  let qr = query(res.displayName, questions: questions, personalInterviews: personalInterviews),
+                  !qr.matches.isEmpty else { continue }
+            options.append(.init(name: res.displayName, questionCount: qr.matches.count, sourceCount: qr.uniqueSourceCount, relatedSummary: ""))
+        }
+        return options.sorted { a, b in
+            if a.questionCount != b.questionCount { return a.questionCount > b.questionCount }
+            if a.sourceCount != b.sourceCount { return a.sourceCount > b.sourceCount }
+            return a.name.localizedStandardCompare(b.name) == .orderedAscending
         }
     }
 }

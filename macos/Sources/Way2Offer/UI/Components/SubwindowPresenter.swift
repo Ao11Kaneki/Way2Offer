@@ -24,8 +24,9 @@ extension EnvironmentValues {
 /// The controller lives with the workspace and releases its content on close.
 struct SubwindowPresenter: NSViewRepresentable {
     @ObservedObject var store: QuotaStore
+    var levelCoordinator: SecondaryWindowLevelCoordinator = .shared
 
-    func makeCoordinator() -> Coordinator { Coordinator(store: store) }
+    func makeCoordinator() -> Coordinator { Coordinator(store: store, levelCoordinator: levelCoordinator) }
     func makeNSView(context: Context) -> NSView { NSView(frame: .zero) }
 
     func updateNSView(_ nsView: NSView, context: Context) {
@@ -41,13 +42,17 @@ struct SubwindowPresenter: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSWindowDelegate {
         private let store: QuotaStore
+        private let levelCoordinator: SecondaryWindowLevelCoordinator
         private var window: NSWindow?
         private var selectionID: String?
         private var isActive = true
         private var selectionSubscription: AnyCancellable?
 
-        init(store: QuotaStore) {
+        var currentWindow: NSWindow? { window }
+
+        init(store: QuotaStore, levelCoordinator: SecondaryWindowLevelCoordinator = .shared) {
             self.store = store
+            self.levelCoordinator = levelCoordinator
             super.init()
             selectionSubscription = store.$sheet.sink { [weak self] _ in
                 DispatchQueue.main.async { [weak self] in self?.presentSelection(activate: true) }
@@ -59,9 +64,14 @@ struct SubwindowPresenter: NSViewRepresentable {
             guard let selection = store.sheet else { close(); return }
             if selectionID == selection.id, let window {
                 window.title = selection.windowTitle(language: store.language)
+                levelCoordinator.register(window)
                 if activate {
                     if window.isMiniaturized { window.deminiaturize(nil) }
+                    NSApp?.activate()
                     window.makeKeyAndOrderFront(nil)
+                    if let topSheet = SecondaryWindowLevelCoordinator.topmostAttachedSheet(of: window) {
+                        topSheet.makeKeyAndOrderFront(nil)
+                    }
                 }
                 return
             }
@@ -92,13 +102,18 @@ struct SubwindowPresenter: NSViewRepresentable {
             window.contentView = hostingView
             self.window = window
             selectionID = selection.id
+            levelCoordinator.register(window)
             window.center()
+            NSApp?.activate()
             window.makeKeyAndOrderFront(nil)
         }
 
         func close(clearSelection: Bool = true) {
-            window?.delegate = nil
-            window?.close()
+            if let window {
+                levelCoordinator.unregister(window)
+                window.delegate = nil
+                window.close()
+            }
             window = nil
             selectionID = nil
             if clearSelection, store.sheet != nil { store.sheet = nil }
@@ -106,6 +121,7 @@ struct SubwindowPresenter: NSViewRepresentable {
 
         func windowWillClose(_ notification: Notification) {
             guard let closed = notification.object as? NSWindow, closed === window else { return }
+            levelCoordinator.unregister(closed)
             window = nil
             selectionID = nil
             store.sheet = nil

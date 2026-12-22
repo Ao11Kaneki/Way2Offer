@@ -99,6 +99,8 @@ export interface PersonalInterview {
   date?: string
   interview_date?: string
   result?: string
+  jd_id?: string
+  previous_interview_id?: string
   project_ids?: string[]
   experience_ids?: string[]
   project_review_status?: 'pending' | 'confirmed'
@@ -114,6 +116,7 @@ export interface BankData {
   experiences: BankExperience[]
   topic_catalog: Record<string, string[]>
   memorization_bank_ids: string[]
+  pinned_question_ids?: string[]
   codetop_top_n?: number
   codetop_seeded_version?: number
   hot100_enabled?: boolean
@@ -295,7 +298,52 @@ export function groupIDOfQuestion(q: BankQuestion, catalog: Record<string, strin
   return `${q.section}:${q.section}`
 }
 
-export function rankQuestions(questions: BankQuestion[], customOrder: string[] = []): BankQuestion[] {
+export function reorderSubset(orderedSubset: string[], fullOrder: string[]): string[] {
+  const seen = new Set<string>()
+  const deduped: string[] = []
+  for (const id of orderedSubset) {
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    deduped.push(id)
+  }
+  if (deduped.length === 0) return [...fullOrder]
+  const out: string[] = []
+  let nextIdx = 0
+  for (const id of fullOrder) {
+    if (seen.has(id)) {
+      if (nextIdx < deduped.length) out.push(deduped[nextIdx++])
+    } else {
+      out.push(id)
+    }
+  }
+  while (nextIdx < deduped.length) out.push(deduped[nextIdx++])
+  return out
+}
+
+export function applyPinnedOrder(questions: BankQuestion[], pinnedIDs: string[] = []): BankQuestion[] {
+  if (pinnedIDs.length === 0 || questions.length <= 1) return questions
+  const byId = new Map(questions.map((q) => [q.id, q]))
+  const placed = new Set<string>()
+  const out: BankQuestion[] = []
+  for (const id of pinnedIDs) {
+    const q = byId.get(id)
+    if (q && !placed.has(id)) {
+      placed.add(id)
+      out.push(q)
+    }
+  }
+  if (out.length === 0) return questions
+  for (const q of questions) {
+    if (!placed.has(q.id)) out.push(q)
+  }
+  return out
+}
+
+export function rankQuestions(
+  questions: BankQuestion[],
+  customOrder: string[] = [],
+  pinnedIDs: string[] = [],
+): BankQuestion[] {
   const stdCmp = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
   const sorted = [...questions].sort((a, b) => {
     const aAlg = a.section === '算法'
@@ -321,21 +369,24 @@ export function rankQuestions(questions: BankQuestion[], customOrder: string[] =
     }
     return stdCmp(a.id, b.id)
   })
-  if (customOrder.length === 0) return sorted
-  const byId = new Map(sorted.map((q) => [q.id, q]))
-  const placed = new Set<string>()
-  const out: BankQuestion[] = []
-  for (const id of customOrder) {
-    const q = byId.get(id)
-    if (q && !placed.has(id)) {
-      placed.add(id)
-      out.push(q)
+  let customRanked = sorted
+  if (customOrder.length > 0) {
+    const byId = new Map(sorted.map((q) => [q.id, q]))
+    const placed = new Set<string>()
+    const out: BankQuestion[] = []
+    for (const id of customOrder) {
+      const q = byId.get(id)
+      if (q && !placed.has(id)) {
+        placed.add(id)
+        out.push(q)
+      }
     }
+    for (const q of sorted) {
+      if (!placed.has(q.id)) out.push(q)
+    }
+    customRanked = out
   }
-  for (const q of sorted) {
-    if (!placed.has(q.id)) out.push(q)
-  }
-  return out
+  return applyPinnedOrder(customRanked, pinnedIDs)
 }
 
 export function matchesQuestionSearch(q: BankQuestion, query: string): boolean {
@@ -369,6 +420,94 @@ export function personalInterviewTitle(pi: PersonalInterview): string {
 
 export function personalInterviewDate(pi: PersonalInterview): string {
   return (pi.date ?? pi.interview_date ?? '').trim()
+}
+
+export function personalInterviewSortKey(pi: PersonalInterview): string {
+  const d = personalInterviewDate(pi)
+  return `${/^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '0000-00-00'}|${pi.created_at ?? ''}|${pi.id}`
+}
+
+export function nextPersonalRoundLabel(round?: string): string {
+  const r = (round ?? '').trim()
+  if (r.includes('一面')) return r.replace('一面', '二面')
+  if (r.includes('二面')) return r.replace('二面', '三面')
+  if (r.includes('三面') || r.includes('四面')) return 'HR面'
+  if (r.includes('初面')) return '复试'
+  if (r.includes('笔试')) return '一面'
+  return '二面'
+}
+
+export function personalInterviewWouldCycle(list: PersonalInterview[], selfId: string, prevId: string): boolean {
+  const target = prevId.trim()
+  if (!target) return false
+  if (target === selfId) return true
+  const byId = new Map(list.map((p) => [p.id, p]))
+  const visited = new Set([selfId])
+  let cursor = target
+  while (cursor) {
+    if (visited.has(cursor)) return true
+    visited.add(cursor)
+    const node = byId.get(cursor)
+    if (!node) break
+    cursor = (node.previous_interview_id ?? '').trim()
+  }
+  return false
+}
+
+export function personalInterviewChain(list: PersonalInterview[], targetId: string): PersonalInterview[] {
+  const byId = new Map(list.map((p) => [p.id, p]))
+  let root = byId.get(targetId)
+  if (!root) return []
+  const visitedUp = new Set([root.id])
+  while (root.previous_interview_id?.trim()) {
+    const parent = byId.get(root.previous_interview_id.trim())
+    if (!parent || visitedUp.has(parent.id)) break
+    visitedUp.add(parent.id)
+    root = parent
+  }
+  const childrenByParent = new Map<string, PersonalInterview[]>()
+  for (const item of list) {
+    const pid = (item.previous_interview_id ?? '').trim()
+    if (!pid) continue
+    const arr = childrenByParent.get(pid) ?? []
+    arr.push(item)
+    childrenByParent.set(pid, arr)
+  }
+  for (const arr of childrenByParent.values()) {
+    arr.sort((a, b) => personalInterviewSortKey(a).localeCompare(personalInterviewSortKey(b)))
+  }
+  const ordered: PersonalInterview[] = []
+  const visitedDown = new Set<string>()
+  const visit = (node: PersonalInterview) => {
+    if (visitedDown.has(node.id)) return
+    visitedDown.add(node.id)
+    ordered.push(node)
+    for (const child of childrenByParent.get(node.id) ?? []) {
+      visit(child)
+    }
+  }
+  visit(root)
+  return ordered
+}
+
+export function eligiblePreviousPersonalInterviews(
+  list: PersonalInterview[],
+  current?: PersonalInterview | null,
+): PersonalInterview[] {
+  const filtered = current
+    ? list.filter((cand) => !personalInterviewWouldCycle(list, current.id, cand.id))
+    : [...list]
+  return filtered.sort((a, b) => {
+    if (current) {
+      const aSameJD = Boolean(current.jd_id && a.jd_id === current.jd_id)
+      const bSameJD = Boolean(current.jd_id && b.jd_id === current.jd_id)
+      if (aSameJD !== bSameJD) return aSameJD ? -1 : 1
+      const aSameCo = Boolean(current.company && a.company === current.company)
+      const bSameCo = Boolean(current.company && b.company === current.company)
+      if (aSameCo !== bSameCo) return aSameCo ? -1 : 1
+    }
+    return personalInterviewSortKey(b).localeCompare(personalInterviewSortKey(a))
+  })
 }
 
 export function quickNoteDisplayTitle(note: QuickNote): string {

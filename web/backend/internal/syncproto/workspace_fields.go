@@ -76,8 +76,10 @@ func canonicalizeList(m FieldManifest, parent map[string]any, key, entity, path 
 		if err != nil {
 			return err
 		}
-		if err := fn(biz, itemPath); err != nil {
-			return err
+		if fn != nil {
+			if err := fn(biz, itemPath); err != nil {
+				return err
+			}
 		}
 		res[i] = biz
 	}

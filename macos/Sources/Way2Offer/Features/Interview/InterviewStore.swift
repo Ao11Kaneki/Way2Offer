@@ -7,6 +7,8 @@ final class InterviewStore: ObservableObject {
     @Published private(set) var root: URL?
     @Published private(set) var questions: [InterviewQuestion] = []
     @Published private(set) var memorizationBankIDs = Set<String>()
+    @Published private(set) var pinnedQuestionIDs: [String] = []
+    private(set) var pinnedQuestionIDSet = Set<String>()
     @Published private(set) var topicCatalog = InterviewBankCatalog.topics
     @Published private(set) var groupOrder: [String] = []
     @Published private(set) var questionOrder: [String: [String]] = [:]
@@ -22,6 +24,7 @@ final class InterviewStore: ObservableObject {
     private(set) var cachedMemorizationGroups: [InterviewBankGroup] = []
     private(set) var cachedMemorizationGroupCounts: [String: Int] = [:]
     private(set) var cachedMemorizationRankedByGroup: [String: [InterviewQuestion]] = [:]
+    private(set) var cachedAvailableCompanies: [InterviewCompanyOption] = []
     private var lastBankFingerprint: (Date, UInt64)?
     @Published private(set) var reloadRevision: Int = 0
     @Published private(set) var projectDocs = InterviewProjectDocsRegistry()
@@ -55,6 +58,7 @@ final class InterviewStore: ObservableObject {
     @Published var showDailyMemorization = false
     @Published var selectedMemorizationDay: String?
     @Published var pendingHistoryItemID: String?
+    @Published var pendingPersonalInterviewID: String?
     @Published var busy = false
     @Published private(set) var syncing = false
     @Published private(set) var syncError: String?
@@ -67,6 +71,7 @@ final class InterviewStore: ObservableObject {
     @Published var fetchingModels = false
     @Published var freeSessions: [FreeAIInterviewSession] = []
     @Published var jobDescriptions: [InterviewJobDescription] = []
+    @Published var jobBoard: JobBoardSchema = .defaultBoard
     @Published var activeFreeSessionID: String?
     @Published var freeStreaming = false
     @Published var freeStreamingText = ""
@@ -109,6 +114,7 @@ final class InterviewStore: ObservableObject {
     var tag: String { config.text("priority_tag", "重点高频") }
     var role: String { config.text("default_role", "后端工程师") }
     var countProjectSeenIn: Bool { config["count_project_seen_in"] == .bool(true) }
+    var defaultLibraryMemorization: Bool { config["default_memorization_view"] == .bool(true) }
     var syncSections: Set<InterviewSyncSection> {
         InterviewSyncSection.resolve(
             from: config,
@@ -135,7 +141,15 @@ final class InterviewStore: ObservableObject {
         updated["count_project_seen_in"] = .bool(enabled)
         try repo.write(updated, path: AppStoragePaths.interviewConfigPath)
         config = updated
-        notice = enabled ? "已开启项目题面经次数累计。" : "已关闭项目题面经次数累计（仅累计八股题）。"
+        notice = enabled ? "已开启项目题面经次数累计。" : "已关闭项目题面经次数累计。"
+    }
+    func setDefaultLibraryMemorization(_ enabled: Bool) throws {
+        let repo = try requireRepository()
+        var updated = config
+        updated["default_memorization_view"] = .bool(enabled)
+        try repo.write(updated, path: AppStoragePaths.interviewConfigPath)
+        config = updated
+        notice = enabled ? "已设为默认进入背诵题库。" : "已恢复默认进入全部题目。"
     }
     func perform(_ action: () throws -> Void) {
         do { try action() } catch { self.error = error.localizedDescription }
@@ -229,6 +243,8 @@ final class InterviewStore: ObservableObject {
         repository = repo
         memorizationLists = loadedMemorization.sorted { $0.createdAt > $1.createdAt }
         memorizationBankIDs = Set(bank.strings("memorization_bank_ids"))
+        pinnedQuestionIDs = InterviewBankCatalog.pinnedQuestionIDs(in: bank)
+        pinnedQuestionIDSet = Set(pinnedQuestionIDs)
         codetopTopN = bank.integer("codetop_top_n", 0)
         codetopUpdatedAt = InterviewLibrary.loadCodeTopCatalogInfo(libraryRoot: repo.root).updatedAt
         hot100UpdatedAt = InterviewLibrary.loadHot100CatalogInfo(libraryRoot: repo.root).updatedAt
@@ -245,7 +261,7 @@ final class InterviewStore: ObservableObject {
         cachedBankGroups = InterviewBankCatalog.groups(questions, projects: projects, experiences: experiences, catalog: topicCatalog, groupOrder: groupOrder)
         var counts: [String: Int] = [:], rankedMap: [String: [InterviewQuestion]] = [:], positions: [String: (index: Int, total: Int)] = [:]
         for (g, items) in grouped {
-            let ranked = InterviewBankCatalog.ranked(items, customOrder: questionOrder[g.id] ?? [])
+            let ranked = InterviewBankCatalog.ranked(items, customOrder: questionOrder[g.id] ?? [], pinnedIDs: pinnedQuestionIDs)
             counts[g.id] = ranked.count
             rankedMap[g.id] = ranked
             for (offset, q) in ranked.enumerated() {
@@ -256,22 +272,24 @@ final class InterviewStore: ObservableObject {
         cachedRankedByGroup = rankedMap
         cachedGroupPositions = positions
         let memQuestions = questions.filter { memorizationBankIDs.contains($0.id) }
-        cachedMemorizationBank = InterviewBankCatalog.ranked(memQuestions)
+        cachedMemorizationBank = InterviewBankCatalog.ranked(memQuestions, pinnedIDs: pinnedQuestionIDs)
         let memGrouped = Dictionary(grouping: memQuestions, by: { InterviewBankCatalog.group($0, projects: projects, experiences: experiences, catalog: topicCatalog) })
         cachedMemorizationGroups = InterviewBankCatalog.groups(memQuestions, projects: projects, experiences: experiences, catalog: topicCatalog, groupOrder: groupOrder)
         var memCounts: [String: Int] = [:], memRankedMap: [String: [InterviewQuestion]] = [:]
         for (g, items) in memGrouped {
-            let ranked = InterviewBankCatalog.ranked(items, customOrder: questionOrder[g.id] ?? [])
+            let ranked = InterviewBankCatalog.ranked(items, customOrder: questionOrder[g.id] ?? [], pinnedIDs: pinnedQuestionIDs)
             memCounts[g.id] = ranked.count
             memRankedMap[g.id] = ranked
         }
         cachedMemorizationGroupCounts = memCounts
         cachedMemorizationRankedByGroup = memRankedMap
         personalInterviews = bank.records("personal_interviews").map { PersonalInterview(raw: $0) }.sorted { $0.sortKey > $1.sortKey }
+        cachedAvailableCompanies = InterviewCompanyCatalog.availableCompanies(questions: questions, personalInterviews: personalInterviews)
         lastBankFingerprint = bankFileFingerprint(in: repo)
         projectDocs = loadedProjectDocs; experienceDocs = loadedExperienceDocs; resumes = loadedResumes.resumes; config = cfg
         freeSessions = FreeAIInterviewStorage.loadAll(from: repo.root)
         jobDescriptions = InterviewJobDescriptions.load(from: repo.root)
+        jobBoard = JobBoardSchema.load(from: repo.root)
         if let activeID = activeFreeSessionID, !freeSessions.contains(where: { $0.id == activeID }) {
             activeFreeSessionID = nil
         }
@@ -770,7 +788,7 @@ final class InterviewStore: ObservableObject {
         let documents = InterviewBankExport.documents(
             questions: questions, projects: projects, experiences: experiences, selected: memorizationBankIDs,
             tag: tag, catalog: topicCatalog, personalInterviews: personalInterviews, groupOrder: groupOrder,
-            questionOrder: questionOrder, enabledSections: enabled
+            questionOrder: questionOrder, pinnedQuestionIDs: pinnedQuestionIDs, enabledSections: enabled
         )
         let target = destination ?? repo.exportFolder(config: config)
         try InterviewBankExport.write(documents, to: target, enabledSections: enabled)
@@ -791,6 +809,7 @@ final class InterviewStore: ObservableObject {
         } else {
             try InterviewExperienceDocs.clearSynced(in: target)
         }
+        try InterviewQuestionAssets.syncToExport(from: repo.root, to: target)
     }
     func bankDidChange(message: String) {
         do {
@@ -911,7 +930,7 @@ final class InterviewStore: ObservableObject {
                 let bankDocs: [String: String]? = pendingExport ? nil : InterviewBankExport.documents(
                     questions: questions, projects: projects, experiences: experiences, selected: memorizationBankIDs,
                     tag: tag, catalog: topicCatalog, personalInterviews: personalInterviews, groupOrder: groupOrder,
-                    questionOrder: questionOrder, enabledSections: enabled
+                    questionOrder: questionOrder, pinnedQuestionIDs: pinnedQuestionIDs, enabledSections: enabled
                 )
                 let dailyDocs: [(name: String, id: String, text: String)] = enabled.contains(.dailyLists)
                     ? (sessions.filter { !$0.active }.map {

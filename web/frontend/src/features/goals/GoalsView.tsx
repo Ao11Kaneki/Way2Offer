@@ -381,7 +381,7 @@ function GoalPhaseDashboardCard({ goal, isSelectedGoal }: { goal: GoalSummary; i
             value={newNote}
             onChange={(e) => setNewNote(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && void createPhase()}
-            placeholder={t('备注（可选）', 'Note (optional)')}
+            placeholder={t('备注', 'Note')}
             className="!w-full sm:!w-[200px]"
           />
           <label className="inline-flex items-center gap-1.5 text-[12px] text-dq-secondary whitespace-nowrap cursor-pointer">
@@ -448,7 +448,7 @@ function GoalPhaseDashboardCard({ goal, isSelectedGoal }: { goal: GoalSummary; i
                         <DQInput
                           value={editNote}
                           onChange={(e) => setEditNote(e.target.value)}
-                          placeholder={t('备注（可选）', 'Note (optional)')}
+                          placeholder={t('备注', 'Note')}
                         />
                       </div>
                     ) : (

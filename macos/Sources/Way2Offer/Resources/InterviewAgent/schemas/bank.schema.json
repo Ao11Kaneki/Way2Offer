@@ -64,6 +64,11 @@
       "uniqueItems": true,
       "items": { "type": "string", "minLength": 1 }
     },
+    "pinned_question_ids": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
     "codetop_top_n": {
       "type": "integer",
       "minimum": 0
@@ -171,6 +176,8 @@
           "date": { "type": "string" },
           "interview_date": { "type": "string" },
           "result": { "type": "string" },
+          "jd_id": { "type": "string" },
+          "previous_interview_id": { "type": "string" },
           "project_ids": { "type": "array", "items": { "type": "string" } },
           "experience_ids": { "type": "array", "items": { "type": "string" } },
           "project_review_status": { "type": "string", "enum": ["pending", "confirmed"] },

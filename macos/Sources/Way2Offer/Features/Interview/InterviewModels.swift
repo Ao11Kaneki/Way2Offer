@@ -442,6 +442,8 @@ struct PersonalInterview: Identifiable, Equatable, Sendable {
     var round: String { raw.text("round") }
     var date: String { raw.text("date").isEmpty ? raw.text("interview_date") : raw.text("date") }
     var result: String { raw.text("result") }
+    var jdID: String { raw.text("jd_id") }
+    var previousInterviewID: String { raw.text("previous_interview_id") }
     var projectIDs: [String] { raw.strings("project_ids") }
     var experienceIDs: [String] { raw.strings("experience_ids") }
     var projectReviewStatus: String { raw.text("project_review_status").isEmpty ? "confirmed" : raw.text("project_review_status") }
@@ -466,4 +468,77 @@ struct PersonalInterview: Identifiable, Equatable, Sendable {
     }
 
     static let resultOptions = ["待结果", "通过", "未通过"]
+
+    static func nextRoundLabel(after round: String) -> String {
+        let r = round.trimmingCharacters(in: .whitespacesAndNewlines)
+        if r.contains("一面") { return r.replacingOccurrences(of: "一面", with: "二面") }
+        if r.contains("二面") { return r.replacingOccurrences(of: "二面", with: "三面") }
+        if r.contains("三面") { return "HR面" }
+        if r.contains("四面") { return "HR面" }
+        if r.contains("初面") { return "复试" }
+        if r.contains("笔试") { return "一面" }
+        return "二面"
+    }
+
+    static func wouldCreateCycle(selfID: String, previousID: String, in interviews: [PersonalInterview]) -> Bool {
+        let target = previousID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return false }
+        if target == selfID { return true }
+        let byID = Dictionary(uniqueKeysWithValues: interviews.map { ($0.id, $0) })
+        var cursor = target
+        var visited: Set<String> = [selfID]
+        while !cursor.isEmpty {
+            if !visited.insert(cursor).inserted { return true }
+            guard let node = byID[cursor] else { break }
+            cursor = node.previousInterviewID
+        }
+        return false
+    }
+
+    static func chain(containing targetID: String, in interviews: [PersonalInterview]) -> [PersonalInterview] {
+        let byID = Dictionary(uniqueKeysWithValues: interviews.map { ($0.id, $0) })
+        guard let start = byID[targetID] else { return [] }
+        var root = start
+        var visitedUp: Set<String> = [root.id]
+        while !root.previousInterviewID.isEmpty,
+              let parent = byID[root.previousInterviewID],
+              visitedUp.insert(parent.id).inserted {
+            root = parent
+        }
+        var childrenByParent: [String: [PersonalInterview]] = [:]
+        for item in interviews where !item.previousInterviewID.isEmpty {
+            childrenByParent[item.previousInterviewID, default: []].append(item)
+        }
+        for key in childrenByParent.keys {
+            childrenByParent[key]?.sort { $0.sortKey < $1.sortKey }
+        }
+        var ordered: [PersonalInterview] = []
+        var visitedDown: Set<String> = []
+        func visit(_ node: PersonalInterview) {
+            guard visitedDown.insert(node.id).inserted else { return }
+            ordered.append(node)
+            for child in childrenByParent[node.id] ?? [] {
+                visit(child)
+            }
+        }
+        visit(root)
+        return ordered
+    }
+
+    static func eligiblePreviousCandidates(for current: PersonalInterview?, in interviews: [PersonalInterview]) -> [PersonalInterview] {
+        let filtered = interviews.filter { candidate in
+            guard let current else { return true }
+            return !wouldCreateCycle(selfID: current.id, previousID: candidate.id, in: interviews)
+        }
+        guard let current else { return filtered }
+        return filtered.sorted { a, b in
+            let aSameJD = !current.jdID.isEmpty && a.jdID == current.jdID
+            let bSameJD = !current.jdID.isEmpty && b.jdID == current.jdID
+            if aSameJD != bSameJD { return aSameJD }
+            let aSameCo = !current.company.isEmpty && a.company == current.company
+            let bSameCo = !current.company.isEmpty && b.company == current.company
+            if aSameCo != bSameCo { return aSameCo }
+            return a.sortKey > b.sortKey
+        }
+    }
 }

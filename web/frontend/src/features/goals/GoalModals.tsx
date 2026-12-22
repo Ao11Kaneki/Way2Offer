@@ -268,7 +268,7 @@ export function GoalAndCategoryModals() {
             <DQInput
               value={phaseNote}
               onChange={(e) => setPhaseNote(e.target.value)}
-              placeholder={t('简短备注（选填）', 'Short note (optional)')}
+              placeholder={t('简短备注', 'Short note')}
               className="flex-1"
             />
             <DQButton

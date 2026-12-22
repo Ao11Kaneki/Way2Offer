@@ -49,7 +49,14 @@ export const libraryApi = {
     groupOrder?: string[]
     questionOrder?: Record<string, string[]>
     resetGroup?: string
+    pinnedQuestionIds?: string[]
+    togglePin?: { id: string; pinned: boolean }
+    reorderPinned?: string[]
   }) => req<LibrarySnapshot>('/api/library/order', 'PUT', payload),
+  togglePinned: (id: string, pinned: boolean) =>
+    req<LibrarySnapshot>('/api/library/order', 'PUT', { togglePin: { id, pinned } }),
+  reorderPinned: (ids: string[]) =>
+    req<LibrarySnapshot>('/api/library/order', 'PUT', { reorderPinned: ids }),
   updateTopics: (payload: {
     topicCatalog?: Record<string, string[]>
     renameTopic?: { from: string; to: string }
@@ -101,10 +108,24 @@ export const libraryApi = {
     req<LibrarySnapshot>(`/api/library/docs/${kind}/${encodeURIComponent(id)}`, 'PUT', patch),
   deleteDoc: (kind: 'project' | 'experience', id: string) =>
     req<LibrarySnapshot>(`/api/library/docs/${kind}/${encodeURIComponent(id)}`, 'DELETE'),
+  reorderDocs: (kind: 'project' | 'experience', ids: string[]) =>
+    req<LibrarySnapshot>(`/api/library/docs/${kind}/reorder`, 'PUT', { ids }),
   uploadDocAsset: async (kind: 'project' | 'experience', id: string, file: File) => {
     const fd = new FormData()
     fd.append('file', file)
     const res = await fetch(`/api/library/docs/${kind}/${encodeURIComponent(id)}/assets`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: fd,
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+    return data as { relativePath: string; url: string; filename: string }
+  },
+  uploadQuestionAsset: async (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    const res = await fetch('/api/library/question-assets', {
       method: 'POST',
       credentials: 'same-origin',
       body: fd,
@@ -152,6 +173,8 @@ export const libraryApi = {
     round?: string
     date?: string
     result?: string
+    jdId?: string
+    previousInterviewId?: string
     notes?: string
     rawText?: string
     projectReviewStatus?: 'pending' | 'confirmed'
@@ -165,6 +188,8 @@ export const libraryApi = {
       round?: string
       date?: string
       result?: string
+      jdId?: string
+      previousInterviewId?: string
       notes?: string
       rawText?: string
       projectReviewStatus?: 'pending' | 'confirmed'

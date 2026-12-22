@@ -15,7 +15,7 @@ import (
 	"way2offer-web/internal/syncengine"
 )
 
-const AppVersion = "1.0.0"
+const AppVersion = "1.1.0"
 
 // Server exposes REST endpoints and serves the embedded React SPA.
 type Server struct {
@@ -107,6 +107,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/categories", s.requireAuth(s.handleAddCategory))
 	s.mux.HandleFunc("PATCH /api/categories/{id}", s.requireAuth(s.handleRenameCategory))
 	s.mux.HandleFunc("DELETE /api/categories/{id}", s.requireAuth(s.handleDeleteCategory))
+	s.mux.HandleFunc("POST /api/categories/reorder", s.requireAuth(s.handleReorderCategories))
 
 	s.mux.HandleFunc("POST /api/tasks", s.requireAuth(s.handleAddTask))
 	s.mux.HandleFunc("PATCH /api/tasks/{id}", s.requireAuth(s.handleUpdateTask))
@@ -177,10 +178,13 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /api/library/entities/{kind}/{id}", s.requireAuth(s.handleRemoveLibraryEntity))
 	s.mux.HandleFunc("GET /api/library/docs/{kind}/{id}", s.requireAuth(s.handleGetDoc))
 	s.mux.HandleFunc("POST /api/library/docs/{kind}", s.requireAuth(s.handleCreateDoc))
+	s.mux.HandleFunc("PUT /api/library/docs/{kind}/reorder", s.requireAuth(s.handleReorderDocs))
 	s.mux.HandleFunc("PUT /api/library/docs/{kind}/{id}", s.requireAuth(s.handleUpdateDoc))
 	s.mux.HandleFunc("DELETE /api/library/docs/{kind}/{id}", s.requireAuth(s.handleDeleteDoc))
 	s.mux.HandleFunc("POST /api/library/docs/{kind}/{id}/assets", s.requireAuth(s.handleUploadDocAsset))
 	s.mux.HandleFunc("GET /api/library/doc-assets/{kind}/{filepath...}", s.requireAuth(s.handleServeDocAsset))
+	s.mux.HandleFunc("POST /api/library/question-assets", s.requireAuth(s.handleUploadQuestionAsset))
+	s.mux.HandleFunc("GET /api/library/question-assets/{filepath...}", s.requireAuth(s.handleServeQuestionAsset))
 	s.mux.HandleFunc("POST /api/library/resumes", s.requireAuth(s.handleUploadResume))
 	s.mux.HandleFunc("PATCH /api/library/resumes/{id}", s.requireAuth(s.handleRenameResume))
 	s.mux.HandleFunc("PUT /api/library/resumes/reorder", s.requireAuth(s.handleReorderResumes))
@@ -211,6 +215,10 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/interview/jds", s.requireAuth(s.handleCreateJD))
 	s.mux.HandleFunc("PUT /api/interview/jds/{id}", s.requireAuth(s.handleUpdateJD))
 	s.mux.HandleFunc("DELETE /api/interview/jds/{id}", s.requireAuth(s.handleDeleteJD))
+	s.mux.HandleFunc("PUT /api/interview/job-board", s.requireAuth(s.handleUpdateJobBoard))
+	s.mux.HandleFunc("POST /api/interview/job-applications", s.requireAuth(s.handleCreateJobApplication))
+	s.mux.HandleFunc("PUT /api/interview/job-applications/{id}", s.requireAuth(s.handleUpdateJobApplication))
+	s.mux.HandleFunc("DELETE /api/interview/job-applications/{id}", s.requireAuth(s.handleDeleteJobApplication))
 	s.mux.HandleFunc("DELETE /api/interview/plans/{id}", s.requireAuth(s.handleDeletePlan))
 
 	s.mux.HandleFunc("POST /api/interview/sessions", s.requireAuth(s.handleStartBankSession))
@@ -295,8 +303,9 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdatePreferences(w http.ResponseWriter, r *http.Request) {
 	var patch struct {
-		Language   *string `json:"language"`
-		Appearance *string `json:"appearance"`
+		Language                   *string `json:"language"`
+		Appearance                 *string `json:"appearance"`
+		DefaultLibraryMemorization *bool   `json:"defaultLibraryMemorization"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&patch); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json"})
@@ -320,6 +329,9 @@ func (s *Server) handleUpdatePreferences(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		pref.Appearance = *patch.Appearance
+	}
+	if patch.DefaultLibraryMemorization != nil {
+		pref.DefaultLibraryMemorization = *patch.DefaultLibraryMemorization
 	}
 	if err := s.store.SavePreferences(pref); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})

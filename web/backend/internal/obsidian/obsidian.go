@@ -2,6 +2,9 @@ package obsidian
 
 import (
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -202,6 +205,22 @@ func buildVaultFiles(store *storage.Store, sel Selection) (map[string][]byte, er
 	if sel.includes(PersonalInterviewsDir) {
 		exportPersonalInterviews(personalReviews, questions, projNames, expNames, files)
 	}
+
+	// 5. Export pasted question images (题目图片/) so Markdown links resolve inside Obsidian
+	assetsDir := store.QuestionAssetsDir()
+	_ = filepath.WalkDir(assetsDir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() || d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		sub, relErr := filepath.Rel(assetsDir, p)
+		if relErr != nil {
+			return nil
+		}
+		if b, readErr := os.ReadFile(p); readErr == nil {
+			files["题目图片/"+filepath.ToSlash(sub)] = b
+		}
+		return nil
+	})
 
 	return files, nil
 }

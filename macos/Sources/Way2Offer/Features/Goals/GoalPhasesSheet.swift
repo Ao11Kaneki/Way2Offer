@@ -25,7 +25,7 @@ struct GoalPhasesSheet: View {
                         .buttonStyle(DQButtonStyle(prominent: true))
                         .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                TextField(store.text("备注（可选，小字显示在状态后）", "Note (optional)"), text: $newNote)
+                TextField(store.text("备注", "Note"), text: $newNote)
                     .dqInput()
                     .onSubmit { createPhase() }
                 Toggle(store.text("创建后立即切换为当前状态", "Switch to new phase immediately"), isOn: $activateNew)
@@ -48,7 +48,7 @@ struct GoalPhasesSheet: View {
                             phaseRow(phase)
                         }
                     }
-                    .padding(1)
+                    .padding(4)
                 }
             }
 
@@ -89,7 +89,7 @@ struct GoalPhasesSheet: View {
                             Button(store.text("取消", "Cancel")) { renamingID = nil }
                                 .buttonStyle(DQButtonStyle())
                         }
-                        TextField(store.text("备注（可选，小字显示在状态后）", "Note (optional)"), text: $renameNote)
+                        TextField(store.text("备注", "Note"), text: $renameNote)
                             .dqInput()
                             .onSubmit { commitRename(phase.id) }
                     }

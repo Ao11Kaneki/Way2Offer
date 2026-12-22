@@ -28,6 +28,9 @@ func (e *Engine) commitLocalOpsWithOpts(ops []Operation, objects []string, skipL
 		if !KnownOpKind(ops[i].Kind) {
 			return Transaction{}, fmt.Errorf("%w: %s", ErrUpgradeRequired, ops[i].Kind)
 		}
+		if ops[i].EntityKind != "" && !KnownEntityKind(ops[i].EntityKind) {
+			return Transaction{}, fmt.Errorf("%w: unknown entity kind %q", ErrUpgradeRequired, ops[i].EntityKind)
+		}
 		if ops[i].OpID == "" {
 			ops[i].OpID = "op-" + strings.ToLower(quota.NewUUID())
 		}
@@ -70,6 +73,9 @@ func (e *Engine) applyTxLockedFull(tx Transaction, origin string, peerUpdate *Pe
 	for _, op := range tx.Operations {
 		if !KnownOpKind(op.Kind) {
 			return tx, fmt.Errorf("%w: unknown op kind %q", ErrUpgradeRequired, op.Kind)
+		}
+		if op.EntityKind != "" && !KnownEntityKind(op.EntityKind) {
+			return tx, fmt.Errorf("%w: unknown entity kind %q", ErrUpgradeRequired, op.EntityKind)
 		}
 		digest, err := op.Digest()
 		if err != nil {

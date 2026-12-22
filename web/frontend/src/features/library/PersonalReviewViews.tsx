@@ -1,6 +1,7 @@
 import { CollapseIcon, PersonalInterviewIcon } from '@/components/dq/NavigationIcons'
 import { useEffect, useMemo, useState } from 'react'
 import {
+  ArrowRight,
   Bookmark,
   FileSearch,
   Check,
@@ -21,6 +22,13 @@ import {
 import { DQButton, DQCard, DQIconButton, DQInput, DQTextarea } from '@/components/dq'
 import { libraryApi } from '@/lib/libraryApi'
 import {
+  extractImageFilesFromClipboard,
+  extractImageFilesFromDrop,
+  insertMarkdownAtSelection,
+} from '@/lib/markdownImagePaste'
+import {
+  eligiblePreviousPersonalInterviews,
+  personalInterviewChain,
   personalInterviewDate,
   personalInterviewTitle,
   personalItemLinkedIds,
@@ -30,6 +38,8 @@ import {
   type PersonalInterview,
   type PersonalInterviewItem,
 } from '@/lib/libraryTypes'
+import { jdDisplayTitle } from '@/lib/interviewTypes'
+import { useInterviewStore } from '@/stores/useInterviewStore'
 import { useLibraryStore } from '@/stores/useLibraryStore'
 import { AlgorithmNotesSection } from './AlgorithmNotesSection'
 import { MarkdownRenderer } from './MarkdownRenderer'
@@ -120,7 +130,6 @@ export function PersonalInterviewListColumn({ onCollapse }: { onCollapse: () => 
             const selected = pi.id === selectedId
             const rs = resultBadgeStyle(pi.result)
             const sub = [pi.role, personalInterviewDate(pi)].filter(Boolean).join(' · ')
-            const linkedCount = (pi.items ?? []).filter((it) => personalItemLinkedIds(it).length > 0).length
             return (
               <div
                 key={pi.id}
@@ -171,7 +180,7 @@ export function PersonalInterviewListColumn({ onCollapse }: { onCollapse: () => 
                 >
                   <span className="truncate">{sub || '—'}</span>
                   <span className="dq-tabular shrink-0">
-                    {(pi.items ?? []).length} 题 · 关联 {linkedCount}
+                    {(pi.items ?? []).length} 题
                   </span>
                 </div>
               </div>
@@ -191,10 +200,23 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
   const openTab = useLibraryStore((s) => s.openTab)
   const setScope = useLibraryStore((s) => s.setScope)
   const setModal = useLibraryStore((s) => s.setModal)
+  const setSelectedPersonalInterviewId = useLibraryStore((s) => s.setSelectedPersonalInterviewId)
   const run = useLibraryStore((s) => s.run)
+  const interviewOverview = useInterviewStore((s) => s.overview)
+  const interviewLoading = useInterviewStore((s) => s.loading)
+  const loadInterview = useInterviewStore((s) => s.load)
 
+  useEffect(() => {
+    if (!interviewOverview && !interviewLoading) {
+      void loadInterview()
+    }
+  }, [interviewOverview, interviewLoading, loadInterview])
+
+  const jobDescriptions = interviewOverview?.jobDescriptions ?? []
+
+  const allPersonalInterviews = snapshot?.bank.personal_interviews ?? []
   const pi: PersonalInterview | null =
-    snapshot?.bank.personal_interviews.find((p) => p.id === selectedId) ?? null
+    allPersonalInterviews.find((p) => p.id === selectedId) ?? null
 
   const [editing, setEditing] = useState(false)
   const [editingItems, setEditingItems] = useState(false)
@@ -212,6 +234,8 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
   const [round, setRound] = useState('')
   const [date, setDate] = useState('')
   const [result, setResult] = useState('待结果')
+  const [jdId, setJdId] = useState('')
+  const [previousInterviewId, setPreviousInterviewId] = useState('')
   const [notes, setNotes] = useState('')
   const [rawOpen, setRawOpen] = useState(false)
   const [collapsedItems, setCollapsedItems] = useState<Record<string, boolean>>({})
@@ -235,6 +259,8 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
     setRound(pi.round ?? '')
     setDate(personalInterviewDate(pi))
     setResult(pi.result ?? '待结果')
+    setJdId(pi.jd_id ?? '')
+    setPreviousInterviewId(pi.previous_interview_id ?? '')
     setNotes(pi.notes ?? '')
   }, [pi?.id])
 
@@ -264,6 +290,11 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
   const allBatchMemo = nonAlgoIds.length > 0 && nonAlgoIds.every((id) => memoSet.has(id))
   const rs = resultBadgeStyle(pi.result)
 
+  const linkedJD = jobDescriptions.find((j) => j.id === pi.jd_id) ?? null
+  const prevCandidates = eligiblePreviousPersonalInterviews(allPersonalInterviews, pi)
+  const linkedPrev = allPersonalInterviews.find((p) => p.id === pi.previous_interview_id) ?? null
+  const series = personalInterviewChain(allPersonalInterviews, pi.id)
+
   const saveEdit = async () => {
     const ok = await run(
       () =>
@@ -273,11 +304,29 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
           round,
           date,
           result,
+          jdId,
+          previousInterviewId,
           notes,
         }),
       '已更新面经复盘',
     )
     if (ok) setEditing(false)
+  }
+
+  const updateLinkedJD = async (nextJdId: string) => {
+    setJdId(nextJdId)
+    await run(
+      () => libraryApi.updatePersonalInterview(pi.id, { jdId: nextJdId }),
+      nextJdId ? '已更新关联岗位 JD' : '已取消关联岗位 JD',
+    )
+  }
+
+  const updateLinkedPrev = async (nextPrevId: string) => {
+    setPreviousInterviewId(nextPrevId)
+    await run(
+      () => libraryApi.updatePersonalInterview(pi.id, { previousInterviewId: nextPrevId }),
+      nextPrevId ? '已串联上一轮面试' : '已取消上一轮面试串联',
+    )
   }
 
   const saveItems = async (nextItems: PersonalInterviewItem[], reviewStatus?: 'pending' | 'confirmed') => {
@@ -326,7 +375,13 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
           )}
           <DQButton
             icon={<Pencil className="h-3.5 w-3.5" />}
-            onClick={() => setEditing((v) => !v)}
+            onClick={() => {
+              if (!editing) {
+                setJdId(linkedJD?.id ?? '')
+                setPreviousInterviewId(linkedPrev?.id ?? '')
+              }
+              setEditing((v) => !v)
+            }}
           >
             {editing ? '取消编辑' : '编辑复盘'}
           </DQButton>
@@ -374,11 +429,121 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
               >
                 {pi.result || '待结果'}
               </span>
+              {jobDescriptions.length > 0 && (
+                <select
+                  aria-label="关联岗位 JD"
+                  value={linkedJD?.id ?? ''}
+                  onChange={(e) => void updateLinkedJD(e.target.value)}
+                  className={`max-w-[240px] truncate rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium outline-none cursor-pointer ${
+                    linkedJD
+                      ? 'border-dq-accent/30 bg-dq-soft text-dq-accent'
+                      : 'border-dq-line bg-dq-canvas text-dq-secondary'
+                  }`}
+                  title={linkedJD ? `已关联岗位 JD：${jdDisplayTitle(linkedJD)}` : '关联已有的岗位 JD'}
+                >
+                  <option value="">{linkedJD ? '不关联岗位 JD' : '关联 JD'}</option>
+                  {jobDescriptions.map((jd) => (
+                    <option key={jd.id} value={jd.id}>
+                      JD · {jdDisplayTitle(jd)}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {prevCandidates.length > 0 && (
+                <select
+                  aria-label="串联上一轮面试"
+                  value={linkedPrev?.id ?? ''}
+                  onChange={(e) => void updateLinkedPrev(e.target.value)}
+                  className={`max-w-[240px] truncate rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium outline-none cursor-pointer ${
+                    linkedPrev
+                      ? 'border-dq-accent/30 bg-dq-soft text-dq-accent'
+                      : 'border-dq-line bg-dq-canvas text-dq-secondary'
+                  }`}
+                  title={linkedPrev ? `已串联上一轮：${personalInterviewTitle(linkedPrev)}` : '关联上一轮面试，串联 1→2→3 面流程'}
+                >
+                  <option value="">{linkedPrev ? '不串联上一轮' : '串联上一轮'}</option>
+                  {prevCandidates.map((cand) => (
+                    <option key={cand.id} value={cand.id}>
+                      上一轮 · {personalInterviewTitle(cand)}
+                      {personalInterviewDate(cand) ? ` (${personalInterviewDate(cand)})` : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {series.length <= 1 && (
+                <button
+                  type="button"
+                  onClick={() => setModal({ kind: 'newPersonalInterview', previousInterviewId: pi.id })}
+                  className="inline-flex items-center gap-1 rounded-full bg-dq-soft/75 px-2.5 py-0.5 text-[11.5px] font-medium text-dq-accent hover:bg-dq-soft cursor-pointer"
+                  title="以本场为上一轮导入下一轮个人面经"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>续录下一轮</span>
+                </button>
+              )}
               <span className="dq-tabular rounded-full bg-dq-soft px-2.5 py-0.5 font-medium text-dq-accent">
                 共 {(pi.items ?? []).length} 题
               </span>
             </div>
           </div>
+
+          {series.length > 1 && (
+            <div className="space-y-2 rounded-[10px] border border-dq-line bg-[color-mix(in_srgb,var(--dq-soft)_45%,transparent)] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-dq-secondary">
+                  <Link2 className="h-3.5 w-3.5" />
+                  <span>面试流程串联（{series.length} 轮）</span>
+                </div>
+                <DQButton
+                  icon={<Plus className="h-3 w-3" />}
+                  className="!px-2.5 !py-1 !text-[11.5px]"
+                  onClick={() =>
+                    setModal({
+                      kind: 'newPersonalInterview',
+                      previousInterviewId: series[series.length - 1]?.id ?? pi.id,
+                    })
+                  }
+                >
+                  续录下一轮
+                </DQButton>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {series.map((node, idx) => {
+                  const active = node.id === pi.id
+                  const label = node.round?.trim() || personalInterviewTitle(node)
+                  const detailBits = [node.result?.trim(), `${(node.items ?? []).length} 题`].filter(Boolean).join(' · ')
+                  return (
+                    <div key={node.id} className="flex items-center gap-1.5">
+                      {idx > 0 && <ArrowRight className="h-3 w-3 text-dq-secondary/75" />}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!active) setSelectedPersonalInterviewId(node.id)
+                        }}
+                        title={
+                          personalInterviewDate(node)
+                            ? `${personalInterviewTitle(node)} · ${personalInterviewDate(node)}`
+                            : personalInterviewTitle(node)
+                        }
+                        className={`inline-flex items-center gap-1.5 rounded-[8px] border px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
+                          active
+                            ? 'border-dq-accent bg-dq-accent-fill font-semibold text-white'
+                            : 'border-dq-line bg-dq-surface font-medium text-dq-ink hover:bg-dq-hover'
+                        }`}
+                      >
+                        <span>{label}</span>
+                        {detailBits && (
+                          <span className={`text-[10.5px] ${active ? 'text-white/85' : 'text-dq-secondary'}`}>
+                            {detailBits}
+                          </span>
+                        )}
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
 
           {editing ? (
             <div className="space-y-3 rounded-[10px] border border-dq-accent/25 bg-[color-mix(in_srgb,var(--dq-soft)_55%,transparent)] p-3.5">
@@ -402,6 +567,33 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
                   <option value="待结果">待结果</option>
                   <option value="通过">通过</option>
                   <option value="未通过">未通过</option>
+                </select>
+                <select
+                  value={jobDescriptions.some((j) => j.id === jdId) ? jdId : ''}
+                  onChange={(e) => setJdId(e.target.value)}
+                  disabled={jobDescriptions.length === 0}
+                  className="min-w-[180px] flex-1 rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2 text-[13px] text-dq-ink outline-none disabled:opacity-60"
+                >
+                  <option value="">{jobDescriptions.length === 0 ? '暂无已保存 JD' : '不关联岗位 JD'}</option>
+                  {jobDescriptions.map((jd) => (
+                    <option key={jd.id} value={jd.id}>
+                      {jdDisplayTitle(jd)}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={prevCandidates.some((c) => c.id === previousInterviewId) ? previousInterviewId : ''}
+                  onChange={(e) => setPreviousInterviewId(e.target.value)}
+                  disabled={prevCandidates.length === 0}
+                  className="min-w-[180px] flex-1 rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2 text-[13px] text-dq-ink outline-none disabled:opacity-60"
+                >
+                  <option value="">{prevCandidates.length === 0 ? '暂无可串联场次' : '不串联上一轮面试'}</option>
+                  {prevCandidates.map((cand) => (
+                    <option key={cand.id} value={cand.id}>
+                      {personalInterviewTitle(cand)}
+                      {personalInterviewDate(cand) ? ` (${personalInterviewDate(cand)})` : ''}
+                    </option>
+                  ))}
                 </select>
               </div>
               <DQTextarea
@@ -592,7 +784,7 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
                       (snapshot.bank.projects.length > 0 || snapshot.bank.experiences.length > 0) && (
                         <div className="space-y-1.5">
                           <div className="text-[11px] text-dq-secondary">
-                            标记本题关联的项目 / 实习正职（未选视为通用题）
+                            关联项目 / 实习正职
                           </div>
                           <div className="flex flex-wrap gap-1.5">
                             {snapshot.bank.projects.map((p) => {
@@ -685,7 +877,7 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
                       <div className="space-y-2 rounded-[9px] border border-dq-accent/35 bg-dq-canvas p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[12px] font-medium text-dq-secondary">
-                            个人回答 / 复盘笔记（支持 Markdown）
+                            个人回答 / 复盘笔记
                           </span>
                           <DQButton
                             icon={<Sparkles className="h-3 w-3" />}
@@ -722,7 +914,38 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
                           rows={6}
                           value={noteDraft}
                           onChange={(e) => setNoteDraft(e.target.value)}
-                          placeholder="写下你的口述回答或复盘要点（支持 Markdown）…"
+                          onPaste={async (e) => {
+                            const imgs = extractImageFilesFromClipboard(e)
+                            if (imgs.length === 0) return
+                            e.preventDefault()
+                            const el = e.currentTarget
+                            try {
+                              const uploaded = await Promise.all(imgs.map((f) => libraryApi.uploadQuestionAsset(f)))
+                              const lines = uploaded.map((u) => `![图片](${u.relativePath})`)
+                              setNoteDraft((prev) => insertMarkdownAtSelection(el, prev, lines).nextValue)
+                              setNoteNotice(`已粘贴 ${uploaded.length} 张图片`)
+                              setNoteErr(null)
+                            } catch (err) {
+                              setNoteErr((err as Error).message || '图片上传失败')
+                            }
+                          }}
+                          onDragOver={(e) => e.preventDefault()}
+                          onDrop={async (e) => {
+                            const imgs = extractImageFilesFromDrop(e)
+                            if (imgs.length === 0) return
+                            e.preventDefault()
+                            const el = e.currentTarget
+                            try {
+                              const uploaded = await Promise.all(imgs.map((f) => libraryApi.uploadQuestionAsset(f)))
+                              const lines = uploaded.map((u) => `![图片](${u.relativePath})`)
+                              setNoteDraft((prev) => insertMarkdownAtSelection(el, prev, lines).nextValue)
+                              setNoteNotice(`已插入 ${uploaded.length} 张图片`)
+                              setNoteErr(null)
+                            } catch (err) {
+                              setNoteErr((err as Error).message || '图片上传失败')
+                            }
+                          }}
+                          placeholder="写下你的口述回答或复盘要点…"
                         />
                         <div className="flex items-center justify-between gap-2">
                           {noteDraft.trim() ? (

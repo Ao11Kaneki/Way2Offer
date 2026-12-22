@@ -17,6 +17,7 @@ struct ExternalAIReceiptImportSheet: View {
     @State private var selectedJDSelection = ""
     @State private var jobDescription = ""
     @State private var rawReceiptText = ""
+    @State private var previousSessionID: String? = nil
     @State private var localError: String?
 
     private static let quickProviders = ["ChatGPT", "Claude", "DeepSeek", "Gemini", "豆包", "外部 AI"]
@@ -78,7 +79,7 @@ private extension ExternalAIReceiptImportSheet {
                     FieldLabel(title: "外部 AI 来源")
                     HStack(spacing: 6) {
                         TextField("如：ChatGPT / Claude", text: $providerName).dqInput()
-                        TextField("模型（可选）", text: $modelName).dqInput()
+                        TextField("模型", text: $modelName).dqInput()
                     }
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
                         ForEach(Self.quickProviders, id: \.self) { name in
@@ -102,7 +103,7 @@ private extension ExternalAIReceiptImportSheet {
 
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 6) {
-                        FieldLabel(title: "目标公司（可选）")
+                        FieldLabel(title: "目标公司")
                         TextField("如：字节跳动", text: $companyName).dqInput()
                     }
                     VStack(alignment: .leading, spacing: 6) {
@@ -125,7 +126,7 @@ private extension ExternalAIReceiptImportSheet {
                             .font(.system(size: 12, weight: .semibold)).monospacedDigit()
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        FieldLabel(title: "考察模块（可选）")
+                        FieldLabel(title: "考察模块")
                         TextField("自动识别，如：项目深挖4·八股基础4", text: $topicsSummary).dqInput()
                     }
                 }
@@ -133,11 +134,11 @@ private extension ExternalAIReceiptImportSheet {
 
                 if !store.jobDescriptions.isEmpty || !jobDescription.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        FieldLabel(title: "关联岗位 JD（可选）")
+                        FieldLabel(title: "关联岗位 JD")
                         Picker("选择岗位 JD", selection: $selectedJDSelection) {
                             Text("不关联 JD").tag("")
                             ForEach(store.jobDescriptions) { jd in
-                                Text(jd.displayTitle).tag(jd.id)
+                                Text(jd.pickerLabel).tag(jd.id)
                             }
                         }
                         .labelsHidden()
@@ -156,11 +157,11 @@ private extension ExternalAIReceiptImportSheet {
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    FieldLabel(title: "关联简历名称（可选）")
+                    FieldLabel(title: "关联简历名称")
                     TextField("如：2026主简历", text: $resumeTitle).dqInput()
                 }
             }
-            .padding(2)
+            .padding(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 6))
         }
     }
 }
@@ -266,6 +267,7 @@ private extension ExternalAIReceiptImportSheet {
             questionCount = draft.questionCount
             topicsSummary = draft.topicsSummary
             resumeTitle = draft.resumeTitle ?? ""
+            previousSessionID = draft.previousSessionID
             if let jdID = draft.jobDescriptionID, store.jobDescriptions.contains(where: { $0.id == jdID }) {
                 selectedJDSelection = jdID
                 jobDescription = draft.jobDescription ?? store.jobDescriptions.first(where: { $0.id == jdID })?.content ?? ""
@@ -311,7 +313,8 @@ private extension ExternalAIReceiptImportSheet {
                 modelName: modelName,
                 resumeTitle: resumeTitle,
                 jobDescriptionID: selectedJDSelection.isEmpty ? nil : selectedJDSelection,
-                jobDescription: jobDescription
+                jobDescription: jobDescription,
+                previousSessionID: previousSessionID
             )
             onImported?()
             dismiss()

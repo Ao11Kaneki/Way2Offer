@@ -1,20 +1,24 @@
 import { CollapseIcon } from '@/components/dq/NavigationIcons'
 import { BooksIcon, PersonalInterviewIcon } from '@/components/dq/NavigationIcons'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Bookmark,
   Briefcase,
+  Building2,
   ChevronDown,
   ChevronUp,
   Box,
   FileText,
   Flame,
   Folder,
+  GripVertical,
   ListOrdered,
   Plus,
   Settings2,
 } from 'lucide-react'
 import { DQIconButton } from '@/components/dq'
+import { SortableItem, SortableList } from '@/components/dq/SortableList'
+import { discoverAvailableCompanies, queryCompanyQuestions } from '@/lib/companyCatalog'
 import { libraryApi } from '@/lib/libraryApi'
 import { groupIDOfQuestion, type BankGroup } from '@/lib/libraryTypes'
 import { detailTabKey, useLibraryStore, type LibraryScope } from '@/stores/useLibraryStore'
@@ -30,6 +34,7 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
   const editMode = useLibraryStore((s) => s.editMode)
   const activeTabKey = useLibraryStore((s) => s.activeTabKey)
   const activeCompanyId = useLibraryStore((s) => s.activeCodeTopCompanyId)
+  const companyQuery = useLibraryStore((s) => s.companyQuery)
   const setScope = useLibraryStore((s) => s.setScope)
   const openTab = useLibraryStore((s) => s.openTab)
   const setModal = useLibraryStore((s) => s.setModal)
@@ -43,6 +48,21 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
     window.addEventListener('click', close)
     return () => window.removeEventListener('click', close)
   }, [ctxMenu])
+
+  const availableCompanies = useMemo(
+    () =>
+      snapshot
+        ? discoverAvailableCompanies(snapshot.bank.questions ?? [], snapshot.bank.personal_interviews ?? [])
+        : [],
+    [snapshot],
+  )
+  const activeCompanyQueryResult = useMemo(
+    () =>
+      snapshot && companyQuery.trim()
+        ? queryCompanyQuestions(companyQuery, snapshot.bank.questions ?? [], snapshot.bank.personal_interviews ?? [])
+        : null,
+    [snapshot, companyQuery],
+  )
 
   if (!snapshot) return null
   const { bank, groups, projectDocs, experienceDocs, resumes, codetopCompanies } = snapshot
@@ -65,10 +85,10 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
   const projGroups = groups.filter((g) => g.section === '项目')
   const bgGroups = groups.filter((g) => g.section === '八股')
 
-  const codetopQs = filteredQuestions.filter(
+  const codetopQs = questions.filter(
     (q) => q.section === '算法' && (q.codetop_rank != null || q.hot100_rank == null),
   )
-  const hot100Qs = filteredQuestions.filter((q) => q.section === '算法' && q.hot100_rank != null)
+  const hot100Qs = questions.filter((q) => q.section === '算法' && q.hot100_rank != null)
 
   const activeCompanyName =
     activeCompanyId != null ? codetopCompanies.find((c) => c.id === activeCompanyId)?.name : null
@@ -96,6 +116,12 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
     nextOrder[posA] = idB
     nextOrder[posB] = idA
     void run(() => libraryApi.updateOrder({ groupOrder: nextOrder }))
+  }
+
+  const reorderSectionGroups = (list: BankGroup[], nextSectionIDs: string[]) => {
+    const sectionSet = new Set(list.map((g) => g.id))
+    const others = groups.map((g) => g.id).filter((id) => !sectionSet.has(id))
+    void run(() => libraryApi.updateOrder({ groupOrder: [...others, ...nextSectionIDs] }))
   }
 
   const navBtnClass = (selected: boolean) =>
@@ -139,6 +165,29 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
 
         <button
           type="button"
+          onClick={() => setScope({ kind: 'company' })}
+          onContextMenu={(e) => {
+            if (!activeCompanyQueryResult || activeCompanyQueryResult.matches.length === 0) return
+            e.preventDefault()
+            setCtxMenu({
+              x: e.clientX,
+              y: e.clientY,
+              qIds: activeCompanyQueryResult.matches.map((m) => m.question.id),
+            })
+          }}
+          className={navBtnClass(scopeMatches({ kind: 'company' }))}
+        >
+          <Building2 className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />
+          <span className="flex-1 truncate">
+            {activeCompanyQueryResult ? `公司题单 · ${activeCompanyQueryResult.resolution.displayName}` : '公司题单'}
+          </span>
+          <span className="dq-tabular text-[11px] text-dq-secondary">
+            {activeCompanyQueryResult ? activeCompanyQueryResult.matches.length : availableCompanies.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setScope({ kind: 'personalInterviews' })}
           className={navBtnClass(scopeMatches({ kind: 'personalInterviews' }))}
         >
@@ -174,25 +223,32 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
             </button>
           }
         />
-        {expGroups.map((g, idx) => (
-          <GroupNavRow
-            key={g.id}
-            icon={<Briefcase className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />}
-            title={g.title}
-            count={countByGroup.get(g.id) ?? 0}
-            selected={scopeMatches({ kind: 'group', id: g.id })}
-            editMode={editMode}
-            canUp={idx > 0}
-            canDown={idx < expGroups.length - 1}
-            onUp={() => moveGroup(expGroups, idx, -1)}
-            onDown={() => moveGroup(expGroups, idx, 1)}
-            onClick={() => setScope({ kind: 'group', id: g.id })}
-            onContextMenu={(e) => {
-              e.preventDefault()
-              setCtxMenu({ x: e.clientX, y: e.clientY, qIds: idsByGroup.get(g.id) ?? [] })
-            }}
-          />
-        ))}
+        <SortableList
+          ids={expGroups.map((g) => g.id)}
+          onReorder={(nextIDs) => reorderSectionGroups(expGroups, nextIDs)}
+        >
+          {expGroups.map((g, idx) => (
+            <SortableItem key={g.id} id={g.id} disabled={expGroups.length <= 1}>
+              <GroupNavRow
+                icon={<Briefcase className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />}
+                title={g.title}
+                count={countByGroup.get(g.id) ?? 0}
+                selected={scopeMatches({ kind: 'group', id: g.id })}
+                editMode={editMode}
+                canDrag={expGroups.length > 1}
+                canUp={idx > 0}
+                canDown={idx < expGroups.length - 1}
+                onUp={() => moveGroup(expGroups, idx, -1)}
+                onDown={() => moveGroup(expGroups, idx, 1)}
+                onClick={() => setScope({ kind: 'group', id: g.id })}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  setCtxMenu({ x: e.clientX, y: e.clientY, qIds: idsByGroup.get(g.id) ?? [] })
+                }}
+              />
+            </SortableItem>
+          ))}
+        </SortableList>
 
         {/* 2. 实习/正职文档 */}
         {(experienceDocs.length > 0 || (bank.experiences ?? []).length > 0 || editMode) && (
@@ -211,20 +267,29 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
                 </button>
               }
             />
-            {experienceDocs.map((doc) => {
-              const tabKey = detailTabKey({ kind: 'experienceDoc', id: doc.id })
-              return (
-                <button
-                  key={doc.id}
-                  type="button"
-                  onClick={() => openTab({ kind: 'experienceDoc', id: doc.id }, { newTab: true })}
-                  className={navBtnClass(activeTabKey === tabKey)}
-                >
-                  <Briefcase className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />
-                  <span className="flex-1 truncate">{doc.title}</span>
-                </button>
-              )
-            })}
+            <SortableList
+              ids={experienceDocs.map((d) => d.id)}
+              onReorder={(nextIDs) => void run(() => libraryApi.reorderDocs('experience', nextIDs))}
+            >
+              {experienceDocs.map((doc) => {
+                const tabKey = detailTabKey({ kind: 'experienceDoc', id: doc.id })
+                return (
+                  <SortableItem key={doc.id} id={doc.id} disabled={experienceDocs.length <= 1}>
+                    <button
+                      type="button"
+                      onClick={() => openTab({ kind: 'experienceDoc', id: doc.id }, { newTab: true })}
+                      className={navBtnClass(activeTabKey === tabKey)}
+                    >
+                      {editMode && experienceDocs.length > 1 && (
+                        <GripVertical className="h-3 w-3 shrink-0 text-dq-secondary/60" />
+                      )}
+                      <Briefcase className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />
+                      <span className="flex-1 truncate">{doc.title}</span>
+                    </button>
+                  </SortableItem>
+                )
+              })}
+            </SortableList>
           </>
         )}
 
@@ -243,25 +308,32 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
             </button>
           }
         />
-        {projGroups.map((g, idx) => (
-          <GroupNavRow
-            key={g.id}
-            icon={<Box className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />}
-            title={g.title}
-            count={countByGroup.get(g.id) ?? 0}
-            selected={scopeMatches({ kind: 'group', id: g.id })}
-            editMode={editMode}
-            canUp={idx > 0}
-            canDown={idx < projGroups.length - 1}
-            onUp={() => moveGroup(projGroups, idx, -1)}
-            onDown={() => moveGroup(projGroups, idx, 1)}
-            onClick={() => setScope({ kind: 'group', id: g.id })}
-            onContextMenu={(e) => {
-              e.preventDefault()
-              setCtxMenu({ x: e.clientX, y: e.clientY, qIds: idsByGroup.get(g.id) ?? [] })
-            }}
-          />
-        ))}
+        <SortableList
+          ids={projGroups.map((g) => g.id)}
+          onReorder={(nextIDs) => reorderSectionGroups(projGroups, nextIDs)}
+        >
+          {projGroups.map((g, idx) => (
+            <SortableItem key={g.id} id={g.id} disabled={projGroups.length <= 1}>
+              <GroupNavRow
+                icon={<Box className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />}
+                title={g.title}
+                count={countByGroup.get(g.id) ?? 0}
+                selected={scopeMatches({ kind: 'group', id: g.id })}
+                editMode={editMode}
+                canDrag={projGroups.length > 1}
+                canUp={idx > 0}
+                canDown={idx < projGroups.length - 1}
+                onUp={() => moveGroup(projGroups, idx, -1)}
+                onDown={() => moveGroup(projGroups, idx, 1)}
+                onClick={() => setScope({ kind: 'group', id: g.id })}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  setCtxMenu({ x: e.clientX, y: e.clientY, qIds: idsByGroup.get(g.id) ?? [] })
+                }}
+              />
+            </SortableItem>
+          ))}
+        </SortableList>
 
         {/* 4. 项目文档 */}
         <SectionHeader
@@ -278,20 +350,29 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
             </button>
           }
         />
-        {projectDocs.map((doc) => {
-          const tabKey = detailTabKey({ kind: 'projectDoc', id: doc.id })
-          return (
-            <button
-              key={doc.id}
-              type="button"
-              onClick={() => openTab({ kind: 'projectDoc', id: doc.id }, { newTab: true })}
-              className={navBtnClass(activeTabKey === tabKey)}
-            >
-              <FileText className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />
-              <span className="flex-1 truncate">{doc.title}</span>
-            </button>
-          )
-        })}
+        <SortableList
+          ids={projectDocs.map((d) => d.id)}
+          onReorder={(nextIDs) => void run(() => libraryApi.reorderDocs('project', nextIDs))}
+        >
+          {projectDocs.map((doc) => {
+            const tabKey = detailTabKey({ kind: 'projectDoc', id: doc.id })
+            return (
+              <SortableItem key={doc.id} id={doc.id} disabled={projectDocs.length <= 1}>
+                <button
+                  type="button"
+                  onClick={() => openTab({ kind: 'projectDoc', id: doc.id }, { newTab: true })}
+                  className={navBtnClass(activeTabKey === tabKey)}
+                >
+                  {editMode && projectDocs.length > 1 && (
+                    <GripVertical className="h-3 w-3 shrink-0 text-dq-secondary/60" />
+                  )}
+                  <FileText className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />
+                  <span className="flex-1 truncate">{doc.title}</span>
+                </button>
+              </SortableItem>
+            )
+          })}
+        </SortableList>
 
         {/* 5. 八股 */}
         <SectionHeader
@@ -308,28 +389,35 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
             </button>
           }
         />
-        {bgGroups.map((g, idx) => (
-          <GroupNavRow
-            key={g.id}
-            icon={<Folder className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />}
-            title={g.title}
-            count={countByGroup.get(g.id) ?? 0}
-            selected={scopeMatches({ kind: 'group', id: g.id })}
-            editMode={editMode}
-            canUp={idx > 0}
-            canDown={idx < bgGroups.length - 1}
-            onUp={() => moveGroup(bgGroups, idx, -1)}
-            onDown={() => moveGroup(bgGroups, idx, 1)}
-            onClick={() => setScope({ kind: 'group', id: g.id })}
-            onContextMenu={(e) => {
-              e.preventDefault()
-              setCtxMenu({ x: e.clientX, y: e.clientY, qIds: idsByGroup.get(g.id) ?? [] })
-            }}
-          />
-        ))}
+        <SortableList
+          ids={bgGroups.map((g) => g.id)}
+          onReorder={(nextIDs) => reorderSectionGroups(bgGroups, nextIDs)}
+        >
+          {bgGroups.map((g, idx) => (
+            <SortableItem key={g.id} id={g.id} disabled={bgGroups.length <= 1}>
+              <GroupNavRow
+                icon={<Folder className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />}
+                title={g.title}
+                count={countByGroup.get(g.id) ?? 0}
+                selected={scopeMatches({ kind: 'group', id: g.id })}
+                editMode={editMode}
+                canDrag={bgGroups.length > 1}
+                canUp={idx > 0}
+                canDown={idx < bgGroups.length - 1}
+                onUp={() => moveGroup(bgGroups, idx, -1)}
+                onDown={() => moveGroup(bgGroups, idx, 1)}
+                onClick={() => setScope({ kind: 'group', id: g.id })}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  setCtxMenu({ x: e.clientX, y: e.clientY, qIds: idsByGroup.get(g.id) ?? [] })
+                }}
+              />
+            </SortableItem>
+          ))}
+        </SortableList>
 
         {/* 6. 算法 (CodeTop + Hot 100) */}
-        <SectionHeader title={memorizationOnly ? '背诵 · 算法' : '算法'} />
+        <SectionHeader title="算法" />
         <button
           type="button"
           onClick={() => setScope({ kind: 'algorithms' })}
@@ -412,6 +500,7 @@ function GroupNavRow({
   count,
   selected,
   editMode,
+  canDrag,
   canUp,
   canDown,
   onUp,
@@ -424,6 +513,7 @@ function GroupNavRow({
   count: number
   selected: boolean
   editMode: boolean
+  canDrag: boolean
   canUp: boolean
   canDown: boolean
   onUp: () => void
@@ -435,15 +525,22 @@ function GroupNavRow({
     <div
       onClick={onClick}
       onContextMenu={onContextMenu}
+      title={canDrag ? '拖拽调整分类顺序' : undefined}
       className={[
-        'group flex w-full items-center gap-2 rounded-[7px] px-2 py-[6px] text-[12.5px] leading-[17px] transition-colors cursor-pointer',
+        'group flex w-full items-center gap-1.5 rounded-[7px] px-2 py-[6px] text-[12.5px] leading-[17px] transition-colors cursor-pointer select-none',
         selected ? 'bg-dq-soft text-dq-accent font-semibold [&>svg]:text-dq-accent' : 'text-dq-ink hover:bg-dq-hover',
       ].join(' ')}
     >
+      {editMode && canDrag && <GripVertical className="h-3 w-3 shrink-0 text-dq-secondary/60" />}
       {icon}
       <span className="min-w-0 flex-1 truncate">{title}</span>
-      {editMode ? (
-        <span className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+      <span className="dq-tabular text-[11px] text-dq-secondary">{count}</span>
+      {editMode && canDrag && (
+        <span
+          className="flex items-center gap-0.5"
+          onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
           <button
             type="button"
             disabled={!canUp}
@@ -461,8 +558,6 @@ function GroupNavRow({
             <ChevronDown className="h-3 w-3" />
           </button>
         </span>
-      ) : (
-        <span className="dq-tabular text-[11px] text-dq-secondary">{count}</span>
       )}
     </div>
   )

@@ -4,6 +4,8 @@ import type {
   APIProtocol,
   FreeSession,
   InterviewOverview,
+  JobApplicationTimelineEntry,
+  JobBoard,
   ParsedReceipt,
 } from './interviewTypes'
 
@@ -42,6 +44,8 @@ export interface FreePromptInput {
   jobDescription?: string
   projectIds?: string[]
   experienceIds?: string[]
+  previousSessionId?: string
+  companyHintsContext?: string
 }
 
 export const interviewApi = {
@@ -91,13 +95,83 @@ export const interviewApi = {
   updateConfig: (patch: Record<string, unknown>) =>
     req<InterviewOverview>('/api/interview/config', 'PUT', patch),
 
-  // Job Descriptions
-  createJD: (payload: { company: string; role: string; content: string }) =>
-    req<InterviewOverview>('/api/interview/jds', 'POST', payload),
-  updateJD: (id: string, payload: { company: string; role: string; content: string }) =>
-    req<InterviewOverview>(`/api/interview/jds/${encodeURIComponent(id)}`, 'PUT', payload),
+  // Job Descriptions & Application Board
+  createJD: (payload: {
+    company: string
+    role: string
+    content?: string
+    sheetId?: string
+    department?: string
+    jobType?: string
+    location?: string
+    status?: string
+    appliedDate?: string
+    nextInterviewDate?: string
+    channel?: string
+    url?: string
+    notes?: string
+    customFields?: Record<string, string>
+  }) => req<InterviewOverview>('/api/interview/jds', 'POST', payload),
+  updateJD: (
+    id: string,
+    payload: {
+      company: string
+      role: string
+      content?: string
+      sheetId?: string
+      department?: string
+      jobType?: string
+      location?: string
+      status?: string
+      appliedDate?: string
+      nextInterviewDate?: string
+      channel?: string
+      url?: string
+      notes?: string
+      customFields?: Record<string, string>
+    },
+  ) => req<InterviewOverview>(`/api/interview/jds/${encodeURIComponent(id)}`, 'PUT', payload),
   deleteJD: (id: string) =>
     req<InterviewOverview>(`/api/interview/jds/${encodeURIComponent(id)}`, 'DELETE'),
+  updateJobBoard: (board: JobBoard) =>
+    req<InterviewOverview>('/api/interview/job-board', 'PUT', board),
+  createJobApplication: (payload: {
+    sheetId?: string
+    company: string
+    department?: string
+    role: string
+    location?: string
+    status?: string
+    appliedDate?: string
+    nextInterviewDate?: string
+    channel?: string
+    url?: string
+    notes?: string
+    jdId?: string
+    customFields?: Record<string, string>
+    timeline?: JobApplicationTimelineEntry[]
+  }) => req<InterviewOverview>('/api/interview/job-applications', 'POST', payload),
+  updateJobApplication: (
+    id: string,
+    payload: {
+      sheetId?: string
+      company: string
+      department?: string
+      role: string
+      location?: string
+      status?: string
+      appliedDate?: string
+      nextInterviewDate?: string
+      channel?: string
+      url?: string
+      notes?: string
+      jdId?: string
+      customFields?: Record<string, string>
+      timeline?: JobApplicationTimelineEntry[]
+    },
+  ) => req<InterviewOverview>(`/api/interview/job-applications/${encodeURIComponent(id)}`, 'PUT', payload),
+  deleteJobApplication: (id: string) =>
+    req<InterviewOverview>(`/api/interview/job-applications/${encodeURIComponent(id)}`, 'DELETE'),
   deletePlan: (id: string) =>
     req<InterviewOverview>(`/api/interview/plans/${encodeURIComponent(id)}`, 'DELETE'),
 
@@ -214,6 +288,7 @@ export const interviewApi = {
     resumeTitle?: string
     jobDescriptionId?: string
     jobDescription?: string
+    previousSessionId?: string
     rawText: string
   }) => req<InterviewOverview>('/api/interview/external/import-receipt', 'POST', payload),
 

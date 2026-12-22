@@ -227,6 +227,119 @@ struct FreeAIInterviewAndProfilesTests {
         let reloaded = InterviewJobDescriptions.load(from: dir)
         #expect(reloaded == list)
 
+        // 2b. Application tracker allows empty JD, preserves custom fields & metadata on later JD paste, and validates URLs.
+        let app = try #require(InterviewJobDescriptions.saveApplication(
+            existingID: nil,
+            company: "小米",
+            role: "后端开发实习生",
+            sheetId: "sheet-summer",
+            department: "手机部",
+            jobType: "summer_intern",
+            location: "北京",
+            status: "interview_1",
+            appliedDate: "2026-03-15",
+            nextInterviewDate: "2026-03-20 14:00",
+            channel: "Boss直聘",
+            url: "jobs.mi.com/campus",
+            notes: "一面准备 Go 并发",
+            customFields: ["cf-salary": "400/天"],
+            content: "",
+            in: &list
+        ))
+        #expect(!app.hasJDContent)
+        #expect(app.pickerLabel.contains("未填 JD"))
+        let filled = try #require(InterviewJobDescriptions.upsert(
+            existingID: app.id,
+            company: "小米",
+            role: "后端开发实习生",
+            content: "熟悉 Go、MySQL、Redis",
+            in: &list
+        ))
+        #expect(filled.sheetId == "sheet-summer")
+        #expect(filled.channel == "Boss直聘")
+        #expect(filled.customFields?["cf-salary"] == "400/天")
+        #expect(filled.hasJDContent)
+
+        var board = JobBoardSchema.defaultBoard
+        board.customFields.append(JobBoardField(id: "cf-salary", name: "薪资", kind: "text", defaultValue: "400/天"))
+        try JobBoardSchema.save(board, to: dir)
+        let loadedBoard = JobBoardSchema.load(from: dir)
+        #expect(loadedBoard.customFields.first?.defaultValue == "400/天")
+        #expect(JobBoardSchema.resolveDefaultToken(JobBoardSchema.todayToken) == InterviewClock.day())
+        #expect(JobBoardSchema.normalizedURL("jobs.mi.com")?.absoluteString == "https://jobs.mi.com")
+        #expect(JobBoardSchema.normalizedURL("javascript:alert(1)") == nil)
+
+        let byteJD = InterviewJobDescription(
+            id: "jd-byte", company: "字节跳动", role: "多模态大模型后端开发实习生 - Data-抖音",
+            content: "工作地点：北京\n负责大模型服务开发", createdAt: "2026-12-18T00:00:00Z", updatedAt: "2026-12-18T00:00:00Z"
+        )
+        let preByte = JobBoardSchema.extractPrefill(from: byteJD)
+        #expect(preByte.company == "字节跳动")
+        #expect(preByte.role == "多模态大模型后端开发实习生")
+        #expect(preByte.department == "Data-抖音")
+        #expect(preByte.location == "北京")
+
+        let nioJD = InterviewJobDescription(
+            id: "jd-nio", company: "蔚来", role: "Java 开发实习生（武汉）",
+            content: "所属部门：数字座舱部", createdAt: "2026-12-17T00:00:00Z", updatedAt: "2026-12-17T00:00:00Z"
+        )
+        let preNio = JobBoardSchema.extractPrefill(from: nioJD)
+        #expect(preNio.role == "Java 开发实习生")
+        #expect(preNio.location == "武汉")
+        #expect(preNio.department == "数字座舱部")
+
+        #expect(JobBoardSchema.normalizeTimelineDate("11号", referenceDay: "2026-03-20") == "2026-03-11")
+        #expect(JobBoardSchema.normalizeTimelineDate("3-13 14:00", referenceDay: "2026-03-20") == "2026-03-13 14:00")
+        #expect(JobBoardSchema.shortTimelineDate("2026-03-13", referenceDay: "2026-03-20") == "03-13")
+
+        #expect(JobBoardSchema.parseMultiValues("北京 / 上海，深圳、北京") == ["北京", "上海", "深圳"])
+        #expect(JobBoardSchema.formatMultiValues(["北京", "上海", "北京"]) == "北京 / 上海")
+        let specialEncoded = JobBoardSchema.formatMultiValues(["A/B测试", "增长"])
+        #expect(JobBoardSchema.parseMultiValues(specialEncoded) == ["A/B测试", "增长"])
+        let locOpts = loadedBoard.resolveLocationOptions(for: "北京 / 合肥")
+        #expect(locOpts.map(\.label) == ["北京", "合肥"])
+        #expect(locOpts.first?.color == "orange")
+        let csv = loadedBoard.exportCSV(rows: [], orderedKeys: ["status", "location"], customFieldsByID: [:])
+        #expect(csv.hasPrefix("\u{FEFF}分表,公司,部门,岗位,进度,地点,进展时间线"))
+        let parsedDT = try #require(JobBoardSchema.parseDateTime("2026-12-23 14:30"))
+        #expect(parsedDT.hasTime)
+        #expect(JobBoardSchema.formatDateTime(parsedDT.date, includeTime: true) == "2026-12-23 14:30")
+        #expect(JobBoardSchema.formatDateTime(parsedDT.date, includeTime: false) == "2026-12-23")
+        let parsedShort = try #require(JobBoardSchema.parseDateTime("04-18 10:00", referenceDay: "2026-12-21"))
+        #expect(parsedShort.hasTime)
+        #expect(JobBoardSchema.formatDateTime(parsedShort.date, includeTime: true) == "2026-04-18 10:00")
+
+        let failRec = JobApplicationRecord(
+            id: "r1", sheetId: "sheet-daily", company: "富辰方舟", role: "AI应用开发", status: "rejected",
+            timeline: [
+                JobApplicationTimelineEntry(id: "t1", date: "2026-12-15", label: "已投递", statusId: "applied"),
+                JobApplicationTimelineEntry(id: "t2", date: "2026-12-17", label: "一面", statusId: "interview_1", outcome: "pass"),
+                JobApplicationTimelineEntry(id: "t3", date: "2026-12-19", label: "二面", statusId: "interview_2", outcome: "fail")
+            ],
+            createdAt: "2026-12-21T00:00:00Z", updatedAt: "2026-12-21T00:00:00Z"
+        )
+        #expect(loadedBoard.resolvedDisplayStatusOption(for: failRec).label == "二面挂")
+        var passRec = failRec
+        passRec.status = "interview_1"
+        passRec.timeline = Array(failRec.timeline!.prefix(2))
+        #expect(loadedBoard.resolvedDisplayStatusOption(for: passRec).label == "一面通过")
+
+        // Separate dated closed node: 10号已投递 -> 11号评估 -> 21号已结束 => 评估挂
+        var boardWithEval = loadedBoard
+        boardWithEval.statusOptions.insert(JobBoardOption(id: "st-eval", label: "评估", color: "indigo", stage: "in_progress"), at: 2)
+        let evalTimeline = [
+            JobApplicationTimelineEntry(id: "e1", date: "2026-12-10", label: "已投递", statusId: "applied"),
+            JobApplicationTimelineEntry(id: "e2", date: "2026-12-11", label: "评估", statusId: "st-eval"),
+            JobApplicationTimelineEntry(id: "e3", date: "2026-12-21", label: "已结束", statusId: "rejected")
+        ]
+        let derivedClosed = boardWithEval.deriveStatusID(from: evalTimeline, fallback: "applied")
+        #expect(derivedClosed == "rejected")
+        let evalEndedRec = JobApplicationRecord(
+            id: "r2", sheetId: "sheet-daily", company: "小米", role: "测开", status: derivedClosed,
+            timeline: evalTimeline, createdAt: "2026-12-21T00:00:00Z", updatedAt: "2026-12-21T00:00:00Z"
+        )
+        #expect(boardWithEval.resolvedDisplayStatusOption(for: evalEndedRec).label == "评估挂")
+
         // 3. Result summary parser extracts scores, recommendation, highlights, and gaps.
         let report = """
         ## 模拟面试复盘报告
@@ -525,5 +638,98 @@ struct ExternalAIReceiptImportTests {
         #expect(!ungroundedPrompt.contains("<project_grounding>"))
         #expect(ungroundedPrompt.contains("诚实评判边界"))
         #expect(ungroundedPrompt.contains("通用参考思路"))
+    }
+
+    @Test func multiRoundHandoffThirdRoundAndCompanyHints() {
+        #expect(ExternalInterviewRound.thirdRound.title == "技术三面")
+        #expect(ExternalInterviewRound.nextRound(after: "技术一面") == .secondRound)
+        #expect(ExternalInterviewRound.nextRound(after: "技术二面") == .thirdRound)
+        #expect(ExternalInterviewRound.nextRound(after: "技术三面") == .pressure)
+
+        let r1 = FreeAIInterviewSession(
+            id: "free-1",
+            createdAt: "2026-12-16T10:00:00Z",
+            finishedAt: "2026-12-16T10:40:00Z",
+            role: "后端工程师",
+            roundTitle: "技术一面",
+            questionCount: 2,
+            topicsSummary: "八股基础2",
+            resumeTitle: "主简历",
+            profileID: "p1",
+            providerName: "DeepSeek",
+            modelName: "deepseek-chat",
+            systemPrompt: "",
+            messages: [],
+            active: false,
+            companyName: "字节跳动",
+            resultSummary: FreeAIInterviewResultSummary(
+                overallScore: 76,
+                hireRecommendation: "推荐",
+                summary: "基础扎实，分布式锁边界待补强。",
+                questions: [
+                    FreeAIInterviewQuestionReview(title: "Redis 持久化 RDB 与 AOF", score: 88, missed: []),
+                    FreeAIInterviewQuestionReview(title: "Redis 分布式锁 RedLock", score: 52, missed: ["时钟漂移与脑裂"])
+                ]
+            )
+        )
+        let r2NoSummary = FreeAIInterviewSession(
+            id: "free-2",
+            createdAt: "2026-12-17T10:00:00Z",
+            finishedAt: "2026-12-17T10:40:00Z",
+            role: "后端工程师",
+            roundTitle: "技术二面",
+            questionCount: 1,
+            topicsSummary: "场景与系统设计1",
+            resumeTitle: "主简历",
+            profileID: "p1",
+            providerName: "DeepSeek",
+            modelName: "deepseek-chat",
+            systemPrompt: "",
+            messages: [
+                FreeAIInterviewTurn(role: "assistant", content: "[第 1/5 题 · 场景与系统设计]\n请设计高并发秒杀系统库存扣减方案。"),
+                FreeAIInterviewTurn(role: "assistant", content: "[第 1/5 题 · 追问 1/2]\n如何防止超卖？")
+            ],
+            active: false,
+            companyName: "字节跳动",
+            previousSessionID: "free-1"
+        )
+        let handoff = ExternalAIInterviewPrompt.buildPreviousRoundContext(chain: [r1, r2NoSummary], passScore: 60)
+        #expect(handoff.roundCount == 2)
+        #expect(handoff.text.contains("已通过考点"))
+        #expect(handoff.text.contains("Redis 持久化 RDB 与 AOF"))
+        #expect(handoff.text.contains("薄弱/存疑点"))
+        #expect(handoff.text.contains("时钟漂移与脑裂"))
+        #expect(handoff.text.contains("高并发秒杀系统"))
+        #expect(!handoff.text.contains("如何防止超卖"))
+
+        let qs = [
+            InterviewQuestion(raw: ["id": .string("BG-1"), "section": .string("八股"), "topic": .string("Redis"), "title": .string("Redis 持久化 RDB 与 AOF"), "seen_in": .strings(["字节一面", "抖音二面"])]),
+            InterviewQuestion(raw: ["id": .string("BG-2"), "section": .string("八股"), "topic": .string("MySQL"), "title": .string("MySQL MVCC 底层原理"), "seen_in": .strings(["飞书一面", "字节后端"])])
+        ]
+        let hints = ExternalAIInterviewPrompt.buildCompanyHighFreqHints(
+            companyName: "字节跳动",
+            questions: qs,
+            excludeTitles: handoff.askedTitles
+        )
+        #expect(hints.displayName == "字节跳动")
+        #expect(hints.questionCount == 2)
+        #expect(hints.includedCount == 1)
+        #expect(hints.text.contains("MySQL MVCC 底层原理"))
+        #expect(!hints.text.contains("Redis 持久化"))
+
+        let prompt = ExternalAIInterviewPrompt.build(
+            config: ExternalInterviewConfig(
+                companyName: "字节跳动",
+                role: "后端工程师",
+                round: .thirdRound,
+                previousRoundContext: handoff.text,
+                companyHintsContext: hints.text
+            ),
+            resume: .embedded(title: "主简历", text: "负责高并发订单系统", truncated: false)
+        )
+        #expect(prompt.contains("技术三面"))
+        #expect(prompt.contains("<previous_round_feedback>"))
+        #expect(prompt.contains("续面交接与去重策略"))
+        #expect(prompt.contains("<company_high_freq_hints>"))
     }
 }

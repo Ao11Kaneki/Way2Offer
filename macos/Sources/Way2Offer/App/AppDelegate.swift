@@ -77,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func registerMainWindow(_ window: NSWindow) {
         mainWindow = window
+        SecondaryWindowLevelCoordinator.shared.registerMainWindow(window)
         // Only wrap once; re-wrap if SwiftUI replaces the delegate later on macOS 14/15.
         if !(window.delegate is MainWindowCloseProxy) {
             let proxy = MainWindowCloseProxy(original: window.delegate, appDelegate: self)
@@ -135,11 +136,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func showMainWindow() {
         AppWorkspace.store.advanceDay(to: Date())
         AppWorkspace.store.importPendingWidgetActions()
+        SecondaryWindowLevelCoordinator.shared.syncAll(appActive: true)
         if let window = mainWindow {
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.collectionBehavior.insert(.moveToActiveSpace)
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
+            if let topSheet = SecondaryWindowLevelCoordinator.topmostAttachedSheet(of: window) {
+                topSheet.makeKeyAndOrderFront(nil)
+            }
             NSApp.activate()
             return
         }

@@ -29,8 +29,10 @@ type freePromptBuildReq struct {
 	ResumeID         string   `json:"resumeId"`
 	JobDescriptionID string   `json:"jobDescriptionId"`
 	JobDescription   string   `json:"jobDescription"`
-	ProjectIDs       []string `json:"projectIds"`
-	ExperienceIDs    []string `json:"experienceIds"`
+	ProjectIDs          []string `json:"projectIds"`
+	ExperienceIDs       []string `json:"experienceIds"`
+	PreviousSessionID   string   `json:"previousSessionId"`
+	CompanyHintsContext string   `json:"companyHintsContext"`
 }
 
 func (s *Server) buildPromptFromReq(req freePromptBuildReq) (prompt string, resumeTitle string, topicsSummary string) {
@@ -142,23 +144,39 @@ func (s *Server) buildPromptFromReq(req freePromptBuildReq) (prompt string, resu
 	}
 	topicsSummary = strings.Join(tNames, " / ")
 
+	var prevContext string
+	if prevID := strings.TrimSpace(req.PreviousSessionID); prevID != "" {
+		if allFree, err := s.store.LoadFreeSessions(); err == nil {
+			passScore := 60
+			if cfg, err := s.store.LoadCoachConfig(); err == nil {
+				if ps, ok := cfg.Int("pass_score"); ok && ps > 0 {
+					passScore = ps
+				}
+			}
+			chain := interview.PreviousFreeSessionChain(allFree, prevID, 2)
+			prevContext = interview.BuildPreviousRoundContext(chain, passScore, 3500)
+		}
+	}
+
 	prompt = interview.BuildExternalPrompt(interview.ExternalPromptConfig{
-		Company:         req.Company,
-		Role:            req.Role,
-		Round:           req.Round,
-		Topics:          req.Topics,
-		QuestionCount:   req.QuestionCount,
-		FollowupDepth:   req.FollowupDepth,
-		FeedbackMode:    req.FeedbackMode,
-		PressureVerify:  req.PressureVerify,
-		ResumeText:      resumeText,
-		ResumeTitle:     resumeTitle,
-		JobDescription:  req.JobDescription,
-		ProjectIDs:      req.ProjectIDs,
-		ExperienceIDs:   req.ExperienceIDs,
-		ProjectContexts: projContexts,
-		ExpContexts:     expContexts,
-		Bank:            bank,
+		Company:              req.Company,
+		Role:                 req.Role,
+		Round:                req.Round,
+		Topics:               req.Topics,
+		QuestionCount:        req.QuestionCount,
+		FollowupDepth:        req.FollowupDepth,
+		FeedbackMode:         req.FeedbackMode,
+		PressureVerify:       req.PressureVerify,
+		ResumeText:           resumeText,
+		ResumeTitle:          resumeTitle,
+		JobDescription:       req.JobDescription,
+		ProjectIDs:           req.ProjectIDs,
+		ExperienceIDs:        req.ExperienceIDs,
+		ProjectContexts:      projContexts,
+		ExpContexts:          expContexts,
+		PreviousRoundContext: prevContext,
+		CompanyHintsContext:  req.CompanyHintsContext,
+		Bank:                 bank,
 	})
 	return prompt, resumeTitle, topicsSummary
 }
@@ -194,7 +212,7 @@ func (s *Server) handleCreateFreeSession(w http.ResponseWriter, r *http.Request)
 		role = "后端工程师"
 	}
 	roundTitle := map[string]string{
-		"firstRound": "技术一面", "secondRound": "技术二面", "pressure": "压力深挖", "coaching": "温和引导",
+		"firstRound": "技术一面", "secondRound": "技术二面", "thirdRound": "技术三面", "pressure": "压力深挖", "coaching": "温和引导",
 	}[req.Round]
 	if roundTitle == "" {
 		roundTitle = "技术一面"
@@ -205,8 +223,8 @@ func (s *Server) handleCreateFreeSession(w http.ResponseWriter, r *http.Request)
 	}
 
 	jdID := strings.TrimSpace(req.JobDescriptionID)
-	if strings.TrimSpace(req.JobDescription) != "" && jdID == "" {
-		if savedJD, err := s.upsertJobDescription(req.Company, role, req.JobDescription); err == nil {
+	if strings.TrimSpace(req.JobDescription) != "" {
+		if savedJD, err := s.upsertJobDescription(jdID, req.Company, role, req.JobDescription); err == nil {
 			jdID = savedJD.ID
 		}
 	}
@@ -228,8 +246,9 @@ func (s *Server) handleCreateFreeSession(w http.ResponseWriter, r *http.Request)
 		Active:           true,
 		CompanyName:      strings.TrimSpace(req.Company),
 		JobDescriptionID: jdID,
-		JobDescription:   strings.TrimSpace(req.JobDescription),
-		Source:           "inApp",
+		JobDescription:    strings.TrimSpace(req.JobDescription),
+		Source:            "inApp",
+		PreviousSessionID: strings.TrimSpace(req.PreviousSessionID),
 	}
 	if err := s.store.SaveFreeSession(fs); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
@@ -418,8 +437,9 @@ func (s *Server) handleImportExternalReceipt(w http.ResponseWriter, r *http.Requ
 		TopicsSummary    string `json:"topicsSummary"`
 		ResumeTitle      string `json:"resumeTitle"`
 		JobDescriptionID string `json:"jobDescriptionId"`
-		JobDescription   string `json:"jobDescription"`
-		RawText          string `json:"rawText"`
+		JobDescription    string `json:"jobDescription"`
+		PreviousSessionID string `json:"previousSessionId"`
+		RawText           string `json:"rawText"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
@@ -462,8 +482,8 @@ func (s *Server) handleImportExternalReceipt(w http.ResponseWriter, r *http.Requ
 		provider = "外部 AI"
 	}
 	jdID := strings.TrimSpace(req.JobDescriptionID)
-	if strings.TrimSpace(req.JobDescription) != "" && jdID == "" {
-		if savedJD, err := s.upsertJobDescription(company, role, req.JobDescription); err == nil {
+	if strings.TrimSpace(req.JobDescription) != "" {
+		if savedJD, err := s.upsertJobDescription(jdID, company, role, req.JobDescription); err == nil {
 			jdID = savedJD.ID
 		}
 	}
@@ -487,8 +507,9 @@ func (s *Server) handleImportExternalReceipt(w http.ResponseWriter, r *http.Requ
 		CompanyName:      company,
 		JobDescriptionID: jdID,
 		JobDescription:   strings.TrimSpace(req.JobDescription),
-		ResultSummary:    &parsed.Summary,
-		Source:           "externalReceipt",
+		ResultSummary:     &parsed.Summary,
+		Source:            "externalReceipt",
+		PreviousSessionID: strings.TrimSpace(req.PreviousSessionID),
 	}
 	if err := s.store.SaveFreeSession(fs); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})

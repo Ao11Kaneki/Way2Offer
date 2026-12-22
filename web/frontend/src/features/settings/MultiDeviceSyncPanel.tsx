@@ -199,7 +199,7 @@ export function MultiDeviceSyncPanel() {
           {provider === 'webdav' ? (
             <div className="space-y-2.5">
               <div>
-                <FieldLabel>{t('WebDAV 服务器地址（必填）', 'WebDAV URL (required)')}</FieldLabel>
+                <FieldLabel>{t('WebDAV 地址', 'WebDAV URL')}</FieldLabel>
                 <DQInput
                   name="sync-webdav-url"
                   autoComplete="off"
@@ -210,33 +210,33 @@ export function MultiDeviceSyncPanel() {
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <FieldLabel>{t('WebDAV 用户名', 'WebDAV Username')}</FieldLabel>
+                  <FieldLabel>{t('用户名', 'Username')}</FieldLabel>
                   <DQInput
                     name="sync-webdav-user"
                     autoComplete="off"
-                    placeholder={t('网盘 WebDAV 账号', 'WebDAV username')}
+                    placeholder={t('用户名', 'Username')}
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                   />
                 </div>
                 <div>
-                  <FieldLabel>{t('WebDAV 应用密码', 'WebDAV App Password')}</FieldLabel>
+                  <FieldLabel>{t('应用密码', 'App Password')}</FieldLabel>
                   <DQInput
                     type="password"
                     name="sync-webdav-pass"
                     autoComplete="new-password"
-                    placeholder={t('网盘应用密码（非加密口令）', 'WebDAV password')}
+                    placeholder={t('应用密码', 'App Password')}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
                 </div>
               </div>
               <div>
-                <FieldLabel>{t('远程同步目录（各端须一致）', 'Remote Folder (same on all devices)')}</FieldLabel>
+                <FieldLabel>{t('远程目录', 'Remote Folder')}</FieldLabel>
                 <DQInput
                   name="sync-webdav-dir"
                   autoComplete="off"
-                  placeholder={t('/Way2Offer/（留空或 / 为根目录）', '/Way2Offer/ (or / for root)')}
+                  placeholder="/Way2Offer/"
                   value={remoteDir}
                   onChange={(e) => setRemoteDir(e.target.value)}
                 />
@@ -244,7 +244,7 @@ export function MultiDeviceSyncPanel() {
             </div>
           ) : (
             <div>
-              <FieldLabel>{t('同步目录绝对路径（须在业务目录之外）', 'Sync folder path (outside data dir)')}</FieldLabel>
+              <FieldLabel>{t('同步目录', 'Sync Folder')}</FieldLabel>
               <DQInput
                 name="sync-folder-path"
                 autoComplete="off"
@@ -260,8 +260,8 @@ export function MultiDeviceSyncPanel() {
             <div className="flex items-center justify-between gap-2">
               <span className="text-[12px] font-medium text-dq-secondary">
                 {authMode === 'passphrase'
-                  ? t('端到端加密口令（必填，各端一致）', 'Encryption Passphrase (required)')
-                  : t('恢复密钥（忘记口令加入已有仓库时填）', 'Recovery Key (to join without passphrase)')}
+                  ? t('加密口令', 'Passphrase')
+                  : t('恢复密钥', 'Recovery Key')}
               </span>
               <DQSegmented<'passphrase' | 'recovery'>
                 value={authMode}
@@ -277,7 +277,7 @@ export function MultiDeviceSyncPanel() {
                 type="password"
                 name="sync-e2ee-passphrase"
                 autoComplete="new-password"
-                placeholder={t('≥6 位，新建或加入仓库均填此项', '≥6 chars, same across devices')}
+                placeholder={t('至少 6 位', '≥6 chars')}
                 value={passphrase}
                 onChange={(e) => setPassphrase(e.target.value)}
               />

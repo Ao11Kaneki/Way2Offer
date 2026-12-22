@@ -1,140 +1,159 @@
 import SwiftUI
 
+enum InterviewSettingsSection {
+    case library
+    case interview
+}
+
 struct InterviewPreferencesView: View {
+    var section: InterviewSettingsSection = .library
     @EnvironmentObject private var interview: InterviewStore
     @State private var clear = false
     @State private var showCodeTopPicker = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            section("资料库", detail: "本地资料库目录与面经导入默认偏好。") {
-                Text(interview.root?.path ?? "资料库暂不可用").font(.system(size: 12)).foregroundStyle(DQStyle.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                HStack(spacing: 8) {
-                    Button("打开资料库") { interview.revealRoot() }
-                    Button("复制路径") { interview.copyLibraryPath() }
-                }.buttonStyle(DQButtonStyle())
-                Divider()
-                HStack {
-                    Text("允许累计项目题面经次数").font(.system(size: 13))
-                    Spacer()
-                    Toggle("", isOn: Binding(
-                        get: { interview.countProjectSeenIn },
-                        set: { value in interview.perform { try interview.setCountProjectSeenIn(value) } }
-                    )).labelsHidden().toggleStyle(.switch).controlSize(.small)
-                }
-                Divider()
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("CodeTop 算法题库").font(.system(size: 13))
-                        Text("已引入前 \(interview.codetopTopN) 名（共 \(interview.codetopCatalogCount) 题可选） · 数据版本 \(interview.codetopUpdatedAt.isEmpty ? "未知" : interview.codetopUpdatedAt)")
-                            .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+        VStack(alignment: .leading, spacing: 18) {
+            switch section {
+            case .library:
+                sectionCard("浏览与题库") {
+                    HStack {
+                        Text("默认进入背诵题库").font(.system(size: 13))
+                        Spacer()
+                        Toggle("", isOn: Binding(
+                            get: { interview.defaultLibraryMemorization },
+                            set: { value in interview.perform { try interview.setDefaultLibraryMemorization(value) } }
+                        )).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
-                    Spacer()
-                    Button(interview.updatingCodeTop ? "更新中…" : "更新排名") {
-                        Task { await interview.refreshCodeTopFromGitHub() }
+                    Divider()
+                    HStack {
+                        Text("允许累计项目题面经次数").font(.system(size: 13))
+                        Spacer()
+                        Toggle("", isOn: Binding(
+                            get: { interview.countProjectSeenIn },
+                            set: { value in interview.perform { try interview.setCountProjectSeenIn(value) } }
+                        )).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
-                    .buttonStyle(DQButtonStyle())
-                    .disabled(interview.updatingCodeTop || interview.syncing || interview.busy)
-                    Button("前 \(interview.codetopTopN) 名…") { showCodeTopPicker = true }
+                    Divider()
+                    Text(interview.root?.path ?? "资料库暂不可用").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(DQStyle.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    HStack(spacing: 8) {
+                        Button("打开资料库") { interview.revealRoot() }
+                        Button("复制路径") { interview.copyLibraryPath() }
+                    }.buttonStyle(DQButtonStyle())
+                    Divider()
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("CodeTop 算法题库").font(.system(size: 13))
+                            Text("前 \(interview.codetopTopN) 名 · \(interview.codetopUpdatedAt.isEmpty ? "内置" : interview.codetopUpdatedAt)")
+                                .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                        }
+                        Spacer()
+                        Button(interview.updatingCodeTop ? "更新中…" : "更新排名") {
+                            Task { await interview.refreshCodeTopFromGitHub() }
+                        }
                         .buttonStyle(DQButtonStyle())
                         .disabled(interview.updatingCodeTop || interview.syncing || interview.busy)
-                        .popover(isPresented: $showCodeTopPicker, arrowEdge: .bottom) {
-                            InterviewCodeTopPickerView(store: interview)
-                        }
-                }
-                Divider()
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("LeetCode Hot 100").font(.system(size: 13))
-                        Text((interview.hot100Enabled ? "已引入 100 题" : "未引入") + " · 数据版本 \(interview.hot100UpdatedAt.isEmpty ? "内置" : interview.hot100UpdatedAt)")
-                            .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-                    }
-                    Spacer()
-                    Button(interview.updatingHot100 ? "更新中…" : "更新题单") {
-                        Task { await interview.refreshHot100FromLeetCode() }
-                    }
-                    .buttonStyle(DQButtonStyle())
-                    .disabled(interview.updatingHot100 || interview.syncing || interview.busy)
-                    Button(interview.hot100Enabled ? "移除" : "一键引入") {
-                        interview.perform { try interview.setHot100Enabled(!interview.hot100Enabled) }
-                    }
-                    .buttonStyle(DQButtonStyle(prominent: !interview.hot100Enabled))
-                    .disabled(interview.updatingHot100 || interview.syncing || interview.busy)
-                }
-            }
-            section("Obsidian 同步", detail: "开启后按下方勾选的模块直接向 Obsidian 目录维护学习文档，未勾选的模块不会同步。") {
-                Text(interview.outputFolder?.path ?? "未设置同步目录").font(.system(size: 12)).foregroundStyle(DQStyle.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                HStack {
-                    Button("选择文件夹…") { interview.chooseOutputFolder() }
-                    Button("打开目录") { interview.revealExports() }.disabled(interview.outputFolder == nil)
-                    Button(interview.syncing ? "正在同步…" : "立即同步") { Task { await interview.synchronize() } }.disabled(interview.syncing || interview.outputFolder == nil)
-                    Button("更新并同步题库") { interview.perform { try interview.exportBank() } }.disabled(interview.syncing)
-                    Menu { Button("打开本地记录") { interview.revealLocalExports() }; Button("关闭自动同步") { interview.perform { try interview.saveOutputFolder(nil) } } } label: { Image(systemName: "ellipsis") }.fixedSize()
-                }.buttonStyle(DQButtonStyle())
-                Divider()
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Text("同步内容")
-                            .font(.system(size: 12, weight: .medium))
-                        Spacer()
-                        Button("全选") {
-                            interview.perform { try interview.setSyncSections(Set(InterviewSyncSection.allCases)) }
-                        }
-                        .font(.system(size: 11)).buttonStyle(.plain).foregroundStyle(DQStyle.accent)
-                        .disabled(interview.syncing || interview.busy)
-                        Button("仅选已有内容") {
-                            interview.perform { try interview.setSyncSections(nonEmptySyncSections) }
-                        }
-                        .font(.system(size: 11)).buttonStyle(.plain).foregroundStyle(DQStyle.accent)
-                        .disabled(interview.syncing || interview.busy)
-                    }
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
-                        ForEach(InterviewSyncSection.allCases) { item in
-                            let countText = syncSectionCountLabel(item)
-                            Toggle(isOn: Binding(
-                                get: { interview.syncSections.contains(item) },
-                                set: { enabled in
-                                    var updated = interview.syncSections
-                                    if enabled { updated.insert(item) } else { updated.remove(item) }
-                                    interview.perform { try interview.setSyncSections(updated) }
-                                }
-                            )) {
-                                HStack(spacing: 4) {
-                                    Text(item.title).font(.system(size: 12))
-                                    Text(countText)
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(countText == "暂无" ? DQStyle.secondary.opacity(0.65) : DQStyle.secondary)
-                                }
+                        Button("前 \(interview.codetopTopN) 名…") { showCodeTopPicker = true }
+                            .buttonStyle(DQButtonStyle())
+                            .disabled(interview.updatingCodeTop || interview.syncing || interview.busy)
+                            .popover(isPresented: $showCodeTopPicker, arrowEdge: .bottom) {
+                                InterviewCodeTopPickerView(store: interview)
                             }
-                            .toggleStyle(.checkbox)
+                    }
+                    Divider()
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("LeetCode Hot 100").font(.system(size: 13))
+                            Text((interview.hot100Enabled ? "已引入" : "未引入") + " · \(interview.hot100UpdatedAt.isEmpty ? "内置" : interview.hot100UpdatedAt)")
+                                .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                        }
+                        Spacer()
+                        Button(interview.updatingHot100 ? "更新中…" : "更新题单") {
+                            Task { await interview.refreshHot100FromLeetCode() }
+                        }
+                        .buttonStyle(DQButtonStyle())
+                        .disabled(interview.updatingHot100 || interview.syncing || interview.busy)
+                        Button(interview.hot100Enabled ? "移除" : "一键引入") {
+                            interview.perform { try interview.setHot100Enabled(!interview.hot100Enabled) }
+                        }
+                        .buttonStyle(DQButtonStyle(prominent: !interview.hot100Enabled))
+                        .disabled(interview.updatingHot100 || interview.syncing || interview.busy)
+                    }
+                }
+                sectionCard("Obsidian 同步") {
+                    Text(interview.outputFolder?.path ?? "未设置同步目录").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(DQStyle.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    HStack {
+                        Button("选择文件夹…") { interview.chooseOutputFolder() }
+                        Button("打开目录") { interview.revealExports() }.disabled(interview.outputFolder == nil)
+                        Button(interview.syncing ? "正在同步…" : "立即同步") { Task { await interview.synchronize() } }.disabled(interview.syncing || interview.outputFolder == nil)
+                        Button("更新并同步题库") { interview.perform { try interview.exportBank() } }.disabled(interview.syncing)
+                        Menu { Button("打开本地记录") { interview.revealLocalExports() }; Button("关闭自动同步") { interview.perform { try interview.saveOutputFolder(nil) } } } label: { Image(systemName: "ellipsis") }.fixedSize()
+                    }.buttonStyle(DQButtonStyle())
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Text("同步内容")
+                                .font(.system(size: 12, weight: .medium))
+                            Spacer()
+                            Button("全选") {
+                                interview.perform { try interview.setSyncSections(Set(InterviewSyncSection.allCases)) }
+                            }
+                            .font(.system(size: 11)).buttonStyle(.plain).foregroundStyle(DQStyle.accent)
+                            .disabled(interview.syncing || interview.busy)
+                            Button("仅选已有内容") {
+                                interview.perform { try interview.setSyncSections(nonEmptySyncSections) }
+                            }
+                            .font(.system(size: 11)).buttonStyle(.plain).foregroundStyle(DQStyle.accent)
                             .disabled(interview.syncing || interview.busy)
                         }
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
+                            ForEach(InterviewSyncSection.allCases) { item in
+                                let countText = syncSectionCountLabel(item)
+                                Toggle(isOn: Binding(
+                                    get: { interview.syncSections.contains(item) },
+                                    set: { enabled in
+                                        var updated = interview.syncSections
+                                        if enabled { updated.insert(item) } else { updated.remove(item) }
+                                        interview.perform { try interview.setSyncSections(updated) }
+                                    }
+                                )) {
+                                    HStack(spacing: 4) {
+                                        Text(item.title).font(.system(size: 12))
+                                        Text(countText)
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(countText == "暂无" ? DQStyle.secondary.opacity(0.65) : DQStyle.secondary)
+                                    }
+                                }
+                                .toggleStyle(.checkbox)
+                                .disabled(interview.syncing || interview.busy)
+                            }
+                        }
                     }
                 }
-            }
-            section("AI 模型", detail: "支持保存多组服务商配置、拉取并切换模型，用于自由 AI 模拟面试、知识库评分与面经导入。") {
-                InterviewAIProfileSettingsCard(interview: interview)
-            }
-            .id("settings-ai-model")
-            section("记录与备份", detail: "清空面试、试卷、每日背诵及其同步副本，不影响题库和面经原文；题库自动滚动保留最近 30 份备份。") {
-                HStack {
-                    Button("清空面试历史…", role: .destructive) { clear = true }.disabled(interview.busy || interview.syncing)
-                    Button("查看已删除资料") { interview.revealDeleted() }
-                    Button("打开题库备份") { interview.revealBackups() }
-                }.buttonStyle(DQButtonStyle())
+            case .interview:
+                sectionCard("AI 模型") {
+                    InterviewAIProfileSettingsCard(interview: interview)
+                }
+                .id("settings-ai-model")
+                sectionCard("记录与备份") {
+                    HStack {
+                        Button("清空面试历史…", role: .destructive) { clear = true }.disabled(interview.busy || interview.syncing)
+                        Button("查看已删除资料") { interview.revealDeleted() }
+                        Button("打开题库备份") { interview.revealBackups() }
+                    }.buttonStyle(DQButtonStyle())
+                }
             }
         }
         .confirmationDialog("清空全部面试历史？", isPresented: $clear, titleVisibility: .visible) {
             Button("清空历史", role: .destructive) { interview.perform { try interview.clearHistory() } }
-        } message: { Text("移除全部面试记录、评分、试卷和旧背诵文档，包括 Obsidian 同步副本。题库与面经原文保留，移除的文件归档到本地已删除资料。") }
+        } message: { Text("移除全部面试记录、评分、试卷和旧背诵文档，题库与面经原文保留。") }
         .disabled(interview.busy)
         .onAppear { interview.loadKey() }
-        .alert("模拟面试设置", isPresented: Binding(get: { interview.error != nil }, set: { if !$0 { interview.error = nil } })) {
+        .alert("设置", isPresented: Binding(get: { interview.error != nil }, set: { if !$0 { interview.error = nil } })) {
             Button("好") { interview.error = nil }
         } message: { Text(interview.error ?? "") }
     }
-    private func section<C: View>(_ title: String, detail: String, @ViewBuilder content: () -> C) -> some View {
+    private func sectionCard<C: View>(_ title: String, @ViewBuilder content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.system(size: 13, weight: .semibold)).help(detail)
+            Text(title).font(.system(size: 13, weight: .semibold))
             content()
         }.padding(18).frame(maxWidth: .infinity, alignment: .leading).background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(DQStyle.line))
@@ -245,7 +264,7 @@ private struct InterviewAIProfileSettingsCard: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("配置名称").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-                    TextField("例如：DeepSeek / OpenRouter", text: $name).dqInput()
+                    TextField("DeepSeek / OpenRouter", text: $name).dqInput()
                 }
                 if !isActiveProfile, let profile = currentProfile {
                     VStack(alignment: .leading, spacing: 5) {
@@ -290,11 +309,10 @@ private struct InterviewAIProfileSettingsCard: View {
                         .controlSize(.mini)
                         .font(.system(size: 11))
                         .foregroundStyle(DQStyle.secondary)
-                        .help("关闭时只需填写 Base URL（如 https://api.openai.com/v1），软件自动拼接协议路径；开启后按原样请求。")
                 }
                 TextField(useFullURL ? "https://…/v1\(apiProtocol.defaultPathSuffix)" : "https://api.openai.com/v1", text: $endpoint).dqInput()
                 if let resolved = resolvedPreviewURL {
-                    Text("实际请求：\(resolved)")
+                    Text(resolved)
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(DQStyle.secondary)
                         .lineLimit(1).truncationMode(.middle)
@@ -306,12 +324,12 @@ private struct InterviewAIProfileSettingsCard: View {
                     Text("模型名称").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                     Spacer()
                     if !cachedModels.isEmpty {
-                        Text("已缓存 \(cachedModels.count) 个可选模型")
+                        Text("\(cachedModels.count) 个模型")
                             .font(.system(size: 10.5)).foregroundStyle(DQStyle.secondary)
                     }
                 }
                 HStack(spacing: 8) {
-                    TextField("手填或拉取后下拉选择", text: $model).dqInput()
+                    TextField("模型名称", text: $model).dqInput()
                     if !cachedModels.isEmpty {
                         Menu {
                             ForEach(cachedModels, id: \.self) { id in
@@ -343,7 +361,7 @@ private struct InterviewAIProfileSettingsCard: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text("API 密钥").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                 HStack(spacing: 8) {
-                    SecureField(hasKeyForCurrent ? "已保存，留空保持不变" : "保存在系统钥匙串", text: $keyInput).dqInput()
+                    SecureField(hasKeyForCurrent ? "已保存" : "API Key", text: $keyInput).dqInput()
                     if hasKeyForCurrent, let profile = currentProfile {
                         Button("清除") {
                             interview.perform { try interview.clearKey(for: profile.id) }

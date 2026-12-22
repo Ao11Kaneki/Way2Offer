@@ -23,6 +23,7 @@ struct InterviewView: View {
     @State private var reviewRequest = 0
     @State private var externalAI = false
     @State private var preselectedJDID: String? = nil
+    @State private var preselectedPreviousSessionID: String? = nil
     @State private var jobDescriptionsSheet = false
     @State private var openExternalAIAfterJDSheet = false
     @State private var openSetupAfterJDSheet = false
@@ -35,7 +36,7 @@ struct InterviewView: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 DQSegmented(selection: Binding(get: { tab }, set: { tab = $0; interview.notice = nil }),
-                            options: [("practice", "练习"), ("history", "复盘")], animateSelection: false)
+                            options: [("practice", "练习"), ("applications", "投递进度"), ("history", "复盘")], animateSelection: false)
                 Spacer(minLength: 8)
                 QuickNoteEntryButton()
                 if tab == "practice" {
@@ -53,6 +54,28 @@ struct InterviewView: View {
                     InterviewEmptyState(icon: "books.vertical", title: "资料库暂不可用", detail: "请在设置中检查资料目录，或刷新重试。")
                 } else {
                     switch tab {
+                    case "applications":
+                        JobApplicationsView(
+                            store: interview,
+                            startFreeInterview: { jdID in
+                                preselectedJDID = jdID
+                                externalAI = true
+                            },
+                            startJDMemorization: { jdID in
+                                setupPreselectedJDID = jdID
+                                setupInitialMode = "jd"
+                                setup = .memorize
+                            },
+                            openFreeSession: { freeID in
+                                interview.pendingHistoryItemID = "free:" + freeID
+                                reviewMode = "records"
+                                tab = "history"
+                            },
+                            openPersonalInterview: { personalID in
+                                interview.pendingPersonalInterviewID = personalID
+                                quota.route = .library
+                            }
+                        )
                     case "history": reviewHub
                     default: practice
                     }
@@ -80,6 +103,7 @@ struct InterviewView: View {
         }
         .sheet(isPresented: $externalAI, onDismiss: {
             preselectedJDID = nil
+            preselectedPreviousSessionID = nil
             if openJDSheetAfterExternalAI {
                 openJDSheetAfterExternalAI = false
                 jobDescriptionsSheet = true
@@ -88,6 +112,7 @@ struct InterviewView: View {
             ExternalAIInterviewSheet(
                 store: interview,
                 initialJobDescriptionID: preselectedJDID,
+                initialPreviousSessionID: preselectedPreviousSessionID,
                 openSettings: {
                     interview.scrollToAIModelSettings = true
                     quota.route = .settings
@@ -127,6 +152,10 @@ struct InterviewView: View {
                     interview.pendingHistoryItemID = "free:" + freeID
                     reviewMode = "records"
                     tab = "history"
+                },
+                openPersonalInterview: { personalID in
+                    interview.pendingPersonalInterviewID = personalID
+                    quota.route = .library
                 }
             )
         }
@@ -186,9 +215,19 @@ struct InterviewView: View {
                     reviewMode = "records"
                 }
             } else {
-                InterviewHistoryView(store: interview) { tab = "practice" }.id(reviewRequest)
+                InterviewHistoryView(
+                    store: interview,
+                    resume: { tab = "practice" },
+                    startNextRound: { startNextRound(from: $0) }
+                ).id(reviewRequest)
             }
         }
+    }
+    private func startNextRound(from session: FreeAIInterviewSession) {
+        interview.activeFreeSessionID = nil
+        preselectedJDID = nil
+        preselectedPreviousSessionID = session.id
+        externalAI = true
     }
     private func handleWidgetRequest(_ request: InterviewWidgetRequest?) {
         guard let request, handledWidgetStartID != request.id else { return }
@@ -219,10 +258,15 @@ struct InterviewView: View {
     private var practice: some View {
         VStack(alignment: .leading, spacing: 20) {
             if let freeSession = interview.activeFreeSession {
-                FreeAIInterviewSessionView(store: interview, session: freeSession) {
-                    reviewMode = "records"
-                    tab = "history"
-                }
+                FreeAIInterviewSessionView(
+                    store: interview,
+                    session: freeSession,
+                    openHistory: {
+                        reviewMode = "records"
+                        tab = "history"
+                    },
+                    startNextRound: { startNextRound(from: $0) }
+                )
                 .id(freeSession.id)
             } else if let session = interview.current, session.active, !interview.viewingWelcome {
                 InterviewSessionView(store: interview, session: session).id(session.id)
@@ -1157,7 +1201,7 @@ private struct InterviewSetupView: View {
                             Stepper("D\(day)", value: $day, in: 1...365).font(.system(size: 13, weight: .medium)).monospacedDigit()
                         }.padding(12).dqCard(radius: 10)
                     }
-                }.padding(1).disabled(generatingJD)
+                }.padding(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 6)).disabled(generatingJD)
             }
             if let error = localError { FieldError(message: error).textSelection(.enabled) }
             HStack {
@@ -1259,7 +1303,7 @@ private struct InterviewSetupView: View {
                     if !store.jobDescriptions.isEmpty {
                         Divider()
                         ForEach(store.jobDescriptions) { jd in
-                            Text(jd.displayTitle).tag(jd.id)
+                            Text(jd.pickerLabel).tag(jd.id)
                         }
                     }
                 }
@@ -1276,7 +1320,7 @@ private struct InterviewSetupView: View {
                     }
                 }
             }
-            TextField("公司名称（可选，例如：字节跳动）", text: $jdCompany).dqInput()
+            TextField("公司名称，例如：字节跳动", text: $jdCompany).dqInput()
             TextEditor(text: $jobDescription)
                 .font(.system(size: 12)).lineSpacing(3)
                 .scrollContentBackground(.hidden)

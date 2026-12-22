@@ -361,3 +361,25 @@ func (w *WorkspaceData) DeleteCategory(id string) bool {
 	w.Categories = slices.Delete(w.Categories, idx, idx+1)
 	return true
 }
+
+func (w *WorkspaceData) ReorderCategories(orderedIDs []string) bool {
+	if len(orderedIDs) == 0 || len(orderedIDs) != len(w.Categories) {
+		return false
+	}
+	byID := make(map[string]TaskCategory, len(w.Categories))
+	for _, c := range w.Categories {
+		byID[c.ID] = c
+	}
+	next := make([]TaskCategory, 0, len(w.Categories))
+	seen := make(map[string]bool, len(w.Categories))
+	for _, id := range orderedIDs {
+		cat, ok := byID[id]
+		if !ok || seen[id] {
+			return false
+		}
+		seen[id] = true
+		next = append(next, cat)
+	}
+	w.Categories = next
+	return true
+}

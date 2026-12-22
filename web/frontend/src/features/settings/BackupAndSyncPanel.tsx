@@ -167,19 +167,14 @@ export function BackupAndSyncPanel() {
               />
             </label>
             <label className="flex items-center justify-between gap-2">
-              <span className="text-dq-ink">{t('外观与 AI 配置（不含密钥）', 'Prefs & AI (no keys)')}</span>
+              <span className="text-dq-ink">{t('外观与 AI 配置', 'Prefs & AI')}</span>
               <DQSwitch
                 checked={exportOpts.includePreferences}
                 onChange={(v) => setExportOpts((o) => ({ ...o, includePreferences: v }))}
               />
             </label>
             <label className="flex items-center justify-between gap-2 border-t border-dq-line pt-2 sm:col-span-2">
-              <span className="text-dq-secondary">
-                {t(
-                  '脱敏导出（排除个人简历，隐藏严格保密经历的公司名与文档）',
-                  'Sanitized export (omit resumes & redact strict-confidentiality experiences)',
-                )}
-              </span>
+              <span className="text-dq-secondary">{t('脱敏导出', 'Sanitized export')}</span>
               <DQSwitch
                 checked={exportOpts.excludeSensitive}
                 disabled={!exportOpts.includeInterviewLibrary}

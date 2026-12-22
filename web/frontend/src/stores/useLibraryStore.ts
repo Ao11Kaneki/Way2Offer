@@ -6,6 +6,7 @@ import { useAppStore } from './useAppStore'
 export type LibraryScope =
   | { kind: 'all' }
   | { kind: 'memorization' }
+  | { kind: 'company' }
   | { kind: 'personalInterviews' }
   | { kind: 'resumes' }
   | { kind: 'algorithms' }
@@ -36,17 +37,20 @@ export type LibraryModal =
   | { kind: 'newProject' }
   | { kind: 'newExperience' }
   | { kind: 'newDoc'; docKind: 'project' | 'experience'; defaultEntityId?: string }
-  | { kind: 'newPersonalInterview' }
+  | { kind: 'newPersonalInterview'; previousInterviewId?: string }
   | { kind: 'importWorkbench'; optimize?: boolean; personal?:boolean }
   | null
 
 interface LibraryStoreState {
   snapshot: LibrarySnapshot | null
   loading: boolean
+  defaultScopeApplied: boolean
   scope: LibraryScope
   memorizationOnly: boolean
   memoSectionFilter: string
   search: string
+  companyQuery: string
+  companyGroupFilter: string | null
   editMode: boolean
   focusDetail: boolean
   tabs: DetailTab[]
@@ -65,6 +69,8 @@ interface LibraryStoreState {
   setScope: (scope: LibraryScope) => void
   setMemoSectionFilter: (sec: string) => void
   setSearch: (q: string) => void
+  setCompanyQuery: (q: string) => void
+  setCompanyGroupFilter: (gid: string | null) => void
   setEditMode: (v: boolean) => void
   setFocusDetail: (v: boolean) => void
   setModal: (m: LibraryModal) => void
@@ -86,10 +92,13 @@ interface LibraryStoreState {
 export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
   snapshot: null,
   loading: false,
+  defaultScopeApplied: false,
   scope: { kind: 'all' },
   memorizationOnly: false,
   memoSectionFilter: '全部',
   search: '',
+  companyQuery: '',
+  companyGroupFilter: null,
   editMode: false,
   focusDetail: false,
   tabs: [],
@@ -126,8 +135,15 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
         ? state.selectedPersonalInterviewId
         : pis[0]?.id ?? null
 
+    const applyDefaultMemo =
+      !state.defaultScopeApplied &&
+      state.scope.kind === 'all' &&
+      useAppStore.getState().defaultLibraryMemorization
+
     set({
       snapshot: snap,
+      defaultScopeApplied: true,
+      ...(applyDefaultMemo ? { scope: { kind: 'memorization' as const }, memorizationOnly: true } : {}),
       tabs: validTabs,
       activeTabKey: nextActive,
       selectedResumeId: nextResume,
@@ -161,16 +177,23 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
 
   setScope: (scope) => {
     if (scope.kind === 'memorization') {
-      set({ scope, memorizationOnly: true, focusDetail: false })
-    } else if (scope.kind === 'all' || scope.kind === 'personalInterviews' || scope.kind === 'resumes') {
-      set({ scope, memorizationOnly: false, focusDetail: false })
+      set({ scope, memorizationOnly: true, defaultScopeApplied: true, focusDetail: false })
+    } else if (
+      scope.kind === 'all' ||
+      scope.kind === 'company' ||
+      scope.kind === 'personalInterviews' ||
+      scope.kind === 'resumes'
+    ) {
+      set({ scope, memorizationOnly: false, defaultScopeApplied: true, focusDetail: false })
     } else {
-      set({ scope, focusDetail: false })
+      set({ scope, defaultScopeApplied: true, focusDetail: false })
     }
   },
 
   setMemoSectionFilter: (memoSectionFilter) => set({ memoSectionFilter }),
   setSearch: (search) => set({ search }),
+  setCompanyQuery: (companyQuery) => set({ companyQuery, companyGroupFilter: null }),
+  setCompanyGroupFilter: (companyGroupFilter) => set({ companyGroupFilter }),
   setEditMode: (editMode) => set({ editMode }),
   setFocusDetail: (focusDetail) => set({ focusDetail }),
   setModal: (modal) => set({ modal }),

@@ -27,7 +27,7 @@ func TestOpenModeBootstrapAndPreferences(t *testing.T) {
 		t.Fatalf("expected 200 health, got %d", rec.Code)
 	}
 
-	body := bytes.NewBufferString(`{"language":"en","appearance":"dark"}`)
+	body := bytes.NewBufferString(`{"language":"en","appearance":"dark","defaultLibraryMemorization":true}`)
 	req = httptest.NewRequest(http.MethodPatch, "/api/preferences", body)
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
@@ -47,7 +47,7 @@ func TestOpenModeBootstrapAndPreferences(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.Preferences.Language != "en" || payload.Preferences.Appearance != "dark" {
+	if payload.Preferences.Language != "en" || payload.Preferences.Appearance != "dark" || !payload.Preferences.DefaultLibraryMemorization {
 		t.Fatalf("unexpected persisted preferences: %+v", payload.Preferences)
 	}
 }

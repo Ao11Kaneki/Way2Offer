@@ -6,6 +6,7 @@ import {
   ExternalLink,
   FileImage,
   FileText,
+  GripVertical,
   Maximize2,
   Minimize2,
   Pencil,
@@ -14,6 +15,7 @@ import {
   Upload,
 } from 'lucide-react'
 import { DQButton, DQDialog, DQIconButton, DQInput } from '@/components/dq'
+import { SortableItem, SortableList } from '@/components/dq/SortableList'
 import { libraryApi } from '@/lib/libraryApi'
 import type { ResumeItem } from '@/lib/libraryTypes'
 import { useLibraryStore } from '@/stores/useLibraryStore'
@@ -105,37 +107,49 @@ export function ResumeListColumn({ onCollapse }: { onCollapse: () => void }) {
             <span>拖拽 PDF / Markdown / 图片到此，或点击「导入简历」</span>
           </div>
         ) : (
-          resumes.map((r, idx) => {
-            const selected = r.id === selectedId
-            const ext = r.file_extension.toLowerCase()
-            const fmt = ext.toUpperCase()
-            const dateStr = (r.added_at || '').slice(0, 10)
-            return (
-              <div
-                key={r.id}
-                onClick={() => setSelectedId(r.id)}
-                className={[
-                  'group flex items-start gap-2 rounded-[8px] px-2.5 py-2 transition-colors cursor-pointer',
-                  selected ? 'bg-dq-accent-fill text-white' : 'text-dq-ink hover:bg-dq-hover',
-                ].join(' ')}
-              >
-                <span className={`mt-0.5 shrink-0 ${selected ? 'text-white' : 'text-dq-accent'}`}>
-                  {IMG_EXTS.has(ext) ? (
-                    <FileImage className="h-4 w-4" />
-                  ) : (
-                    <FileText className="h-4 w-4" />
-                  )}
-                </span>
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="line-clamp-2 text-[13px] font-medium leading-snug">{r.title}</div>
-                  <div className={`dq-tabular text-[11px] ${selected ? 'text-white/80' : 'text-dq-secondary'}`}>
-                    {fmt} {dateStr ? `· ${dateStr}` : ''}
-                  </div>
-                </div>
-                <div
-                  className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
-                  onClick={(e) => e.stopPropagation()}
-                >
+          <SortableList
+            ids={resumes.map((r) => r.id)}
+            onReorder={(nextIDs) => void run(() => libraryApi.reorderResumes(nextIDs))}
+          >
+            {resumes.map((r, idx) => {
+              const selected = r.id === selectedId
+              const ext = r.file_extension.toLowerCase()
+              const fmt = ext.toUpperCase()
+              const dateStr = (r.added_at || '').slice(0, 10)
+              return (
+                <SortableItem key={r.id} id={r.id}>
+                  <div
+                    onClick={() => setSelectedId(r.id)}
+                    className={[
+                      'group flex items-start gap-2 rounded-[8px] px-2.5 py-2 transition-colors cursor-pointer select-none',
+                      selected ? 'bg-dq-accent-fill text-white' : 'text-dq-ink hover:bg-dq-hover',
+                    ].join(' ')}
+                  >
+                    {resumes.length > 1 && (
+                      <GripVertical
+                        className={`mt-0.5 h-3.5 w-3.5 shrink-0 opacity-45 group-hover:opacity-80 ${
+                          selected ? 'text-white' : 'text-dq-secondary'
+                        }`}
+                      />
+                    )}
+                    <span className={`mt-0.5 shrink-0 ${selected ? 'text-white' : 'text-dq-accent'}`}>
+                      {IMG_EXTS.has(ext) ? (
+                        <FileImage className="h-4 w-4" />
+                      ) : (
+                        <FileText className="h-4 w-4" />
+                      )}
+                    </span>
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="line-clamp-2 text-[13px] font-medium leading-snug">{r.title}</div>
+                      <div className={`dq-tabular text-[11px] ${selected ? 'text-white/80' : 'text-dq-secondary'}`}>
+                        {fmt} {dateStr ? `· ${dateStr}` : ''}
+                      </div>
+                    </div>
+                    <div
+                      className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
+                      onClick={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => e.stopPropagation()}
+                    >
                   <button
                     type="button"
                     disabled={idx === 0}
@@ -170,11 +184,13 @@ export function ResumeListColumn({ onCollapse }: { onCollapse: () => void }) {
                     className="rounded p-0.5 hover:bg-black/10 cursor-pointer"
                   >
                     <Trash2 className="h-3 w-3" />
-                  </button>
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )
-          })
+              </SortableItem>
+              )
+            })}
+          </SortableList>
         )}
       </div>
 

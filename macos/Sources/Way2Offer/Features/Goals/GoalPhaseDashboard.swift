@@ -114,7 +114,7 @@ struct GoalPhaseDashboard: View {
                 TextField(store.text("输入自定义状态名（如：实习中、秋招冲刺）", "Custom phase name (e.g. Internship)"), text: $newName)
                     .dqInput()
                     .onSubmit { createPhase() }
-                TextField(store.text("备注（可选，小字显示在后面）", "Note (optional)"), text: $newNote)
+                TextField(store.text("备注", "Note"), text: $newNote)
                     .dqInput()
                     .frame(maxWidth: 220)
                     .onSubmit { createPhase() }
@@ -161,7 +161,7 @@ struct GoalPhaseDashboard: View {
                             Button(store.text("保存", "Save")) { commitRename(phase.id) }.buttonStyle(DQButtonStyle(prominent: true))
                             Button(store.text("取消", "Cancel")) { renamingID = nil }.buttonStyle(DQButtonStyle())
                         }
-                        TextField(store.text("备注（可选，小字显示在状态后）", "Note (optional)"), text: $renameNote).dqInput()
+                        TextField(store.text("备注", "Note"), text: $renameNote).dqInput()
                             .onSubmit { commitRename(phase.id) }
                     }
                 } else {

@@ -72,6 +72,15 @@ func CanonicalizeLibraryDir(libDir string) (map[string]any, []byte, string, erro
 		}
 		docs["data/job_descriptions.json"] = v
 	}
+	if raw, ok, err := readIfExists("data/job_board.json"); err != nil {
+		return nil, nil, "", err
+	} else if ok {
+		v, err := canonicalizeJobBoard(m, raw)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		docs["data/job_board.json"] = v
+	}
 	if raw, ok, err := readIfExists("面经/批量草稿.json"); err != nil {
 		return nil, nil, "", err
 	} else if ok {
@@ -133,7 +142,7 @@ func CanonicalizeLibraryDir(libDir string) (map[string]any, []byte, string, erro
 		return nil, nil, "", err
 	}
 
-	blobDirs := []string{"项目文档", "实习正职文档", "个人简历", "面经/原文", "面经/应用草稿", "面经/.待识别图片"}
+	blobDirs := []string{"项目文档", "实习正职文档", "个人简历", "面经/原文", "面经/应用草稿", "面经/.待识别图片", "题目图片"}
 	for _, dir := range blobDirs {
 		if err := walkBlobDir(libDir, dir, blobs); err != nil {
 			return nil, nil, "", err

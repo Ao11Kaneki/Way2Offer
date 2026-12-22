@@ -1,6 +1,7 @@
 import { CollapseIcon } from '@/components/dq/NavigationIcons'
 import { useEffect, useMemo, useState } from 'react'
 import {
+  ArrowUpRight,
   Bookmark,
   Building2,
   ChevronDown,
@@ -9,18 +10,32 @@ import {
   ExternalLink,
   FileText,
   Flame,
+  Folder,
+  GripVertical,
   MoreHorizontal,
+  Pin,
   RefreshCw,
+  Search,
   SlidersHorizontal,
+  X,
 } from 'lucide-react'
 import { DQButton, DQIconButton, DQInput } from '@/components/dq'
+import { SortableItem, SortableList } from '@/components/dq/SortableList'
+import {
+  discoverAvailableCompanies,
+  queryCompanyQuestions,
+  type CompanyQueryResult,
+} from '@/lib/companyCatalog'
 import { libraryApi } from '@/lib/libraryApi'
 import {
+  applyPinnedOrder,
   groupIDOfQuestion,
   matchesQuestionSearch,
   questionDisplayID,
   questionFrequencyLabel,
+  questionSeenCount,
   rankQuestions,
+  reorderSubset,
   type BankQuestion,
 } from '@/lib/libraryTypes'
 import { detailTabKey, useLibraryStore } from '@/stores/useLibraryStore'
@@ -28,18 +43,23 @@ import { detailTabKey, useLibraryStore } from '@/stores/useLibraryStore'
 interface LibraryListPaneProps {
   visibleQuestions: BankQuestion[]
   scopeTitle: string
+  companyResult: CompanyQueryResult | null
   onCollapse: () => void
 }
 
 const MEMO_SECTIONS = ['全部', '实习/正职', '项目', '八股', '算法']
 const CODETOP_PRESETS = [50, 100, 150, 200, 300, 500]
 
-export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: LibraryListPaneProps) {
+export function LibraryListPane({ visibleQuestions, scopeTitle, companyResult, onCollapse }: LibraryListPaneProps) {
   const snapshot = useLibraryStore((s) => s.snapshot)
   const scope = useLibraryStore((s) => s.scope)
   const memoSectionFilter = useLibraryStore((s) => s.memoSectionFilter)
   const setMemoSectionFilter = useLibraryStore((s) => s.setMemoSectionFilter)
   const search = useLibraryStore((s) => s.search)
+  const companyQuery = useLibraryStore((s) => s.companyQuery)
+  const setCompanyQuery = useLibraryStore((s) => s.setCompanyQuery)
+  const companyGroupFilter = useLibraryStore((s) => s.companyGroupFilter)
+  const setCompanyGroupFilter = useLibraryStore((s) => s.setCompanyGroupFilter)
   const setScope = useLibraryStore((s) => s.setScope)
   const editMode = useLibraryStore((s) => s.editMode)
   const activeTabKey = useLibraryStore((s) => s.activeTabKey)
@@ -54,6 +74,8 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
 
   const [ctPopoverPos, setCtPopoverPos] = useState<{ left: number; top: number } | null>(null)
   const [companyMenuOpen, setCompanyMenuOpen] = useState(false)
+  const [companyPickerOpen, setCompanyPickerOpen] = useState(false)
+  const [companyCategoryOpen, setCompanyCategoryOpen] = useState(false)
   const [hotMenuOpen, setHotMenuOpen] = useState(false)
   const [customTopN, setCustomTopN] = useState('100')
   const [refreshing, setRefreshing] = useState(false)
@@ -61,28 +83,74 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; q: BankQuestion } | null>(null)
 
   useEffect(() => {
-    if (!ctxMenu && !companyMenuOpen && !hotMenuOpen) return
+    if (!ctxMenu && !companyMenuOpen && !companyPickerOpen && !companyCategoryOpen && !hotMenuOpen) return
     const close = () => {
       setCtxMenu(null)
       setCompanyMenuOpen(false)
+      setCompanyPickerOpen(false)
+      setCompanyCategoryOpen(false)
       setHotMenuOpen(false)
     }
     window.addEventListener('click', close)
     return () => window.removeEventListener('click', close)
-  }, [ctxMenu, companyMenuOpen, hotMenuOpen])
+  }, [ctxMenu, companyMenuOpen, companyPickerOpen, companyCategoryOpen, hotMenuOpen])
 
   const bank = snapshot?.bank
   const memoSet = useMemo(() => new Set(bank?.memorization_bank_ids ?? []), [bank?.memorization_bank_ids])
+  const pinnedIdsAll = useMemo(() => bank?.pinned_question_ids ?? [], [bank?.pinned_question_ids])
+  const pinnedSet = useMemo(() => new Set(pinnedIdsAll), [pinnedIdsAll])
+  const availableCompanies = useMemo(
+    () =>
+      bank ? discoverAvailableCompanies(bank.questions ?? [], bank.personal_interviews ?? []) : [],
+    [bank],
+  )
+  const companyMatchById = useMemo(
+    () => new Map((companyResult?.matches ?? []).map((m) => [m.question.id, m])),
+    [companyResult],
+  )
+  const parentCompanyCount = useMemo(() => {
+    const parent = companyResult?.resolution.parentFamily
+    if (!parent || !bank) return 0
+    return (
+      queryCompanyQuestions(parent.name, bank.questions ?? [], bank.personal_interviews ?? [])
+        ?.matches.length ?? 0
+    )
+  }, [companyResult, bank])
 
   const allSearchMatchesCount = useMemo(() => {
     if (!search.trim() || !bank) return 0
     return bank.questions.filter((q) => matchesQuestionSearch(q, search)).length
   }, [search, bank])
 
+  const companyCategoryOptions = useMemo(() => {
+    if (!snapshot || !companyResult) return []
+    const catalog = snapshot.bank.topic_catalog ?? {}
+    const counts = new Map<string, number>()
+    for (const m of companyResult.matches) {
+      const gid = groupIDOfQuestion(m.question, catalog)
+      counts.set(gid, (counts.get(gid) ?? 0) + 1)
+    }
+    const ordered: Array<{ id: string; title: string; count: number }> = []
+    for (const g of snapshot.groups) {
+      const c = counts.get(g.id)
+      if (c) {
+        ordered.push({ id: g.id, title: g.title, count: c })
+        counts.delete(g.id)
+      }
+    }
+    for (const [id, count] of counts) {
+      ordered.push({ id, title: id.split(':')[1] || id, count })
+    }
+    return ordered
+  }, [snapshot, companyResult])
+
   const groupedQuestions = useMemo(() => {
-    if (!snapshot || (scope.kind !== 'hot100' && scope.kind !== 'all')) return []
+    if (!snapshot || (scope.kind !== 'hot100' && scope.kind !== 'all' && scope.kind !== 'company')) return []
     const labels = new Map(snapshot.groups.map((group) => [group.id, group.title]))
     const groups = new Map<string, BankQuestion[]>()
+    if (scope.kind !== 'hot100') {
+      for (const g of snapshot.groups) groups.set(g.id, [])
+    }
     for (const q of visibleQuestions) {
       const id = scope.kind === 'hot100'
         ? q.hot100_group?.trim() || q.topic?.trim() || '其他'
@@ -91,12 +159,22 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
       items.push(q)
       groups.set(id, items)
     }
-    return Array.from(groups, ([id, items]) => {
-      if (scope.kind === 'hot100') items.sort((a, b) => (a.hot100_rank ?? 9999) - (b.hot100_rank ?? 9999))
-      const name = scope.kind === 'hot100' ? id : labels.get(id) || items[0].section
-      return { key: scope.kind + ':' + id, name, items }
-    })
-  }, [scope.kind, snapshot, visibleQuestions])
+    return Array.from(groups)
+      .filter(([, items]) => items.length > 0)
+      .map(([id, items]) => {
+        const orderedItems =
+          scope.kind === 'hot100'
+            ? applyPinnedOrder(
+                [...items].sort((a, b) => (a.hot100_rank ?? 9999) - (b.hot100_rank ?? 9999)),
+                pinnedIdsAll,
+              )
+            : scope.kind === 'company'
+              ? applyPinnedOrder(items, pinnedIdsAll)
+              : items
+        const name = scope.kind === 'hot100' ? id : labels.get(id) || orderedItems[0].section
+        return { key: scope.kind + ':' + id, name, items: orderedItems }
+      })
+  }, [scope.kind, snapshot, visibleQuestions, pinnedIdsAll])
 
   if (!snapshot || !bank) return null
 
@@ -131,24 +209,57 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
     }
   }
 
-  const moveQuestionInGroup = (idx: number, delta: number) => {
-    if (scope.kind !== 'group') return
-    const target = idx + delta
-    if (target < 0 || target >= visibleIds.length) return
-    const next = [...visibleIds]
-    ;[next[idx], next[target]] = [next[target], next[idx]]
-    void run(() => libraryApi.updateOrder({ questionOrder: { [scope.id]: next } }))
+  const saveUnpinnedGroupOrder = (groupID: string, nextUnpinnedIDs: string[]) => {
+    const existing = bank.question_order?.[groupID] ?? []
+    const merged = existing.length > 0 ? reorderSubset(nextUnpinnedIDs, existing) : nextUnpinnedIDs
+    void run(() => libraryApi.updateOrder({ questionOrder: { [groupID]: merged } }))
   }
 
-  // Hot 100 grouped list
-  const renderRow = (q: BankQuestion, idx: number, showPos: number) => {
+  const swapAndSave = (ids: string[], idx: number, delta: number, onSave: (next: string[]) => void) => {
+    const target = idx + delta
+    if (target < 0 || target >= ids.length) return
+    const next = [...ids]
+    ;[next[idx], next[target]] = [next[target], next[idx]]
+    onSave(next)
+  }
+
+  type RowReorderCfg = {
+    ids: string[]
+    showArrows: boolean
+    onMove: (next: string[]) => void
+  }
+
+  // Row renderer
+  const renderRow = (
+    q: BankQuestion,
+    idx: number,
+    showPos: number,
+    isPinned: boolean,
+    reorder?: RowReorderCfg | null,
+  ) => {
     const isSelected = activeTabKey === detailTabKey({ kind: 'question', id: q.id })
     const isAlgo = q.section === '算法'
     const isBookmarked = memoSet.has(q.id)
 
     let subtitle = ''
     if (!isAlgo) {
-      subtitle = `${questionDisplayID(q)} · ${questionFrequencyLabel(q)}`
+      const cMatch = scope.kind === 'company' ? companyMatchById.get(q.id) : undefined
+      if (cMatch && companyResult) {
+        const companyPart =
+          cMatch.matchedPersonalCount > 0
+            ? `${companyResult.resolution.displayName} ${cMatch.companySeenCount} 次（含个人 ${cMatch.matchedPersonalCount} 次）`
+            : `${companyResult.resolution.displayName} ${cMatch.companySeenCount} 次`
+        subtitle = [
+          questionDisplayID(q),
+          companyPart,
+          `总 ${questionSeenCount(q)} 次`,
+          q.topic ?? '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      } else {
+        subtitle = `${questionDisplayID(q)} · ${questionFrequencyLabel(q)}`
+      }
     } else {
       const cInfo =
         (q.leetcode_id && companyRankMap.get(`lc:${q.leetcode_id}`)) ||
@@ -187,6 +298,18 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
             : 'text-dq-ink hover:bg-dq-hover',
         ].join(' ')}
       >
+        {reorder && (
+          <span
+            title={isPinned ? '拖动调整置顶顺序' : '拖动或点击右侧箭头调整顺序'}
+            className="mt-1 shrink-0"
+          >
+            <GripVertical
+              className={`h-3.5 w-3.5 opacity-50 group-hover:opacity-90 ${
+                isSelected ? 'text-white' : 'text-dq-secondary'
+              }`}
+            />
+          </span>
+        )}
         <span
           className={`dq-tabular mt-0.5 min-w-[22px] shrink-0 text-right text-[11px] font-semibold ${
             isSelected ? 'text-white/90' : 'text-dq-accent'
@@ -204,37 +327,147 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
             {subtitle}
           </div>
         </div>
-        {editMode && scope.kind === 'group' ? (
-          <div className="flex shrink-0 flex-col gap-0.5" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="flex shrink-0 items-center gap-1"
+          onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {isPinned && (
             <button
               type="button"
-              disabled={idx === 0}
-              onClick={() => moveQuestionInGroup(idx, -1)}
-              className={`flex h-4 w-4 items-center justify-center rounded disabled:opacity-30 cursor-pointer ${
-                isSelected ? 'hover:bg-white/20 text-white' : 'hover:bg-dq-surface text-dq-secondary'
+              title="已置顶（点击取消置顶）"
+              onClick={() => void run(() => libraryApi.togglePinned(q.id, false), '已取消置顶')}
+              className={`mt-0.5 flex h-4 w-4 items-center justify-center rounded cursor-pointer ${
+                isSelected ? 'hover:bg-white/20 text-white' : 'hover:bg-dq-surface text-dq-accent'
               }`}
             >
-              <ChevronUp className="h-3 w-3" />
+              <Pin className="h-3 w-3 fill-current" />
             </button>
-            <button
-              type="button"
-              disabled={idx === visibleQuestions.length - 1}
-              onClick={() => moveQuestionInGroup(idx, 1)}
-              className={`flex h-4 w-4 items-center justify-center rounded disabled:opacity-30 cursor-pointer ${
-                isSelected ? 'hover:bg-white/20 text-white' : 'hover:bg-dq-surface text-dq-secondary'
+          )}
+          {reorder?.showArrows ? (
+            <div className="flex flex-col gap-0.5">
+              <button
+                type="button"
+                disabled={idx === 0}
+                title={isPinned ? '置顶上移' : '上移一题'}
+                onClick={() => swapAndSave(reorder.ids, idx, -1, reorder.onMove)}
+                className={`flex h-4 w-4 items-center justify-center rounded disabled:opacity-30 cursor-pointer ${
+                  isSelected ? 'hover:bg-white/20 text-white' : 'hover:bg-dq-surface text-dq-secondary'
+                }`}
+              >
+                <ChevronUp className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                disabled={idx === reorder.ids.length - 1}
+                title={isPinned ? '置顶下移' : '下移一题'}
+                onClick={() => swapAndSave(reorder.ids, idx, 1, reorder.onMove)}
+                className={`flex h-4 w-4 items-center justify-center rounded disabled:opacity-30 cursor-pointer ${
+                  isSelected ? 'hover:bg-white/20 text-white' : 'hover:bg-dq-surface text-dq-secondary'
+                }`}
+              >
+                <ChevronDown className="h-3 w-3" />
+              </button>
+            </div>
+          ) : isBookmarked ? (
+            <Bookmark
+              className={`mt-1 h-3 w-3 shrink-0 ${
+                isSelected ? 'fill-white text-white' : 'fill-dq-accent text-dq-accent'
               }`}
-            >
-              <ChevronDown className="h-3 w-3" />
-            </button>
-          </div>
-        ) : isBookmarked ? (
-          <Bookmark
-            className={`mt-1 h-3 w-3 shrink-0 ${
-              isSelected ? 'fill-white text-white' : 'fill-dq-accent text-dq-accent'
-            }`}
-          />
-        ) : null}
+            />
+          ) : null}
+        </div>
       </div>
+    )
+  }
+
+  const renderQuestionBlock = (
+    items: BankQuestion[],
+    opts: {
+      unpinnedGroupId?: string
+      allowUnpinnedReorder?: boolean
+      posFor?: (q: BankQuestion, totalIdx: number) => number
+    } = {},
+  ) => {
+    const pinned = items.filter((q) => pinnedSet.has(q.id))
+    const unpinned = items.filter((q) => !pinnedSet.has(q.id))
+    const pinnedIds = pinned.map((q) => q.id)
+    const unpinnedIds = unpinned.map((q) => q.id)
+    const canReorderPinned = !search.trim() && pinnedIds.length > 1
+    const canReorderUnpinned =
+      Boolean(opts.allowUnpinnedReorder) &&
+      editMode &&
+      !search.trim() &&
+      Boolean(opts.unpinnedGroupId) &&
+      unpinnedIds.length > 1
+    const posFor = opts.posFor ?? ((_: BankQuestion, totalIdx: number) => totalIdx + 1)
+
+    return (
+      <>
+        {pinned.length > 0 && (
+          <SortableList
+            ids={pinnedIds}
+            disabled={!canReorderPinned}
+            onReorder={(next) => void run(() => libraryApi.reorderPinned(next), '置顶顺序已更新')}
+          >
+            {pinned.map((q, i) => {
+              const row = renderRow(
+                q,
+                i,
+                posFor(q, i),
+                true,
+                canReorderPinned
+                  ? {
+                      ids: pinnedIds,
+                      showArrows: editMode,
+                      onMove: (next) => void run(() => libraryApi.reorderPinned(next), '置顶顺序已更新'),
+                    }
+                  : null,
+              )
+              return canReorderPinned ? (
+                <SortableItem key={q.id} id={q.id}>
+                  {row}
+                </SortableItem>
+              ) : (
+                row
+              )
+            })}
+          </SortableList>
+        )}
+        {unpinned.length > 0 && (
+          <SortableList
+            ids={unpinnedIds}
+            disabled={!canReorderUnpinned}
+            onReorder={(next) => {
+              if (opts.unpinnedGroupId) saveUnpinnedGroupOrder(opts.unpinnedGroupId, next)
+            }}
+          >
+            {unpinned.map((q, i) => {
+              const totalIdx = pinned.length + i
+              const row = renderRow(
+                q,
+                i,
+                posFor(q, totalIdx),
+                false,
+                canReorderUnpinned && opts.unpinnedGroupId
+                  ? {
+                      ids: unpinnedIds,
+                      showArrows: true,
+                      onMove: (next) => saveUnpinnedGroupOrder(opts.unpinnedGroupId!, next),
+                    }
+                  : null,
+              )
+              return canReorderUnpinned ? (
+                <SortableItem key={q.id} id={q.id}>
+                  {row}
+                </SortableItem>
+              ) : (
+                row
+              )
+            })}
+          </SortableList>
+        )}
+      </>
     )
   }
 
@@ -243,16 +476,186 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
       {/* Middle List Header */}
       <div className="space-y-2 border-b border-dq-line bg-dq-canvas px-3 py-2">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-baseline gap-1.5">
-            <h2 className="truncate text-[13px] font-semibold text-dq-ink">{scopeTitle}</h2>
-            <span className="dq-tabular shrink-0 text-[11px] text-dq-secondary">
-              {visibleQuestions.length} 题
-            </span>
+          <div className="min-w-0">
+            <div className="flex min-w-0 items-baseline gap-1.5">
+              <h2 className="truncate text-[13px] font-semibold text-dq-ink">{scopeTitle}</h2>
+              <span className="dq-tabular shrink-0 text-[11px] text-dq-secondary">
+                {scope.kind === 'company' && !companyResult
+                  ? `${availableCompanies.length} 家公司`
+                  : `${visibleQuestions.length} 题`}
+              </span>
+            </div>
+            {scope.kind === 'company' && companyResult && (
+              <div className="truncate text-[10.5px] text-dq-secondary">
+                {companyResult.resolution.family?.relatedSummary
+                  ? `含 ${companyResult.resolution.family.relatedSummary} · `
+                  : ''}
+                命中 {companyResult.uniqueSourceCount} 场面经
+              </div>
+            )}
           </div>
           <DQIconButton onClick={onCollapse} title="折叠题目列表">
             <CollapseIcon className="size-3" />
           </DQIconButton>
         </div>
+
+        {/* Company Query Picker + Free-text Search */}
+        {scope.kind === 'company' && (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5">
+              <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+                <DQIconButton
+                  active={companyResult !== null}
+                  onClick={() => setCompanyPickerOpen((v) => !v)}
+                >
+                  <Building2 className="h-3 w-3" />
+                  <span>{companyResult?.resolution.displayName ?? '选择公司'}</span>
+                  <ChevronDown className="h-2.5 w-2.5" />
+                </DQIconButton>
+                {companyPickerOpen && (
+                  <div className="absolute left-0 top-full z-40 mt-1 max-h-[280px] w-52 overflow-y-auto rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] shadow-xl">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCompanyPickerOpen(false)
+                        setCompanyQuery('')
+                      }}
+                      className={`flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer ${
+                        !companyQuery.trim() ? 'font-semibold text-dq-accent' : 'text-dq-ink'
+                      }`}
+                    >
+                      全部公司总览
+                    </button>
+                    {availableCompanies.length > 0 && <div className="my-1 h-px bg-dq-line" />}
+                    {availableCompanies.map((c) => (
+                      <button
+                        key={c.name}
+                        type="button"
+                        onClick={() => {
+                          setCompanyPickerOpen(false)
+                          setCompanyQuery(c.name)
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer ${
+                          companyResult?.resolution.displayName === c.name
+                            ? 'font-semibold text-dq-accent'
+                            : 'text-dq-ink'
+                        }`}
+                      >
+                        <span className="truncate">{c.name}</span>
+                        <span className="dq-tabular shrink-0 text-[10.5px] text-dq-secondary">
+                          {c.questionCount}题·{c.sourceCount}场
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-[7px] border border-dq-line bg-dq-surface px-2 py-[4px]">
+                <Search className="h-3 w-3 shrink-0 text-dq-secondary" />
+                <input
+                  value={companyQuery}
+                  onChange={(e) => setCompanyQuery(e.target.value)}
+                  placeholder="输入公司名，如 腾讯、腾娱…"
+                  className="min-w-0 flex-1 bg-transparent text-[11.5px] text-dq-ink placeholder:text-dq-secondary focus:outline-none"
+                />
+                {companyQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setCompanyQuery('')}
+                    className="text-dq-secondary hover:text-dq-ink cursor-pointer"
+                    title="清除公司筛选"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {companyResult && (visibleIds.length > 0 || companyResult.resolution.parentFamily || companyCategoryOptions.length > 1) && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {companyCategoryOptions.length > 1 && (
+                  <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+                    <DQIconButton
+                      active={companyGroupFilter !== null}
+                      onClick={() => setCompanyCategoryOpen((v) => !v)}
+                    >
+                      <Folder className="h-3 w-3" />
+                      <span>
+                        {companyGroupFilter
+                          ? (companyCategoryOptions.find((c) => c.id === companyGroupFilter)?.title ?? '全部分类')
+                          : '全部分类'}
+                      </span>
+                      <ChevronDown className="h-2.5 w-2.5" />
+                    </DQIconButton>
+                    {companyCategoryOpen && (
+                      <div className="absolute left-0 top-full z-40 mt-1 max-h-[260px] w-48 overflow-y-auto rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] shadow-xl">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCompanyCategoryOpen(false)
+                            setCompanyGroupFilter(null)
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer ${
+                            companyGroupFilter === null ? 'font-semibold text-dq-accent' : 'text-dq-ink'
+                          }`}
+                        >
+                          <span>全部分类</span>
+                          <span className="dq-tabular text-[10.5px] text-dq-secondary">
+                            {companyResult.matches.length} 题
+                          </span>
+                        </button>
+                        <div className="my-1 h-px bg-dq-line" />
+                        {companyCategoryOptions.map((cat) => (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() => {
+                              setCompanyCategoryOpen(false)
+                              setCompanyGroupFilter(cat.id)
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer ${
+                              companyGroupFilter === cat.id ? 'font-semibold text-dq-accent' : 'text-dq-ink'
+                            }`}
+                          >
+                            <span className="truncate">{cat.title}</span>
+                            <span className="dq-tabular shrink-0 text-[10.5px] text-dq-secondary">
+                              {cat.count} 题
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {companyResult.resolution.parentFamily && (
+                  <DQIconButton
+                    onClick={() => setCompanyQuery(companyResult.resolution.parentFamily!.name)}
+                  >
+                    <ArrowUpRight className="h-3 w-3" />
+                    <span>
+                      查看全部「{companyResult.resolution.parentFamily.name}」系
+                      {parentCompanyCount > 0 ? `（${parentCompanyCount} 题）` : ''}
+                    </span>
+                  </DQIconButton>
+                )}
+                {visibleIds.length > 0 && (
+                  <DQIconButton
+                    onClick={() =>
+                      void run(
+                        () => libraryApi.toggleMemorization(visibleIds, !allBookmarked),
+                        allBookmarked ? '已移出背诵题库' : '已全单加入背诵题库',
+                      )
+                    }
+                  >
+                    <Bookmark className="h-3 w-3" />
+                    <span>{allBookmarked ? '移出背诵' : '全单背诵'}</span>
+                  </DQIconButton>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Memorization capsule filter row */}
         {scope.kind === 'memorization' && (
@@ -577,9 +980,59 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
 
       {/* Scrollable Question List */}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {visibleQuestions.length === 0 ? (
-          <div className="flex flex-col items-center gap-2 py-12 text-center text-[12.5px] text-dq-secondary">
-            <span>{search.trim() ? '当前分类下无匹配题目' : '暂无题目'}</span>
+        {scope.kind === 'company' && !companyQuery.trim() ? (
+          availableCompanies.length === 0 ? (
+            <div className="flex flex-col items-center gap-1.5 px-4 py-12 text-center text-[12.5px] text-dq-secondary">
+              <span>暂无可按公司汇总的面经来源</span>
+              <span className="text-[11px]">导入带公司名称的面经后即可按公司查看专属题单。</span>
+            </div>
+          ) : (
+            <div className="space-y-1.5 p-2.5">
+              <div className="px-1 text-[11px] text-dq-secondary">
+                点击公司进入专属题单，或在上方输入任意公司名查询（自动汇总关联子公司与事业群）
+              </div>
+              {availableCompanies.map((item) => (
+                <button
+                  key={item.name}
+                  type="button"
+                  onClick={() => setCompanyQuery(item.name)}
+                  className="flex w-full items-center justify-between gap-2 rounded-[8px] border border-dq-line bg-dq-surface px-2.5 py-2 text-left transition-colors hover:border-dq-accent/50 hover:bg-dq-hover cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-[13px] font-semibold text-dq-ink">{item.name}</div>
+                    {item.relatedSummary && (
+                      <div className="truncate text-[10.5px] text-dq-secondary">
+                        含 {item.relatedSummary}
+                      </div>
+                    )}
+                  </div>
+                  <div className="dq-tabular shrink-0 text-right">
+                    <div className="text-[12px] font-semibold text-dq-accent">{item.questionCount} 题</div>
+                    <div className="text-[10px] text-dq-secondary">{item.sourceCount} 场面经</div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )
+        ) : visibleQuestions.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 px-4 py-12 text-center text-[12.5px] text-dq-secondary">
+            <span>
+              {scope.kind === 'company'
+                ? search.trim()
+                  ? '当前公司题单无匹配搜索结果'
+                  : `未找到「${companyQuery.trim()}」的关联题`
+                : search.trim()
+                  ? '当前分类下无匹配题目'
+                  : '暂无题目'}
+            </span>
+            {scope.kind === 'company' && companyResult?.resolution.parentFamily && parentCompanyCount > 0 && (
+              <DQButton
+                prominent
+                onClick={() => setCompanyQuery(companyResult.resolution.parentFamily!.name)}
+              >
+                查看所属「{companyResult.resolution.parentFamily.name}」系（{parentCompanyCount} 题）
+              </DQButton>
+            )}
             {search.trim() && scope.kind !== 'all' && allSearchMatchesCount > 0 && (
               <DQButton onClick={() => setScope({ kind: 'all' })}>
                 在全部题库中查看（{allSearchMatchesCount} 题）
@@ -632,13 +1085,26 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
                     </button>
                   </div>
                   {!collapsed &&
-                    grp.items.map((q, i) => renderRow(q, i, scope.kind === 'hot100' ? q.hot100_rank ?? i + 1 : i + 1))}
+                    renderQuestionBlock(grp.items, {
+                      unpinnedGroupId: scope.kind === 'all' ? grp.key.slice('all:'.length) : undefined,
+                      allowUnpinnedReorder: scope.kind === 'all',
+                      posFor: (q, i) => (scope.kind === 'hot100' ? q.hot100_rank ?? i + 1 : i + 1),
+                    })}
                 </div>
               )
             })}
           </div>
         ) : (
-          visibleQuestions.map((q, idx) => renderRow(q, idx, idx + 1))
+          renderQuestionBlock(visibleQuestions, {
+            unpinnedGroupId:
+              scope.kind === 'group'
+                ? scope.id
+                : scope.kind === 'algorithms' && activeCompanyId == null
+                  ? '算法:算法'
+                  : undefined,
+            allowUnpinnedReorder:
+              scope.kind === 'group' || (scope.kind === 'algorithms' && activeCompanyId == null),
+          })
         )}
       </div>
 
@@ -653,6 +1119,18 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, onCollapse }: Li
             className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
           >
             在新标签页中打开
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              void run(
+                () => libraryApi.togglePinned(ctxMenu.q.id, !pinnedSet.has(ctxMenu.q.id)),
+                pinnedSet.has(ctxMenu.q.id) ? '已取消置顶' : '已置顶题目',
+              )
+            }
+            className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
+          >
+            {pinnedSet.has(ctxMenu.q.id) ? '取消置顶' : '置顶此题'}
           </button>
           <button
             type="button"
@@ -701,15 +1179,19 @@ export function computeScopedQuestions(
   activeCompanyId: number | null,
   companyCatalogs: ReturnType<typeof useLibraryStore.getState>['companyCatalogs'],
   companyTopN: Record<number, number>,
-): { questions: BankQuestion[]; title: string } {
+  companyQuery = '',
+  companyGroupFilter: string | null = null,
+): { questions: BankQuestion[]; title: string; companyResult: CompanyQueryResult | null } {
   const { bank, groups, codetopCompanies } = snapshot
   const memoSet = new Set(bank.memorization_bank_ids ?? [])
+  const pinnedIDs = bank.pinned_question_ids ?? []
   const catalog = bank.topic_catalog ?? {}
   const base = memorizationOnly ? bank.questions.filter((q) => memoSet.has(q.id)) : bank.questions
 
   let scoped: BankQuestion[] = []
   let title = '全部题目'
   let customOrder: string[] = []
+  let companyResult: CompanyQueryResult | null = null
 
   if (scope.kind === 'all') {
     const buckets = new Map(groups.map((group) => [group.id, [] as BankQuestion[]]))
@@ -720,7 +1202,7 @@ export function computeScopedQuestions(
       buckets.set(id, items)
     }
     scoped = Array.from(buckets, ([id, items]) =>
-      rankQuestions(items, bank.question_order?.[id] ?? [])
+      rankQuestions(items, bank.question_order?.[id] ?? [], pinnedIDs)
     ).flat()
     title = '全部题目'
   } else if (scope.kind === 'memorization') {
@@ -728,8 +1210,22 @@ export function computeScopedQuestions(
       (q) => memoSet.has(q.id) && (memoSectionFilter === '全部' || q.section === memoSectionFilter),
     )
     title = '背诵题库'
+  } else if (scope.kind === 'company') {
+    companyResult = queryCompanyQuestions(companyQuery, base, bank.personal_interviews ?? [])
+    if (companyResult) {
+      const buckets = new Map(groups.map((g) => [g.id, [] as BankQuestion[]]))
+      for (const m of companyResult.matches) {
+        const gid = groupIDOfQuestion(m.question, catalog)
+        if (companyGroupFilter && gid !== companyGroupFilter) continue
+        const items = buckets.get(gid) ?? []
+        items.push(m.question)
+        buckets.set(gid, items)
+      }
+      scoped = Array.from(buckets.values(), (items) => applyPinnedOrder(items, pinnedIDs)).flat()
+    }
+    title = companyResult ? `${companyResult.resolution.displayName} · 公司题单` : '公司题单'
   } else if (scope.kind === 'algorithms') {
-    const algos = base.filter((q) => q.section === '算法')
+    const algos = bank.questions.filter((q) => q.section === '算法')
     if (activeCompanyId != null) {
       const compName = codetopCompanies.find((c) => c.id === activeCompanyId)?.name ?? '企业'
       title = `CodeTop · ${compName}`
@@ -742,33 +1238,37 @@ export function computeScopedQuestions(
           if (e.leetcode_id) rankByKey.set(`lc:${e.leetcode_id}`, e.codetop_rank)
           if (e.slug) rankByKey.set(`slug:${e.slug}`, e.codetop_rank)
         })
-        scoped = algos
-          .filter(
-            (q) =>
-              (q.leetcode_id && rankByKey.has(`lc:${q.leetcode_id}`)) ||
-              (q.slug && rankByKey.has(`slug:${q.slug}`)),
-          )
-          .sort((a, b) => {
-            const ra =
-              (a.leetcode_id ? rankByKey.get(`lc:${a.leetcode_id}`) : undefined) ??
-              (a.slug ? rankByKey.get(`slug:${a.slug}`) : undefined) ??
-              99999
-            const rb =
-              (b.leetcode_id ? rankByKey.get(`lc:${b.leetcode_id}`) : undefined) ??
-              (b.slug ? rankByKey.get(`slug:${b.slug}`) : undefined) ??
-              99999
-            return ra - rb
-          })
+        scoped = applyPinnedOrder(
+          algos
+            .filter(
+              (q) =>
+                (q.leetcode_id && rankByKey.has(`lc:${q.leetcode_id}`)) ||
+                (q.slug && rankByKey.has(`slug:${q.slug}`)),
+            )
+            .sort((a, b) => {
+              const ra =
+                (a.leetcode_id ? rankByKey.get(`lc:${a.leetcode_id}`) : undefined) ??
+                (a.slug ? rankByKey.get(`slug:${a.slug}`) : undefined) ??
+                99999
+              const rb =
+                (b.leetcode_id ? rankByKey.get(`lc:${b.leetcode_id}`) : undefined) ??
+                (b.slug ? rankByKey.get(`slug:${b.slug}`) : undefined) ??
+                99999
+              return ra - rb
+            }),
+          pinnedIDs,
+        )
       } else {
-        scoped = algos
+        scoped = applyPinnedOrder(algos, pinnedIDs)
       }
     } else {
       title = bank.codetop_top_n ? `CodeTop 前 ${bank.codetop_top_n} 名` : 'CodeTop 算法'
       scoped = algos.filter((q) => q.codetop_rank != null || q.hot100_rank == null)
+      customOrder = bank.question_order?.['算法:算法'] ?? []
     }
   } else if (scope.kind === 'hot100') {
     title = 'LeetCode Hot 100'
-    scoped = base.filter((q) => q.section === '算法' && q.hot100_rank != null)
+    scoped = bank.questions.filter((q) => q.section === '算法' && q.hot100_rank != null)
   } else if (scope.kind === 'group') {
     const grp = groups.find((g) => g.id === scope.id)
     title = grp?.title ?? scope.id
@@ -777,9 +1277,11 @@ export function computeScopedQuestions(
   }
 
   const ranked =
-    scope.kind === 'all' || (scope.kind === 'algorithms' && activeCompanyId != null)
+    scope.kind === 'all' ||
+    scope.kind === 'company' ||
+    (scope.kind === 'algorithms' && activeCompanyId != null)
       ? scoped
-      : rankQuestions(scoped, customOrder)
+      : rankQuestions(scoped, customOrder, pinnedIDs)
   const searched = search.trim() ? ranked.filter((q) => matchesQuestionSearch(q, search)) : ranked
-  return { questions: searched, title }
+  return { questions: searched, title, companyResult }
 }

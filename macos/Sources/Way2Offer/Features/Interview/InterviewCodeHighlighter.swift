@@ -45,7 +45,7 @@ enum InterviewCodeHighlighter {
         "true", "false", "True", "False", "None", "def", "lambda", "func", "function",
         "let", "var", "in", "not", "and", "or", "is", "extends", "implements",
         "self", "async", "await", "go", "range", "type", "map", "chan", "virtual",
-        "override", "template", "typename", "using", "namespace", "nullptr", "sizeof"
+        "override", "template", "typename", "using", "namespace", "nullptr", "sizeof", "explicit", "delete"
     ]
 
     private static let builtinTypes: Set<String> = [
@@ -136,30 +136,41 @@ enum InterviewCodeHighlighter {
 struct HighlightedCodeBlock: View {
     let code: String
 
-    private var lines: [String] {
-        let normalized = code.replacingOccurrences(of: "\r\n", with: "\n")
-        return normalized.components(separatedBy: "\n")
+    private var normalizedCode: String {
+        code
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+    }
+
+    private var lineCount: Int {
+        normalizedCode.components(separatedBy: "\n").count
+    }
+
+    private var lineNumbersText: String {
+        (1...max(1, lineCount)).map(String.init).joined(separator: "\n")
     }
 
     var body: some View {
+        let displayCode = normalizedCode.isEmpty ? " " : normalizedCode
         ScrollView(.horizontal, showsIndicators: true) {
             HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .trailing, spacing: 0) {
-                    ForEach(Array(lines.indices), id: \.self) { index in
-                        Text("\(index + 1)")
-                            .font(.system(size: 12.5, design: .monospaced))
-                            .lineSpacing(4)
-                            .foregroundStyle(DQStyle.secondary.opacity(0.55))
-                            .monospacedDigit()
-                            .padding(.bottom, index == lines.count - 1 ? 0 : 4)
+                Text(lineNumbersText)
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .lineSpacing(4)
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(DQStyle.secondary.opacity(0.55))
+                    .fixedSize(horizontal: true, vertical: true)
+                    .padding(.trailing, 8)
+                    .overlay(alignment: .trailing) {
+                        Rectangle().fill(DQStyle.line.opacity(0.8)).frame(width: 1)
                     }
-                }
-                .padding(.trailing, 4)
-                .overlay(alignment: .trailing) {
-                    Rectangle().fill(DQStyle.line.opacity(0.8)).frame(width: 1)
-                }
 
-                Text(InterviewCodeHighlighter.attributedString(code))
+                // Apply SwiftUI `.lineSpacing(4)` directly so it stays locked 1:1 with the line-number column;
+                // SwiftUI `Text(AttributedString)` ignores `NSParagraphStyle.lineSpacing`.
+                Text(InterviewCodeHighlighter.attributedString(displayCode))
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .lineSpacing(4)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)

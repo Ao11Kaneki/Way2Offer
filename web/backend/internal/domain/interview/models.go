@@ -4,12 +4,162 @@ import "way2offer-web/internal/domain/library"
 
 // JobDescription mirrors macOS data/job_descriptions.json (camelCase).
 type JobDescription struct {
-	ID        string `json:"id"`
-	Company   string `json:"company"`
-	Role      string `json:"role"`
-	Content   string `json:"content"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
+	ID                string            `json:"id"`
+	Company           string            `json:"company"`
+	Role              string            `json:"role"`
+	Content           string            `json:"content"`
+	SheetID           string            `json:"sheetId,omitempty"`
+	Department        string            `json:"department,omitempty"`
+	JobType           string            `json:"jobType,omitempty"`
+	Location          string            `json:"location,omitempty"`
+	Status            string            `json:"status,omitempty"`
+	AppliedDate       string            `json:"appliedDate,omitempty"`
+	NextInterviewDate string            `json:"nextInterviewDate,omitempty"`
+	Channel           string            `json:"channel,omitempty"`
+	URL               string            `json:"url,omitempty"`
+	Notes             string            `json:"notes,omitempty"`
+	CustomFields      map[string]string `json:"customFields,omitempty"`
+	CreatedAt         string            `json:"createdAt"`
+	UpdatedAt         string            `json:"updatedAt"`
+}
+
+// JobBoardOption defines a single colored option pill (Feishu Bitable style).
+type JobBoardOption struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Color string `json:"color"`
+	Stage string `json:"stage,omitempty"` // planned | applied | in_progress | interview | offer | closed
+}
+
+// JobBoardSheet defines a sub-table tab (e.g. 暑期实习, 日常实习, 秋招).
+type JobBoardSheet struct {
+	ID             string            `json:"id"`
+	Name           string            `json:"name"`
+	Color          string            `json:"color"`
+	DefaultJobType string            `json:"defaultJobType,omitempty"`
+	Defaults       map[string]string `json:"defaults,omitempty"`
+}
+
+// JobBoardField defines a user-created custom column.
+type JobBoardField struct {
+	ID           string           `json:"id"`
+	Name         string           `json:"name"`
+	Kind         string           `json:"kind"` // text | note | select | multi_select | date | number | url
+	SheetID      string           `json:"sheetId,omitempty"`
+	DefaultValue string           `json:"defaultValue,omitempty"`
+	Options      []JobBoardOption `json:"options,omitempty"`
+}
+
+// JobApplicationTimelineEntry tracks a single dated milestone on an application (e.g. 03-11 初筛, 03-13 一面).
+type JobApplicationTimelineEntry struct {
+	ID       string `json:"id"`
+	Date     string `json:"date"`
+	Label    string `json:"label"`
+	StatusID string `json:"statusId,omitempty"`
+	Outcome  string `json:"outcome,omitempty"` // "" | "pass" | "fail"
+	Note     string `json:"note,omitempty"`
+}
+
+// JobApplication is an independent application tracker row stored inside data/job_board.json.
+type JobApplication struct {
+	ID                string                        `json:"id"`
+	SheetID           string                        `json:"sheetId"`
+	Company           string                        `json:"company"`
+	Department        string                        `json:"department,omitempty"`
+	Role              string                        `json:"role"`
+	Location          string                        `json:"location,omitempty"`
+	Status            string                        `json:"status,omitempty"`
+	AppliedDate       string                        `json:"appliedDate,omitempty"`
+	NextInterviewDate string                        `json:"nextInterviewDate,omitempty"`
+	Channel           string                        `json:"channel,omitempty"`
+	URL               string                        `json:"url,omitempty"`
+	Notes             string                        `json:"notes,omitempty"`
+	JDID              string                        `json:"jdId,omitempty"`
+	CustomFields      map[string]string             `json:"customFields,omitempty"`
+	Timeline          []JobApplicationTimelineEntry `json:"timeline,omitempty"`
+	CreatedAt         string                        `json:"createdAt"`
+	UpdatedAt         string                        `json:"updatedAt"`
+}
+
+// JobBoard mirrors macOS data/job_board.json (camelCase).
+type JobBoard struct {
+	SchemaVersion  int               `json:"schemaVersion"`
+	Sheets         []JobBoardSheet   `json:"sheets"`
+	StatusOptions   []JobBoardOption  `json:"statusOptions"`
+	ChannelOptions  []JobBoardOption  `json:"channelOptions"`
+	LocationOptions []JobBoardOption  `json:"locationOptions,omitempty"`
+	JobTypeOptions  []JobBoardOption  `json:"jobTypeOptions"`
+	CustomFields   []JobBoardField   `json:"customFields"`
+	Records        []JobApplication  `json:"records"`
+	ColumnLabels    map[string]string `json:"columnLabels,omitempty"`
+	HiddenColumns   []string          `json:"hiddenColumns,omitempty"`
+	ColumnWidths    map[string]int    `json:"columnWidths,omitempty"`
+	ColumnOrder     []string          `json:"columnOrder,omitempty"`
+	RowDensity      string            `json:"rowDensity,omitempty"` // compact | normal | tall
+	SortKey         string            `json:"sortKey,omitempty"`
+	SortAscending   *bool             `json:"sortAscending,omitempty"`
+	UpdatedAt       string            `json:"updatedAt,omitempty"`
+}
+
+func DefaultJobBoard() JobBoard {
+	return JobBoard{
+		SchemaVersion: 1,
+		Sheets: []JobBoardSheet{
+			{
+				ID: "sheet-summer", Name: "暑期实习", Color: "blue", DefaultJobType: "summer_intern",
+				Defaults: map[string]string{"status": "applied", "appliedDate": "@today"},
+			},
+			{
+				ID: "sheet-daily", Name: "日常实习", Color: "teal", DefaultJobType: "daily_intern",
+				Defaults: map[string]string{"status": "applied", "appliedDate": "@today"},
+			},
+			{
+				ID: "sheet-autumn", Name: "秋招", Color: "purple", DefaultJobType: "autumn_campus",
+				Defaults: map[string]string{"status": "applied", "appliedDate": "@today"},
+			},
+		},
+		StatusOptions: []JobBoardOption{
+			{ID: "planned", Label: "待投递", Color: "gray", Stage: "planned"},
+			{ID: "applied", Label: "已投递", Color: "blue", Stage: "applied"},
+			{ID: "written_test", Label: "笔试测评", Color: "indigo", Stage: "in_progress"},
+			{ID: "interview_1", Label: "一面", Color: "purple", Stage: "interview"},
+			{ID: "interview_2", Label: "二面", Color: "pink", Stage: "interview"},
+			{ID: "interview_3", Label: "三面", Color: "orange", Stage: "interview"},
+			{ID: "hr", Label: "HR面", Color: "amber", Stage: "interview"},
+			{ID: "offer", Label: "Offer", Color: "green", Stage: "offer"},
+			{ID: "rejected", Label: "已结束", Color: "red", Stage: "closed"},
+		},
+		ChannelOptions: []JobBoardOption{
+			{ID: "官网", Label: "官网", Color: "blue"},
+			{ID: "内推", Label: "内推", Color: "green"},
+			{ID: "Boss直聘", Label: "Boss直聘", Color: "teal"},
+			{ID: "实习僧", Label: "实习僧", Color: "orange"},
+			{ID: "牛客", Label: "牛客", Color: "purple"},
+			{ID: "猎聘", Label: "猎聘", Color: "amber"},
+		},
+		LocationOptions: []JobBoardOption{
+			{ID: "北京", Label: "北京", Color: "orange"},
+			{ID: "上海", Label: "上海", Color: "blue"},
+			{ID: "深圳", Label: "深圳", Color: "teal"},
+			{ID: "杭州", Label: "杭州", Color: "green"},
+			{ID: "广州", Label: "广州", Color: "amber"},
+			{ID: "成都", Label: "成都", Color: "purple"},
+			{ID: "南京", Label: "南京", Color: "pink"},
+			{ID: "武汉", Label: "武汉", Color: "indigo"},
+			{ID: "西安", Label: "西安", Color: "red"},
+			{ID: "远程", Label: "远程", Color: "gray"},
+		},
+		JobTypeOptions: []JobBoardOption{
+			{ID: "summer_intern", Label: "暑期实习", Color: "blue"},
+			{ID: "daily_intern", Label: "日常实习", Color: "teal"},
+			{ID: "autumn_campus", Label: "秋招", Color: "purple"},
+			{ID: "spring_campus", Label: "春招", Color: "pink"},
+			{ID: "social", Label: "社招", Color: "orange"},
+			{ID: "other", Label: "其他", Color: "gray"},
+		},
+		CustomFields: []JobBoardField{},
+		Records:      []JobApplication{},
+	}
 }
 
 // FreeTurn mirrors FreeAIInterviewTurn (camelCase).
@@ -79,8 +229,9 @@ type FreeSession struct {
 	CompanyName      string             `json:"companyName,omitempty"`
 	JobDescriptionID string             `json:"jobDescriptionID,omitempty"`
 	JobDescription   string             `json:"jobDescription,omitempty"`
-	ResultSummary    *FreeResultSummary `json:"resultSummary,omitempty"`
-	Source           string             `json:"source,omitempty"` // "inApp" | "externalReceipt"
+	ResultSummary     *FreeResultSummary `json:"resultSummary,omitempty"`
+	Source            string             `json:"source,omitempty"` // "inApp" | "externalReceipt"
+	PreviousSessionID string             `json:"previousSessionID,omitempty"`
 }
 
 // Plan mirrors data/plans/<id>-plan.json (snake_case).
@@ -135,18 +286,20 @@ type WeakItem struct {
 type ExternalPromptConfig struct {
 	Company         string   `json:"company"`
 	Role            string   `json:"role"`
-	Round           string   `json:"round"`           // firstRound | secondRound | pressure | coaching
-	Topics          []string `json:"topics"`          // project | fundamentals | systemDesign | algorithm
-	QuestionCount   int      `json:"questionCount"`   // 3..30
-	FollowupDepth   string   `json:"followupDepth"`   // light | standard | deep
-	FeedbackMode    string   `json:"feedbackMode"`    // endSummary | perQuestion
-	PressureVerify  bool     `json:"pressureVerify"`
-	ResumeText      string   `json:"resumeText"`
-	ResumeTitle     string   `json:"resumeTitle"`
-	JobDescription  string   `json:"jobDescription"`
-	ProjectIDs      []string `json:"projectIDs"`
-	ExperienceIDs   []string `json:"experienceIDs"`
-	ProjectContexts []string `json:"projectContexts"`
-	ExpContexts     []string `json:"expContexts"`
-	Bank            library.Record
+	Round                string   `json:"round"`           // firstRound | secondRound | thirdRound | pressure | coaching
+	Topics               []string `json:"topics"`          // project | fundamentals | systemDesign | algorithm
+	QuestionCount        int      `json:"questionCount"`   // 3..30
+	FollowupDepth        string   `json:"followupDepth"`   // light | standard | deep
+	FeedbackMode         string   `json:"feedbackMode"`    // endSummary | perQuestion
+	PressureVerify       bool     `json:"pressureVerify"`
+	ResumeText           string   `json:"resumeText"`
+	ResumeTitle          string   `json:"resumeTitle"`
+	JobDescription       string   `json:"jobDescription"`
+	ProjectIDs           []string `json:"projectIDs"`
+	ExperienceIDs        []string `json:"experienceIDs"`
+	ProjectContexts      []string `json:"projectContexts"`
+	ExpContexts          []string `json:"expContexts"`
+	PreviousRoundContext string   `json:"previousRoundContext"`
+	CompanyHintsContext  string   `json:"companyHintsContext"`
+	Bank                 library.Record
 }

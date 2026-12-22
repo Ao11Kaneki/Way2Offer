@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Briefcase, CheckCircle2, Copy, Send, Sparkles, Square } from 'lucide-react'
+import { ArrowRight, Briefcase, CheckCircle2, Copy, Send, Sparkles, Square } from 'lucide-react'
 import { DQButton, DQCard, DQIconButton } from '@/components/dq'
 import { MarkdownRenderer } from '@/features/library/MarkdownRenderer'
 import { interviewApi } from '@/lib/interviewApi'
-import { extractProgressTag, stripReceiptFence, type FreeSession } from '@/lib/interviewTypes'
+import { extractProgressTag, nextRoundButtonTitle, stripReceiptFence, type FreeSession } from '@/lib/interviewTypes'
 import { useAppStore } from '@/stores/useAppStore'
 import { useInterviewStore } from '@/stores/useInterviewStore'
 
@@ -11,6 +11,7 @@ export function FreeAISessionView({ initialSession }: { initialSession: FreeSess
   const loadOverview = useInterviewStore((s) => s.load)
   const setActiveFreeSessionId = useInterviewStore((s) => s.setActiveFreeSessionId)
   const openHistoryItem = useInterviewStore((s) => s.openHistoryItem)
+  const setModal = useInterviewStore((s) => s.setModal)
   const showToast = useAppStore((s) => s.showToast)
 
   const [session, setSession] = useState<FreeSession>(initialSession)
@@ -242,7 +243,7 @@ export function FreeAISessionView({ initialSession }: { initialSession: FreeSess
                     void sendStream(msg, false)
                   }
                 }}
-                placeholder="输入你的回答…（支持 ⌘/Ctrl + Enter 发送）"
+                placeholder="输入你的回答…"
                 className="w-full resize-none bg-transparent text-[13.5px] leading-[1.6] text-dq-ink outline-none placeholder:text-dq-secondary/60"
               />
               <div className="flex items-center justify-between gap-2">
@@ -285,12 +286,22 @@ export function FreeAISessionView({ initialSession }: { initialSession: FreeSess
                 <CheckCircle2 className="h-4 w-4" />
                 <span>本场自由 AI 面试已完成并生成复盘报告</span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <DQButton icon={<Copy className="h-3.5 w-3.5" />} onClick={() => void copyTranscript()}>
                   复制复盘记录
                 </DQButton>
-                <DQButton prominent onClick={() => openHistoryItem(`free:${session.id}`)}>
+                <DQButton onClick={() => openHistoryItem(`free:${session.id}`)}>
                   查看历史复盘
+                </DQButton>
+                <DQButton
+                  prominent
+                  icon={<ArrowRight className="h-3.5 w-3.5" />}
+                  onClick={() => {
+                    setActiveFreeSessionId(null)
+                    setModal({ kind: 'freeSetup', previousSessionId: session.id })
+                  }}
+                >
+                  {nextRoundButtonTitle(session.roundTitle)}
                 </DQButton>
                 <DQButton onClick={() => setActiveFreeSessionId(null)}>返回首页</DQButton>
               </div>

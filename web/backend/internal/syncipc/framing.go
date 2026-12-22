@@ -9,7 +9,7 @@ import (
 
 const (
 	ProtocolVersion = 1
-	HelperVersion   = "1.0.0"
+	HelperVersion   = "1.1.0"
 	MaxFrameBytes   = 16 * 1024 * 1024 // 16 MiB
 )
 

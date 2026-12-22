@@ -26,6 +26,7 @@ import { BankSessionView } from './BankSessionView'
 import { FreeAISessionView } from './FreeAISessionView'
 import { InterviewModals } from './InterviewModals'
 import { InterviewReviewHub } from './InterviewReviewHub'
+import { JobApplicationsView } from './JobApplicationsView'
 
 export function InterviewView() {
   const overview = useInterviewStore((s) => s.overview)
@@ -134,11 +135,12 @@ export function InterviewView() {
     <div className="relative flex h-full flex-col overflow-hidden bg-dq-canvas">
       {/* Top Header matching macOS InterviewView.swift */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-dq-line px-[22px] pt-[16px] pb-[12px]">
-        <DQSegmented<'practice' | 'history'>
+        <DQSegmented<'practice' | 'applications' | 'history'>
           value={mainTab}
           onChange={setMainTab}
           options={[
             { value: 'practice', title: '练习' },
+            { value: 'applications', title: '投递进度' },
             { value: 'history', title: '复盘' },
           ]}
         />
@@ -170,7 +172,11 @@ export function InterviewView() {
 
       {/* Main Content */}
       <div
-        className={`min-h-0 flex-1 px-[22px] pt-[18px] pb-[22px] ${mainTab === 'practice' && (activeBankSession || activeFreeSession) ? 'overflow-hidden' : 'overflow-y-auto'}`}
+        className={`min-h-0 flex-1 px-[22px] pt-[18px] pb-[22px] ${
+          (mainTab === 'practice' && (activeBankSession || activeFreeSession)) || mainTab === 'applications'
+            ? 'overflow-hidden'
+            : 'overflow-y-auto'
+        }`}
       >
         {activeBankSession && (
           <div hidden={mainTab !== 'practice'} className="h-full">
@@ -185,6 +191,10 @@ export function InterviewView() {
         {!overview ? (
           <div className="flex h-full items-center justify-center text-[12.5px] text-dq-secondary">
             正在加载模拟面试中心…
+          </div>
+        ) : mainTab === 'applications' ? (
+          <div className="h-full">
+            <JobApplicationsView />
           </div>
         ) : mainTab === 'history' ? (
           <div className="h-full">

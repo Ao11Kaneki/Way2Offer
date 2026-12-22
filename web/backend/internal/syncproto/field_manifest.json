@@ -9,6 +9,7 @@
     "library/data/experience-docs.json": { "scope": "experience_docs", "category": "business", "notes": "Contains device_config link_questions and per-device source_path." },
     "library/data/resumes.json": { "scope": "resumes", "category": "business" },
     "library/data/job_descriptions.json": { "scope": "job_descriptions", "category": "business" },
+    "library/data/job_board.json": { "scope": "job_board", "category": "business" },
     "library/data/plans/*.json": { "scope": "plans", "category": "business" },
     "library/练习记录/sessions/*.json": { "scope": "sessions", "category": "business" },
     "library/练习记录/memorization/*.json": { "scope": "memorization", "category": "business" },
@@ -21,6 +22,7 @@
     "library/面经/应用草稿/**": { "scope": "interview_drafts", "category": "business" },
     "library/面经/批量草稿.json": { "scope": "interview_batch_draft", "category": "business" },
     "library/面经/.待识别图片/**": { "scope": "interview_draft_images", "category": "business" },
+    "library/题目图片/**": { "scope": "question_images", "category": "business" },
     "library/data/coach-config.json": { "scope": "coach_config", "category": "device_config" },
     "preferences.json": { "scope": "preferences", "category": "device_config" },
     "ai-profiles.json": { "scope": "ai_profiles", "category": "device_config" },
@@ -244,6 +246,7 @@
       "experiences": "business",
       "topic_catalog": "business",
       "memorization_bank_ids": "business",
+      "pinned_question_ids": "business",
       "codetop_top_n": "business",
       "codetop_seeded_version": "rebuildable_cache",
       "hot100_enabled": "business",
@@ -353,6 +356,8 @@
       "date": "business",
       "interview_date": "business",
       "result": "business",
+      "jd_id": "business",
+      "previous_interview_id": "business",
       "project_ids": "business",
       "experience_ids": "business",
       "project_review_status": "business",
@@ -418,8 +423,85 @@
       "company": "business",
       "role": "business",
       "content": "business",
+      "sheetId": "business",
+      "department": "business",
+      "jobType": "business",
+      "location": "business",
+      "status": "business",
+      "appliedDate": "business",
+      "nextInterviewDate": "business",
+      "channel": "business",
+      "url": "business",
+      "notes": "business",
+      "customFields": "business",
       "createdAt": "business",
       "updatedAt": "business"
+    },
+    "JobBoard": {
+      "schemaVersion": "business",
+      "sheets": "business",
+      "statusOptions": "business",
+      "channelOptions": "business",
+      "locationOptions": "business",
+      "jobTypeOptions": "business",
+      "customFields": "business",
+      "records": "business",
+      "columnLabels": "business",
+      "hiddenColumns": "business",
+      "columnWidths": "business",
+      "columnOrder": "business",
+      "rowDensity": "business",
+      "sortKey": "business",
+      "sortAscending": "business",
+      "updatedAt": "business"
+    },
+    "JobApplication": {
+      "id": "business",
+      "sheetId": "business",
+      "company": "business",
+      "department": "business",
+      "role": "business",
+      "location": "business",
+      "status": "business",
+      "appliedDate": "business",
+      "nextInterviewDate": "business",
+      "channel": "business",
+      "url": "business",
+      "notes": "business",
+      "jdId": "business",
+      "customFields": "business",
+      "timeline": "business",
+      "createdAt": "business",
+      "updatedAt": "business"
+    },
+    "JobApplicationTimelineEntry": {
+      "id": "business",
+      "date": "business",
+      "label": "business",
+      "statusId": "business",
+      "outcome": "business",
+      "note": "business"
+    },
+    "JobBoardSheet": {
+      "id": "business",
+      "name": "business",
+      "color": "business",
+      "defaultJobType": "business",
+      "defaults": "business"
+    },
+    "JobBoardOption": {
+      "id": "business",
+      "label": "business",
+      "color": "business",
+      "stage": "business"
+    },
+    "JobBoardField": {
+      "id": "business",
+      "name": "business",
+      "kind": "business",
+      "sheetId": "business",
+      "defaultValue": "business",
+      "options": "business"
     },
     "Plan": {
       "id": "business",
@@ -519,7 +601,8 @@
       "jobDescriptionID": "business",
       "jobDescription": "business",
       "resultSummary": "business",
-      "source": "business"
+      "source": "business",
+      "previousSessionID": "business"
     },
     "FreeTurn": {
       "id": "business",
@@ -609,8 +692,13 @@
       "role": "business",
       "round": "business",
       "result": "business",
+      "jd_id": "business",
+      "previous_interview_id": "business",
       "notes": "business",
+      "post_time": "business",
       "raw_text": "business",
+      "raw_file": "business",
+      "raw_sha256": "business",
       "project_interview_id": "business",
       "project_interview_ids": "business",
       "experience_interview_id": "business",
@@ -619,7 +707,8 @@
     "ImportRecordCoverage": {
       "text": "business",
       "question_indexes": "business",
-      "reason": "business"
+      "reason": "business",
+      "skipped": "business"
     },
     "ImportRecordReviewEntry": {
       "question_id": "business",
@@ -679,6 +768,7 @@
       "memorize_dir": "device_config",
       "sync_sections": "device_config",
       "count_project_seen_in": "device_config",
+      "default_memorization_view": "device_config",
       "avoid_last_sessions": "device_config",
       "project_share": "device_config"
     },
@@ -686,7 +776,8 @@
       "language": "device_config",
       "appearance": "device_config",
       "activeAIProfileID": "device_config",
-      "obsidianDir": "device_config"
+      "obsidianDir": "device_config",
+      "defaultLibraryMemorization": "device_config"
     },
     "AIProfilesDocument": {
       "profiles": "device_config",
@@ -722,7 +813,8 @@
       "resumeTitle": "runtime_state",
       "jobDescriptionID": "runtime_state",
       "jobDescription": "runtime_state",
-      "copiedAt": "runtime_state"
+      "copiedAt": "runtime_state",
+      "previousSessionID": "runtime_state"
     }
   }
 }

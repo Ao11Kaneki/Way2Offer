@@ -175,7 +175,7 @@ struct GoalPhasesBar: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(store.text("状态备注 · \(phase.name)", "Phase note · \(phase.name)"))
                 .font(.system(size: 12.5, weight: .semibold))
-            TextField(store.text("简短备注（留空清除，最多 60 字）", "Short note (leave blank to clear)"), text: $editingNoteText)
+            TextField(store.text("简短备注", "Short note"), text: $editingNoteText)
                 .dqInput()
                 .onSubmit { saveInlineNote(phase.id) }
             HStack {

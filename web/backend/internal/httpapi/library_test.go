@@ -6,8 +6,10 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"way2offer-web/internal/domain/library"
 	"way2offer-web/internal/storage"
@@ -261,5 +263,324 @@ func TestPersonalInterviewExtractRematchLinkOnlyAndPriority(t *testing.T) {
 	}
 	if len(bgOrder) < 2 || bgOrder[0] != "BG-002" {
 		t.Fatalf("expected BG-002 (personal_seen_in=1) ahead of BG-001 (seen_in=3, personal=0), got %v", bgOrder)
+	}
+}
+
+func TestQuestionAssetsAndReorderEndpoints(t *testing.T) {
+	store, err := storage.New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(store, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Upload PNG question asset & deduplicate identical bytes
+	pngBytes := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde")
+	uploadOnce := func() map[string]string {
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		fw, _ := mw.CreateFormFile("file", "paste")
+		_, _ = fw.Write(pngBytes)
+		_ = mw.Close()
+		req := httptest.NewRequest(http.MethodPost, "/api/library/question-assets", &body)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("upload question asset failed: %d %s", rec.Code, rec.Body.String())
+		}
+		var out map[string]string
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out
+	}
+	first := uploadOnce()
+	second := uploadOnce()
+	if first["relativePath"] == "" || !strings.HasPrefix(first["relativePath"], "题目图片/") || !strings.HasSuffix(first["filename"], ".png") {
+		t.Fatalf("unexpected upload response: %+v", first)
+	}
+	if first["filename"] != second["filename"] {
+		t.Fatalf("expected content-addressed dedup, got %q vs %q", first["filename"], second["filename"])
+	}
+
+	// 2. Serve uploaded asset & reject traversal
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, first["url"], nil))
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), pngBytes) {
+		t.Fatalf("serve question asset failed: %d len=%d", rec.Code, rec.Body.Len())
+	}
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/library/question-assets/..%2Fdata%2Fbank.json", nil))
+	if rec.Code == http.StatusOK {
+		t.Fatalf("expected non-200 for traversal/unsupported asset")
+	}
+
+	// 3. Reorder project docs
+	createDoc := func(title string) string {
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/docs/project",
+			strings.NewReader(`{"entityId":"p1","title":"`+title+`","content":"# `+title+`"}`)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("create doc %s: %d %s", title, rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			CreatedDocID string `json:"createdDocId"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		return resp.CreatedDocID
+	}
+	d1, d2 := createDoc("Doc A"), createDoc("Doc B")
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/library/docs/project/reorder",
+		strings.NewReader(`{"ids":["`+d2+`","`+d1+`"]}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reorder project docs: %d %s", rec.Code, rec.Body.String())
+	}
+	reg, _ := store.LoadProjectDocs()
+	if len(reg.Documents) != 2 || reg.Documents[0].ID != d2 || reg.Documents[1].ID != d1 {
+		t.Fatalf("unexpected doc order: %+v", reg.Documents)
+	}
+
+	// 4. Reorder task categories
+	addCat := func(name string) {
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/categories", strings.NewReader(`{"name":"`+name+`"}`)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("add category %s: %d %s", name, rec.Code, rec.Body.String())
+		}
+	}
+	addCat("CatA")
+	addCat("CatB")
+	ws, err := store.LoadWorkspace(time.Now(), time.UTC)
+	if err != nil || len(ws.Categories) < 2 {
+		t.Fatalf("expected >=2 categories, got %d (err=%v)", len(ws.Categories), err)
+	}
+	ids := make([]string, len(ws.Categories))
+	for i, c := range ws.Categories {
+		ids[i] = c.ID
+	}
+	ids[0], ids[1] = ids[1], ids[0]
+	body, _ := json.Marshal(map[string]any{"orderedIDs": ids})
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/categories/reorder", bytes.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reorder categories: %d %s", rec.Code, rec.Body.String())
+	}
+	ws2, err := store.LoadWorkspace(time.Now(), time.UTC)
+	if err != nil || ws2.Categories[0].ID != ids[0] || ws2.Categories[1].ID != ids[1] {
+		t.Fatalf("unexpected category order: %+v (err=%v)", ws2.Categories, err)
+	}
+}
+
+func TestPersonalInterviewJDLinkHTTP(t *testing.T) {
+	store, err := storage.New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(store, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Create personal interview linked to a JD
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/personal-interviews", strings.NewReader(
+		`{"company":"富辰方舟","role":"AI应用开发","round":"一面","date":"2026-12-15","result":"待结果","jdId":"jd-demo-1","items":[{"raw_question":"介绍一下 Agent 架构"}]}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create personal interview: %d %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		SavedID string `json:"savedId"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	if created.SavedID == "" {
+		t.Fatalf("expected savedId")
+	}
+
+	readJDID := func() string {
+		bank, err := store.LoadBank()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pi := range bank.Records("personal_interviews") {
+			if pi.Str("id") == created.SavedID {
+				return pi.Str("jd_id")
+			}
+		}
+		t.Fatalf("personal interview %s not found", created.SavedID)
+		return ""
+	}
+	if got := readJDID(); got != "jd-demo-1" {
+		t.Fatalf("expected jd_id=jd-demo-1, got %q", got)
+	}
+
+	// Updating items without jdId must preserve existing jd_id
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/library/personal-interviews/"+created.SavedID, strings.NewReader(
+		`{"items":[{"raw_question":"介绍一下 Agent 架构"},{"raw_question":"RAG 检索召回怎么优化"}]}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update items: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := readJDID(); got != "jd-demo-1" {
+		t.Fatalf("expected jd_id preserved after item update, got %q", got)
+	}
+
+	// Clearing jdId via quick update must persist empty jd_id without wiping company
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/library/personal-interviews/"+created.SavedID, strings.NewReader(
+		`{"jdId":""}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear jdId: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := readJDID(); got != "" {
+		t.Fatalf("expected cleared jd_id, got %q", got)
+	}
+
+	// Re-link JD on round 1, then chain round 1 -> round 2 -> round 3
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/library/personal-interviews/"+created.SavedID, strings.NewReader(
+		`{"jdId":"jd-demo-1"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("relink jdId: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/personal-interviews", strings.NewReader(
+		`{"company":"富辰方舟","role":"AI应用开发","round":"二面","date":"2026-12-16","previousInterviewId":"`+created.SavedID+`","items":[{"raw_question":"深入聊 RAG"}]}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create round 2: %d %s", rec.Code, rec.Body.String())
+	}
+	var r2 struct {
+		SavedID string `json:"savedId"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &r2)
+
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/personal-interviews", strings.NewReader(
+		`{"company":"富辰方舟","role":"AI应用开发","round":"三面","date":"2026-12-17","previousInterviewId":"`+r2.SavedID+`","items":[{"raw_question":"主管综合面"}]}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create round 3: %d %s", rec.Code, rec.Body.String())
+	}
+	var r3 struct {
+		SavedID string `json:"savedId"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &r3)
+
+	// Verify round 2 inherited jd_id from round 1
+	bank, _ := store.LoadBank()
+	var r2Rec, r3Rec library.Record
+	for _, pi := range bank.Records("personal_interviews") {
+		if pi.Str("id") == r2.SavedID {
+			r2Rec = pi
+		}
+		if pi.Str("id") == r3.SavedID {
+			r3Rec = pi
+		}
+	}
+	if r2Rec.Str("jd_id") != "jd-demo-1" || r2Rec.Str("previous_interview_id") != created.SavedID {
+		t.Fatalf("expected round 2 to inherit jd_id and link to round 1, got %+v", r2Rec)
+	}
+	if r3Rec.Str("previous_interview_id") != r2.SavedID {
+		t.Fatalf("expected round 3 linked to round 2, got %+v", r3Rec)
+	}
+
+	// Cycle guard: round 1 cannot link to round 3
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/library/personal-interviews/"+created.SavedID, strings.NewReader(
+		`{"previousInterviewId":"`+r3.SavedID+`"}`)))
+	if rec.Code == http.StatusOK {
+		t.Fatalf("expected cycle linking round 1 -> round 3 to fail")
+	}
+
+	// Deleting round 2 heals chain so round 3 points to round 1
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/library/personal-interviews/"+r2.SavedID, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete round 2: %d %s", rec.Code, rec.Body.String())
+	}
+	bank, _ = store.LoadBank()
+	for _, pi := range bank.Records("personal_interviews") {
+		if pi.Str("id") == r3.SavedID && pi.Str("previous_interview_id") != created.SavedID {
+			t.Fatalf("expected round 3 re-linked to round 1 after deleting round 2, got %q", pi.Str("previous_interview_id"))
+		}
+	}
+}
+
+func TestPinnedQuestionsToggleReorderAndDeleteCleanup(t *testing.T) {
+	store, err := storage.New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(store, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	createQ := func(title, topic string) string {
+		body, _ := json.Marshal(map[string]any{
+			"question": map[string]any{
+				"section": "八股",
+				"topic":   topic,
+				"title":   title,
+				"answer":  "参考答案",
+			},
+		})
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/questions", bytes.NewReader(body)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("create question %s failed: %d %s", title, rec.Code, rec.Body.String())
+		}
+		var out struct {
+			CreatedID string `json:"createdId"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.CreatedID
+	}
+
+	q1 := createQ("Redis 持久化", "Redis")
+	q2 := createQ("MySQL MVCC", "MySQL")
+	q3 := createQ("Redis 过期删除", "Redis")
+
+	putOrder := func(payload map[string]any) []string {
+		raw, _ := json.Marshal(payload)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/library/order", bytes.NewReader(raw)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("PUT /api/library/order failed: %d %s", rec.Code, rec.Body.String())
+		}
+		bank, _ := store.LoadBank()
+		return bank.Strings("pinned_question_ids")
+	}
+
+	// Pin q1, then q2, then q3 -> newest pinned lands at front: [q3, q2, q1]
+	putOrder(map[string]any{"togglePin": map[string]any{"id": q1, "pinned": true}})
+	putOrder(map[string]any{"togglePin": map[string]any{"id": q2, "pinned": true}})
+	got := putOrder(map[string]any{"togglePin": map[string]any{"id": q3, "pinned": true}})
+	if !slices.Equal(got, []string{q3, q2, q1}) {
+		t.Fatalf("expected [%s %s %s], got %v", q3, q2, q1, got)
+	}
+
+	// Reorder Redis pinned subset [q1, q3] -> preserves q2 in its middle slot: [q1, q2, q3]
+	got = putOrder(map[string]any{"reorderPinned": []string{q1, q3}})
+	if !slices.Equal(got, []string{q1, q2, q3}) {
+		t.Fatalf("expected slot-preserving reorder [%s %s %s], got %v", q1, q2, q3, got)
+	}
+
+	// Unpin q1 -> [q2, q3]
+	got = putOrder(map[string]any{"togglePin": map[string]any{"id": q1, "pinned": false}})
+	if !slices.Equal(got, []string{q2, q3}) {
+		t.Fatalf("expected [%s %s] after unpin, got %v", q2, q3, got)
+	}
+
+	// Delete pinned q3 -> cleaned from pinned_question_ids
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/library/questions/"+q3, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete question failed: %d %s", rec.Code, rec.Body.String())
+	}
+	bank, _ := store.LoadBank()
+	if pinned := bank.Strings("pinned_question_ids"); !slices.Equal(pinned, []string{q2}) {
+		t.Fatalf("expected [%s] after delete cleanup, got %v", q2, pinned)
 	}
 }

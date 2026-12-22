@@ -21,6 +21,8 @@ func markTouchedLibraryDoc(kind, uid string, deleted bool, touchedDocs map[strin
 		touchedDocs["data/resumes.json"] = true
 	case "job_description":
 		touchedDocs["data/job_descriptions.json"] = true
+	case "job_board", "job_application":
+		touchedDocs["data/job_board.json"] = true
 	case "batch_draft":
 		touchedDocs["面经/批量草稿.json"] = true
 	case "import_record", "interview_plan", "interview_session", "interview_memorization", "free_session":
@@ -103,6 +105,17 @@ func (e *Engine) materializeTouchedLibraryDocs(
 				return err
 			}
 			stageDoc("data/job_descriptions.json", out)
+		}
+	}
+	if touchedDocs["data/job_board.json"] {
+		if jb, ok := docs["data/job_board.json"].(map[string]any); ok {
+			out, err := syncproto.ApplyCanonicalJobBoard(jb)
+			if err != nil {
+				return err
+			}
+			stageDoc("data/job_board.json", out)
+		} else {
+			res.DeletePaths = append(res.DeletePaths, filepath.Join(e.libraryDir, "data", "job_board.json"))
 		}
 	}
 	if touchedDocs["面经/批量草稿.json"] {

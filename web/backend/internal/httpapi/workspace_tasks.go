@@ -544,6 +544,19 @@ func (s *Server) handleReorderTasks(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleReorderCategories(w http.ResponseWriter, r *http.Request) {
+	var req struct{ OrderedIDs []string `json:"orderedIDs"` }
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.respondWorkspace(w, r, func(ws *quota.WorkspaceData, _ time.Time, _ *time.Location) error {
+		if !ws.ReorderCategories(req.OrderedIDs) {
+			return errMsg("调整集合顺序失败")
+		}
+		return nil
+	})
+}
+
 func (s *Server) handleMergeTasks(w http.ResponseWriter, r *http.Request) {
 	var req quota.TaskMergePlan
 	if !decodeBody(w, r, &req) {

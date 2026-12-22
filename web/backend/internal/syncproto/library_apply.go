@@ -15,6 +15,7 @@ var allowedLibraryBlobPrefixes = []string{
 	"面经/原文/",
 	"面经/应用草稿/",
 	"面经/.待识别图片/",
+	"题目图片/",
 }
 
 // ValidateSafeLibraryRelPath enforces that a synced library file path is strictly relative,

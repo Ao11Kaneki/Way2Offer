@@ -6,8 +6,13 @@ struct QuickNoteAgentPromptSheet: View {
     @ObservedObject var interview: InterviewStore
     var initialScope: QuickNotePromptScope = .all
     var preselectedNoteIDs: Set<UUID> = []
+    var onClose: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
+    }
 
     @State private var scopeKind: String = "all"
     @State private var singleNoteID: UUID?
@@ -137,8 +142,10 @@ struct QuickNoteAgentPromptSheet: View {
                 Text("向外部 Agent 提问")
                     .font(.system(size: 17, weight: .semibold))
                 Spacer()
-                Button { dismiss() } label: { Image(systemName: "xmark") }
-                    .buttonStyle(DQIconButtonStyle())
+                if onClose == nil {
+                    Button { close() } label: { Image(systemName: "xmark") }
+                        .buttonStyle(DQIconButtonStyle())
+                }
             }
 
             HStack(alignment: .top, spacing: 16) {
@@ -150,7 +157,12 @@ struct QuickNoteAgentPromptSheet: View {
             footerBar
         }
         .padding(22)
-        .frame(width: 920, height: 660)
+        .frame(
+            minWidth: onClose == nil ? 920 : 780,
+            maxWidth: onClose == nil ? 920 : .infinity,
+            minHeight: onClose == nil ? 660 : 540,
+            maxHeight: onClose == nil ? 660 : .infinity
+        )
         .background(DQStyle.canvas)
         .onAppear {
             targetRole = interview.role
@@ -189,7 +201,7 @@ struct QuickNoteAgentPromptSheet: View {
                     scopeDetailControl
                 }
 
-                sectionCard(title: "2. 关联背景（可多选）") {
+                sectionCard(title: "2. 关联背景") {
                     if !interview.projects.isEmpty {
                         chipGroup(title: "项目", items: interview.projects.map {
                             let id = $0.text("id")
@@ -258,12 +270,12 @@ struct QuickNoteAgentPromptSheet: View {
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 12))
                     }
-                    TextField("额外补充要求（可选，如：结合高并发秒杀场景解答）", text: $extraInstruction)
+                    TextField("例如：结合高并发秒杀场景解答", text: $extraInstruction)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12))
                 }
             }
-            .padding(.trailing, 4)
+            .padding(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 8))
         }
     }
 
@@ -400,7 +412,7 @@ struct QuickNoteAgentPromptSheet: View {
                     .foregroundStyle(DQStyle.warning)
             }
             Spacer()
-            Button("关闭") { dismiss() }
+            Button("关闭") { close() }
                 .buttonStyle(DQButtonStyle())
             Button {
                 NSPasteboard.general.clearContents()

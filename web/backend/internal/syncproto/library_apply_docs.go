@@ -74,6 +74,23 @@ func ApplyCanonicalJobDescriptions(canonical []any) ([]byte, error) {
 	return marshalPrettyJSON(res)
 }
 
+func ApplyCanonicalJobBoard(canonical map[string]any) ([]byte, error) {
+	out := cloneMap(canonical)
+	convertMillisKeysToRFC3339(out, "updatedAt")
+	if recs, ok := out["records"].([]any); ok {
+		res := make([]any, len(recs))
+		for i, item := range recs {
+			if m, ok := item.(map[string]any); ok {
+				cp := cloneMap(m)
+				convertMillisKeysToRFC3339(cp, "createdAt", "updatedAt")
+				res[i] = cp
+			}
+		}
+		out["records"] = res
+	}
+	return marshalPrettyJSON(out)
+}
+
 func ApplyCanonicalBatchDraft(canonical map[string]any) ([]byte, error) {
 	out := cloneMap(canonical)
 	convertMillisKeysToRFC3339(out, "updated_at")

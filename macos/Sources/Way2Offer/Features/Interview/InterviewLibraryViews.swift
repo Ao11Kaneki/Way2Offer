@@ -1,11 +1,13 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 struct InterviewQuestionDetail: View {
     let question: InterviewQuestion
     let tag: String
     var relatedQuestions: [InterviewQuestion] = []
     var positionLabel: String? = nil
+    var companySources: (name: String, sources: [String])? = nil
     var store: InterviewStore? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -75,6 +77,14 @@ struct InterviewQuestionDetail: View {
                     Text("个人面经问过：" + question.personalSeenSources.joined(separator: "、"))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(DQStyle.accent)
+                }
+                if let info = companySources, !info.sources.isEmpty {
+                    Text("\(info.name) 面经来源（\(info.sources.count) 场）：" + info.sources.joined(separator: "、"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(DQStyle.secondary)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(DQStyle.soft.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
                 }
                 Divider().overlay(DQStyle.line)
                 if question.hasLegacySections {
@@ -165,6 +175,7 @@ struct InterviewLibraryRootView: View {
 private enum LibraryScope: Hashable {
     case all
     case memorization
+    case company
     case personalInterviews
     case resumes
     case algorithms
@@ -177,12 +188,28 @@ struct InterviewBankView: View {
     var isVisible: Bool = true
     var openSettings: (() -> Void)? = nil
     @State private var search = ""
-    @State private var scope: LibraryScope = .all
-    @State private var memorizationOnly = false
+    @State private var companyQuery = ""
+    @State private var companyGroupFilter: String? = nil
+    @State private var cachedCompanyResult: InterviewCompanyQueryResult? = nil
+    @State private var cachedCompanyMatchesByID: [String: InterviewCompanyQuestionMatch] = [:]
+    @State private var cachedCompanySections: [(group: InterviewBankGroup, items: [InterviewQuestion])] = []
+    @State private var cachedParentCompanyCount = 0
+    @State private var scope: LibraryScope
+    @State private var memorizationOnly: Bool
     @State private var memorizationSection = "全部"
+
+    init(store: InterviewStore, isVisible: Bool = true, openSettings: (() -> Void)? = nil) {
+        self.store = store
+        self.isVisible = isVisible
+        self.openSettings = openSettings
+        let defaultMemo = store.defaultLibraryMemorization
+        _scope = State(initialValue: defaultMemo ? .memorization : .all)
+        _memorizationOnly = State(initialValue: defaultMemo)
+    }
     @State private var selected: String?
     @State private var selectedPersonalInterviewID: String?
     @State private var showPersonalImport = false
+    @State private var personalImportPreviousID: String? = nil
     @State private var selectedResumeID: String?
     @State private var collapsedGroups = Set<String>()
     @State private var guide = false
@@ -203,6 +230,9 @@ struct InterviewBankView: View {
     @State private var activeTab: InterviewDetailTab?
     @State private var docScrollPositions: [String: Double] = [:]
     @State private var lastReplacedTab: (index: Int, oldTab: InterviewDetailTab, newTab: InterviewDetailTab, at: Date)?
+    @State private var draggingNavID: String?
+    @State private var draggingNavSection: String?
+    @State private var dropTargetNavID: String?
 
     private var baseQuestions: [InterviewQuestion] {
         memorizationOnly ? store.memorizationBank : store.questions
@@ -220,7 +250,7 @@ struct InterviewBankView: View {
         if store.selectedCodeTopCompany != nil {
             let ranks = store.codetopCompanyRankByID
             let limit = store.codetopCompanyTopN
-            return baseQuestions
+            let sorted = store.questions
                 .filter { q in
                     guard q.isAlgorithm, let info = ranks[q.id] else { return false }
                     return limit == 0 || info.rank <= limit
@@ -230,11 +260,12 @@ struct InterviewBankView: View {
                     let lb = ranks[b.id]?.rank ?? Int.max
                     return la == lb ? a.id.localizedStandardCompare(b.id) == .orderedAscending : la < lb
                 }
+            return InterviewBankCatalog.applyingPinnedOrder(sorted, pinnedIDs: store.pinnedQuestionIDs)
         }
-        return baseQuestions.filter { $0.isAlgorithm && ($0.codetopRank != nil || $0.hot100Rank == nil) }
+        return store.questions.filter { $0.isAlgorithm && ($0.codetopRank != nil || $0.hot100Rank == nil) }
     }
     private var hot100Questions: [InterviewQuestion] {
-        baseQuestions.filter { $0.isAlgorithm && $0.hot100Rank != nil }
+        store.questions.filter { $0.isAlgorithm && $0.hot100Rank != nil }
     }
     private var hot100Sections: [(group: String, items: [InterviewQuestion])] {
         let sorted = rows.sorted {
@@ -248,7 +279,7 @@ struct InterviewBankView: View {
             if grouped[name] == nil { order.append(name) }
             grouped[name, default: []].append(q)
         }
-        return order.map { ($0, grouped[$0] ?? []) }
+        return order.map { ($0, InterviewBankCatalog.applyingPinnedOrder(grouped[$0] ?? [], pinnedIDs: store.pinnedQuestionIDs)) }
     }
     private var groupCounts: [String: Int] {
         memorizationOnly ? store.cachedMemorizationGroupCounts : store.cachedGroupCounts
@@ -259,12 +290,65 @@ struct InterviewBankView: View {
         return nil
     }
 
+    private var companyResult: InterviewCompanyQueryResult? { cachedCompanyResult }
+    private var companyMatchesByID: [String: InterviewCompanyQuestionMatch] { cachedCompanyMatchesByID }
+
+    private var visibleCompanySections: [(group: InterviewBankGroup, items: [InterviewQuestion])] {
+        let base = companyGroupFilter.map { gid in
+            cachedCompanySections.filter { $0.group.id == gid }
+        } ?? cachedCompanySections
+        guard !search.isEmpty else { return base }
+        return base.compactMap { sec in
+            let filtered = sec.items.filter(matchesSearch)
+            return filtered.isEmpty ? nil : (group: sec.group, items: filtered)
+        }
+    }
+
+    private func recomputeCompanyState(for query: String? = nil) {
+        let target = query ?? companyQuery
+        let res = InterviewCompanyCatalog.query(target, questions: baseQuestions, personalInterviews: store.personalInterviews)
+        cachedCompanyResult = res
+        cachedCompanyMatchesByID = Dictionary(uniqueKeysWithValues: (res?.matches ?? []).map { ($0.question.id, $0) })
+        if let res {
+            let qs = res.matches.map(\.question)
+            let grouped = Dictionary(grouping: qs, by: group)
+            let ordered = InterviewBankCatalog.groups(qs, projects: store.projects, experiences: store.experiences, catalog: store.topicCatalog, groupOrder: store.groupOrder)
+            cachedCompanySections = ordered.compactMap { g in
+                guard let items = grouped[g], !items.isEmpty else { return nil }
+                return (group: g, items: InterviewBankCatalog.applyingPinnedOrder(items, pinnedIDs: store.pinnedQuestionIDs))
+            }
+            if let f = companyGroupFilter, !cachedCompanySections.contains(where: { $0.group.id == f }) {
+                companyGroupFilter = nil
+            }
+        } else {
+            cachedCompanySections = []
+            companyGroupFilter = nil
+        }
+        if let parent = res?.resolution.parentFamily {
+            cachedParentCompanyCount = InterviewCompanyCatalog.query(parent.name, questions: baseQuestions, personalInterviews: store.personalInterviews)?.matches.count ?? 0
+        } else {
+            cachedParentCompanyCount = 0
+        }
+    }
+
+    private func selectCompany(_ name: String) {
+        companyQuery = name
+        companyGroupFilter = nil
+        selected = nil
+        recomputeCompanyState(for: name)
+    }
+
     private var scopedPool: [InterviewQuestion] {
         switch scope {
         case .all:
             return store.questions
         case .memorization:
             return store.memorizationBank.filter { memorizationSection == "全部" || $0.section == memorizationSection }
+        case .company:
+            if let gid = companyGroupFilter {
+                return cachedCompanySections.first(where: { $0.group.id == gid })?.items ?? []
+            }
+            return cachedCompanyResult?.matches.map(\.question) ?? []
         case .personalInterviews, .resumes:
             return []
         case .algorithms:
@@ -295,13 +379,22 @@ struct InterviewBankView: View {
     }
 
     private var groupPositions: [String: (index: Int, total: Int)] {
+        if scope == .company {
+            var result: [String: (index: Int, total: Int)] = [:]
+            for sec in visibleCompanySections {
+                for (offset, q) in sec.items.enumerated() {
+                    result[q.id] = (offset + 1, sec.items.count)
+                }
+            }
+            return result
+        }
         if !memorizationOnly {
             if case .all = scope { return store.cachedGroupPositions }
             if case .group = scope { return store.cachedGroupPositions }
         }
         var result: [String: (index: Int, total: Int)] = [:]
-        for items in Dictionary(grouping: scopedPool, by: group).values {
-            let ranked = InterviewBankCatalog.ranked(items)
+        for (g, items) in Dictionary(grouping: scopedPool, by: group) {
+            let ranked = InterviewBankCatalog.ranked(items, customOrder: store.questionOrder[g.id] ?? [], pinnedIDs: store.pinnedQuestionIDs)
             for (offset, q) in ranked.enumerated() {
                 result[q.id] = (offset + 1, ranked.count)
             }
@@ -313,15 +406,21 @@ struct InterviewBankView: View {
         switch scope {
         case .all: "全部题目"
         case .memorization: "背诵题库"
+        case .company:
+            if let r = companyResult {
+                "\(r.resolution.displayName) · 公司题单"
+            } else {
+                "公司题单"
+            }
         case .personalInterviews: "个人面经"
         case .resumes: "个人简历"
         case .algorithms:
             if let company = store.selectedCodeTopCompany {
-                memorizationOnly ? "背诵 · \(company.name)" : "CodeTop · \(company.name)"
+                "CodeTop · \(company.name)"
             } else {
-                memorizationOnly ? "背诵 · CodeTop" : "CodeTop 算法"
+                "CodeTop 算法"
             }
-        case .hot100: memorizationOnly ? "背诵 · Hot 100" : "LeetCode Hot 100"
+        case .hot100: "LeetCode Hot 100"
         case .group(let id):
             (memorizationOnly ? "背诵 · " : "") + (allGroups.first(where: { $0.id == id })?.title ?? "题库")
         }
@@ -354,6 +453,13 @@ struct InterviewBankView: View {
                                     scope = .all
                                     openInNewTab(.question(qid))
                                 },
+                                onSelectInterview: { id in
+                                    selectedPersonalInterviewID = id
+                                },
+                                onCreateNextRound: { prev in
+                                    personalImportPreviousID = prev.id
+                                    showPersonalImport = true
+                                },
                                 onDeleted: {
                                     selectedPersonalInterviewID = store.personalInterviews.first?.id
                                 }
@@ -376,7 +482,10 @@ struct InterviewBankView: View {
                                     questionsByID: lookup,
                                     selectedID: $selectedPersonalInterviewID,
                                     search: $search,
-                                    openImport: { showPersonalImport = true },
+                                    openImport: {
+                                        personalImportPreviousID = nil
+                                        showPersonalImport = true
+                                    },
                                     onCollapse: canCollapseMiddle ? { listCollapsed = true } : nil
                                 )
                             } right: {
@@ -387,6 +496,13 @@ struct InterviewBankView: View {
                                     onJumpToQuestion: { qid in
                                         scope = .all
                                         openInNewTab(.question(qid))
+                                    },
+                                    onSelectInterview: { id in
+                                        selectedPersonalInterviewID = id
+                                    },
+                                    onCreateNextRound: { prev in
+                                        personalImportPreviousID = prev.id
+                                        showPersonalImport = true
                                     },
                                     onDeleted: {
                                         selectedPersonalInterviewID = store.personalInterviews.first?.id
@@ -454,10 +570,13 @@ struct InterviewBankView: View {
             .frame(width: 0, height: 0)
         )
         .sheet(isPresented: $guide) {
-            InterviewImportGuide(store: store, openPersonalImport: { showPersonalImport = true })
+            InterviewImportGuide(store: store, openPersonalImport: {
+                personalImportPreviousID = nil
+                showPersonalImport = true
+            })
         }
-        .sheet(isPresented: $showPersonalImport) {
-            PersonalInterviewImportSheet(store: store) { created in
+        .sheet(isPresented: $showPersonalImport, onDismiss: { personalImportPreviousID = nil }) {
+            PersonalInterviewImportSheet(store: store, initialPreviousInterviewID: personalImportPreviousID) { created in
                 scope = .personalInterviews
                 selectedPersonalInterviewID = created.id
             }
@@ -473,7 +592,7 @@ struct InterviewBankView: View {
                 initialExperience: defaults.experience,
                 initialFamily: defaults.family,
                 initialTopic: defaults.topic,
-                initialAddToMemorization: memorizationOnly,
+                initialAddToMemorization: memorizationOnly && scope != .algorithms && scope != .hot100,
                 onCreated: { newID in
                     if scope == .personalInterviews || scope == .resumes { scope = .all }
                     openInNewTab(.question(newID))
@@ -496,6 +615,39 @@ struct InterviewBankView: View {
             pruneInvalidTabs()
         }
         .onChange(of: search) { _, _ in collapsedGroups.removeAll() }
+        .onChange(of: companyQuery) { _, newValue in
+            companyGroupFilter = nil
+            recomputeCompanyState(for: newValue)
+        }
+        .onChange(of: store.reloadRevision) { _, _ in
+            recomputeCompanyState()
+        }
+        .onChange(of: memorizationOnly) { _, _ in
+            recomputeCompanyState()
+        }
+        .onChange(of: store.pendingPersonalInterviewID) { _, _ in
+            consumePendingPersonalInterview()
+        }
+        .onChange(of: store.defaultLibraryMemorization) { _, enabled in
+            if !isVisible {
+                scope = enabled ? .memorization : .all
+                memorizationOnly = enabled
+                selected = nil
+            }
+        }
+        .onAppear {
+            if !companyQuery.isEmpty { recomputeCompanyState() }
+            consumePendingPersonalInterview()
+        }
+    }
+
+    private func consumePendingPersonalInterview() {
+        guard let pending = store.pendingPersonalInterviewID else { return }
+        scope = .personalInterviews
+        selectedPersonalInterviewID = pending
+        listCollapsed = false
+        detailCollapsed = false
+        store.pendingPersonalInterviewID = nil
     }
 
     private var canCollapseCategory: Bool { !(listCollapsed && detailCollapsed) }
@@ -636,11 +788,48 @@ struct InterviewBankView: View {
         }
     }
 
+    @ViewBuilder
+    private func draggableGroupNavRows(_ list: [InterviewBankGroup], sectionKey: String, icon: String) -> some View {
+        let ids = list.map(\.id)
+        let canDrag = list.count > 1 && !store.syncing && !store.busy
+        let showControls = editing && list.count > 1
+        ForEach(Array(list.enumerated()), id: \.element.id) { idx, g in
+            HStack(spacing: 2) {
+                navRow(
+                    title: g.title,
+                    icon: icon,
+                    count: groupCounts[g.id] ?? 0,
+                    target: .group(g.id),
+                    groupForMenu: g,
+                    useTapGesture: canDrag,
+                    showDragGrip: showControls
+                )
+                if showControls {
+                    groupReorderControls(g, index: idx, in: list)
+                }
+            }
+            .dragReorderable(
+                enabled: canDrag,
+                id: g.id,
+                section: sectionKey,
+                orderedIDs: ids,
+                draggingID: $draggingNavID,
+                draggingSection: $draggingNavSection,
+                dropTargetID: $dropTargetNavID
+            ) { nextIDs in
+                guard !store.syncing, !store.busy else { return }
+                store.perform { try store.saveGroupOrder(nextIDs) }
+            }
+        }
+    }
+
     private var categoryNavigator: some View {
-        let rowInsets = EdgeInsets(top: 1, leading: 2, bottom: 1, trailing: 2)
-        let canReorderExperiences = editing && experienceGroups.count > 1
-        let canReorderProjects = editing && projectGroups.count > 1
-        let canReorderKnowledge = editing && knowledgeGroups.count > 1
+        let expDocs = store.experienceDocs.documents
+        let expDocIDs = expDocs.map(\.id)
+        let canDragExpDocs = expDocs.count > 1 && !store.syncing && !store.busy
+        let projDocs = store.projectDocs.documents
+        let projDocIDs = projDocs.map(\.id)
+        let canDragProjDocs = projDocs.count > 1 && !store.syncing && !store.busy
         return VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Text("分类").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(DQStyle.secondary)
@@ -655,164 +844,114 @@ struct InterviewBankView: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             Rectangle().fill(DQStyle.line).frame(height: 1)
-            List {
-            Section {
-                navRow(title: "全部题目", icon: "books.vertical", count: store.questions.count, target: .all)
-                    .listRowInsets(rowInsets).listRowSeparator(.hidden).listRowBackground(Color.clear)
-                navRow(title: "背诵题库", icon: memorizationOnly ? "bookmark.fill" : "bookmark", count: store.memorizationBank.count, target: .memorization, activeTint: memorizationOnly)
-                    .listRowInsets(rowInsets).listRowSeparator(.hidden).listRowBackground(Color.clear)
-                navRow(title: "个人面经", icon: "person.text.rectangle", count: store.personalInterviews.count, target: .personalInterviews)
-                    .listRowInsets(rowInsets).listRowSeparator(.hidden).listRowBackground(Color.clear)
-                navRow(title: "个人简历", icon: "doc.text", count: store.resumes.count, target: .resumes)
-                    .listRowInsets(rowInsets).listRowSeparator(.hidden).listRowBackground(Color.clear)
-            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    navRow(title: "全部题目", icon: "books.vertical", count: store.questions.count, target: .all)
+                    navRow(title: "背诵题库", icon: memorizationOnly ? "bookmark.fill" : "bookmark", count: store.memorizationBank.count, target: .memorization, activeTint: memorizationOnly)
+                    let companyTitle = companyResult.map { "公司题单 · \($0.resolution.displayName)" } ?? "公司题单"
+                    let companyCount = companyResult?.matches.count ?? store.cachedAvailableCompanies.count
+                    let companyBookmarkIDs = companyResult.map { Set($0.matches.map(\.question.id)) }
+                    navRow(
+                        title: companyTitle,
+                        icon: "building.2",
+                        count: companyCount,
+                        target: .company,
+                        bookmarkIDsForMenu: (companyBookmarkIDs?.isEmpty == false) ? companyBookmarkIDs : nil
+                    )
+                    navRow(title: "个人面经", icon: "person.text.rectangle", count: store.personalInterviews.count, target: .personalInterviews)
+                    navRow(title: "个人简历", icon: "doc.text", count: store.resumes.count, target: .resumes)
 
-            if !experienceGroups.isEmpty {
-                Section {
-                    ForEach(Array(experienceGroups.enumerated()), id: \.element.id) { idx, g in
-                        HStack(spacing: 2) {
-                            navRow(title: g.title, icon: "briefcase", count: groupCounts[g.id] ?? 0, target: .group(g.id), groupForMenu: g)
-                            if canReorderExperiences {
-                                groupReorderControls(g, index: idx, in: experienceGroups)
+                    if !experienceGroups.isEmpty {
+                        navSectionHeader(memorizationOnly ? "背诵 · 实习/正职" : "实习/正职", count: experienceGroups.count)
+                            .padding(.top, 10)
+                        draggableGroupNavRows(experienceGroups, sectionKey: "nav-exp", icon: "briefcase")
+                    }
+
+                    if !expDocs.isEmpty {
+                        navSectionHeader("实习/正职文档", count: expDocs.count)
+                            .padding(.top, 10)
+                        ForEach(expDocs) { doc in
+                            experienceDocNavRow(doc, useTapGesture: canDragExpDocs, showDragGrip: editing && expDocs.count > 1)
+                                .dragReorderable(
+                                    enabled: canDragExpDocs,
+                                    id: doc.id,
+                                    section: "nav-exp-docs",
+                                    orderedIDs: expDocIDs,
+                                    draggingID: $draggingNavID,
+                                    draggingSection: $draggingNavSection,
+                                    dropTargetID: $dropTargetNavID
+                                ) { nextIDs in
+                                    store.perform { try store.reorderExperienceDocs(nextIDs) }
+                                }
+                        }
+                    }
+
+                    if !projectGroups.isEmpty {
+                        navSectionHeader(memorizationOnly ? "背诵 · 项目" : "项目", count: projectGroups.count)
+                            .padding(.top, 10)
+                        draggableGroupNavRows(projectGroups, sectionKey: "nav-proj", icon: "cube")
+                    }
+
+                    if !projDocs.isEmpty {
+                        navSectionHeader("项目文档", count: projDocs.count)
+                            .padding(.top, 10)
+                        ForEach(projDocs) { doc in
+                            projectDocNavRow(doc, useTapGesture: canDragProjDocs, showDragGrip: editing && projDocs.count > 1)
+                                .dragReorderable(
+                                    enabled: canDragProjDocs,
+                                    id: doc.id,
+                                    section: "nav-proj-docs",
+                                    orderedIDs: projDocIDs,
+                                    draggingID: $draggingNavID,
+                                    draggingSection: $draggingNavSection,
+                                    dropTargetID: $dropTargetNavID
+                                ) { nextIDs in
+                                    store.perform { try store.reorderProjectDocs(nextIDs) }
+                                }
+                        }
+                    }
+
+                    if !knowledgeGroups.isEmpty {
+                        HStack {
+                            navSectionHeader(memorizationOnly ? "背诵 · 八股" : "八股", count: knowledgeGroups.count)
+                            Spacer()
+                            if editing {
+                                Button("管理") { managingTopics = true }
+                                    .buttonStyle(.plain).font(.system(size: 10.5)).foregroundStyle(DQStyle.accent)
+                                    .padding(.trailing, 8)
                             }
                         }
-                        .listRowInsets(rowInsets).listRowSeparator(.hidden).listRowBackground(Color.clear)
+                        .padding(.top, 10)
+                        draggableGroupNavRows(knowledgeGroups, sectionKey: "nav-bg", icon: "folder")
                     }
-                    .onMove(perform: canReorderExperiences ? { source, dest in
-                        guard !store.syncing, !store.busy else { return }
-                        let original = experienceGroups.map(\.id)
-                        var ids = original
-                        ids.move(fromOffsets: source, toOffset: dest)
-                        guard ids != original else { return }
-                        store.perform { try store.saveGroupOrder(ids) }
-                    } : nil)
-                } header: {
-                    navSectionHeader(memorizationOnly ? "背诵 · 实习/正职" : "实习/正职", count: experienceGroups.count)
-                        .padding(.top, 8)
-                }
-            }
 
-            if !store.experienceDocs.documents.isEmpty {
-                Section {
-                    ForEach(store.experienceDocs.documents) { doc in
-                        experienceDocNavRow(doc)
-                            .listRowInsets(rowInsets).listRowSeparator(.hidden).listRowBackground(Color.clear)
+                    navSectionHeader("算法", count: nil)
+                        .padding(.top, 10)
+                    let allCodeTopIDs = Set(codetopQuestions.map(\.id))
+                    let navTitle: String = if let company = store.selectedCodeTopCompany {
+                        store.codetopCompanyTopN > 0 ? "CodeTop · \(company.name) 前\(store.codetopCompanyTopN)" : "CodeTop · \(company.name)"
+                    } else {
+                        store.codetopTopN > 0 ? "CodeTop 前 \(store.codetopTopN) 名" : "CodeTop 算法"
                     }
-                } header: {
-                    navSectionHeader("实习/正职文档", count: store.experienceDocs.documents.count)
-                        .padding(.top, 8)
+                    navRow(
+                        title: navTitle,
+                        icon: "list.number",
+                        count: codetopQuestions.count,
+                        target: .algorithms,
+                        bookmarkIDsForMenu: allCodeTopIDs.isEmpty ? nil : allCodeTopIDs
+                    )
+                    let allHot100IDs = Set(hot100Questions.map(\.id))
+                    navRow(
+                        title: "LeetCode Hot 100",
+                        icon: "flame",
+                        count: hot100Questions.count,
+                        target: .hot100,
+                        bookmarkIDsForMenu: allHot100IDs.isEmpty ? nil : allHot100IDs
+                    )
                 }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 6)
             }
-
-            if !projectGroups.isEmpty {
-                Section {
-                    ForEach(Array(projectGroups.enumerated()), id: \.element.id) { idx, g in
-                        HStack(spacing: 2) {
-                            navRow(title: g.title, icon: "cube", count: groupCounts[g.id] ?? 0, target: .group(g.id), groupForMenu: g)
-                            if canReorderProjects {
-                                groupReorderControls(g, index: idx, in: projectGroups)
-                            }
-                        }
-                        .listRowInsets(rowInsets).listRowSeparator(.hidden).listRowBackground(Color.clear)
-                    }
-                    .onMove(perform: canReorderProjects ? { source, dest in
-                        guard !store.syncing, !store.busy else { return }
-                        let original = projectGroups.map(\.id)
-                        var ids = original
-                        ids.move(fromOffsets: source, toOffset: dest)
-                        guard ids != original else { return }
-                        store.perform { try store.saveGroupOrder(ids) }
-                    } : nil)
-                } header: {
-                    navSectionHeader(memorizationOnly ? "背诵 · 项目" : "项目", count: projectGroups.count)
-                        .padding(.top, 8)
-                }
-            }
-
-            if !store.projectDocs.documents.isEmpty {
-                Section {
-                    ForEach(store.projectDocs.documents) { doc in
-                        projectDocNavRow(doc)
-                            .listRowInsets(rowInsets).listRowSeparator(.hidden).listRowBackground(Color.clear)
-                    }
-                } header: {
-                    navSectionHeader("项目文档", count: store.projectDocs.documents.count)
-                        .padding(.top, 8)
-                }
-            }
-
-            if !knowledgeGroups.isEmpty {
-                Section {
-                    ForEach(Array(knowledgeGroups.enumerated()), id: \.element.id) { idx, g in
-                        HStack(spacing: 2) {
-                            navRow(title: g.title, icon: "folder", count: groupCounts[g.id] ?? 0, target: .group(g.id), groupForMenu: g)
-                            if canReorderKnowledge {
-                                groupReorderControls(g, index: idx, in: knowledgeGroups)
-                            }
-                        }
-                        .listRowInsets(rowInsets).listRowSeparator(.hidden).listRowBackground(Color.clear)
-                    }
-                    .onMove(perform: canReorderKnowledge ? { source, dest in
-                        guard !store.syncing, !store.busy else { return }
-                        let original = knowledgeGroups.map(\.id)
-                        var ids = original
-                        ids.move(fromOffsets: source, toOffset: dest)
-                        guard ids != original else { return }
-                        store.perform { try store.saveGroupOrder(ids) }
-                    } : nil)
-                } header: {
-                    HStack {
-                        navSectionHeader(memorizationOnly ? "背诵 · 八股" : "八股", count: knowledgeGroups.count)
-                        Spacer()
-                        if editing {
-                            Button("管理") { managingTopics = true }
-                                .buttonStyle(.plain).font(.system(size: 10.5)).foregroundStyle(DQStyle.accent)
-                                .padding(.trailing, 8)
-                        }
-                    }
-                    .padding(.top, 8)
-                }
-            }
-
-            if !memorizationOnly || !codetopQuestions.isEmpty || !hot100Questions.isEmpty || store.selectedCodeTopCompany != nil {
-                Section {
-                    if !memorizationOnly || !codetopQuestions.isEmpty || store.selectedCodeTopCompany != nil {
-                        let allCodeTopIDs = Set(codetopQuestions.map(\.id))
-                        let navTitle: String = if let company = store.selectedCodeTopCompany {
-                            store.codetopCompanyTopN > 0 ? "CodeTop · \(company.name) 前\(store.codetopCompanyTopN)" : "CodeTop · \(company.name)"
-                        } else {
-                            store.codetopTopN > 0 ? "CodeTop 前 \(store.codetopTopN) 名" : "CodeTop 算法"
-                        }
-                        navRow(
-                            title: navTitle,
-                            icon: "list.number",
-                            count: codetopQuestions.count,
-                            target: .algorithms,
-                            bookmarkIDsForMenu: allCodeTopIDs.isEmpty ? nil : allCodeTopIDs
-                        )
-                        .listRowInsets(rowInsets).listRowSeparator(.hidden).listRowBackground(Color.clear)
-                    }
-                    if !memorizationOnly || !hot100Questions.isEmpty {
-                        let allHot100IDs = Set(store.questions.filter { $0.isAlgorithm && $0.hot100Rank != nil }.map(\.id))
-                        navRow(
-                            title: "LeetCode Hot 100",
-                            icon: "flame",
-                            count: hot100Questions.count,
-                            target: .hot100,
-                            bookmarkIDsForMenu: allHot100IDs.isEmpty ? nil : allHot100IDs
-                        )
-                        .listRowInsets(rowInsets).listRowSeparator(.hidden).listRowBackground(Color.clear)
-                    }
-                } header: {
-                    navSectionHeader(memorizationOnly ? "背诵 · 算法" : "算法", count: nil)
-                        .padding(.top, 8)
-                }
-            }
-        }
-            .id("nav-\(editing)")
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .environment(\.defaultMinListRowHeight, 10)
             .transaction { $0.animation = nil }
         }
         .padding(.vertical, 6)
@@ -830,45 +969,72 @@ struct InterviewBankView: View {
         .padding(.horizontal, 10).padding(.bottom, 3)
     }
 
-    private func navRow(title: String, icon: String, count: Int, target: LibraryScope, groupForMenu: InterviewBankGroup? = nil, bookmarkIDsForMenu: Set<String>? = nil, activeTint: Bool = false) -> some View {
-        let isSelected = scope == target
-        return Button {
-            switch target {
-            case .all:
-                memorizationOnly = false
-            case .memorization:
-                memorizationOnly = true
-            case .personalInterviews, .resumes:
-                memorizationOnly = false
-            case .algorithms, .hot100, .group:
-                break
-            }
-            scope = target
-            selected = nil
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 12))
-                    .foregroundStyle((isSelected || activeTint) ? DQStyle.accent : DQStyle.secondary)
-                    .frame(width: 15)
-                Text(title)
-                    .font(.system(size: 12.5, weight: (isSelected || activeTint) ? .semibold : .regular))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 2)
-                Text("\(count)")
-                    .font(.system(size: 11))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .fixedSize()
-                    .foregroundStyle(isSelected ? DQStyle.accent : DQStyle.secondary)
-            }
-            .padding(.horizontal, 8).padding(.vertical, 7)
-            .foregroundStyle(isSelected ? DQStyle.accent : DQStyle.ink)
-            .background(RoundedRectangle(cornerRadius: 7).fill(isSelected ? DQStyle.soft : .clear))
-            .contentShape(RoundedRectangle(cornerRadius: 7))
+    private func selectNavTarget(_ target: LibraryScope) {
+        switch target {
+        case .all:
+            memorizationOnly = false
+        case .memorization:
+            memorizationOnly = true
+        case .personalInterviews, .resumes, .company:
+            memorizationOnly = false
+        case .algorithms, .hot100, .group:
+            break
         }
-        .buttonStyle(.plain)
+        scope = target
+        selected = nil
+    }
+
+    private func navRow(
+        title: String,
+        icon: String,
+        count: Int,
+        target: LibraryScope,
+        groupForMenu: InterviewBankGroup? = nil,
+        bookmarkIDsForMenu: Set<String>? = nil,
+        activeTint: Bool = false,
+        useTapGesture: Bool = false,
+        showDragGrip: Bool = false
+    ) -> some View {
+        let isSelected = scope == target
+        let rowContent = HStack(spacing: 6) {
+            if showDragGrip {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(DQStyle.secondary.opacity(0.6))
+                    .frame(width: 11)
+                    .help("拖动调整分类顺序")
+            }
+            Image(systemName: icon)
+                .font(.system(size: 12))
+                .foregroundStyle((isSelected || activeTint) ? DQStyle.accent : DQStyle.secondary)
+                .frame(width: 15)
+            Text(title)
+                .font(.system(size: 12.5, weight: (isSelected || activeTint) ? .semibold : .regular))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 2)
+            Text("\(count)")
+                .font(.system(size: 11))
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(isSelected ? DQStyle.accent : DQStyle.secondary)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 7)
+        .foregroundStyle(isSelected ? DQStyle.accent : DQStyle.ink)
+        .background(RoundedRectangle(cornerRadius: 7).fill(isSelected ? DQStyle.soft : .clear))
+        .contentShape(RoundedRectangle(cornerRadius: 7))
+
+        return Group {
+            if useTapGesture {
+                rowContent
+                    .onTapGesture { selectNavTarget(target) }
+                    .accessibilityAddTraits(.isButton)
+            } else {
+                Button { selectNavTarget(target) } label: { rowContent }
+                    .buttonStyle(.plain)
+            }
+        }
         .contextMenu {
             if let g = groupForMenu {
                 Button("将本类全部加入背诵题库") {
@@ -892,7 +1058,7 @@ struct InterviewBankView: View {
         VStack(spacing: 0) {
             listHeader
             Rectangle().fill(DQStyle.line).frame(height: 1)
-            if scope == .algorithms && !memorizationOnly && codetopQuestions.isEmpty {
+            if scope == .algorithms && codetopQuestions.isEmpty {
                 if let company = store.selectedCodeTopCompany {
                     VStack(spacing: 14) {
                         if store.updatingCodeTop {
@@ -938,7 +1104,7 @@ struct InterviewBankView: View {
                         }
                     }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            } else if scope == .hot100 && !memorizationOnly && hot100Questions.isEmpty {
+            } else if scope == .hot100 && hot100Questions.isEmpty {
                 VStack(spacing: 14) {
                     InterviewEmptyState(icon: "flame", title: "LeetCode Hot 100", detail: "力扣热题 100，按 17 个专题分组。")
                     Button("一键引入 Hot 100") { store.perform { try store.setHot100Enabled(true) } }
@@ -947,6 +1113,29 @@ struct InterviewBankView: View {
                 }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if scope == .memorization && store.memorizationBank.isEmpty {
                 InterviewEmptyState(icon: "bookmark", title: "背诵题库还是空的", detail: "在题目详情加入，或右键左侧分类整类加入。")
+            } else if scope == .company && companyQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                companyOverviewList
+            } else if scope == .company && rows.isEmpty {
+                VStack(spacing: 12) {
+                    InterviewEmptyState(
+                        icon: "building.2",
+                        title: search.isEmpty ? "未找到「\(companyQuery.trimmingCharacters(in: .whitespacesAndNewlines))」的关联题" : "当前公司题单无匹配搜索结果",
+                        detail: search.isEmpty ? "可尝试输入简称（如 腾讯、字节、美团），或从上方下拉菜单选择已有公司。" : ""
+                    )
+                    if let parent = companyResult?.resolution.parentFamily, cachedParentCompanyCount > 0 {
+                        Button("查看所属「\(parent.name)」系（\(cachedParentCompanyCount) 题）") {
+                            selectCompany(parent.name)
+                        }
+                        .buttonStyle(DQButtonStyle(prominent: true))
+                    }
+                    if globalSearchMatchCount > 0 {
+                        Button("在全部题库中查看（\(globalSearchMatchCount) 题）") {
+                            memorizationOnly = false
+                            scope = .all
+                        }
+                        .buttonStyle(DQButtonStyle())
+                    }
+                }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if rows.isEmpty {
                 VStack(spacing: 12) {
                     InterviewEmptyState(icon: "magnifyingglass", title: "没有找到匹配题目", detail: "")
@@ -965,15 +1154,82 @@ struct InterviewBankView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var companyOverviewList: some View {
+        Group {
+            if store.cachedAvailableCompanies.isEmpty {
+                InterviewEmptyState(
+                    icon: "building.2",
+                    title: "暂无可按公司汇总的面经来源",
+                    detail: "导入带公司名称的面经后，即可在此按公司查看专属关联题单。"
+                )
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        Text("点击公司进入专属题单，或在上方输入任意公司名查询（自动汇总关联子公司与事业群）")
+                            .font(.system(size: 11))
+                            .foregroundStyle(DQStyle.secondary)
+                            .padding(.horizontal, 4).padding(.bottom, 2)
+                        ForEach(store.cachedAvailableCompanies) { item in
+                            Button {
+                                selectCompany(item.name)
+                            } label: {
+                                HStack(alignment: .center, spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(item.name)
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundStyle(DQStyle.ink)
+                                        if !item.relatedSummary.isEmpty {
+                                            Text("含 \(item.relatedSummary)")
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(DQStyle.secondary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength: 4)
+                                    VStack(alignment: .trailing, spacing: 2) {
+                                        Text("\(item.questionCount) 题")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(DQStyle.accent)
+                                            .monospacedDigit()
+                                        Text("\(item.sourceCount) 场面经")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(DQStyle.secondary)
+                                            .monospacedDigit()
+                                    }
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 8)
+                                .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DQStyle.line, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(10)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private var listHeader: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(scopeTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.tail)
-                        Text("\(rows.count) 题").font(.system(size: 11)).foregroundStyle(DQStyle.secondary).monospacedDigit().lineLimit(1).fixedSize()
+                        if scope == .company, companyResult == nil {
+                            Text("\(store.cachedAvailableCompanies.count) 家公司").font(.system(size: 11)).foregroundStyle(DQStyle.secondary).monospacedDigit().lineLimit(1).fixedSize()
+                        } else {
+                            Text("\(rows.count) 题").font(.system(size: 11)).foregroundStyle(DQStyle.secondary).monospacedDigit().lineLimit(1).fixedSize()
+                        }
                     }
-                    if scope == .algorithms {
+                    if scope == .company, let res = companyResult {
+                        let summary = res.resolution.family.flatMap { $0.relatedSummary.isEmpty ? nil : "含 \($0.relatedSummary) · " } ?? ""
+                        Text("\(summary)命中 \(res.uniqueSourceCount) 场面经")
+                            .font(.system(size: 10))
+                            .foregroundStyle(DQStyle.secondary)
+                            .lineLimit(1)
+                    } else if scope == .algorithms {
                         if store.updatingCodeTop {
                             Text("正在从 CodeTop 拉取排名…")
                                 .font(.system(size: 10))
@@ -1003,7 +1259,9 @@ struct InterviewBankView: View {
                     .help("收起题目列表")
                 }
             }
-            if scope == .algorithms {
+            if scope == .company {
+                companyFilterBar
+            } else if scope == .algorithms {
                 DQFlowLayout(spacing: 6, lineSpacing: 6) {
                     Menu {
                         Button {
@@ -1135,7 +1393,7 @@ struct InterviewBankView: View {
                         .menuStyle(.borderlessButton)
                         .fixedSize()
                         .disabled(store.syncing || store.busy || store.updatingHot100)
-                    } else if !memorizationOnly {
+                    } else {
                         Button("引入 Hot 100") {
                             store.perform { try store.setHot100Enabled(true) }
                         }
@@ -1205,29 +1463,274 @@ struct InterviewBankView: View {
         .padding(.horizontal, 12).padding(.vertical, 10)
     }
 
+    private var companyFilterBar: some View {
+        let activeCategoryTitle = companyGroupFilter.flatMap { gid in
+            cachedCompanySections.first(where: { $0.group.id == gid })?.group.title
+        }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Menu {
+                    Button {
+                        selectCompany("")
+                    } label: {
+                        if companyQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Label("全部公司总览", systemImage: "checkmark")
+                        } else {
+                            Text("全部公司总览")
+                        }
+                    }
+                    if !store.cachedAvailableCompanies.isEmpty {
+                        Divider()
+                        ForEach(store.cachedAvailableCompanies) { item in
+                            Button {
+                                selectCompany(item.name)
+                            } label: {
+                                let label = "\(item.name)（\(item.questionCount)题 · \(item.sourceCount)场）"
+                                if companyResult?.resolution.displayName == item.name {
+                                    Label(label, systemImage: "checkmark")
+                                } else {
+                                    Text(label)
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "building.2").font(.system(size: 10.5))
+                        Text(companyResult?.resolution.displayName ?? "选择公司")
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .semibold))
+                    }
+                    .foregroundStyle(companyResult != nil ? DQStyle.accent : DQStyle.ink)
+                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .background(companyResult != nil ? DQStyle.soft : DQStyle.surface, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(companyResult != nil ? DQStyle.accent.opacity(0.4) : DQStyle.line, lineWidth: 1))
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("从题库已识别公司中选择")
+
+                HStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 10.5)).foregroundStyle(DQStyle.secondary)
+                    TextField("输入公司名，如 腾讯、腾娱…", text: $companyQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11.5))
+                    if !companyQuery.isEmpty {
+                        Button { selectCompany("") } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 11))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(DQStyle.secondary)
+                        .accessibilityLabel("清除公司筛选")
+                    }
+                }
+                .padding(.horizontal, 8).frame(height: 26)
+                .dqCard(radius: 7)
+            }
+
+            if let res = companyResult, !rows.isEmpty || res.resolution.parentFamily != nil || cachedCompanySections.count > 1 {
+                DQFlowLayout(spacing: 6, lineSpacing: 6) {
+                    if cachedCompanySections.count > 1 {
+                        Menu {
+                            Button {
+                                companyGroupFilter = nil
+                                selected = nil
+                            } label: {
+                                if companyGroupFilter == nil {
+                                    Label("全部分类（\(res.matches.count) 题）", systemImage: "checkmark")
+                                } else {
+                                    Text("全部分类（\(res.matches.count) 题）")
+                                }
+                            }
+                            Divider()
+                            ForEach(cachedCompanySections, id: \.group.id) { sec in
+                                Button {
+                                    companyGroupFilter = sec.group.id
+                                    selected = nil
+                                } label: {
+                                    let label = "\(sec.group.title)（\(sec.items.count) 题）"
+                                    if companyGroupFilter == sec.group.id {
+                                        Label(label, systemImage: "checkmark")
+                                    } else {
+                                        Text(label)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "folder").font(.system(size: 10.5))
+                                Text(activeCategoryTitle ?? "全部分类")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .semibold))
+                            }
+                            .foregroundStyle(companyGroupFilter != nil ? DQStyle.accent : DQStyle.ink)
+                            .padding(.horizontal, 9).padding(.vertical, 5)
+                            .background(companyGroupFilter != nil ? DQStyle.soft : DQStyle.surface, in: RoundedRectangle(cornerRadius: 7))
+                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(companyGroupFilter != nil ? DQStyle.accent.opacity(0.4) : DQStyle.line, lineWidth: 1))
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("按八股/项目分类筛选本公司题单")
+                    }
+                    if let parent = res.resolution.parentFamily {
+                        Button {
+                            selectCompany(parent.name)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.up.right.circle").font(.system(size: 10.5))
+                                Text("查看全部「\(parent.name)」系").font(.system(size: 11, weight: .medium))
+                            }
+                            .lineLimit(1).fixedSize()
+                        }
+                        .buttonStyle(DQButtonStyle())
+                    }
+                    if !rows.isEmpty {
+                        let ids = Set(rows.map(\.id))
+                        let allBookmarked = ids.isSubset(of: store.memorizationBankIDs)
+                        Button {
+                            store.perform { try store.setMemorizationBank(ids, included: !allBookmarked) }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: allBookmarked ? "bookmark.slash" : "bookmark.fill").font(.system(size: 10.5))
+                                Text(allBookmarked ? "移出背诵" : "全单背诵").font(.system(size: 11, weight: .medium))
+                            }
+                            .lineLimit(1).fixedSize()
+                        }
+                        .buttonStyle(DQButtonStyle())
+                        .disabled(store.syncing || store.busy)
+                    }
+                }
+            }
+        }
+    }
+
+    private struct QuestionReorderContext {
+        let index: Int
+        let orderedIDs: [String]
+        let showArrows: Bool
+        let onMoveIDs: ([String]) -> Void
+    }
+
+    @ViewBuilder
+    private func questionSectionRows(
+        _ items: [InterviewQuestion],
+        unpinnedGroup: InterviewBankGroup? = nil,
+        allowUnpinnedReorder: Bool = false,
+        positionFor: @escaping (InterviewQuestion, Int) -> Int? = { _, offset in offset + 1 }
+    ) -> some View {
+        let pinned = items.filter { store.pinnedQuestionIDSet.contains($0.id) }
+        let unpinned = items.filter { !store.pinnedQuestionIDSet.contains($0.id) }
+        let pinnedIDs = pinned.map(\.id)
+        let unpinnedIDs = unpinned.map(\.id)
+        let canReorderPinned = search.isEmpty && pinned.count > 1 && !store.syncing && !store.busy
+        let canReorderUnpinned = allowUnpinnedReorder && editing && search.isEmpty && unpinnedGroup != nil && unpinned.count > 1 && !store.syncing && !store.busy
+
+        ForEach(Array(pinned.enumerated()), id: \.element.id) { offset, q in
+            questionRow(
+                q,
+                position: positionFor(q, offset),
+                isPinned: true,
+                reorderContext: canReorderPinned ? QuestionReorderContext(
+                    index: offset,
+                    orderedIDs: pinnedIDs,
+                    showArrows: editing,
+                    onMoveIDs: { ids in
+                        store.perform { try store.reorderPinnedQuestions(ids) }
+                    }
+                ) : nil
+            )
+        }
+        .onMove(perform: canReorderPinned ? { source, dest in
+            var ids = pinnedIDs
+            ids.move(fromOffsets: source, toOffset: dest)
+            guard ids != pinnedIDs else { return }
+            store.perform { try store.reorderPinnedQuestions(ids) }
+        } : nil)
+
+        ForEach(Array(unpinned.enumerated()), id: \.element.id) { offset, q in
+            let totalOffset = pinned.count + offset
+            questionRow(
+                q,
+                position: positionFor(q, totalOffset),
+                isPinned: false,
+                reorderContext: canReorderUnpinned ? QuestionReorderContext(
+                    index: offset,
+                    orderedIDs: unpinnedIDs,
+                    showArrows: true,
+                    onMoveIDs: { ids in
+                        guard let g = unpinnedGroup else { return }
+                        let existing = store.questionOrder[g.id] ?? []
+                        let merged = existing.isEmpty ? ids : InterviewBankCatalog.reorderSubset(ids, in: existing)
+                        store.perform { try store.saveQuestionOrder(merged, in: g) }
+                    }
+                ) : nil
+            )
+        }
+        .onMove(perform: canReorderUnpinned ? { source, dest in
+            guard let g = unpinnedGroup else { return }
+            var ids = unpinnedIDs
+            ids.move(fromOffsets: source, toOffset: dest)
+            guard ids != unpinnedIDs else { return }
+            let existing = store.questionOrder[g.id] ?? []
+            let merged = existing.isEmpty ? ids : InterviewBankCatalog.reorderSubset(ids, in: existing)
+            store.perform { try store.saveQuestionOrder(merged, in: g) }
+        } : nil)
+    }
+
     private var questionList: some View {
         let isSingleScope: Bool = switch scope {
         case .algorithms, .group: true
-        case .all, .memorization, .hot100, .personalInterviews, .resumes: false
+        case .all, .memorization, .company, .hot100, .personalInterviews, .resumes: false
         }
         let rankedLookup = memorizationOnly ? store.cachedMemorizationRankedByGroup : store.cachedRankedByGroup
-        let listKey = "\(scope)-\(memorizationOnly)-\(memorizationSection)-\(search.isEmpty)-\(editing)-\(store.selectedCodeTopCompany?.id ?? 0)-\(store.codetopCompanyTopN)"
+        let pinnedDragKey: Int = {
+            guard search.isEmpty, store.pinnedQuestionIDs.count > 1 else { return 0 }
+            switch scope {
+            case .group(let gid):
+                return (rankedLookup[gid] ?? []).filter { store.pinnedQuestionIDSet.contains($0.id) }.count > 1 ? 1 : 0
+            case .algorithms:
+                return rows.filter { store.pinnedQuestionIDSet.contains($0.id) }.count > 1 ? 1 : 0
+            case .hot100:
+                return hot100Sections.filter { $0.items.filter { store.pinnedQuestionIDSet.contains($0.id) }.count > 1 }.count
+            case .company:
+                return visibleCompanySections.filter { $0.items.filter { store.pinnedQuestionIDSet.contains($0.id) }.count > 1 }.count
+            default:
+                return allGroups.filter { (rankedLookup[$0.id] ?? []).filter { store.pinnedQuestionIDSet.contains($0.id) }.count > 1 }.count
+            }
+        }()
+        let listKey = "\(scope)-\(memorizationOnly)-\(memorizationSection)-\(search.isEmpty)-\(editing)-\(pinnedDragKey)-\(store.selectedCodeTopCompany?.id ?? 0)-\(store.codetopCompanyTopN)-\(companyQuery)-\(companyGroupFilter ?? "")"
         let singleGroup: InterviewBankGroup? = switch scope {
         case .group(let gid): allGroups.first(where: { $0.id == gid })
-        case .algorithms: allGroups.first(where: { $0.section == "算法" })
+        case .algorithms: store.cachedBankGroups.first(where: { $0.section == "算法" })
         default: nil
         }
         let isCompanyAlgorithmScope = scope == .algorithms && store.selectedCodeTopCompany != nil
         return List(selection: Binding(get: { selected }, set: selectQuestionFromList)) {
-            if scope == .hot100 {
+            if scope == .company {
+                ForEach(visibleCompanySections, id: \.group.id) { sec in
+                    let key = "company:\(sec.group.id)"
+                    let collapsed = collapsedGroups.contains(key)
+                    Section {
+                        if !collapsed {
+                            questionSectionRows(sec.items)
+                        }
+                    } header: {
+                        hot100GroupHeader(sec.group.title, items: sec.items, collapsed: collapsed, key: key)
+                    }
+                }
+            } else if scope == .hot100 {
                 ForEach(hot100Sections, id: \.group) { sec in
                     let key = "hot100:\(sec.group)"
                     let collapsed = collapsedGroups.contains(key)
                     Section {
                         if !collapsed {
-                            ForEach(sec.items) { q in
-                                questionRow(q, position: q.hot100Rank)
-                            }
+                            questionSectionRows(sec.items, positionFor: { q, _ in q.hot100Rank })
                         }
                     } header: {
                         hot100GroupHeader(sec.group, items: sec.items, collapsed: collapsed, key: key)
@@ -1239,47 +1742,28 @@ struct InterviewBankView: View {
                 } else if search.isEmpty, case .group(let gid) = scope {
                     rankedLookup[gid] ?? []
                 } else {
-                    InterviewBankCatalog.ranked(rows, customOrder: singleGroup.flatMap { store.questionOrder[$0.id] } ?? [])
-                }
-                let orderedIDs = ranked.map(\.id)
-                let canReorder = editing && !isCompanyAlgorithmScope && search.isEmpty && singleGroup != nil && ranked.count > 1
-                ForEach(Array(ranked.enumerated()), id: \.element.id) { offset, q in
-                    let rowPosition = isCompanyAlgorithmScope
-                        ? (store.codetopCompanyRankByID[q.id]?.rank ?? (offset + 1))
-                        : (offset + 1)
-                    questionRow(
-                        q,
-                        position: rowPosition,
-                        reorderContext: canReorder ? (singleGroup!, offset, orderedIDs) : nil
+                    InterviewBankCatalog.ranked(
+                        rows,
+                        customOrder: singleGroup.flatMap { store.questionOrder[$0.id] } ?? [],
+                        pinnedIDs: store.pinnedQuestionIDs
                     )
                 }
-                .onMove(perform: canReorder ? { source, dest in
-                    guard let g = singleGroup else { return }
-                    var ids = orderedIDs
-                    ids.move(fromOffsets: source, toOffset: dest)
-                    guard ids != orderedIDs else { return }
-                    store.perform { try store.saveQuestionOrder(ids, in: g) }
-                } : nil)
+                questionSectionRows(
+                    ranked,
+                    unpinnedGroup: singleGroup,
+                    allowUnpinnedReorder: !isCompanyAlgorithmScope,
+                    positionFor: { q, offset in
+                        isCompanyAlgorithmScope
+                            ? (store.codetopCompanyRankByID[q.id]?.rank ?? (offset + 1))
+                            : (offset + 1)
+                    }
+                )
             } else if search.isEmpty && (scope == .all || (scope == .memorization && memorizationSection == "全部")) {
                 ForEach(allGroups) { g in
                     let ranked = rankedLookup[g.id] ?? []
-                    let orderedIDs = ranked.map(\.id)
-                    let canReorder = editing && ranked.count > 1
                     Section {
                         if !collapsedGroups.contains(g.id) {
-                            ForEach(Array(ranked.enumerated()), id: \.element.id) { offset, q in
-                                questionRow(
-                                    q,
-                                    position: offset + 1,
-                                    reorderContext: canReorder ? (g, offset, orderedIDs) : nil
-                                )
-                            }
-                            .onMove(perform: canReorder ? { source, dest in
-                                var ids = orderedIDs
-                                ids.move(fromOffsets: source, toOffset: dest)
-                                guard ids != orderedIDs else { return }
-                                store.perform { try store.saveQuestionOrder(ids, in: g) }
-                            } : nil)
+                            questionSectionRows(ranked, unpinnedGroup: g, allowUnpinnedReorder: true)
                         }
                     } header: {
                         groupHeader(g, count: ranked.count)
@@ -1291,10 +1775,12 @@ struct InterviewBankView: View {
                 ForEach(visibleGroups) { g in
                     Section {
                         if !collapsedGroups.contains(g.id) {
-                            let ranked = InterviewBankCatalog.ranked(grouped[g] ?? [], customOrder: store.questionOrder[g.id] ?? [])
-                            ForEach(Array(ranked.enumerated()), id: \.element.id) { offset, q in
-                                questionRow(q, position: offset + 1)
-                            }
+                            let ranked = InterviewBankCatalog.ranked(
+                                grouped[g] ?? [],
+                                customOrder: store.questionOrder[g.id] ?? [],
+                                pinnedIDs: store.pinnedQuestionIDs
+                            )
+                            questionSectionRows(ranked)
                         }
                     } header: {
                         groupHeader(g, count: grouped[g]?.count ?? 0)
@@ -1302,17 +1788,7 @@ struct InterviewBankView: View {
                 }
             }
         }
-        .contextMenu(forSelectionType: String.self) { ids in
-            if let id = ids.first, let q = store.questions.first(where: { $0.id == id }) {
-                Button("在新标签页中打开") { openInNewTab(.question(q.id)) }
-                Button(store.memorizationBankIDs.contains(q.id) ? "移出背诵题库" : "加入背诵题库") { toggle(q) }
-                if editing {
-                    Divider()
-                    Button("编辑此题…") { editor = q }
-                    Button("删除题目…", role: .destructive) { deleting = q }
-                }
-            }
-        } primaryAction: { ids in
+        .contextMenu(forSelectionType: String.self) { _ in } primaryAction: { ids in
             if let id = ids.first {
                 openQuestionInNewTab(id)
             }
@@ -1320,14 +1796,40 @@ struct InterviewBankView: View {
         .id(listKey)
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(DisableTableViewTypeSelect().frame(width: 0, height: 0))
+        .background(
+            QuestionListTableBridge(
+                isVisible: isVisible,
+                makeMenu: buildQuestionContextMenu(for:)
+            )
+            .frame(width: 0, height: 0)
+        )
         .transaction { $0.animation = nil }
+    }
+
+    private func buildQuestionContextMenu(for id: String) -> QuestionListBuiltMenu? {
+        guard let q = store.questions.first(where: { $0.id == id }) else { return nil }
+        var entries: [QuestionListMenuEntry] = [
+            .item("在新标签页中打开") { openInNewTab(.question(q.id)) },
+            .item(store.pinnedQuestionIDSet.contains(q.id) ? "取消置顶" : "置顶此题") {
+                store.perform { try store.togglePinned(q) }
+            },
+            .item(store.memorizationBankIDs.contains(q.id) ? "移出背诵题库" : "加入背诵题库") {
+                toggle(q)
+            }
+        ]
+        if editing {
+            entries.append(.separator)
+            entries.append(.item("编辑此题…") { editor = q })
+            entries.append(.item("删除题目…") { deleting = q })
+        }
+        return QuestionListBuiltMenu.build(entries)
     }
 
     private func questionRow(
         _ q: InterviewQuestion,
         position: Int?,
-        reorderContext: (group: InterviewBankGroup, index: Int, orderedIDs: [String])? = nil
+        isPinned: Bool = false,
+        reorderContext: QuestionReorderContext? = nil
     ) -> some View {
         let isSelected = selected == q.id
         let algoRankLabel: String = if scope == .hot100 {
@@ -1341,10 +1843,28 @@ struct InterviewBankView: View {
         } else {
             q.displayID
         }
-        let subtitle = q.isAlgorithm
-            ? [algoRankLabel, q.leetcodeID.isEmpty ? "" : "LC \(q.leetcodeID)", q.difficulty, q.solutions.isEmpty ? "" : "\(q.solutions.count) 种解法"].filter { !$0.isEmpty }.joined(separator: " · ")
-            : "\(q.displayID) · \(q.frequencyLabel)"
+        let subtitle: String = if q.isAlgorithm {
+            [algoRankLabel, q.leetcodeID.isEmpty ? "" : "LC \(q.leetcodeID)", q.difficulty, q.solutions.isEmpty ? "" : "\(q.solutions.count) 种解法"].filter { !$0.isEmpty }.joined(separator: " · ")
+        } else if scope == .company, let match = companyMatchesByID[q.id], let companyName = companyResult?.resolution.displayName {
+            [
+                q.displayID,
+                match.matchedPersonalCount > 0
+                    ? "\(companyName) \(match.companySeenCount) 次（含个人 \(match.matchedPersonalCount) 次）"
+                    : "\(companyName) \(match.companySeenCount) 次",
+                "总 \(q.seen) 次",
+                q.topic
+            ].filter { !$0.isEmpty }.joined(separator: " · ")
+        } else {
+            "\(q.displayID) · \(q.frequencyLabel)"
+        }
         return HStack(alignment: .top, spacing: 8) {
+            if reorderContext != nil {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle((isSelected ? Color.white : DQStyle.secondary).opacity(0.55))
+                    .padding(.top, 3)
+                    .help(isPinned ? "拖动调整置顶顺序" : "拖动或点击右侧箭头调整顺序")
+            }
             if let position {
                 Text("\(position)")
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
@@ -1359,43 +1879,59 @@ struct InterviewBankView: View {
                     .foregroundStyle(isSelected ? .white.opacity(0.82) : DQStyle.secondary)
             }
             Spacer(minLength: 0)
-            if let ctx = reorderContext {
-                HStack(spacing: 2) {
+            HStack(spacing: 4) {
+                if isPinned {
                     Button {
-                        var ids = ctx.orderedIDs
-                        ids.swapAt(ctx.index, ctx.index - 1)
-                        store.perform { try store.saveQuestionOrder(ids, in: ctx.group) }
+                        store.perform { try store.setQuestionPinned(q, pinned: false) }
                     } label: {
-                        Image(systemName: "chevron.up").font(.system(size: 9.5, weight: .semibold)).frame(width: 16, height: 18)
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 10))
+                            .frame(width: 16, height: 18)
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(isSelected ? .white.opacity(0.9) : DQStyle.secondary)
-                    .disabled(ctx.index == 0 || store.syncing || store.busy)
-                    .opacity(ctx.index == 0 ? 0.25 : 1)
-                    .help("上移一题")
-
-                    Button {
-                        var ids = ctx.orderedIDs
-                        ids.swapAt(ctx.index, ctx.index + 1)
-                        store.perform { try store.saveQuestionOrder(ids, in: ctx.group) }
-                    } label: {
-                        Image(systemName: "chevron.down").font(.system(size: 9.5, weight: .semibold)).frame(width: 16, height: 18)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(isSelected ? .white.opacity(0.9) : DQStyle.secondary)
-                    .disabled(ctx.index >= ctx.orderedIDs.count - 1 || store.syncing || store.busy)
-                    .opacity(ctx.index >= ctx.orderedIDs.count - 1 ? 0.25 : 1)
-                    .help("下移一题")
+                    .foregroundStyle(isSelected ? .white.opacity(0.95) : DQStyle.accent)
+                    .disabled(store.syncing || store.busy)
+                    .help("已置顶（点击取消置顶）")
                 }
-            } else if store.memorizationBankIDs.contains(q.id) {
-                Image(systemName: "bookmark.fill")
-                    .font(.system(size: 10))
-                    .foregroundStyle(isSelected ? .white.opacity(0.9) : DQStyle.accent)
-                    .help("已加入背诵题库")
+                if let ctx = reorderContext, ctx.showArrows {
+                    HStack(spacing: 2) {
+                        Button {
+                            var ids = ctx.orderedIDs
+                            ids.swapAt(ctx.index, ctx.index - 1)
+                            ctx.onMoveIDs(ids)
+                        } label: {
+                            Image(systemName: "chevron.up").font(.system(size: 9.5, weight: .semibold)).frame(width: 16, height: 18)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(isSelected ? .white.opacity(0.9) : DQStyle.secondary)
+                        .disabled(ctx.index == 0 || store.syncing || store.busy)
+                        .opacity(ctx.index == 0 ? 0.25 : 1)
+                        .help(isPinned ? "置顶上移" : "上移一题")
+
+                        Button {
+                            var ids = ctx.orderedIDs
+                            ids.swapAt(ctx.index, ctx.index + 1)
+                            ctx.onMoveIDs(ids)
+                        } label: {
+                            Image(systemName: "chevron.down").font(.system(size: 9.5, weight: .semibold)).frame(width: 16, height: 18)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(isSelected ? .white.opacity(0.9) : DQStyle.secondary)
+                        .disabled(ctx.index >= ctx.orderedIDs.count - 1 || store.syncing || store.busy)
+                        .opacity(ctx.index >= ctx.orderedIDs.count - 1 ? 0.25 : 1)
+                        .help(isPinned ? "置顶下移" : "下移一题")
+                    }
+                } else if store.memorizationBankIDs.contains(q.id) {
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(isSelected ? .white.opacity(0.9) : DQStyle.accent)
+                        .help("已加入背诵题库")
+                }
             }
         }
         .padding(.vertical, 7)
         .contentShape(Rectangle())
+        .background(QuestionRowIdentityAnchor(questionID: q.id).frame(width: 0, height: 0))
         .tag(q.id)
     }
 
@@ -1544,6 +2080,14 @@ struct InterviewBankView: View {
                           systemImage: store.memorizationBankIDs.contains(q.id) ? "bookmark.fill" : "bookmark")
                         .lineLimit(1).fixedSize()
                 }.buttonStyle(DQButtonStyle()).fixedSize().disabled(store.syncing)
+                let isPinned = store.pinnedQuestionIDSet.contains(q.id)
+                Button {
+                    store.perform { try store.togglePinned(q) }
+                } label: {
+                    Label(isPinned ? "取消置顶" : "置顶",
+                          systemImage: isPinned ? "pin.fill" : "pin")
+                        .lineLimit(1).fixedSize()
+                }.buttonStyle(DQButtonStyle()).fixedSize().disabled(store.syncing || store.busy)
                 if q.isAlgorithm,
                    let url = URL(string: q.leetcodeURL),
                    let scheme = url.scheme?.lowercased(),
@@ -1575,6 +2119,9 @@ struct InterviewBankView: View {
                     tag: store.tag,
                     relatedQuestions: store.questions,
                     positionLabel: positions[q.id].map { "第 \($0.index) / \($0.total) 题" },
+                    companySources: scope == .company
+                        ? companyMatchesByID[q.id].map { (companyResult?.resolution.displayName ?? companyQuery, $0.matchedSources) }
+                        : nil,
                     store: store
                 )
                 .padding(.bottom, 24)
@@ -1629,7 +2176,7 @@ struct InterviewBankView: View {
                 store.perform { try store.setMemorizationBank(ids, included: !allBookmarked) }
             } label: { Image(systemName: allBookmarked ? "bookmark.slash" : "plus.circle") }
                 .buttonStyle(.plain)
-                .help(allBookmarked ? "移出本专题背诵" : "将本专题加入背诵题库")
+                .help(allBookmarked ? "移出本类背诵" : "将本类加入背诵题库")
                 .disabled(store.syncing)
         }
     }
@@ -1653,7 +2200,7 @@ struct InterviewBankView: View {
                 }
             }
             return ("八股", "", "", nil, "")
-        case .all, .memorization, .personalInterviews, .resumes:
+        case .all, .memorization, .company, .personalInterviews, .resumes:
             return ("八股", "", "", nil, "")
         }
     }
@@ -1688,55 +2235,77 @@ struct InterviewBankView: View {
         store.perform { try store.setMemorizationBank([q.id], included: !store.memorizationBankIDs.contains(q.id)) }
     }
 
-    private func projectDocNavRow(_ doc: InterviewProjectDoc) -> some View {
+    private func projectDocNavRow(_ doc: InterviewProjectDoc, useTapGesture: Bool = false, showDragGrip: Bool = false) -> some View {
         let isActive = activeTab == .projectDoc(doc.id) && scope != .personalInterviews && scope != .resumes
-        return Button {
+        let openAction = {
             if scope == .personalInterviews || scope == .resumes { scope = .all }
             openInNewTab(.projectDoc(doc.id))
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: "doc.richtext")
-                    .font(.system(size: 12))
-                    .foregroundStyle(isActive ? DQStyle.accent : DQStyle.secondary)
-                    .frame(width: 15)
-                Text(doc.title)
-                    .font(.system(size: 12, weight: isActive ? .semibold : .regular))
-                    .foregroundStyle(isActive ? DQStyle.accent : Color.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 2)
-            }
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 7).fill(isActive ? DQStyle.soft : .clear))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        let content = HStack(spacing: 7) {
+            if showDragGrip {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(DQStyle.secondary.opacity(0.6))
+                    .frame(width: 11)
+            }
+            Image(systemName: "doc.richtext")
+                .font(.system(size: 12))
+                .foregroundStyle(isActive ? DQStyle.accent : DQStyle.secondary)
+                .frame(width: 15)
+            Text(doc.title)
+                .font(.system(size: 12, weight: isActive ? .semibold : .regular))
+                .foregroundStyle(isActive ? DQStyle.accent : Color.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 2)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 7).fill(isActive ? DQStyle.soft : .clear))
+        .contentShape(Rectangle())
+        return Group {
+            if useTapGesture {
+                content.onTapGesture(perform: openAction).accessibilityAddTraits(.isButton)
+            } else {
+                Button(action: openAction) { content }.buttonStyle(.plain)
+            }
+        }
         .help(doc.title)
     }
 
-    private func experienceDocNavRow(_ doc: InterviewExperienceDoc) -> some View {
+    private func experienceDocNavRow(_ doc: InterviewExperienceDoc, useTapGesture: Bool = false, showDragGrip: Bool = false) -> some View {
         let isActive = activeTab == .experienceDoc(doc.id) && scope != .personalInterviews && scope != .resumes
-        return Button {
+        let openAction = {
             if scope == .personalInterviews || scope == .resumes { scope = .all }
             openInNewTab(.experienceDoc(doc.id))
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: "briefcase")
-                    .font(.system(size: 12))
-                    .foregroundStyle(isActive ? DQStyle.accent : DQStyle.secondary)
-                    .frame(width: 15)
-                Text(doc.title)
-                    .font(.system(size: 12, weight: isActive ? .semibold : .regular))
-                    .foregroundStyle(isActive ? DQStyle.accent : Color.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 2)
-            }
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 7).fill(isActive ? DQStyle.soft : .clear))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        let content = HStack(spacing: 7) {
+            if showDragGrip {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(DQStyle.secondary.opacity(0.6))
+                    .frame(width: 11)
+            }
+            Image(systemName: "briefcase")
+                .font(.system(size: 12))
+                .foregroundStyle(isActive ? DQStyle.accent : DQStyle.secondary)
+                .frame(width: 15)
+            Text(doc.title)
+                .font(.system(size: 12, weight: isActive ? .semibold : .regular))
+                .foregroundStyle(isActive ? DQStyle.accent : Color.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 2)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 7).fill(isActive ? DQStyle.soft : .clear))
+        .contentShape(Rectangle())
+        return Group {
+            if useTapGesture {
+                content.onTapGesture(perform: openAction).accessibilityAddTraits(.isButton)
+            } else {
+                Button(action: openAction) { content }.buttonStyle(.plain)
+            }
+        }
         .help(doc.title)
     }
 
@@ -1855,6 +2424,11 @@ struct InterviewBankView: View {
     }
 
     private var orderedVisibleQuestions: [InterviewQuestion] {
+        if scope == .company {
+            return visibleCompanySections.flatMap { sec in
+                collapsedGroups.contains("company:\(sec.group.id)") ? [] : sec.items
+            }
+        }
         if scope == .hot100 {
             return hot100Sections.flatMap { sec in
                 collapsedGroups.contains("hot100:\(sec.group)") ? [] : sec.items
@@ -1862,14 +2436,26 @@ struct InterviewBankView: View {
         }
         let isSingleScope: Bool = switch scope {
         case .algorithms, .group: true
-        case .all, .memorization, .hot100, .personalInterviews, .resumes: false
+        case .all, .memorization, .company, .hot100, .personalInterviews, .resumes: false
         }
         let rankedLookup = memorizationOnly ? store.cachedMemorizationRankedByGroup : store.cachedRankedByGroup
         if isSingleScope {
             if search.isEmpty, case .group(let gid) = scope {
                 return rankedLookup[gid] ?? []
             }
-            return InterviewBankCatalog.ranked(rows)
+            if scope == .algorithms && store.selectedCodeTopCompany != nil {
+                return rows
+            }
+            let singleGroup: InterviewBankGroup? = switch scope {
+            case .group(let gid): allGroups.first(where: { $0.id == gid })
+            case .algorithms: store.cachedBankGroups.first(where: { $0.section == "算法" })
+            default: nil
+            }
+            return InterviewBankCatalog.ranked(
+                rows,
+                customOrder: singleGroup.flatMap { store.questionOrder[$0.id] } ?? [],
+                pinnedIDs: store.pinnedQuestionIDs
+            )
         }
         if search.isEmpty && (scope == .all || (scope == .memorization && memorizationSection == "全部")) {
             return allGroups.flatMap { g in
@@ -1877,9 +2463,9 @@ struct InterviewBankView: View {
             }
         }
         let grouped = Dictionary(grouping: rows, by: group)
-        let visibleGroups = InterviewBankCatalog.groups(rows, projects: store.projects, experiences: store.experiences, catalog: store.topicCatalog)
+        let visibleGroups = InterviewBankCatalog.groups(rows, projects: store.projects, experiences: store.experiences, catalog: store.topicCatalog, groupOrder: store.groupOrder)
         return visibleGroups.flatMap { g in
-            collapsedGroups.contains(g.id) ? [] : InterviewBankCatalog.ranked(grouped[g] ?? [])
+            collapsedGroups.contains(g.id) ? [] : InterviewBankCatalog.ranked(grouped[g] ?? [], customOrder: store.questionOrder[g.id] ?? [], pinnedIDs: store.pinnedQuestionIDs)
         }
     }
 
@@ -1945,6 +2531,7 @@ private enum InterviewHistoryItem: Identifiable {
 struct InterviewHistoryView: View {
     @ObservedObject var store: InterviewStore
     var resume: () -> Void
+    var startNextRound: ((FreeAIInterviewSession) -> Void)? = nil
     @State private var selected: String?
     @State private var deleting: InterviewSession?
     @State private var deletingFree: FreeAIInterviewSession?
@@ -2084,6 +2671,20 @@ struct InterviewHistoryView: View {
                                 .background(DQStyle.success.opacity(0.12), in: Capsule())
                         }
                         Text(free.roundTitle).font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                        if let prevID = free.previousSessionID,
+                           let prev = store.freeSessions.first(where: { $0.id == prevID }) {
+                            Button {
+                                selected = "free:" + prev.id
+                            } label: {
+                                Text("续面自 · \(prev.roundTitle)")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(DQStyle.accent)
+                                    .padding(.horizontal, 8).padding(.vertical, 3)
+                                    .background(DQStyle.soft.opacity(0.75), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help("查看上一轮复盘")
+                        }
                     }
                     Text(free.displayTitle).font(.system(size: 22, weight: .medium))
                     Text(metaParts.joined(separator: " · "))
@@ -2116,6 +2717,12 @@ struct InterviewHistoryView: View {
                     Button("继续") {
                         store.activeFreeSessionID = free.id
                         resume()
+                    }.buttonStyle(DQButtonStyle(prominent: true))
+                } else if let startNextRound {
+                    Button {
+                        startNextRound(free)
+                    } label: {
+                        Label(ExternalInterviewRound.nextRoundButtonTitle(after: free.roundTitle), systemImage: "arrow.right.circle")
                     }.buttonStyle(DQButtonStyle(prominent: true))
                 }
             }
@@ -2729,32 +3336,264 @@ struct InterviewStatsView: View {
     }
 }
 
-private struct DisableTableViewTypeSelect: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async { disable(near: view) }
+enum QuestionListMenuEntry {
+    case item(String, @MainActor () -> Void)
+    case separator
+}
+
+@MainActor
+final class QuestionListMenuTarget: NSObject {
+    private let action: @MainActor () -> Void
+    init(_ action: @escaping @MainActor () -> Void) { self.action = action }
+    @objc func invoke(_ sender: Any?) { action() }
+}
+
+@MainActor
+struct QuestionListBuiltMenu {
+    let menu: NSMenu
+    let targets: [QuestionListMenuTarget]
+
+    static func build(_ entries: [QuestionListMenuEntry]) -> QuestionListBuiltMenu {
+        let menu = NSMenu()
+        var targets: [QuestionListMenuTarget] = []
+        for entry in entries {
+            switch entry {
+            case .separator:
+                menu.addItem(.separator())
+            case .item(let title, let action):
+                let target = QuestionListMenuTarget(action)
+                let item = NSMenuItem(title: title, action: #selector(QuestionListMenuTarget.invoke(_:)), keyEquivalent: "")
+                item.target = target
+                menu.addItem(item)
+                targets.append(target)
+            }
+        }
+        return QuestionListBuiltMenu(menu: menu, targets: targets)
+    }
+}
+
+final class QuestionRowIdentityView: NSView {
+    var questionID: String
+    init(questionID: String) {
+        self.questionID = questionID
+        super.init(frame: .zero)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+}
+
+struct QuestionRowIdentityAnchor: NSViewRepresentable {
+    let questionID: String
+    func makeNSView(context: Context) -> QuestionRowIdentityView { QuestionRowIdentityView(questionID: questionID) }
+    func updateNSView(_ nsView: QuestionRowIdentityView, context: Context) { nsView.questionID = questionID }
+}
+
+/// Disables NSTableView type-select and pops row context menus at explicit screen coordinates
+/// so scrolled Lists on secondary displays never anchor menus at a shifted window origin.
+struct QuestionListTableBridge: NSViewRepresentable {
+    let isVisible: Bool
+    let makeMenu: @MainActor (String) -> QuestionListBuiltMenu?
+
+    func makeCoordinator() -> Coordinator { Coordinator(isVisible: isVisible, makeMenu: makeMenu) }
+
+    func makeNSView(context: Context) -> BridgeView {
+        let view = BridgeView()
+        let coordinator = context.coordinator
+        view.onAttach = { [weak coordinator] bridge in
+            coordinator?.attach(near: bridge)
+            DispatchQueue.main.async { [weak coordinator, weak bridge] in
+                if let bridge { coordinator?.attach(near: bridge) }
+            }
+        }
+        view.onDetach = { [weak coordinator] in coordinator?.stop() }
+        DispatchQueue.main.async { [weak coordinator, weak view] in
+            if let view { coordinator?.attach(near: view) }
+        }
         return view
     }
-    func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async { disable(near: nsView) }
+
+    func updateNSView(_ nsView: BridgeView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.isVisible = isVisible
+        coordinator.makeMenu = makeMenu
+        coordinator.attach(near: nsView)
+        DispatchQueue.main.async { [weak coordinator, weak nsView] in
+            if let nsView { coordinator?.attach(near: nsView) }
+        }
     }
-    private func disable(near view: NSView) {
-        var root: NSView? = view.superview
-        for _ in 0..<6 {
-            guard let current = root else { break }
-            if let table = findTableView(in: current) {
+
+    static func dismantleNSView(_ nsView: BridgeView, coordinator: Coordinator) {
+        nsView.onAttach = nil
+        nsView.onDetach = nil
+        coordinator.stop()
+    }
+
+    final class BridgeView: NSView {
+        var onAttach: ((NSView) -> Void)?
+        var onDetach: (() -> Void)?
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
+            if superview != nil { onAttach?(self) }
+        }
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil { onDetach?() }
+            super.viewWillMove(toWindow: newWindow)
+        }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { onAttach?(self) }
+        }
+    }
+
+    @MainActor
+    final class Coordinator {
+        var isVisible: Bool
+        var makeMenu: @MainActor (String) -> QuestionListBuiltMenu?
+        private weak var bridgeView: NSView?
+        private weak var tableView: NSTableView?
+        private var monitor: Any?
+        private var activeTargets: [QuestionListMenuTarget] = []
+
+        init(isVisible: Bool, makeMenu: @escaping @MainActor (String) -> QuestionListBuiltMenu?) {
+            self.isVisible = isVisible
+            self.makeMenu = makeMenu
+        }
+
+        func attach(near view: NSView) {
+            bridgeView = view
+            if let table = Self.findNearestTableView(from: view) {
                 if table.allowsTypeSelect { table.allowsTypeSelect = false }
-                return
+                tableView = table
+                startMonitorIfNeeded()
+            } else if view.window != nil {
+                startMonitorIfNeeded()
             }
-            root = current.superview
         }
-    }
-    private func findTableView(in view: NSView) -> NSTableView? {
-        if let table = view as? NSTableView { return table }
-        for sub in view.subviews {
-            if let found = findTableView(in: sub) { return found }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            bridgeView = nil
+            tableView = nil
+            activeTargets = []
         }
-        return nil
+
+        private func startMonitorIfNeeded() {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] event in
+                let consumed = MainActor.assumeIsolated {
+                    self.map { $0.handle(event) == nil } ?? false
+                }
+                return consumed ? nil : event
+            }
+        }
+
+        private func handle(_ event: NSEvent) -> NSEvent? {
+            let isRightClick = event.type == .rightMouseDown
+            let isControlClick = event.type == .leftMouseDown
+                && event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .control
+            guard isRightClick || isControlClick else { return event }
+            if tableView == nil, let bridgeView {
+                attach(near: bridgeView)
+            }
+            guard isVisible,
+                  let tableView,
+                  !tableView.isHiddenOrHasHiddenAncestor,
+                  let window = tableView.window,
+                  event.window === window,
+                  window.attachedSheet == nil,
+                  let hit = window.contentView?.hitTest(event.locationInWindow),
+                  hit === tableView || hit.isDescendant(of: tableView) else { return event }
+            let localPoint = tableView.convert(event.locationInWindow, from: nil)
+            guard tableView.visibleRect.contains(localPoint) else { return event }
+            let row = tableView.row(at: localPoint)
+            guard row >= 0,
+                  let rowView = tableView.rowView(atRow: row, makeIfNecessary: false),
+                  let questionID = Self.questionID(in: rowView),
+                  let built = makeMenu(questionID) else { return event }
+            let screenPoint = Self.popupScreenPoint(for: event.locationInWindow, in: window)
+            DispatchQueue.main.async { [weak self, weak rowView] in
+                self?.present(built, at: screenPoint, highlightRowView: rowView)
+            }
+            return nil
+        }
+
+        private func present(_ built: QuestionListBuiltMenu, at screenPoint: NSPoint, highlightRowView: NSView?) {
+            activeTargets = built.targets
+            var ring: CALayer?
+            if let rowView = highlightRowView {
+                rowView.wantsLayer = true
+                let overlay = CALayer()
+                overlay.frame = rowView.bounds.insetBy(dx: 2, dy: 1)
+                overlay.cornerRadius = 6
+                overlay.borderWidth = 1.5
+                overlay.borderColor = NSColor.controlAccentColor.cgColor
+                rowView.layer?.addSublayer(overlay)
+                ring = overlay
+            }
+            defer { ring?.removeFromSuperlayer() }
+            built.menu.popUp(positioning: nil, at: screenPoint, in: nil)
+        }
+
+        static func popupScreenPoint(for locationInWindow: NSPoint, in window: NSWindow) -> NSPoint {
+            window.convertPoint(toScreen: locationInWindow)
+        }
+
+        static func questionID(in view: NSView) -> String? {
+            if let anchor = view as? QuestionRowIdentityView { return anchor.questionID }
+            for sub in view.subviews {
+                if let found = questionID(in: sub) { return found }
+            }
+            return nil
+        }
+
+        private static func findNearestTableView(from view: NSView) -> NSTableView? {
+            // SwiftUI places `.background(Bridge)` immediately before the target List's host view.
+            if let host = view.superview,
+               let container = host.superview,
+               let idx = container.subviews.firstIndex(where: { $0 === host }) {
+                if idx + 1 < container.subviews.count,
+                   let siblingTable = findTableView(in: container.subviews[idx + 1]) {
+                    return siblingTable
+                }
+                if idx > 0,
+                   let prevTable = findTableView(in: container.subviews[idx - 1]) {
+                    return prevTable
+                }
+            }
+            let bridgePoint = view.convert(NSPoint.zero, to: nil)
+            var root: NSView? = view.superview
+            for _ in 0..<6 {
+                guard let current = root else { break }
+                let tables = collectTableViews(in: current)
+                if let anchored = tables.first(where: { questionID(in: $0) != nil }) {
+                    return anchored
+                }
+                if let containing = tables.first(where: {
+                    let target = $0.enclosingScrollView ?? $0
+                    return target.convert(target.bounds, to: nil).insetBy(dx: -2, dy: -2).contains(bridgePoint)
+                }) {
+                    return containing
+                }
+                if let first = tables.first { return first }
+                root = current.superview
+            }
+            return nil
+        }
+
+        private static func findTableView(in view: NSView) -> NSTableView? {
+            if let table = view as? NSTableView { return table }
+            for sub in view.subviews {
+                if let found = findTableView(in: sub) { return found }
+            }
+            return nil
+        }
+
+        private static func collectTableViews(in view: NSView) -> [NSTableView] {
+            var result: [NSTableView] = []
+            if let table = view as? NSTableView { result.append(table) }
+            for sub in view.subviews { result.append(contentsOf: collectTableViews(in: sub)) }
+            return result
+        }
     }
 }
 
@@ -2764,38 +3603,161 @@ private struct DisableTableViewTypeSelect: NSViewRepresentable {
 struct InterviewMarkdownView: View {
     let text: String
     var fontSize: CGFloat = 14
+    var libraryRoot: URL? = nil
+    @Environment(\.interviewLibraryRoot) private var envLibraryRoot
 
-    private enum LineKind {
+    enum Block: Equatable {
         case spacer
         case bullet(level: Int, body: String)
         case ordered(number: String, level: Int, body: String)
         case paragraph(String)
+        case codeBlock(language: String, code: String)
+        case image(alt: String, source: String)
     }
 
-    private var lines: [LineKind] {
-        text.components(separatedBy: .newlines).map { raw in
-            let trimmed = raw.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty { return .spacer }
-            let leadingSpaces = raw.prefix(while: { $0 == " " || $0 == "\t" }).reduce(0) { $0 + ($1 == "\t" ? 2 : 1) }
-            let level = min(2, leadingSpaces / 2)
-            if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
-                return .bullet(level: level, body: String(trimmed.dropFirst(2)))
+    private static let imageTokenRegex = try? NSRegularExpression(pattern: #"!\[([^\]]*)\]\(([^)\n]+)\)"#)
+
+    private static func parseImageDestination(_ rawTarget: String) -> String {
+        let trimmed = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("<"), let close = trimmed.firstIndex(of: ">") {
+            return String(trimmed[trimmed.index(after: trimmed.startIndex)..<close])
+        }
+        // Strip optional trailing Markdown title like `path.png "title"` or `path.png 'title'`
+        if let quoteRange = trimmed.range(of: #"\s+["'][^"']*["']$"#, options: .regularExpression) {
+            return String(trimmed[..<quoteRange.lowerBound]).trimmingCharacters(in: .whitespaces)
+        }
+        return trimmed
+    }
+
+    private static func splitTextAndImages(_ line: String) -> (remainingText: String, images: [(alt: String, source: String)]) {
+        guard line.contains("!["), let regex = imageTokenRegex else { return (line, []) }
+        // Collect inline backtick spans so `![alt](path)` inside inline code is preserved verbatim.
+        var codeSpans: [NSRange] = []
+        let ns = line as NSString
+        var scan = 0
+        while scan < ns.length {
+            let start = ns.range(of: "`", range: NSRange(location: scan, length: ns.length - scan))
+            if start.location == NSNotFound { break }
+            let end = ns.range(of: "`", range: NSRange(location: start.location + 1, length: ns.length - start.location - 1))
+            if end.location == NSNotFound { break }
+            codeSpans.append(NSRange(location: start.location, length: end.location - start.location + 1))
+            scan = end.location + 1
+        }
+
+        let matches = regex.matches(in: line, range: NSRange(location: 0, length: ns.length))
+            .filter { m in !codeSpans.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) }
+        guard !matches.isEmpty else { return (line, []) }
+
+        var images: [(String, String)] = []
+        var mutable = line
+        for m in matches {
+            let alt = ns.substring(with: m.range(at: 1))
+            let src = parseImageDestination(ns.substring(with: m.range(at: 2)))
+            if !src.isEmpty { images.append((alt, src)) }
+        }
+        for m in matches.reversed() {
+            if let r = Range(m.range, in: mutable) {
+                mutable.replaceSubrange(r, with: "")
             }
-            if let dot = trimmed.firstIndex(of: "."), dot > trimmed.startIndex {
-                let prefix = trimmed[..<dot]
-                let after = trimmed.index(after: dot)
-                if prefix.allSatisfy(\.isNumber), after < trimmed.endIndex, trimmed[after] == " " {
-                    let bodyStart = trimmed.index(after: after)
-                    return .ordered(number: String(prefix) + ".", level: level, body: String(trimmed[bodyStart...]))
+        }
+        return (mutable.trimmingCharacters(in: .whitespaces), images)
+    }
+
+    static func parseBlocks(_ text: String) -> [Block] {
+        let normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let rawLines = normalized.components(separatedBy: "\n")
+        var blocks: [Block] = []
+        var idx = 0
+
+        while idx < rawLines.count {
+            let raw = rawLines[idx]
+            let trimmed = raw.trimmingCharacters(in: .whitespaces)
+
+            if let fence = parseOpeningFence(raw: raw, trimmed: trimmed) {
+                var codeLines: [String] = []
+                idx += 1
+                while idx < rawLines.count {
+                    let candidate = rawLines[idx]
+                    let candidateTrimmed = candidate.trimmingCharacters(in: .whitespaces)
+                    if isClosingFence(candidateTrimmed, char: fence.char, minLength: fence.length) {
+                        idx += 1
+                        break
+                    }
+                    codeLines.append(stripIndent(candidate, maxSpaces: fence.indent))
+                    idx += 1
+                }
+                blocks.append(.codeBlock(language: fence.language, code: codeLines.joined(separator: "\n")))
+                continue
+            }
+
+            if trimmed.isEmpty {
+                blocks.append(.spacer)
+            } else {
+                let leadingSpaces = raw.prefix(while: { $0 == " " || $0 == "\t" }).reduce(0) { $0 + ($1 == "\t" ? 2 : 1) }
+                let level = min(2, leadingSpaces / 2)
+                if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                    let (bodyText, imgs) = splitTextAndImages(String(trimmed.dropFirst(2)))
+                    if !bodyText.isEmpty { blocks.append(.bullet(level: level, body: bodyText)) }
+                    for img in imgs { blocks.append(.image(alt: img.alt, source: img.source)) }
+                } else if let dot = trimmed.firstIndex(of: "."), dot > trimmed.startIndex,
+                          trimmed[..<dot].allSatisfy(\.isNumber),
+                          trimmed.index(after: dot) < trimmed.endIndex,
+                          trimmed[trimmed.index(after: dot)] == " " {
+                    let bodyStart = trimmed.index(dot, offsetBy: 2)
+                    let (bodyText, imgs) = splitTextAndImages(String(trimmed[bodyStart...]))
+                    if !bodyText.isEmpty {
+                        blocks.append(.ordered(number: String(trimmed[..<dot]) + ".", level: level, body: bodyText))
+                    }
+                    for img in imgs { blocks.append(.image(alt: img.alt, source: img.source)) }
+                } else {
+                    let (bodyText, imgs) = splitTextAndImages(trimmed)
+                    if !bodyText.isEmpty { blocks.append(.paragraph(bodyText)) }
+                    for img in imgs { blocks.append(.image(alt: img.alt, source: img.source)) }
                 }
             }
-            return .paragraph(trimmed)
+            idx += 1
         }
+        return blocks
+    }
+
+    private static func parseOpeningFence(raw: String, trimmed: String) -> (char: Character, length: Int, indent: Int, language: String)? {
+        guard let first = trimmed.first, first == "`" || first == "~" else { return nil }
+        let fenceLen = trimmed.prefix(while: { $0 == first }).count
+        guard fenceLen >= 3 else { return nil }
+        let rest = String(trimmed.dropFirst(fenceLen)).trimmingCharacters(in: .whitespaces)
+        if first == "`" && rest.contains("`") { return nil }
+        let indent = raw.prefix(while: { $0 == " " || $0 == "\t" }).reduce(0) { $0 + ($1 == "\t" ? 2 : 1) }
+        return (first, fenceLen, indent, rest)
+    }
+
+    private static func isClosingFence(_ trimmed: String, char: Character, minLength: Int) -> Bool {
+        trimmed.count >= minLength && trimmed.allSatisfy { $0 == char }
+    }
+
+    private static func stripIndent(_ line: String, maxSpaces: Int) -> String {
+        guard maxSpaces > 0 else { return line }
+        var removed = 0
+        var i = line.startIndex
+        while i < line.endIndex && removed < maxSpaces {
+            if line[i] == " " {
+                removed += 1
+                i = line.index(after: i)
+            } else if line[i] == "\t" {
+                removed += 2
+                i = line.index(after: i)
+            } else {
+                break
+            }
+        }
+        return String(line[i...])
     }
 
     var body: some View {
+        let blocks = Self.parseBlocks(text)
         VStack(alignment: .leading, spacing: 5) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, kind in
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, kind in
                 switch kind {
                 case .spacer:
                     Color.clear.frame(height: 4)
@@ -2829,6 +3791,19 @@ struct InterviewMarkdownView: View {
                         .font(.system(size: fontSize)).lineSpacing(5.5)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                case .codeBlock(let language, let code):
+                    VStack(alignment: .leading, spacing: 4) {
+                        if !language.isEmpty {
+                            Text(language)
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(DQStyle.secondary)
+                                .padding(.leading, 2)
+                        }
+                        HighlightedCodeBlock(code: code)
+                    }
+                    .padding(.vertical, 4)
+                case .image(let alt, let source):
+                    InterviewMarkdownImageBlock(alt: alt, source: source, libraryRoot: libraryRoot ?? envLibraryRoot)
                 }
             }
         }

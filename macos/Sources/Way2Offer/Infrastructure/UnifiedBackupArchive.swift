@@ -71,6 +71,7 @@ enum UnifiedBackupArchive {
         "data/experience-docs.json",
         "data/resumes.json",
         "data/job_descriptions.json",
+        "data/job_board.json",
         "data/coach-config.json"
     ]
 
@@ -83,7 +84,8 @@ enum UnifiedBackupArchive {
         "实习正职文档",
         "个人简历",
         "面经/原文",
-        "面经/导入记录"
+        "面经/导入记录",
+        "题目图片"
     ]
 
     static func exportBundle(
@@ -93,7 +95,7 @@ enum UnifiedBackupArchive {
         interviewRoot: URL?,
         preferences: UnifiedBackupPreferences?,
         options: UnifiedBackupOptions = .full,
-        appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1"
     ) throws -> UnifiedBackupManifest {
         let fm = FileManager.default
         let staging = fm.temporaryDirectory.appendingPathComponent("Way2Offer-Export-\(UUID().uuidString)", isDirectory: true)

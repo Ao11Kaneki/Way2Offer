@@ -133,6 +133,7 @@ struct InterviewImportGuide: View {
                         refactorDocContent
                     }
                 }
+                .padding(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 6))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
             }
@@ -208,7 +209,7 @@ struct InterviewImportGuide: View {
         VStack(alignment: .leading, spacing: 12) {
             if !store.projects.isEmpty {
                 multiSelectSection(
-                    title: "涉及项目（可多选，留空则自动识别）",
+                    title: "涉及项目",
                     emptyHint: "未选 = 自动识别或仅八股",
                     items: store.projects.map { (id: $0.text("id"), label: "\($0.text("name"))（\($0.text("prefix"))）") },
                     selection: $bulkProjectIDs
@@ -216,7 +217,7 @@ struct InterviewImportGuide: View {
             }
             if !store.experiences.isEmpty {
                 multiSelectSection(
-                    title: "涉及实习/正职（可多选，留空则自动识别）",
+                    title: "涉及实习/正职",
                     emptyHint: "未选 = 自动识别",
                     items: store.experiences.map { e in
                         let kind = (InterviewExperienceKind(rawValue: e.text("kind")) ?? .internship).title

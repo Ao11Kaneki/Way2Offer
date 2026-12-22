@@ -159,6 +159,63 @@ func TestQuickNotesAndLibraryCanonicalInvariance(t *testing.T) {
 		t.Fatalf("expected 八股 question with 3 followups preserved in canonical bank")
 	}
 
+	// Reordering seen_in / personal_seen_in must keep canonical library digest identical.
+	libD1 := filepath.Join(t.TempDir(), "libD1")
+	libD2 := filepath.Join(t.TempDir(), "libD2")
+	copyDir(t, filepath.Join(fixtureDir, "library"), libD1)
+	copyDir(t, filepath.Join(fixtureDir, "library"), libD2)
+	mutateJSONFile(t, filepath.Join(libD1, "data", "bank.json"), func(m map[string]any) {
+		q := m["questions"].([]any)[0].(map[string]any)
+		q["seen_in"] = []any{"2026-04-02 腾娱一面", "2026-03-10 腾讯后台一面"}
+		q["personal_seen_in"] = []any{"2026-05-02 腾讯二面", "2026-05-01 腾娱一面"}
+	})
+	mutateJSONFile(t, filepath.Join(libD2, "data", "bank.json"), func(m map[string]any) {
+		q := m["questions"].([]any)[0].(map[string]any)
+		q["seen_in"] = []any{"2026-03-10 腾讯后台一面", "2026-04-02 腾娱一面"}
+		q["personal_seen_in"] = []any{"2026-05-01 腾娱一面", "2026-05-02 腾讯二面"}
+	})
+	_, _, shaD1, err := syncproto.CanonicalizeLibraryDir(libD1)
+	if err != nil {
+		t.Fatalf("CanonicalizeLibraryDir(D1): %v", err)
+	}
+	_, _, shaD2, err := syncproto.CanonicalizeLibraryDir(libD2)
+	if err != nil {
+		t.Fatalf("CanonicalizeLibraryDir(D2): %v", err)
+	}
+	if shaD1 != shaD2 {
+		t.Fatalf("seen_in/personal_seen_in order changed canonical digest: D1=%s D2=%s", shaD1, shaD2)
+	}
+
+	// Import records with skipped coverage entries and source.post_time must canonicalize cleanly.
+	mutateJSONFile(t, filepath.Join(libD1, "面经", "导入记录", "20261210-120000-000001.json"), func(m map[string]any) {
+		src := m["source"].(map[string]any)
+		src["post_time"] = "2026-12-10 12:00"
+		src["jd_id"] = "jd-20261215-001"
+		src["previous_interview_id"] = "pi-20261214-001"
+		src["raw_file"] = "面经/原文/2026-12-10 示例公司 一面.md"
+		src["raw_sha256"] = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		delete(src, "raw_text")
+		m["coverage"] = append(m["coverage"].([]any), map[string]any{
+			"text": "自我介绍", "question_indexes": []any{}, "skipped": true, "reason": "非技术开放题确认跳过",
+		})
+	})
+	mutateJSONFile(t, filepath.Join(libD1, "data", "bank.json"), func(m map[string]any) {
+		if pis, ok := m["personal_interviews"].([]any); ok && len(pis) > 0 {
+			pis[0].(map[string]any)["jd_id"] = "jd-20261215-001"
+			pis[0].(map[string]any)["previous_interview_id"] = "pi-20261214-001"
+		}
+	})
+	canonD1, _, _, err := syncproto.CanonicalizeLibraryDir(libD1)
+	if err != nil {
+		t.Fatalf("CanonicalizeLibraryDir failed on skipped coverage / post_time / personal jd_id: %v", err)
+	}
+	bankD1 := canonD1["documents"].(map[string]any)["data/bank.json"].(map[string]any)
+	if pis, ok := bankD1["personal_interviews"].([]any); !ok || len(pis) == 0 ||
+		pis[0].(map[string]any)["jd_id"] != "jd-20261215-001" ||
+		pis[0].(map[string]any)["previous_interview_id"] != "pi-20261214-001" {
+		t.Fatalf("expected PersonalInterview jd_id & previous_interview_id preserved in canonical bank, got %v", bankD1["personal_interviews"])
+	}
+
 	// Inject unknown field into bank.json -> must block with UnknownFieldError
 	mutateJSONFile(t, filepath.Join(libB, "data", "bank.json"), func(m map[string]any) {
 		m["unknown_future_top_key"] = true
@@ -184,5 +241,114 @@ func mutateJSONFile(t *testing.T, path string, fn func(map[string]any)) {
 	out, _ := json.MarshalIndent(obj, "", "  ")
 	if err := os.WriteFile(path, out, 0o644); err != nil {
 		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+func TestQuestionImageBlobCanonicalizationAndSafePath(t *testing.T) {
+	libDir := t.TempDir()
+	imgDir := filepath.Join(libDir, "题目图片")
+	if err := os.MkdirAll(imgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(imgDir, "a1b2c3d4e5f60718.png"), []byte("\x89PNG\r\n\x1a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	canon, _, _, err := syncproto.CanonicalizeLibraryDir(libDir)
+	if err != nil {
+		t.Fatalf("CanonicalizeLibraryDir: %v", err)
+	}
+	blobs := canon["blobs"].(map[string]any)
+	if _, ok := blobs["题目图片/a1b2c3d4e5f60718.png"]; !ok {
+		t.Fatalf("expected 题目图片/a1b2c3d4e5f60718.png in blobs, got %v", blobs)
+	}
+	if got, err := syncproto.ValidateSafeLibraryRelPath("题目图片/a1b2c3d4e5f60718.png"); err != nil || got != "题目图片/a1b2c3d4e5f60718.png" {
+		t.Fatalf("ValidateSafeLibraryRelPath failed: got=%q err=%v", got, err)
+	}
+}
+
+func TestPinnedQuestionIDsPreserveExactOrderInCanonicalBank(t *testing.T) {
+	libDir := t.TempDir()
+	dataDir := filepath.Join(libDir, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bankJSON := `{
+		"schema_version": 1,
+		"projects": [],
+		"experiences": [],
+		"pinned_question_ids": ["BG-009", "BG-001", "BG-009", "BG-005"],
+		"questions": []
+	}`
+	if err := os.WriteFile(filepath.Join(dataDir, "bank.json"), []byte(bankJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	canon, _, _, err := syncproto.CanonicalizeLibraryDir(libDir)
+	if err != nil {
+		t.Fatalf("CanonicalizeLibraryDir: %v", err)
+	}
+	bank := canon["documents"].(map[string]any)["data/bank.json"].(map[string]any)
+	pinned := bank["pinned_question_ids"].([]any)
+	want := []string{"BG-009", "BG-001", "BG-005"}
+	if len(pinned) != len(want) {
+		t.Fatalf("pinned length mismatch: got %v want %v", pinned, want)
+	}
+	for i, w := range want {
+		if pinned[i] != w {
+			t.Fatalf("pinned[%d] = %v, want %s (order must NOT be sorted alphabetically)", i, pinned[i], w)
+		}
+	}
+}
+
+func TestJobBoardAndApplicationsCanonicalRoundTrip(t *testing.T) {
+	libDir := t.TempDir()
+	dataDir := filepath.Join(libDir, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	jdsJSON := `[{
+		"id":"jd-app-1","company":"小米","role":"后端开发实习生","content":"",
+		"sheetId":"sheet-summer","department":"手机部","jobType":"summer_intern",
+		"location":"北京","status":"interview_1","appliedDate":"2026-03-15",
+		"nextInterviewDate":"2026-03-20 14:00","channel":"Boss直聘",
+		"url":"https://jobs.mi.com","notes":"内推","customFields":{"cf-1":"高"},
+		"createdAt":"2026-03-15T10:00:00Z","updatedAt":"2026-03-16T10:00:00Z"
+	}]`
+	boardJSON := `{
+		"schemaVersion":1,
+		"sheets":[{"id":"sheet-summer","name":"暑期实习","color":"blue","defaultJobType":"summer_intern","defaults":{"status":"applied","appliedDate":"@today"}}],
+		"statusOptions":[{"id":"interview_1","label":"一面","color":"purple","stage":"interview"}],
+		"channelOptions":[{"id":"Boss直聘","label":"Boss直聘","color":"teal"}],
+		"locationOptions":[{"id":"北京","label":"北京","color":"orange"},{"id":"上海","label":"上海","color":"blue"}],
+		"jobTypeOptions":[{"id":"summer_intern","label":"暑期实习","color":"blue"}],
+		"customFields":[{"id":"cf-1","name":"优先级","kind":"select","sheetId":"sheet-summer","defaultValue":"高","options":[{"id":"高","label":"高","color":"red"}]},{"id":"cf-2","name":"招聘届次","kind":"multi_select","options":[{"id":"2027届","label":"2027届","color":"pink"},{"id":"2028届","label":"2028届","color":"green"}]}],
+		"records":[{"id":"app-1","sheetId":"sheet-summer","company":"小米","department":"手机部","role":"后端开发实习生","location":"北京 / 上海","status":"interview_1","appliedDate":"2026-03-15","channel":"Boss直聘","url":"https://jobs.mi.com","notes":"内推","customFields":{"cf-1":"高","cf-2":"2027届 / 2028届"},"timeline":[{"id":"tl-1","date":"2026-03-11","label":"初筛","statusId":"applied","outcome":"pass","note":"简历通过"},{"id":"tl-2","date":"2026-03-13","label":"一面","statusId":"interview_1","outcome":"fail"}],"createdAt":"2026-03-15T10:00:00Z","updatedAt":"2026-03-16T10:00:00Z"}],
+		"columnWidths":{"company":210,"location":160},
+		"columnOrder":["status","location","channel","appliedDate","url","notes","cf-1","cf-2"],
+		"rowDensity":"tall",
+		"sortKey":"appliedDate",
+		"sortAscending":false,
+		"updatedAt":"2026-03-16T10:00:00Z"
+	}`
+	if err := os.WriteFile(filepath.Join(dataDir, "job_descriptions.json"), []byte(jdsJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "job_board.json"), []byte(boardJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	canon, _, _, err := syncproto.CanonicalizeLibraryDir(libDir)
+	if err != nil {
+		t.Fatalf("CanonicalizeLibraryDir: %v", err)
+	}
+	docs := canon["documents"].(map[string]any)
+	jbOut, err := syncproto.ApplyCanonicalJobBoard(docs["data/job_board.json"].(map[string]any))
+	if err != nil {
+		t.Fatalf("ApplyCanonicalJobBoard: %v", err)
+	}
+	jdOut, err := syncproto.ApplyCanonicalJobDescriptions(docs["data/job_descriptions.json"].([]any))
+	if err != nil {
+		t.Fatalf("ApplyCanonicalJobDescriptions: %v", err)
+	}
+	if !strings.Contains(string(jbOut), `"appliedDate": "@today"`) || !strings.Contains(string(jbOut), `"id": "app-1"`) || !strings.Contains(string(jdOut), `"channel": "Boss直聘"`) {
+		t.Fatalf("round-trip dropped job board/application fields: jb=%s jd=%s", string(jbOut), string(jdOut))
 	}
 }

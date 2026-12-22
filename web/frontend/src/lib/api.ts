@@ -5,6 +5,7 @@ export interface Preferences {
   language: AppLanguage
   appearance: AppearanceMode
   activeAIProfileID?: string
+  defaultLibraryMemorization?: boolean
 }
 
 export interface BootstrapResponse {

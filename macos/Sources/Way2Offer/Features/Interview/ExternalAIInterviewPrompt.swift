@@ -4,6 +4,7 @@ import PDFKit
 enum ExternalInterviewRound: String, CaseIterable, Identifiable, Sendable {
     case firstRound
     case secondRound
+    case thirdRound
     case pressure
     case coaching
 
@@ -13,6 +14,7 @@ enum ExternalInterviewRound: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .firstRound: "技术一面"
         case .secondRound: "技术二面"
+        case .thirdRound: "技术三面"
         case .pressure: "压力深挖"
         case .coaching: "温和引导"
         }
@@ -22,6 +24,7 @@ enum ExternalInterviewRound: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .firstRound: "基础扎实度与项目真实性"
         case .secondRound: "架构设计、取舍与线上场景"
+        case .thirdRound: "宏观架构、复杂决策与薄弱点复核"
         case .pressure: "紧追底层细节、边界与漏洞"
         case .coaching: "还原面试节奏，卡壳时给线索"
         }
@@ -33,11 +36,33 @@ enum ExternalInterviewRound: String, CaseIterable, Identifiable, Sendable {
             "风格为「技术一面」：语气专业平实，重点考察简历项目真实性、核心技术原理与工程基础。"
         case .secondRound:
             "风格为「技术二面」：语气沉稳老练，重点考察系统架构权衡（trade-off）、高并发/高可用场景及线上排障思路。"
+        case .thirdRound:
+            "风格为「技术三面（主管/综合面）」：语气沉稳有宏观视角，重点考察复杂项目全局决策、技术演进与业务权衡、疑难事故复盘、跨团队协作与工程成长上限，并对前序轮次存疑点做换角度复核。"
         case .pressure:
             "风格为「严格压力面」：节奏紧凑、不寒暄，对模糊或背书式回答立即追问底层实现、数据依据与极端边界条件。"
         case .coaching:
             "风格为「温和引导面」：保持真实面试流程，但当候选人明显卡壳或请求提示时，给出 1 句方向性线索引导其继续思考，仍不直接说出完整答案。"
         }
+    }
+
+    var recommendedTopics: [ExternalInterviewTopic] {
+        switch self {
+        case .firstRound, .coaching: [.project, .fundamentals]
+        case .secondRound: [.project, .systemDesign, .fundamentals]
+        case .thirdRound: [.project, .systemDesign]
+        case .pressure: [.project, .fundamentals, .systemDesign]
+        }
+    }
+
+    static func nextRound(after roundTitle: String) -> ExternalInterviewRound {
+        if roundTitle.contains("一面") { return .secondRound }
+        if roundTitle.contains("二面") { return .thirdRound }
+        if roundTitle.contains("三面") { return .pressure }
+        return .secondRound
+    }
+
+    static func nextRoundButtonTitle(after roundTitle: String) -> String {
+        "进入\(nextRound(after: roundTitle).title)"
     }
 }
 
@@ -142,6 +167,8 @@ struct ExternalInterviewConfig: Equatable, Sendable {
     var projectContext: String = ""
     var experienceContext: String = ""
     var pressureVerify: Bool = false
+    var previousRoundContext: String = ""
+    var companyHintsContext: String = ""
 
     var normalizedCompanyName: String {
         companyName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -407,6 +434,37 @@ extension ExternalAIInterviewPrompt {
         \(expText)
         </experiences>
         """
+        let prevText = config.previousRoundContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasPrev = !prevText.isEmpty
+        let prevConfigLine = hasPrev
+            ? "\n- 前序轮次面评：已附在文末 `<previous_round_feedback>` 标签内（本场为续面，须严守去重与复核策略）"
+            : ""
+        let prevStrategyBlock = hasPrev ? """
+
+        # 续面交接与去重策略（本场衔接前序轮次，必须执行）
+        - 严禁原题复读：`<previous_round_feedback>` 中列为「已通过考点」的八股或项目问题不得原样再问；若需围绕同一核心项目继续考察，必须切换维度并升维（如架构取舍、10 倍流量/数据量瓶颈、极端故障兜底、灰度与演进决策）。
+        - 定向复核薄弱点：从前序轮次的「薄弱/存疑点」中至多挑选 1–2 项，换一个新的业务或故障场景验证候选人是否真正理解，而非照搬原题重考。
+        - 逐轮拉升视角：围绕本轮（\(config.round.title)）定位展开增量考察，在终局复盘总评中简要对比前序轮次指出进步项与残留风险。
+        """ : ""
+        let prevBlock = hasPrev ? """
+
+        # 前序轮次面试反馈（内部交接单，用于避重与复核）
+        <previous_round_feedback>
+        \(prevText)
+        </previous_round_feedback>
+        """ : ""
+        let companyHintsText = config.companyHintsContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasCompanyHints = !companyHintsText.isEmpty
+        let companyHintsConfigLine = hasCompanyHints
+            ? "\n- 目标公司高频考点参考：已附在文末 `<company_high_freq_hints>` 标签内（仅作选题倾向参考，须结合简历与本轮定位自然融入，严禁照搬题干或脱离简历硬塞）"
+            : ""
+        let companyHintsBlock = hasCompanyHints ? """
+
+        # 目标公司历年面经高频考点参考（已过滤前序轮次已问考点）
+        <company_high_freq_hints>
+        \(companyHintsText)
+        </company_high_freq_hints>
+        """ : ""
         let firstTopic = allocations.first?.topic.title ?? "项目深挖"
         let scoreLineTemplate = hasJD
             ? "- 综合得分：XX/100｜JD匹配度：XX/100｜录用倾向：推荐"
@@ -445,7 +503,7 @@ extension ExternalAIInterviewPrompt {
         - 目标岗位：\(config.normalizedRole)
         - 总主问题数：共 \(total) 题（按此顺序与题量严格执行：\(allocationSummary)）
         - 追问上限：每道主问题最多追问 \(maxFollowUp) 轮
-        - 点评节奏：\(feedbackRule)\(jdConfigLine)\(projConfigLine)\(focusLine)
+        - 点评节奏：\(feedbackRule)\(jdConfigLine)\(projConfigLine)\(prevConfigLine)\(companyHintsConfigLine)\(focusLine)
 
         # 铁律（每轮必须严格遵守）
         1. **一次只问一题**：每次回复只提出 1 个主问题或 1 个追问，严禁一次抛出多道题或提前列出题单。
@@ -458,7 +516,7 @@ extension ExternalAIInterviewPrompt {
         \(groundingRule)
 
         # 提问策略
-        \(strategies)\(jdStrategyBlock)
+        \(strategies)\(jdStrategyBlock)\(prevStrategyBlock)
 
         # 候选人快捷口令
         - 候选人回复「跳过」：标记该题待补强，立即进入下一主问题。
@@ -470,10 +528,157 @@ extension ExternalAIInterviewPrompt {
         1. **综合评估**：首行严格按格式输出 `\(scoreLineTemplate)`（录用倾向四选一：强烈推荐 / 推荐 / 待定 / 不推荐），随后给出 2 句总评。
         \(jdReportSection)
 
-        \(resumeSection)\(jdBlock)\(projBlock)\(expBlock)
+        \(resumeSection)\(jdBlock)\(projBlock)\(expBlock)\(prevBlock)\(companyHintsBlock)
 
         # 启动指令
         \(startRule)
         """
+    }
+}
+
+extension ExternalAIInterviewPrompt {
+    struct PreviousRoundHandoff: Equatable, Sendable {
+        var text: String = ""
+        var askedTitles: [String] = []
+        var roundCount: Int = 0
+    }
+
+    struct CompanyHintsPayload: Equatable, Sendable {
+        var text: String = ""
+        var questionCount: Int = 0
+        var sourceCount: Int = 0
+        var includedCount: Int = 0
+        var displayName: String = ""
+    }
+
+    static func buildPreviousRoundContext(
+        chain: [FreeAIInterviewSession],
+        passScore: Int = 60,
+        maxCharacters: Int = 3_500
+    ) -> PreviousRoundHandoff {
+        guard !chain.isEmpty else { return PreviousRoundHandoff() }
+        var sections: [String] = []
+        var askedTitles: [String] = []
+        for session in chain {
+            var lines: [String] = ["## \(session.roundTitle)（\(session.displayTitle)，\(String(session.createdAt.prefix(10)))）"]
+            if let summary = session.resultSummary {
+                var head: [String] = []
+                if let s = summary.overallScore { head.append("综合得分 \(s)/100") }
+                if let m = summary.jdMatchScore { head.append("JD 匹配度 \(m)%") }
+                if let r = summary.hireRecommendation, !r.isEmpty { head.append("录用倾向：\(r)") }
+                if !head.isEmpty { lines.append("- 总体结论：\(head.joined(separator: " · "))") }
+                if let text = summary.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                    lines.append("- 面评摘要：\(String(text.prefix(240)))")
+                }
+                if let gaps = summary.jdGapItems?.filter({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }), !gaps.isEmpty {
+                    lines.append("- 上轮 JD 能力缺口：\(gaps.prefix(3).joined(separator: "；"))")
+                }
+                if let questions = summary.questions, !questions.isEmpty {
+                    var passed: [String] = []
+                    var weak: [String] = []
+                    for q in questions {
+                        let title = q.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !title.isEmpty { askedTitles.append(title) }
+                        if let asked = q.askedQuestion?.trimmingCharacters(in: .whitespacesAndNewlines), !asked.isEmpty {
+                            askedTitles.append(asked)
+                        }
+                        let missedList = (q.missed ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                        let scoreTag = q.score.map { "（\($0)分）" } ?? ""
+                        let isWeak = (q.score ?? passScore) < passScore || !missedList.isEmpty
+                        if isWeak {
+                            let detail = missedList.isEmpty ? "" : "：遗漏/待补「\(missedList.prefix(2).joined(separator: "；"))」"
+                            weak.append("  - \(title)\(scoreTag)\(detail)")
+                        } else {
+                            passed.append("  - \(title)\(scoreTag)")
+                        }
+                    }
+                    if !passed.isEmpty {
+                        lines.append("- 已通过考点（严禁原题复读；同项目仅可升维追问取舍/瓶颈/兜底）：")
+                        lines.append(contentsOf: passed)
+                    }
+                    if !weak.isEmpty {
+                        lines.append("- 薄弱/存疑点（可挑 1–2 项换新场景复核）：")
+                        lines.append(contentsOf: weak)
+                    }
+                } else {
+                    appendFallbackAskedLines(from: session, into: &lines, askedTitles: &askedTitles)
+                }
+            } else {
+                appendFallbackAskedLines(from: session, into: &lines, askedTitles: &askedTitles)
+            }
+            sections.append(lines.joined(separator: "\n"))
+        }
+        var combined = sections.joined(separator: "\n\n")
+        if combined.count > maxCharacters {
+            combined = String(combined.prefix(maxCharacters)).trimmingCharacters(in: .whitespacesAndNewlines) + "\n…（前序面评已精简截断）"
+        }
+        return PreviousRoundHandoff(text: combined, askedTitles: askedTitles, roundCount: chain.count)
+    }
+
+    private static func appendFallbackAskedLines(
+        from session: FreeAIInterviewSession,
+        into lines: inout [String],
+        askedTitles: inout [String]
+    ) {
+        var asked: [String] = []
+        for turn in session.messages where turn.isAssistant {
+            let turnLines = turn.content.components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            guard let first = turnLines.first, first.hasPrefix("[第"), !first.contains("追问") else { continue }
+            let body = turnLines.dropFirst().first ?? first
+            let snippet = String(body.prefix(90))
+            asked.append("  - \(first) \(snippet)")
+            askedTitles.append(snippet)
+        }
+        if !asked.isEmpty {
+            lines.append("- 前序已提问主题（避免原题重复）：")
+            lines.append(contentsOf: asked.prefix(12))
+        }
+    }
+
+    static func buildCompanyHighFreqHints(
+        companyName: String,
+        questions: [InterviewQuestion],
+        personalInterviews: [PersonalInterview] = [],
+        excludeTitles: [String] = [],
+        maxItems: Int = 15
+    ) -> CompanyHintsPayload {
+        let trimmed = companyName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let result = InterviewCompanyCatalog.query(trimmed, questions: questions, personalInterviews: personalInterviews),
+              !result.matches.isEmpty else {
+            return CompanyHintsPayload()
+        }
+        let excludedKeys = excludeTitles.map(normalizeHintKey).filter { $0.count >= 4 }
+        let filtered = result.matches.filter { match in
+            let key = normalizeHintKey(match.question.title)
+            guard !key.isEmpty else { return false }
+            return !excludedKeys.contains { ex in
+                ex == key || (key.count >= 4 && (ex.contains(key) || key.contains(ex)))
+            }
+        }
+        let picked = Array(filtered.prefix(maxItems))
+        let displayName = result.resolution.displayName
+        guard !picked.isEmpty else {
+            return CompanyHintsPayload(text: "", questionCount: result.matches.count, sourceCount: result.uniqueSourceCount, includedCount: 0, displayName: displayName)
+        }
+        let lines = picked.map { match in
+            "- [\(match.question.topic)] \(match.question.title)（\(displayName)面经出现 \(match.companySeenCount) 次）"
+        }
+        return CompanyHintsPayload(
+            text: lines.joined(separator: "\n"),
+            questionCount: result.matches.count,
+            sourceCount: result.uniqueSourceCount,
+            includedCount: picked.count,
+            displayName: displayName
+        )
+    }
+
+    private static func normalizeHintKey(_ raw: String) -> String {
+        let scalars = raw.lowercased().unicodeScalars.filter {
+            CharacterSet.alphanumerics.contains($0) || ($0.value >= 0x4E00 && $0.value <= 0x9FFF)
+        }
+        return String(String.UnicodeScalarView(scalars))
     }
 }

@@ -49,7 +49,7 @@ class LibraryToolTests(unittest.TestCase):
             q.setdefault('review', {'search_keywords':['缓存穿透','布隆过滤器','不存在的数据'], 'candidate_ids':[old['id'] for old in matches], 'decision':'match' if matches else 'new', 'reason':'已比较候选题的考点与场景', 'topic_reason':'按主要技术机制选择主题', 'status':'verified', 'evidence':[]})
             if q.get('section') == '项目':
                 q['review']['evidence'] = [{'path':str(self.source), 'symbol':'Service.cache', 'sha256':hashlib.sha256(self.source.read_bytes()).hexdigest(), 'note':'验证缓存入口的实际实现'}]
-        self.write('packet.json', {'workflow_version':2, 'source':{'name':'2026-11-02 公司 一面', 'raw_text':'面经原文'}, 'coverage':[{'text':'面经原文', 'question_indexes':list(range(len(questions))), 'reason':'按实际考点拆题'}], 'questions':questions})
+        self.write('packet.json', {'workflow_version':2, 'source':{'name':'2026-11-02 公司 一面', 'company':'公司', 'raw_text':'面经原文'}, 'coverage':[{'text':'面经原文', 'question_indexes':list(range(len(questions))), 'reason':'按实际考点拆题'}], 'questions':questions})
     def test_dry_run_then_idempotent_import_preserves_unknown_data(self):
         self.packet()
         before = (self.root / 'data/bank.json').read_bytes()
@@ -63,7 +63,13 @@ class LibraryToolTests(unittest.TestCase):
         self.assertEqual(len(bank['questions'][0]['seen_in']), 1)
         self.assertEqual(bank['unknown'], {'keep':True})
         self.assertNotIn('review', bank['questions'][0])
-        self.assertEqual(len(list((self.root / 'data/backups').glob('*.json'))), 2)
+        self.assertEqual(len(list((self.root / 'data/backups').glob('*.json.gz'))), 2)
+        self.assertEqual(len(list((self.root / '面经/导入记录').glob('*.json'))), 1)
+        rec = next((self.root / '面经/导入记录').glob('*.json'))
+        rec_data = json.loads(rec.read_text(encoding='utf-8'))
+        self.assertNotIn('raw_text', rec_data['source'])
+        self.assertTrue(rec_data['source']['raw_file'].startswith('面经/原文/'))
+        self.assertTrue(rec_data['source']['raw_sha256'])
         self.run_tool('validate'); self.run_tool('finalize')
         self.assertFalse((self.root / 'data/.export-pending.json').exists())
     def test_project_ranking_validation_and_same_rank_across_projects(self):
@@ -385,6 +391,30 @@ class LibraryToolTests(unittest.TestCase):
         self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
         self.assertEqual(len(self.read('data/bank.json')['questions']), 1)
 
+    def test_intentionally_skipped_coverage_passes_finalize_and_validates_shape(self):
+        # skipped=True with non-empty question_indexes or missing reason must be rejected at import
+        self.packet()
+        bad_nonempty = self.read('packet.json')
+        bad_nonempty['coverage'][0]['skipped'] = True
+        self.write('packet.json', bad_nonempty)
+        self.run_tool('import', str(self.root / 'packet.json'), success=False)
+
+        self.packet()
+        bad_noreason = self.read('packet.json')
+        bad_noreason['coverage'].append({'text':'面经原文', 'question_indexes':[], 'skipped':True})
+        self.write('packet.json', bad_noreason)
+        self.run_tool('import', str(self.root / 'packet.json'), success=False)
+
+        # skipped=True with empty question_indexes + reason passes import AND finalize cleanly
+        self.packet()
+        ok_packet = self.read('packet.json')
+        ok_packet['coverage'].append({'text':'面经原文', 'question_indexes':[], 'skipped':True, 'reason':'自我介绍为非技术开放题，确认跳过不入库'})
+        self.write('packet.json', ok_packet)
+        self.run_tool('import', str(self.root / 'packet.json'))
+        self.run_tool('finalize')
+        self.assertFalse((self.root / 'data/.export-pending.json').exists())
+        self.assertEqual(len(self.read('data/bank.json')['questions']), 1)
+
     def test_project_evidence_must_exist_match_content_and_remain_current(self):
         followups = [{'q':'缓存入口？','a':'Service.cache。'}, {'q':'缓存边界？','a':'没有实现其他处理。'}]
         self.packet(section='项目', project_id='p', followups=followups)
@@ -579,6 +609,300 @@ class LibraryToolTests(unittest.TestCase):
         self.assertEqual(final_bank['personal_interviews'][0]['items'][0]['project_ids'], ['p'])
         self.assertEqual(final_bank['questions'][0]['personal_seen_in'], ['2026-12-10 某厂 二面'])
 
+    def test_stub_raw_text_rejected_and_tampered_external_raw_blocks_finalize(self):
+        self.write('packet.json', {
+            'workflow_version': 2,
+            'source': {'name': '2026-12-19 字节 一面', 'company': '字节跳动', 'raw_text': '字节一面 10 题，题库整理见 questions'},
+            'coverage': [{'text': '题库整理见 questions', 'question_indexes': [0]}],
+            'questions': [{'title': '缓存穿透', 'section': '八股', 'topic': 'Redis', 'answer': '空值+布隆。',
+                           'review': {'search_keywords': ['缓存', '穿透', '布隆'], 'candidate_ids': [], 'decision': 'new', 'reason': '新题', 'topic_reason': 'Redis', 'status': 'verified', 'evidence': []}}],
+        })
+        self.run_tool('import', str(self.root / 'packet.json'), '--dry-run', success=False)
+        self.packet()
+        self.run_tool('import', str(self.root / 'packet.json'))
+        raw_md = next((self.root / '面经/原文').glob('*.md'))
+        raw_md.write_text('被篡改的原文', encoding='utf-8')
+        self.run_tool('finalize', success=False)
+
+    def test_export_interviews_by_company_and_compact_storage(self):
+        self.write('data/bank.json', {
+            'projects': [],
+            'questions': [
+                {'id': 'BG-001', 'title': '缓存穿透', 'section': '八股', 'topic': 'Redis', 'answer': '空值加布隆。', 'seen_in': ['2026-12-18 WXG 微信支付一面']},
+                {'id': 'BG-002', 'title': '旧缓存题', 'section': '八股', 'topic': 'Redis', 'answer': '旧答案', 'status': 'deprecated', 'deprecated_reason': '2026-12-19 并入 BG-001（合并）。'},
+            ],
+            'interviews': [],
+        })
+        raw_a = '1. 缓存穿透怎么处理？\n2. 自我介绍'
+        rec_dir = self.root / '面经/导入记录'
+        rec_dir.mkdir(parents=True, exist_ok=True)
+        for fname in ('20261218-100000.json', '20261218-100500.json'):
+            (rec_dir / fname).write_text(json.dumps({
+                'workflow_version': 2,
+                'source': {'name': '2026-12-18 WXG 微信支付一面', 'company': 'WXG', 'interview_date': '2026-12-18', 'round': '一面', 'raw_text': raw_a},
+                'question_ids': ['BG-002'],
+                'coverage': [{'text': '1. 缓存穿透怎么处理？', 'question_indexes': [0]}, {'text': '2. 自我介绍', 'question_indexes': [], 'skipped': True, 'reason': '寒暄'}],
+                'reviews': [{'question_id': 'BG-002', 'review': {'status': 'verified'}}],
+            }, ensure_ascii=False), encoding='utf-8')
+        bak_dir = self.root / 'data/backups'
+        bak_dir.mkdir(parents=True, exist_ok=True)
+        (bak_dir / 'bank-old.json').write_text('{"schema_version":1,"projects":[],"questions":[]}', encoding='utf-8')
+
+        self.run_tool('compact-storage', '--dry-run')
+        self.assertEqual(len(list(rec_dir.glob('*.json'))), 2)
+        self.run_tool('compact-storage')
+        self.assertEqual(len(list(rec_dir.glob('*.json'))), 1)
+        self.assertTrue((self.root / '面经/原文/2026-12-18 WXG 微信支付一面.md').exists())
+        self.assertFalse((bak_dir / 'bank-old.json').exists())
+        self.assertTrue((bak_dir / 'bank-old.json.gz').exists())
+
+        out_dir = self.root / 'exported'
+        self.run_tool('export-interviews', '--out', str(out_dir), '--with-answers')
+        idx = json.loads((out_dir / 'index.json').read_text(encoding='utf-8'))
+        self.assertEqual(idx['total_interviews'], 1)
+        self.assertEqual(idx['companies'][0]['company'], '腾讯')
+        comp_json = json.loads((out_dir / 'by-company/腾讯.json').read_text(encoding='utf-8'))
+        self.assertEqual(comp_json['interviews'][0]['raw_text'], raw_a)
+        self.assertEqual(comp_json['interviews'][0]['linked_question_ids'], ['BG-001'])
+        self.assertEqual(comp_json['interviews'][0]['questions'][0]['linked_question_ids'], ['BG-001'])
+        self.assertTrue((out_dir / 'by-company/腾讯.md').exists())
+
+    def test_content_level_duplicate_interview_gate_and_allow_similar(self):
+        self.write('data/bank.json', {
+            'projects': [],
+            'questions': [
+                {'id': 'BG-001', 'title': 'Kafka 如何保证消息不丢失与幂等', 'section': '八股', 'topic': '消息队列', 'answer': '生产者确认、Broker 多副本、消费者手动提交加唯一键幂等。'},
+            ],
+            'interviews': [],
+        })
+
+        def make_pkt(name, company, raw, cov_text):
+            return {
+                'workflow_version': 2,
+                'source': {'name': name, 'company': company, 'raw_text': raw},
+                'coverage': [{'text': cov_text, 'question_indexes': [0]}],
+                'questions': [{
+                    'id': 'BG-001',
+                    'review': {'search_keywords': ['Kafka', '幂等', '消息丢失'], 'candidate_ids': ['BG-001'], 'decision': 'match', 'reason': '匹配已有题', 'topic_reason': '消息队列考点', 'evidence': [], 'status': 'verified'},
+                }],
+            }
+
+        raw_orig = (
+            '2026-09-10 阿里巴巴 阿里-研发工程师JAVA-一面\n'
+            '1. ReAct 和 Plan 模式有什么区别；\n'
+            '2. 讲讲 MCP 工具，怎么实现；\n'
+            '3. 多 Agent 协作时，怎么处理 Worktree 冲突；\n'
+            '4. Kafka 怎么保证消息投递成功与幂等顺序；\n'
+            '5. 线程池有哪些核心参数，分别是什么含义；\n'
+            '6. 讲讲 Java 里 HashMap 的底层结构；\n'
+            '7. Redis 的过期删除策略和持久化策略；\n'
+            '8. 分布式锁怎么实现一人一单，主从切换锁丢失怎么办；'
+        )
+        p1 = str(self.root / 'p1.json')
+        p_exact = str(self.root / 'p_exact.json')
+        p_para = str(self.root / 'p_para.json')
+        p_sub = str(self.root / 'p_sub.json')
+        p_diff = str(self.root / 'p_diff.json')
+        self.write('p1.json', make_pkt('2026-09-10 阿里巴巴 一面', '阿里巴巴', raw_orig, 'Kafka 怎么保证消息投递成功与幂等顺序'))
+        out = self.run_tool('import', p1, '--dry-run').stdout
+        tok = [line.split('preview_token: ')[1].strip() for line in out.splitlines() if 'preview_token:' in line][0]
+        self.run_tool('import', p1, '--preview-token', tok)
+        self.run_tool('finalize')
+
+        # 1. Identical body under different name & header -> blocked
+        raw_same_body = raw_orig.replace('2026-09-10 阿里巴巴 阿里-研发工程师JAVA-一面', '## 阿里巴巴 · 2026-09-12 · 后端一面')
+        self.write('p_exact.json', make_pkt('2026-09-12 阿里巴巴 后端一面', '阿里巴巴', raw_same_body, 'Kafka 怎么保证消息投递成功与幂等顺序'))
+        err = self.run_tool('import', p_exact, '--dry-run', success=False).stderr
+        self.assertIn('检测到疑似重复面经', err)
+        self.assertIn('精准同正文', err)
+
+        # 2. Paraphrased rewrite (怎么 -> 如何, stripped filler) -> blocked
+        raw_para = (
+            '面试岗位：阿里巴巴集团 后端开发岗\n'
+            '- 来源：https://www.nowcoder.com/discuss/123456\n'
+            'ReAct 和 Plan 模式有什么区别？\n'
+            'MCP 工具如何实现？\n'
+            '多 Agent 协作时如何处理 Worktree 冲突？\n'
+            'Kafka 如何保证消息投递成功与幂等顺序？\n'
+            '线程池有哪些核心参数，含义分别是什么？\n'
+            'HashMap 的底层结构是什么？\n'
+            'Redis 的过期删除和持久化策略有哪些？\n'
+            '如何使用分布式锁实现一人一单，主从切换锁丢失如何处理？'
+        )
+        self.write('p_para.json', make_pkt('2026-09-10 阿里巴巴 后端开发一面', '阿里巴巴', raw_para, 'Kafka 如何保证消息投递成功与幂等顺序'))
+        err_para = self.run_tool('import', p_para, '--dry-run', success=False).stderr
+        self.assertIn('检测到疑似重复面经', err_para)
+
+        # 3. Truncated subset -> blocked
+        raw_sub = '\n'.join(raw_orig.splitlines()[:5])
+        self.write('p_sub.json', make_pkt('2026-09-15 阿里巴巴 节选', '阿里巴巴', raw_sub, 'Kafka 怎么保证消息投递成功与幂等顺序'))
+        self.assertIn('检测到疑似重复面经', self.run_tool('import', p_sub, '--dry-run', success=False).stderr)
+
+        # 4. Distinct interview sharing templated metadata headers -> NOT falsely blocked
+        raw_distinct = (
+            '- 公司：阿里巴巴\n- 岗位：Java 后端\n- 招聘类型：实习\n'
+            '- 来源：https://www.nowcoder.com/discuss/999999\n'
+            '1. Kafka 怎么保证消息投递成功与幂等顺序？\n'
+            '2. MySQL B+ 树和红黑树相比在磁盘 IO 上有什么优势？\n'
+            '3. InnoDB 的间隙锁在可重复读隔离级别下如何防止幻读？\n'
+            '4. TCP 四次挥手 TIME_WAIT 状态为什么需要等待 2MSL？\n'
+            '5. JVM G1 收集器的 Mixed GC 触发条件和 Remembered Set 作用？\n'
+            '6. Spring 循环依赖为什么需要三级缓存而不是二级缓存？'
+        )
+        self.write('p_diff.json', make_pkt('2026-09-18 阿里巴巴 二面', '阿里巴巴', raw_distinct, 'Kafka 怎么保证消息投递成功与幂等顺序'))
+        self.run_tool('import', p_diff, '--dry-run')
+
+        # 5. --allow-similar escape hatch binds to preview_token
+        allow_out = self.run_tool('import', p_para, '--dry-run', '--allow-similar').stdout
+        allow_tok = [line.split('preview_token: ')[1].strip() for line in allow_out.splitlines() if 'preview_token:' in line][0]
+        self.run_tool('import', p_para, '--preview-token', allow_tok, success=False)
+        self.run_tool('import', p_para, '--preview-token', allow_tok, '--allow-similar')
+        self.run_tool('finalize')
+
+        # 6. Idempotent re-import of the same source.name still works
+        self.run_tool('import', p1, '--dry-run')
+
+    def test_question_followup_alias_and_deprecated_dedup_gates(self):
+        self.write('data/bank.json', {
+            'projects': [],
+            'questions': [
+                {
+                    'id': 'BG-001', 'title': 'Redis 缓存穿透怎么解决？', 'section': '八股', 'topic': 'Redis',
+                    'answer': '空值缓存配合布隆过滤器拦截不存在的 key。',
+                    'aliases': ['共享别名测试题干'],
+                    'followups': [{'q': '布隆过滤器误判了怎么办？', 'a': '调大位数组与哈希函数数量，并在下游回源兜底。'}],
+                },
+                {
+                    'id': 'BG-002', 'title': '缓存击穿和雪崩有什么区别？', 'section': '八股', 'topic': 'Redis',
+                    'answer': '击穿是单个热点 key 过期，雪崩是大面积同时过期。',
+                },
+                {
+                    'id': 'BG-003', 'title': '废弃旧题原问法', 'section': '八股', 'topic': 'Redis',
+                    'answer': '旧答案', 'status': 'deprecated',
+                    'aliases': ['共享别名测试题干'],
+                    'deprecated_reason': '2026-12-19 并入 BG-001（合并）。',
+                },
+            ],
+            'interviews': [],
+        })
+
+        def rev(decision, cands, reason='检索后核验'):
+            return {'search_keywords': ['Redis', '缓存', '布隆'], 'candidate_ids': cands, 'decision': decision, 'reason': reason, 'topic_reason': '缓存考点', 'evidence': [], 'status': 'verified'}
+
+        def pkt(fname, sname, raw, q_item):
+            p = str(self.root / fname)
+            self.write(fname, {
+                'workflow_version': 2,
+                'source': {'name': sname, 'company': '字节跳动', 'raw_text': raw},
+                'coverage': [{'text': raw, 'question_indexes': [0]}],
+                'questions': [q_item],
+            })
+            return p
+
+        # 1. Paraphrased new question colliding with active title -> blocked
+        p1 = pkt('q1.json', '2026-12-20 字节 一面', 'Redis 缓存穿透如何处理？', {
+            'title': 'Redis 缓存穿透如何处理？', 'section': '八股', 'topic': 'Redis',
+            'answer': '缓存空值加布隆过滤器。', 'review': rev('new', ['BG-001']),
+        })
+        err1 = self.run_tool('import', p1, '--dry-run', success=False).stderr
+        self.assertIn('BG-001', err1)
+        self.assertIn('主干', err1)
+
+        # 2. New question colliding with existing active card's followup -> blocked
+        p2 = pkt('q2.json', '2026-12-20 字节 二面', '布隆过滤器误判了怎么处理？', {
+            'title': '布隆过滤器误判了怎么处理？', 'section': '八股', 'topic': 'Redis',
+            'answer': '增大位图容量并兜底查库。', 'review': rev('new', ['BG-001']),
+        })
+        err2 = self.run_tool('import', p2, '--dry-run', success=False).stderr
+        self.assertIn('BG-001', err2)
+        self.assertIn('追问', err2)
+
+        # 3a. merge_followups skips synonym-duplicate & title-repeating followup, keeps genuine new one
+        p3 = pkt('q3.json', '2026-12-20 字节 三面', 'Redis 缓存穿透怎么解决？布隆过滤器误判如何处理？布隆过滤器怎么删除元素？', {
+            'id': 'BG-001', 'merge_followups': True,
+            'followups': [
+                {'q': 'Redis 缓存穿透如何解决？', 'a': '复述主干应跳过。'},
+                {'q': '布隆过滤器误判了如何处理？', 'a': '同义重复应跳过。'},
+                {'q': '布隆过滤器不支持删除元素怎么处理？', 'a': '使用 Counting Bloom Filter 或定时重建。'},
+            ],
+            'review': rev('match', ['BG-001']),
+        })
+        out3 = self.run_tool('import', p3, '--dry-run').stdout
+        tok3 = [ln.split('preview_token: ')[1].strip() for ln in out3.splitlines() if 'preview_token:' in ln][0]
+        self.run_tool('import', p3, '--preview-token', tok3)
+        self.run_tool('finalize')
+        bank_after = self.read('data/bank.json')
+        bg1 = [q for q in bank_after['questions'] if q['id'] == 'BG-001'][0]
+        self.assertEqual(len(bg1['followups']), 2)
+        self.assertEqual(bg1['followups'][1]['q'], '布隆过滤器不支持删除元素怎么处理？')
+
+        # 3b. Non-merge duplicate followups & followup exact-matching another active card title -> blocked
+        p3b = pkt('q3b.json', '2026-12-21 美团 一面', 'Redis 持久化机制怎么选？', {
+            'title': 'Redis 持久化机制怎么选？', 'section': '八股', 'topic': 'Redis',
+            'answer': 'RDB 适合快速恢复，AOF 丢数据少，生产常混合持久化。',
+            'followups': [
+                {'q': 'AOF 重写期间新写入怎么处理？', 'a': '通过重写缓冲区追加。'},
+                {'q': 'AOF 重写期间新写入如何解决？', 'a': '同义重复。'},
+            ],
+            'review': rev('new', []),
+        })
+        self.assertIn('高度重复', self.run_tool('import', p3b, '--dry-run', success=False).stderr)
+
+        p3c = pkt('q3c.json', '2026-12-21 美团 二面', 'Redis 持久化与击穿雪崩', {
+            'title': 'Redis 持久化机制怎么选？', 'section': '八股', 'topic': 'Redis',
+            'answer': 'RDB 与 AOF 混合持久化。',
+            'followups': [{'q': '缓存击穿和雪崩有何区别？', 'a': '与 BG-002 重复。'}],
+            'review': rev('new', []),
+        })
+        self.assertIn('BG-002', self.run_tool('import', p3c, '--dry-run', success=False).stderr)
+
+        # 3d. Cross-question followup paraphrasing another active card title or followup -> blocked
+        p3d = pkt('q3d.json', '2026-12-21 美团 三面', 'Redis 持久化与缓存击穿雪崩差异', {
+            'title': 'Redis 持久化机制怎么选？', 'section': '八股', 'topic': 'Redis',
+            'answer': 'RDB 与 AOF 混合持久化。',
+            'followups': [{'q': '缓存击穿和缓存雪崩有什么区别？', 'a': '与 BG-002 主干高度重合。'}],
+            'review': rev('new', []),
+        })
+        self.assertIn('BG-002', self.run_tool('import', p3d, '--dry-run', success=False).stderr)
+
+        p3e = pkt('q3e.json', '2026-12-21 美团 四面', '缓存击穿雪崩与布隆过滤器误判', {
+            'id': 'BG-002', 'merge_followups': True,
+            'followups': [{'q': '布隆过滤器误判了如何处理？', 'a': '与 BG-001 追问高度重合。'}],
+            'review': rev('match', ['BG-002']),
+        })
+        err3e = self.run_tool('import', p3e, '--dry-run', success=False).stderr
+        self.assertIn('BG-001', err3e)
+        self.assertIn('追问', err3e)
+
+        # 4. Cross-question aliases collision -> blocked
+        p4 = pkt('q4.json', '2026-12-21 腾讯 一面', '缓存击穿和雪崩', {
+            'id': 'BG-002', 'aliases': ['Redis 缓存穿透如何解决？'],
+            'review': rev('match', ['BG-002']),
+        })
+        self.assertIn('BG-001', self.run_tool('import', p4, '--dry-run', success=False).stderr)
+
+        # 5. Deprecated card blocked with active redirect; active+deprecated shared alias resolves cleanly to active BG-001
+        p5a = pkt('q5a.json', '2026-12-21 阿里 一面', '废弃旧题原问法', {
+            'id': 'BG-003', 'review': rev('match', ['BG-003']),
+        })
+        err5a = self.run_tool('import', p5a, '--dry-run', success=False).stderr
+        self.assertIn('BG-003 已废弃', err5a)
+        self.assertIn('BG-001', err5a)
+
+        p5b = pkt('q5b.json', '2026-12-21 阿里 二面', '废弃旧题原问法', {
+            'title': '废弃旧题原问法', 'section': '八股', 'topic': 'Redis',
+            'answer': '答案', 'review': rev('new', []),
+        })
+        self.assertIn('BG-001', self.run_tool('import', p5b, '--dry-run', success=False).stderr)
+
+        p5c = pkt('q5c.json', '2026-12-21 阿里 三面', '共享别名测试题干', {
+            'title': '共享别名测试题干', 'review': rev('match', ['BG-001']),
+        })
+        self.run_tool('import', p5c, '--dry-run')
+
+        # 6. --allow-similar overrides similarity gate
+        self.run_tool('import', p2, '--dry-run', '--allow-similar')
+
 
 class SkillInstallTests(unittest.TestCase):
     def test_install_backs_up_workflow_preserves_personal_data_and_is_idempotent(self):
@@ -664,7 +988,7 @@ class SkillInstallTests(unittest.TestCase):
 
             packet = {
                 "workflow_version": 2,
-                "source": {"name": "2026-12-05 示例一面", "raw_text": "实习期间怎么降低召回延迟的？"},
+                "source": {"name": "2026-12-05 示例一面", "company": "示例公司", "raw_text": "实习期间怎么降低召回延迟的？"},
                 "coverage": [{"text": "实习期间怎么降低召回延迟的？", "question_indexes": [0]}],
                 "questions": [{
                     "title": "实习期间如何降低召回链路延迟？",

@@ -29,15 +29,42 @@ struct SyncM0LibraryFieldAuditTests {
         try assertClassified(InterviewResumesRegistry(schemaVersion: 1, resumes: [res]), entity: "ResumesRegistry", rules: rules)
         try assertClassified(res, entity: "Resume", rules: rules)
 
-        let jd = InterviewJobDescription(id: "jd1", company: "c", role: "r", content: "x", createdAt: "2026-12-14T00:00:00Z", updatedAt: "2026-12-14T00:00:00Z")
+        let jd = InterviewJobDescription(
+            id: "jd1", company: "小米", role: "后端开发实习生", content: "x",
+            sheetId: "sheet-summer", department: "手机部", jobType: "summer_intern",
+            location: "北京", status: "interview_1", appliedDate: "2026-12-14",
+            nextInterviewDate: "2026-12-20 14:00", channel: "官网",
+            url: "https://jobs.mi.com", notes: "内推", customFields: ["cf-1": "高"],
+            createdAt: "2026-12-14T00:00:00Z", updatedAt: "2026-12-14T00:00:00Z"
+        )
         try assertClassified(jd, entity: "JobDescription", rules: rules)
+
+        let opt = JobBoardOption(id: "applied", label: "已投递", color: "blue", stage: "applied")
+        let sheet = JobBoardSheet(id: "sheet-summer", name: "暑期实习", color: "blue", defaultJobType: "summer_intern", defaults: ["status": "applied"])
+        let field = JobBoardField(id: "cf-1", name: "优先级", kind: "select", sheetId: "sheet-summer", defaultValue: "高", options: [opt])
+        let tl = JobApplicationTimelineEntry(id: "tl-1", date: "2026-12-11", label: "初筛", statusId: "applied", outcome: "pass", note: "简历通过")
+        let rec = JobApplicationRecord(
+            id: "app-1", sheetId: "sheet-summer", company: "小米", department: "手机部",
+            role: "后端开发实习生", location: "北京", status: "interview_1",
+            appliedDate: "2026-12-14", nextInterviewDate: "2026-12-20 14:00",
+            channel: "Boss直聘", url: "https://jobs.mi.com", notes: "内推",
+            jdId: "jd1", customFields: ["cf-1": "高"], timeline: [tl],
+            createdAt: "2026-12-14T00:00:00Z", updatedAt: "2026-12-14T00:00:00Z"
+        )
+        let board = JobBoardSchema(schemaVersion: 1, sheets: [sheet], statusOptions: [opt], channelOptions: [opt], locationOptions: [opt], jobTypeOptions: [opt], customFields: [field], records: [rec], columnLabels: ["location": "Base"], hiddenColumns: ["notes"], columnWidths: ["company": 200], columnOrder: ["status", "location"], rowDensity: "tall", sortKey: "appliedDate", sortAscending: false, updatedAt: "2026-12-14T00:00:00Z")
+        try assertClassified(opt, entity: "JobBoardOption", rules: rules)
+        try assertClassified(sheet, entity: "JobBoardSheet", rules: rules)
+        try assertClassified(field, entity: "JobBoardField", rules: rules)
+        try assertClassified(tl, entity: "JobApplicationTimelineEntry", rules: rules)
+        try assertClassified(rec, entity: "JobApplication", rules: rules)
+        try assertClassified(board, entity: "JobBoard", rules: rules)
 
         let turn = FreeAIInterviewTurn(id: "t1", role: "user", content: "hi", createdAt: "2026-12-14T00:00:00Z")
         let fupAns = FreeAIInterviewFollowUpAnswer(question: "f", answer: "fa")
         let qRev = FreeAIInterviewQuestionReview(id: "q1", title: "t", topic: "Redis", score: 80, askedQuestion: "q", followUps: ["f"], followUpAnswers: [fupAns], coveredPoints: ["c"], answerSummary: "a", feedback: "fb", missed: ["m"], referenceAnswer: "r", improved: "i", mastered: false)
         let weak = FreeAIInterviewWeakNote(id: "w1", question: "q", keyPoints: "k")
         let sum = FreeAIInterviewResultSummary(overallScore: 80, jdMatchScore: 85, hireRecommendation: "ok", summary: "s", jdMatchedHighlights: ["h"], jdGapItems: ["g"], questions: [qRev], weakNotes: [weak])
-        let free = FreeAIInterviewSession(id: "f1", createdAt: "2026-12-14T00:00:00Z", finishedAt: "2026-12-14T01:00:00Z", role: "BE", roundTitle: "一面", questionCount: 1, topicsSummary: "Redis", resumeTitle: "R", profileID: "p1", providerName: "OpenAI", modelName: "m", systemPrompt: "sp", messages: [turn], active: false, companyName: "C", jobDescriptionID: "jd1", jobDescription: "jd", resultSummary: sum, source: .inApp)
+        let free = FreeAIInterviewSession(id: "f1", createdAt: "2026-12-14T00:00:00Z", finishedAt: "2026-12-14T01:00:00Z", role: "BE", roundTitle: "一面", questionCount: 1, topicsSummary: "Redis", resumeTitle: "R", profileID: "p1", providerName: "OpenAI", modelName: "m", systemPrompt: "sp", messages: [turn], active: false, companyName: "C", jobDescriptionID: "jd1", jobDescription: "jd", resultSummary: sum, source: .inApp, previousSessionID: "f0")
         try assertClassified(turn, entity: "FreeTurn", rules: rules)
         try assertClassified(fupAns, entity: "FreeFollowUpAnswer", rules: rules)
         try assertClassified(qRev, entity: "FreeQuestionReview", rules: rules)
@@ -49,13 +76,17 @@ struct SyncM0LibraryFieldAuditTests {
         try assertClassified(prof, entity: "AIProfile", rules: rules)
         try assertClassified(InterviewAISettings(endpoint: "e", model: "m", apiProtocol: .chatCompletions, useFullURL: false), entity: "InterviewAISettings", rules: rules)
         try assertClassified(UnifiedBackupPreferences(appearance: "dark", aiProfiles: [prof], activeAIProfileID: "p1"), entity: "BackupPreferences", rules: rules)
-        try assertClassified(ExternalInterviewDraftContext(companyName: "c", role: "r", round: "1", questionCount: 5, topicsSummary: "t", resumeTitle: "rt", jobDescriptionID: "j1", jobDescription: "jd", copiedAt: "2026-12-14T00:00:00Z"), entity: "ExternalInterviewDraftContext", rules: rules)
+        try assertClassified(ExternalInterviewDraftContext(companyName: "c", role: "r", round: "1", questionCount: 5, topicsSummary: "t", resumeTitle: "rt", jobDescriptionID: "j1", jobDescription: "jd", copiedAt: "2026-12-14T00:00:00Z", previousSessionID: "f0"), entity: "ExternalInterviewDraftContext", rules: rules)
 
         let jdMatch = InterviewJDQuestionMatch(score: 95, requirement: "Redis", reason: "高相关")
         try assertClassified(jdMatch, entity: "JDQuestionMatch", rules: rules)
         let memAllowed = try #require(rules["InterviewMemorization"], "Missing entity InterviewMemorization")
         for key in ["record_version", "memorization_id", "day", "created_at", "source_mode", "title", "role", "jd_id", "jd_title", "jd_summary", "jd_requirements", "jd_gaps", "jd_matches", "projects", "experiences", "sections", "total", "max_total", "candidate_count", "review_limit", "fresh", "ratio", "plan_id", "reviews", "questions"] {
             #expect(memAllowed[key] != nil, "Unclassified InterviewMemorization.\(key) — add to field_manifest.json")
+        }
+        let piAllowed = try #require(rules["PersonalInterview"], "Missing entity PersonalInterview")
+        for key in ["id", "source_name", "company", "role", "round", "date", "result", "jd_id", "previous_interview_id", "project_ids", "experience_ids", "project_review_status", "notes", "raw_text", "created_at", "items"] {
+            #expect(piAllowed[key] != nil, "Unclassified PersonalInterview.\(key) — add to field_manifest.json")
         }
     }
 }

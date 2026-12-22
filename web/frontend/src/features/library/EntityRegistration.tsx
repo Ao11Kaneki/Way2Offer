@@ -55,7 +55,7 @@ function RegistrationDocuments({
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-[12px] text-dq-secondary">
-          {kind === 'project' ? '项目学习文档' : '已有实习/正职文档'}（可选，Markdown）
+          {kind === 'project' ? '项目学习文档' : '已有实习/正职文档'}
         </span>
         {!fixedMode && (
           <DQSegmented
@@ -238,13 +238,13 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
         placeholder="例如：OrderFlow / 个人微服务项目"
       />
       <TextField
-        label="题号前缀（大写字母/数字，如 OF、MP）"
+        label="题号前缀"
         value={prefix}
         change={setPrefix}
         placeholder="例如：OF"
       />
       <TextField
-        label="源码目录（可选）"
+        label="源码目录"
         value={sourceRoot}
         change={setSourceRoot}
         placeholder="服务端源码目录绝对路径"
@@ -286,7 +286,7 @@ export function NewExperienceModal({ onClose }: { onClose: () => void }) {
       create={() => libraryApi.createExperience({ ...form, kind, confidentiality })}
     >
       <div>
-        <FieldLabel>经历类型（必填）</FieldLabel>
+        <FieldLabel>经历类型</FieldLabel>
         <DQSegmented
           fill
           value={kind}
@@ -298,16 +298,16 @@ export function NewExperienceModal({ onClose }: { onClose: () => void }) {
         />
       </div>
       <div className="grid gap-2.5 sm:grid-cols-[1fr_150px]">
-        {field('name', '经历名称（建议脱敏展示名）', '例如：XX科技-搜索推荐实习')}
-        {field('prefix', '题号前缀（大写字母/数字）', '例如：SX1 / WK')}
+        {field('name', '经历名称', '例如：XX科技-搜索推荐实习')}
+        {field('prefix', '题号前缀', '例如：SX1 / WK')}
       </div>
       <div className="grid gap-2.5 sm:grid-cols-2">
-        {field('company', '公司 / 组织（选填）')}
-        {field('team', '部门 / 团队（选填）')}
+        {field('company', '公司 / 组织')}
+        {field('team', '部门 / 团队')}
       </div>
       <div className="grid gap-2.5 sm:grid-cols-[1fr_180px]">
-        {field('role', '岗位角色（选填）')}
-        {field('period', '起止时间（选填）')}
+        {field('role', '岗位角色')}
+        {field('period', '起止时间')}
       </div>
       <div>
         <FieldLabel>脱敏等级</FieldLabel>
@@ -324,7 +324,7 @@ export function NewExperienceModal({ onClose }: { onClose: () => void }) {
       </div>
       <div className="flex items-end gap-2">
         <div className="min-w-0 flex-1">
-          {field('workspaceRoot', '素材工作区目录（可选）', '服务端工作区目录绝对路径')}
+          {field('workspaceRoot', '素材工作区目录', '服务端工作区目录绝对路径')}
         </div>
         <DQButton
           disabled={initializing || !form.workspaceRoot.trim()}
@@ -344,8 +344,8 @@ export function NewExperienceModal({ onClose }: { onClose: () => void }) {
           {initializing ? '正在初始化…' : '初始化目录'}
         </DQButton>
       </div>
-      {field('ownership', '个人职责（选填）')}
-      {field('techStack', '核心技术栈（选填，逗号分隔）', '如：Go, Redis, Kafka, ClickHouse')}
+      {field('ownership', '个人职责')}
+      {field('techStack', '核心技术栈', '如：Go, Redis, Kafka, ClickHouse')}
     </Registration>
   )
 }

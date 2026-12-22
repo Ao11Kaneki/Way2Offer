@@ -1,7 +1,7 @@
 import { copyText } from './interviewExport'
 import { InterviewSetupModal } from './InterviewSetupModal'
 import { useEffect, useMemo, useState } from 'react'
-import { Check, Copy, Download, FileText, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
+import { Check, ChevronRight, Copy, Download, FileText, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
 import {
   DQButton,
   DQCard,
@@ -14,7 +14,18 @@ import {
   FieldLabel,
 } from '@/components/dq'
 import { interviewApi } from '@/lib/interviewApi'
-import { jdDisplayTitle, type JobDescription, type ParsedReceipt } from '@/lib/interviewTypes'
+import {
+  buildCompanyHintsText,
+  extractAskedTitles,
+  jdDisplayTitle,
+  nextRoundKey,
+  previousFreeSessionChain,
+  recommendedTopicsForRound,
+  type FreeSession,
+  type JobDescription,
+  type ParsedReceipt,
+} from '@/lib/interviewTypes'
+import { personalInterviewDate, personalInterviewTitle, type PersonalInterview } from '@/lib/libraryTypes'
 import { useAppStore } from '@/stores/useAppStore'
 import { useInterviewStore } from '@/stores/useInterviewStore'
 import { useLibraryStore } from '@/stores/useLibraryStore'
@@ -36,7 +47,11 @@ export function InterviewModals() {
       )}
       {modal.kind === 'jds' && <JobDescriptionsModal onClose={() => setModal(null)} />}
       {modal.kind === 'freeSetup' && (
-        <FreeAndExternalSetupModal preselectedJdId={modal.preselectedJdId} onClose={() => setModal(null)} />
+        <FreeAndExternalSetupModal
+          preselectedJdId={modal.preselectedJdId}
+          previousSessionId={modal.previousSessionId}
+          onClose={() => setModal(null)}
+        />
       )}
       {modal.kind === 'importReceipt' && <ExternalReceiptImportModal onClose={() => setModal(null)} />}
     </>
@@ -48,10 +63,15 @@ function JobDescriptionsModal({ onClose }: { onClose: () => void }) {
   const run = useInterviewStore((s) => s.run)
   const setModal = useInterviewStore((s) => s.setModal)
   const openHistoryItem = useInterviewStore((s) => s.openHistoryItem)
+  const libSnapshot = useLibraryStore((s) => s.snapshot)
+  const setLibScope = useLibraryStore((s) => s.setScope)
+  const setSelectedPersonalInterviewId = useLibraryStore((s) => s.setSelectedPersonalInterviewId)
+  const setRoute = useAppStore((s) => s.setRoute)
   const showToast = useAppStore((s) => s.showToast)
 
   const jds = overview?.jobDescriptions ?? []
   const freeSessions = overview?.freeSessions ?? []
+  const personalInterviews = libSnapshot?.bank.personal_interviews ?? []
 
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(jds[0]?.id ?? null)
@@ -77,6 +97,39 @@ function JobDescriptionsModal({ onClose }: { onClose: () => void }) {
     freeSessions.filter(
       (s) => s.jobDescriptionID === jd.id || (jd.company && s.companyName === jd.company && s.role === jd.role),
     )
+
+  const linkedPersonalInterviews = (jd: JobDescription) =>
+    personalInterviews
+      .filter((pi) => pi.jd_id && pi.jd_id === jd.id)
+      .sort((a, b) => {
+        const ka = `${personalInterviewDate(a) || '0000-00-00'}|${a.created_at ?? ''}|${a.id}`
+        const kb = `${personalInterviewDate(b) || '0000-00-00'}|${b.created_at ?? ''}|${b.id}`
+        return kb.localeCompare(ka)
+      })
+
+  const formatPersonalSummary = (pi: PersonalInterview, jd: JobDescription) => {
+    const parts: string[] = []
+    if (pi.company && pi.company !== jd.company) parts.push(pi.company)
+    if (pi.round) parts.push(pi.round)
+    parts.push(`${(pi.items ?? []).length} 题`)
+    if (pi.result) parts.push(pi.result)
+    return parts.length > 0 ? parts.join(' · ') : personalInterviewTitle(pi)
+  }
+
+  const formatFreeSummary = (s: FreeSession) => {
+    if (s.active) {
+      const userTurns = (s.messages ?? []).filter((m) => m.role === 'user').length
+      return `进行中 · ${userTurns} 轮对话`
+    }
+    const parts: string[] = []
+    const qCount = s.resultSummary?.questions?.length || s.questionCount || 0
+    if (qCount > 0) parts.push(`${qCount} 题`)
+    if (s.resultSummary?.overallScore != null) parts.push(`${s.resultSummary.overallScore}分`)
+    if (s.resultSummary?.jdMatchScore != null) parts.push(`匹配 ${s.resultSummary.jdMatchScore}%`)
+    if (s.resultSummary?.hireRecommendation) parts.push(s.resultSummary.hireRecommendation)
+    if (parts.length === 0 && s.roundTitle) parts.push(s.roundTitle)
+    return parts.join(' · ')
+  }
 
   const startNew = () => {
     setCompany('')
@@ -130,7 +183,6 @@ function JobDescriptionsModal({ onClose }: { onClose: () => void }) {
             ) : (
               filtered.map((jd) => {
                 const sel = activeJD?.id === jd.id && editing !== 'new'
-                const count = linkedSessions(jd).length
                 return (
                   <button
                     key={jd.id}
@@ -150,7 +202,6 @@ function JobDescriptionsModal({ onClose }: { onClose: () => void }) {
                       <span>
                         {jd.content.length} 字 · {jd.updatedAt.slice(0, 10)}
                       </span>
-                      {count > 0 && <span>{count} 场面试</span>}
                     </div>
                   </button>
                 )
@@ -168,7 +219,7 @@ function JobDescriptionsModal({ onClose }: { onClose: () => void }) {
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <FieldLabel>目标公司（可选）</FieldLabel>
+                  <FieldLabel>目标公司</FieldLabel>
                   <DQInput
                     value={company}
                     onChange={(e) => setCompany(e.target.value)}
@@ -255,33 +306,79 @@ function JobDescriptionsModal({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
 
-              <div className="max-h-[260px] flex-1 overflow-y-auto rounded-[9px] border border-dq-line bg-dq-canvas p-3 text-[12.5px] leading-relaxed text-dq-ink whitespace-pre-wrap">
-                {activeJD.content}
-              </div>
+              <div className="min-h-0 max-h-[420px] flex-1 space-y-3 overflow-y-auto pr-1">
+                {linkedPersonalInterviews(activeJD).length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[12px] font-semibold text-dq-secondary">
+                      关联个人面试（{linkedPersonalInterviews(activeJD).length} 场）
+                    </div>
+                    <div className="space-y-1.5">
+                      {linkedPersonalInterviews(activeJD).map((pi) => (
+                        <button
+                          key={pi.id}
+                          type="button"
+                          onClick={() => {
+                            onClose()
+                            setLibScope({ kind: 'personalInterviews' })
+                            setSelectedPersonalInterviewId(pi.id)
+                            setRoute({ kind: 'library' })
+                          }}
+                          className="flex w-full items-center gap-2 rounded-[8px] border border-dq-line bg-dq-surface px-3 py-2 text-left transition-colors hover:bg-dq-hover cursor-pointer"
+                        >
+                          <span className="shrink-0 rounded-full bg-dq-soft px-2 py-0.5 text-[10.5px] font-semibold text-dq-accent">
+                            个人面试
+                          </span>
+                          {personalInterviewDate(pi) && (
+                            <span className="dq-tabular shrink-0 text-[11.5px] text-dq-secondary">
+                              {personalInterviewDate(pi)}
+                            </span>
+                          )}
+                          <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-dq-ink">
+                            {formatPersonalSummary(pi, activeJD)}
+                          </span>
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-dq-secondary" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
-              {linkedSessions(activeJD).length > 0 && (
-                <div className="space-y-1.5">
-                  <div className="text-[12px] font-semibold text-dq-secondary">
-                    关联模拟面试（{linkedSessions(activeJD).length} 场）
+                {linkedSessions(activeJD).length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[12px] font-semibold text-dq-secondary">
+                      关联模拟面试（{linkedSessions(activeJD).length} 场）
+                    </div>
+                    <div className="space-y-1.5">
+                      {linkedSessions(activeJD).map((s) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => {
+                            onClose()
+                            openHistoryItem(`free:${s.id}`)
+                          }}
+                          className="flex w-full items-center gap-2 rounded-[8px] border border-dq-line bg-dq-surface px-3 py-2 text-left transition-colors hover:bg-dq-hover cursor-pointer"
+                        >
+                          <span className="shrink-0 rounded-full bg-dq-soft px-2 py-0.5 text-[10.5px] font-semibold text-dq-accent">
+                            {s.source === 'externalReceipt' ? '外部 AI' : '自由 AI'}
+                          </span>
+                          <span className="dq-tabular shrink-0 text-[11.5px] text-dq-secondary">
+                            {s.createdAt.slice(0, 10)}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-dq-ink">
+                            {formatFreeSummary(s)}
+                          </span>
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-dq-secondary" />
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {linkedSessions(activeJD).map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => {
-                          onClose()
-                          openHistoryItem(`free:${s.id}`)
-                        }}
-                        className="rounded-full bg-dq-soft px-2.5 py-1 text-[11.5px] font-medium text-dq-accent hover:bg-dq-accent hover:text-white cursor-pointer"
-                      >
-                        {s.roundTitle} · {s.createdAt.slice(0, 10)}
-                        {s.resultSummary?.overallScore != null ? ` (${s.resultSummary.overallScore}分)` : ''}
-                      </button>
-                    ))}
-                  </div>
+                )}
+
+                <div className="rounded-[9px] border border-dq-line bg-dq-canvas p-3 text-[12.5px] leading-relaxed text-dq-ink whitespace-pre-wrap">
+                  {activeJD.content}
                 </div>
-              )}
+              </div>
             </div>
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 text-[13px] text-dq-secondary">
@@ -296,9 +393,11 @@ function JobDescriptionsModal({ onClose }: { onClose: () => void }) {
 
 function FreeAndExternalSetupModal({
   preselectedJdId,
+  previousSessionId: initialPreviousSessionId,
   onClose,
 }: {
   preselectedJdId?: string
+  previousSessionId?: string
   onClose: () => void
 }) {
   const overview = useInterviewStore((s) => s.overview)
@@ -313,20 +412,41 @@ function FreeAndExternalSetupModal({
   const resumes = snapshot?.resumes ?? []
   const projects = snapshot?.bank.projects ?? []
   const experiences = snapshot?.bank.experiences ?? []
-  const initialJD = preselectedJdId ? jds.find((j) => j.id === preselectedJdId) : undefined
+  const completedFreeSessions = useMemo(
+    () => (overview?.freeSessions ?? []).filter((s) => !s.active),
+    [overview?.freeSessions],
+  )
+  const initialPrev = initialPreviousSessionId
+    ? completedFreeSessions.find((s) => s.id === initialPreviousSessionId)
+    : undefined
+  const initialJD = preselectedJdId
+    ? jds.find((j) => j.id === preselectedJdId)
+    : initialPrev?.jobDescriptionID
+      ? jds.find((j) => j.id === initialPrev.jobDescriptionID)
+      : undefined
+  const initialRound = initialPrev ? nextRoundKey(initialPrev.roundTitle) : 'firstRound'
 
-  const [company, setCompany] = useState(initialJD?.company ?? '')
-  const [role, setRole] = useState(initialJD?.role ?? String(overview?.config.default_role || '后端工程师'))
-  const [round, setRound] = useState('firstRound')
-  const [topics, setTopics] = useState<string[]>(['project', 'fundamentals'])
+  const [selectedPreviousId, setSelectedPreviousId] = useState(initialPrev?.id ?? '')
+  const [useCompanyHints, setUseCompanyHints] = useState(true)
+  const [company, setCompany] = useState(initialPrev?.companyName ?? initialJD?.company ?? '')
+  const [role, setRole] = useState(initialPrev?.role ?? initialJD?.role ?? String(overview?.config.default_role || '后端工程师'))
+  const [round, setRound] = useState<string>(initialRound)
+  const [topics, setTopics] = useState<string[]>(
+    initialPrev ? recommendedTopicsForRound(initialRound) : ['project', 'fundamentals'],
+  )
   const [qCount, setQCount] = useState(8)
   const [followupDepth, setFollowupDepth] = useState('standard')
   const [feedbackMode, setFeedbackMode] = useState('endSummary')
   const [pressureVerify, setPressureVerify] = useState(false)
   const readable = resumes.filter((r) => ['md', 'markdown', 'txt'].includes(r.file_extension.toLowerCase()))
-  const [resumeId, setResumeId] = useState(readable[0]?.id ?? '')
-  const [jdId, setJdId] = useState(initialJD?.id ?? '')
-  const [jdText, setJdText] = useState(initialJD?.content ?? '')
+  const matchedPrevResume = initialPrev?.resumeTitle
+    ? readable.find((r) => r.title === initialPrev.resumeTitle)
+    : undefined
+  const [resumeId, setResumeId] = useState(matchedPrevResume?.id ?? readable[0]?.id ?? '')
+  const [jdId, setJdId] = useState(
+    initialJD?.id ?? (initialPrev?.jobDescription?.trim() ? 'manual' : ''),
+  )
+  const [jdText, setJdText] = useState(initialJD?.content ?? initialPrev?.jobDescription ?? '')
   const [projectIds, setProjectIds] = useState<string[]>(projects.map((p) => p.id))
   const [experienceIds, setExperienceIds] = useState<string[]>(experiences.map((e) => e.id))
 
@@ -342,6 +462,47 @@ function FreeAndExternalSetupModal({
   const [starting, setStarting] = useState(false)
   const [promptError, setPromptError] = useState('')
   const [resumeSource, setResumeSource] = useState<'inApp' | 'manualUpload'>('inApp')
+
+  const prevChain = useMemo(
+    () => (selectedPreviousId ? previousFreeSessionChain(completedFreeSessions, selectedPreviousId, 2) : []),
+    [completedFreeSessions, selectedPreviousId],
+  )
+  const companyHints = useMemo(
+    () =>
+      buildCompanyHintsText(
+        company,
+        snapshot?.bank.questions ?? [],
+        snapshot?.bank.personal_interviews ?? [],
+        extractAskedTitles(prevChain),
+      ),
+    [company, snapshot?.bank.questions, snapshot?.bank.personal_interviews, prevChain],
+  )
+
+  const applyPreviousSession = (id: string) => {
+    setSelectedPreviousId(id)
+    const prev = completedFreeSessions.find((s) => s.id === id)
+    if (!prev) return
+    if (prev.companyName?.trim()) setCompany(prev.companyName.trim())
+    if (prev.role?.trim()) setRole(prev.role.trim())
+    const next = nextRoundKey(prev.roundTitle)
+    setRound(next)
+    setTopics(recommendedTopicsForRound(next))
+    const foundJd = prev.jobDescriptionID ? jds.find((j) => j.id === prev.jobDescriptionID) : undefined
+    if (foundJd) {
+      setJdId(foundJd.id)
+      setJdText(foundJd.content)
+    } else if (prev.jobDescription?.trim()) {
+      setJdId('manual')
+      setJdText(prev.jobDescription)
+    }
+    if (prev.resumeTitle) {
+      const matched = readable.find((r) => r.title === prev.resumeTitle)
+      if (matched) {
+        setResumeId(matched.id)
+        setResumeSource('inApp')
+      }
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -362,6 +523,8 @@ function FreeAndExternalSetupModal({
           jobDescription: jdText,
           projectIds,
           experienceIds,
+          previousSessionId: selectedPreviousId || undefined,
+          companyHintsContext: useCompanyHints ? companyHints.text : undefined,
         })
         .then((res) => {
           if (!cancelled) {
@@ -395,6 +558,9 @@ function FreeAndExternalSetupModal({
     projectIds,
     experienceIds,
     resumeSource,
+    selectedPreviousId,
+    useCompanyHints,
+    companyHints.text,
   ])
 
   const toggle = (list: string[], id: string, setter: (v: string[]) => void) =>
@@ -437,6 +603,8 @@ function FreeAndExternalSetupModal({
           jobDescription: jdText,
           projectIds,
           experienceIds,
+          previousSessionId: selectedPreviousId || undefined,
+          companyHintsContext: useCompanyHints ? companyHints.text : undefined,
         }),
       '自由 AI 面试已开启',
     )
@@ -495,7 +663,7 @@ function FreeAndExternalSetupModal({
                 className="cursor-pointer text-dq-accent"
                 onClick={() => {
                   onClose()
-                  useAppStore.getState().setRoute({ kind: 'settings' })
+                  useAppStore.getState().setRoute({ kind: 'settings', section: 'interview' })
                 }}
               >
                 管理模型配置…
@@ -538,10 +706,38 @@ function FreeAndExternalSetupModal({
             </div>
             {testMessage && <div className="break-words text-[11px] text-dq-secondary">{testMessage}</div>}
           </DQCard>
+          {completedFreeSessions.length > 0 && (
+            <DQCard radius={10} className="space-y-1.5 p-3">
+              <div className="flex items-center justify-between">
+                <FieldLabel>衔接上一轮面评</FieldLabel>
+                {prevChain.length > 0 && (
+                  <span className="text-[11px] font-semibold text-dq-accent">已载入前 {prevChain.length} 轮</span>
+                )}
+              </div>
+              <select
+                value={selectedPreviousId}
+                onChange={(e) => applyPreviousSession(e.target.value)}
+                className="w-full rounded-[8px] border border-dq-line bg-dq-canvas px-2.5 py-1.5 text-[12px] text-dq-ink outline-none"
+              >
+                <option value="">不衔接（新开一轮）</option>
+                {completedFreeSessions.slice(0, 20).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {(s.companyName ? `${s.companyName} · ` : '') + s.role} · {s.roundTitle}
+                    {s.resultSummary?.overallScore != null ? ` · ${s.resultSummary.overallScore}分` : ''}
+                  </option>
+                ))}
+              </select>
+              {prevChain.length > 0 && (
+                <div className="text-[11px] text-dq-secondary">
+                  自动带入前序面评交接单：已通过考点不原题重复，薄弱点换场景复核。
+                </div>
+              )}
+            </DQCard>
+          )}
           <DQCard radius={10} className="space-y-2.5 p-3">
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <FieldLabel>目标公司（可选）</FieldLabel>
+                <FieldLabel>目标公司</FieldLabel>
                 <DQInput value={company} onChange={(e) => setCompany(e.target.value)} placeholder="字节跳动" />
               </div>
               <div>
@@ -550,10 +746,33 @@ function FreeAndExternalSetupModal({
               </div>
             </div>
 
+            {companyHints.questionCount > 0 && (
+              <label className="flex items-start gap-2 rounded-[8px] bg-dq-canvas px-2.5 py-2 text-[12px] cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 size-3.5 accent-dq-accent"
+                  checked={useCompanyHints}
+                  onChange={(e) => setUseCompanyHints(e.target.checked)}
+                />
+                <span className="min-w-0 flex-1 leading-snug">
+                  <span className="font-medium text-dq-ink">参考「{companyHints.displayName}」题单高频考点</span>
+                  <span className="block text-[11px] text-dq-secondary">
+                    {companyHints.includedCount > 0
+                      ? `命中 ${companyHints.sourceCount} 场面经 · ${companyHints.questionCount} 题，精选 Top ${companyHints.includedCount} 考点（已避开前序已问）`
+                      : `命中 ${companyHints.sourceCount} 场面经 · ${companyHints.questionCount} 题（当前均与前序已问重合）`}
+                  </span>
+                </span>
+              </label>
+            )}
+
             <div>
               <div className="flex items-center justify-between">
-                <FieldLabel>岗位 JD（可选）</FieldLabel>
-                <button type="button" className="text-[11px] text-dq-accent cursor-pointer" onClick={() => setJdManagerOpen(true)}>
+                <FieldLabel>岗位 JD</FieldLabel>
+                <button
+                  type="button"
+                  className="text-[11px] text-dq-accent cursor-pointer"
+                  onClick={() => setJdManagerOpen(true)}
+                >
                   管理 JD…
                 </button>
               </div>
@@ -577,7 +796,7 @@ function FreeAndExternalSetupModal({
                 <option value="manual">手动粘贴…</option>
                 {jds.map((j) => (
                   <option key={j.id} value={j.id}>
-                    {jdDisplayTitle(j)}
+                    {jdDisplayTitle(j)}{j.content?.trim() ? '' : '（未填 JD）'}
                   </option>
                 ))}
               </select>
@@ -602,6 +821,7 @@ function FreeAndExternalSetupModal({
                 options={[
                   { value: 'firstRound', title: '技术一面' },
                   { value: 'secondRound', title: '技术二面' },
+                  { value: 'thirdRound', title: '技术三面' },
                   { value: 'pressure', title: '压力深挖' },
                   { value: 'coaching', title: '温和引导' },
                 ]}
@@ -641,7 +861,7 @@ function FreeAndExternalSetupModal({
             </div>
 
             <div>
-              <FieldLabel>面试内容（至少 1 项）</FieldLabel>
+              <FieldLabel>面试内容</FieldLabel>
               <div className="grid grid-cols-2 gap-1.5">
                 {[
                   ['project', '项目深挖'],
@@ -893,7 +1113,7 @@ function ExternalReceiptImportModal({ onClose }: { onClose: () => void }) {
             </div>
           </div>
           <div>
-            <FieldLabel>公司（自动从回执识别或手填）</FieldLabel>
+            <FieldLabel>公司</FieldLabel>
             <DQInput value={company} onChange={(e) => setCompany(e.target.value)} placeholder="如：字节跳动" />
           </div>
           <div>

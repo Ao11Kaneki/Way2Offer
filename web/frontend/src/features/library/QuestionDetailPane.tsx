@@ -6,6 +6,7 @@ import {
   Maximize2,
   Minimize2,
   Pencil,
+  Pin,
   Trash2,
 } from 'lucide-react'
 import { DQButton, DQCard, DQIconButton } from '@/components/dq'
@@ -24,10 +25,11 @@ import { MarkdownRenderer } from './MarkdownRenderer'
 interface QuestionDetailPaneProps {
   question: BankQuestion
   position?: { index: number; total: number } | null
+  companySources?: { name: string; sources: string[] } | null
   onCollapse: () => void
 }
 
-export function QuestionDetailPane({ question, position, onCollapse }: QuestionDetailPaneProps) {
+export function QuestionDetailPane({ question, position, companySources, onCollapse }: QuestionDetailPaneProps) {
   const snapshot = useLibraryStore((s) => s.snapshot)
   const editMode = useLibraryStore((s) => s.editMode)
   const focusDetail = useLibraryStore((s) => s.focusDetail)
@@ -48,6 +50,7 @@ export function QuestionDetailPane({ question, position, onCollapse }: QuestionD
   if (!snapshot) return null
   const memoSet = new Set(snapshot.bank.memorization_bank_ids ?? [])
   const isBookmarked = memoSet.has(question.id)
+  const isPinned = (snapshot.bank.pinned_question_ids ?? []).includes(question.id)
   const isAlgo = question.section === '算法'
   const lcUrl = questionLeetCodeURL(question)
   const did = questionDisplayID(question)
@@ -81,6 +84,19 @@ export function QuestionDetailPane({ question, position, onCollapse }: QuestionD
             }
           >
             {isBookmarked ? '已在背诵库' : '加入背诵'}
+          </DQButton>
+
+          <DQButton
+            prominent={isPinned}
+            icon={<Pin className={`h-3.5 w-3.5 ${isPinned ? 'fill-current' : ''}`} />}
+            onClick={() =>
+              void run(
+                () => libraryApi.togglePinned(question.id, !isPinned),
+                isPinned ? '已取消置顶' : '已置顶题目',
+              )
+            }
+          >
+            {isPinned ? '取消置顶' : '置顶'}
           </DQButton>
 
           {isAlgo && lcUrl && (
@@ -205,6 +221,13 @@ export function QuestionDetailPane({ question, position, onCollapse }: QuestionD
             </div>
           )}
 
+          {companySources && companySources.sources.length > 0 && (
+            <div className="rounded-[8px] bg-[color-mix(in_srgb,var(--dq-soft)_65%,transparent)] px-2.5 py-1.5 text-[11.5px] font-medium text-dq-secondary">
+              {companySources.name} 面经来源（{companySources.sources.length} 场）：
+              {companySources.sources.join('、')}
+            </div>
+          )}
+
           <div className="h-px bg-dq-line" />
 
           {/* Main Body */}
@@ -227,6 +250,7 @@ export function QuestionDetailPane({ question, position, onCollapse }: QuestionD
               {question.answer?.trim() ? (
                 <MarkdownRenderer
                   markdown={question.answer}
+                  className="w2o-question-md"
                   knownQuestionIDs={knownIDs}
                   onOpenQuestion={openQuestionByDisplayID}
                 />

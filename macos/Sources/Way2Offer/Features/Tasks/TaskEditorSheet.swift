@@ -279,6 +279,7 @@ private struct TaskWorkConversionPrompt: View {
                         }
                     }
                 }
+                .padding(4)
             }.frame(maxHeight: 200).fixedSize(horizontal: false, vertical: true)
             if choices.contains(where: { !$0.discarded && !$0.amount.isEmpty && $0.input == nil }) {
                 FieldError(message: store.text("请输入 0 ~ 1000000 的整数", "Enter a whole number from 0 to 1,000,000"))

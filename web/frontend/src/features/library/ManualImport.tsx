@@ -255,7 +255,7 @@ export function ManualImport({
             </div>
 
             <div>
-              <FieldLabel>文档标题（留空默认取文件名）</FieldLabel>
+              <FieldLabel>文档标题</FieldLabel>
               <DQInput
                 value={docTitle}
                 onChange={(e) => setDocTitle(e.target.value)}
@@ -267,7 +267,7 @@ export function ManualImport({
               <div className="rounded-[10px] border border-dashed border-dq-line bg-dq-canvas p-3.5 space-y-2">
                 <div className="flex items-center gap-2 font-medium text-dq-ink">
                   <FileText className="h-4 w-4 text-dq-accent" />
-                  <span>Markdown 主文档（必选）</span>
+                  <span>Markdown 主文档</span>
                 </div>
                 <DQButton onClick={() => mdInputRef.current?.click()}>
                   {mdFile ? `已选：${mdFile.name}` : '选择 .md 文件…'}
@@ -284,7 +284,7 @@ export function ManualImport({
               <div className="rounded-[10px] border border-dashed border-dq-line bg-dq-canvas p-3.5 space-y-2">
                 <div className="flex items-center gap-2 font-medium text-dq-ink">
                   <ImagePlus className="h-4 w-4 text-dq-accent" />
-                  <span>配套配图 / SVG（可多选）</span>
+                  <span>配套配图 / SVG</span>
                 </div>
                 <DQButton onClick={() => assetsInputRef.current?.click()}>
                   {assetFiles.length > 0 ? `已选 ${assetFiles.length} 个配图` : '选择图片 / SVG…'}

@@ -104,6 +104,7 @@ struct ContentView: View {
         .environmentObject(interview)
         .environmentObject(noteStore)
         .environmentObject(noteWindows)
+        .environment(\.interviewLibraryRoot, interview.root)
         .foregroundStyle(DQStyle.ink)
         // Window-level toast: pinned to the top of the window so pages with
         // scrollable content (settings) never carry the notice along while scrolling.

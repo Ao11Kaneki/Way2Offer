@@ -14,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { BrandIcon, DQIconButton, DQ_SPRING, ProgressBar } from '@/components/dq'
+import { SortableItem, SortableList } from '@/components/dq/SortableList'
 import { quotaApi } from '@/lib/quotaApi'
 import { routeKey, useAppStore, useT, type Route } from '@/stores/useAppStore'
 import { useQuickNotesStore } from '@/stores/useQuickNotesStore'
@@ -93,40 +94,48 @@ export function Sidebar() {
 
       <div className="flex-1 overflow-y-auto">
         <div className="flex flex-col gap-[2px]">
-          {categories.map((cat) => (
-            <div key={cat.id} className="group/cat relative">
-              <SidebarItem
-                title={cat.name}
-                icon={<Folder className="h-[17px] w-[17px] stroke-[1.7]" />}
-                route={{ kind: 'category', id: cat.id }}
-                count={cat.count}
-                reserveTrailingOnMobile
-              />
-              <div className="absolute right-[14px] top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-[6px] bg-dq-surface/95 px-0.5 shadow-sm md:hidden md:group-hover/cat:flex md:group-focus-within/cat:flex">
-                <button
-                  type="button"
-                  onClick={() => setSheet({ kind: 'renameCategory', categoryId: cat.id })}
-                  title={t('重命名', 'Rename')}
-                  aria-label={t(`重命名 ${cat.name}`, `Rename ${cat.name}`)}
-                  className="rounded p-1 text-dq-secondary hover:bg-dq-hover hover:text-dq-ink cursor-pointer"
+          <SortableList
+            ids={categories.map((c) => c.id)}
+            onReorder={(nextIDs) => void runQuota(() => quotaApi.reorderCategories(nextIDs))}
+          >
+            {categories.map((cat) => (
+              <SortableItem key={cat.id} id={cat.id} className="group/cat relative">
+                <SidebarItem
+                  title={cat.name}
+                  icon={<Folder className="h-[17px] w-[17px] stroke-[1.7]" />}
+                  route={{ kind: 'category', id: cat.id }}
+                  count={cat.count}
+                  reserveTrailingOnMobile
+                />
+                <div
+                  className="absolute right-[14px] top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-[6px] bg-dq-surface/95 px-0.5 shadow-sm md:hidden md:group-hover/cat:flex md:group-focus-within/cat:flex"
+                  onPointerDown={(e) => e.stopPropagation()}
                 >
-                  <Pencil className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (route.kind === 'category' && route.id === cat.id) setRoute({ kind: 'workspace' })
-                    await runQuota(() => quotaApi.deleteCategory(cat.id), t('已删除集合（待办移至未分类）', 'Collection deleted'))
-                  }}
-                  title={t('删除集合（保留待办）', 'Delete collection (keep tasks)')}
-                  aria-label={t(`删除 ${cat.name}`, `Delete ${cat.name}`)}
-                  className="rounded p-1 text-dq-danger hover:bg-dq-hover cursor-pointer"
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </div>
-            </div>
-          ))}
+                  <button
+                    type="button"
+                    onClick={() => setSheet({ kind: 'renameCategory', categoryId: cat.id })}
+                    title={t('重命名', 'Rename')}
+                    aria-label={t(`重命名 ${cat.name}`, `Rename ${cat.name}`)}
+                    className="rounded p-1 text-dq-secondary hover:bg-dq-hover hover:text-dq-ink cursor-pointer"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (route.kind === 'category' && route.id === cat.id) setRoute({ kind: 'workspace' })
+                      await runQuota(() => quotaApi.deleteCategory(cat.id), t('已删除集合（待办移至未分类）', 'Collection deleted'))
+                    }}
+                    title={t('删除集合（保留待办）', 'Delete collection (keep tasks)')}
+                    aria-label={t(`删除 ${cat.name}`, `Delete ${cat.name}`)}
+                    className="rounded p-1 text-dq-danger hover:bg-dq-hover cursor-pointer"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+              </SortableItem>
+            ))}
+          </SortableList>
         </div>
       </div>
 

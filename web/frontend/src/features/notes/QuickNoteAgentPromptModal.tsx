@@ -292,7 +292,7 @@ export function QuickNoteAgentPromptModal() {
           </DQCard>
 
           <DQCard radius={10} className="space-y-2.5 p-3">
-            <FieldLabel>2. 关联上下文（可选多选）</FieldLabel>
+            <FieldLabel>2. 关联上下文</FieldLabel>
             {projects.length > 0 && (
               <div className="space-y-1">
                 <div className="text-[11px] text-dq-secondary">项目</div>
@@ -415,7 +415,7 @@ export function QuickNoteAgentPromptModal() {
               rows={2}
               value={extraInstruction}
               onChange={(e) => setExtraInstruction(e.target.value)}
-              placeholder="补充额外约束（选填）…"
+              placeholder="补充额外约束…"
             />
           </DQCard>
         </div>

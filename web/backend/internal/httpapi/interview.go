@@ -59,6 +59,10 @@ func (s *Server) buildInterviewOverview(r *http.Request) (map[string]any, error)
 	if err != nil {
 		return nil, err
 	}
+	jobBoard, err := s.store.LoadJobBoard()
+	if err != nil {
+		return nil, err
+	}
 
 	passScore, ok := cfg.Int("pass_score")
 	if !ok || passScore <= 0 {
@@ -136,6 +140,7 @@ func (s *Server) buildInterviewOverview(r *http.Request) (map[string]any, error)
 		"memorizations":   mems,
 		"freeSessions":    freeSessions,
 		"jobDescriptions": jds,
+		"jobBoard":        jobBoard,
 		"due":             due,
 		"weak":            weak,
 		"progress": map[string]any{
@@ -189,18 +194,80 @@ func (s *Server) handleUpdateCoachConfig(w http.ResponseWriter, r *http.Request)
 
 // --- Job Descriptions ---
 
-func (s *Server) upsertJobDescription(company, role, content string) (interview.JobDescription, error) {
-	company = strings.TrimSpace(company)
-	role = strings.TrimSpace(role)
+type jdPayload struct {
+	Company           string            `json:"company"`
+	Role              string            `json:"role"`
+	Content           string            `json:"content"`
+	SheetID           string            `json:"sheetId"`
+	Department        string            `json:"department"`
+	JobType           string            `json:"jobType"`
+	Location          string            `json:"location"`
+	Status            string            `json:"status"`
+	AppliedDate       string            `json:"appliedDate"`
+	NextInterviewDate string            `json:"nextInterviewDate"`
+	Channel           string            `json:"channel"`
+	URL               string            `json:"url"`
+	Notes             string            `json:"notes"`
+	CustomFields      map[string]string `json:"customFields"`
+}
+
+func cleanCustomFields(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := map[string]string{}
+	for k, v := range in {
+		ck := strings.TrimSpace(k)
+		cv := strings.TrimSpace(v)
+		if ck != "" && cv != "" {
+			out[ck] = cv
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func normalizeJDContent(content string) string {
 	content = strings.TrimSpace(content)
 	if r := []rune(content); len(r) > 20000 {
 		content = string(r[:20000])
 	}
+	return content
+}
+
+func (s *Server) upsertJobDescription(existingID, company, role, content string) (interview.JobDescription, error) {
+	existingID = strings.TrimSpace(existingID)
+	company = strings.TrimSpace(company)
+	role = strings.TrimSpace(role)
+	content = normalizeJDContent(content)
 	nowStr := time.Now().Format(time.RFC3339)
 	var saved interview.JobDescription
 	_, err := s.store.MutateJobDescriptions(func(list *[]interview.JobDescription) error {
+		if existingID != "" {
+			for i := range *list {
+				if (*list)[i].ID == existingID {
+					if company != "" {
+						(*list)[i].Company = company
+					}
+					if role != "" {
+						(*list)[i].Role = role
+					}
+					if content != "" {
+						(*list)[i].Content = content
+					}
+					(*list)[i].UpdatedAt = nowStr
+					saved = (*list)[i]
+					return nil
+				}
+			}
+		}
 		for i := range *list {
-			if (*list)[i].Company == company && (*list)[i].Role == role && (*list)[i].Content == content {
+			if (*list)[i].Company == company && (*list)[i].Role == role && ((*list)[i].Content == content || (*list)[i].Content == "") {
+				if content != "" {
+					(*list)[i].Content = content
+				}
 				(*list)[i].UpdatedAt = nowStr
 				saved = (*list)[i]
 				return nil
@@ -221,20 +288,40 @@ func (s *Server) upsertJobDescription(company, role, content string) (interview.
 }
 
 func (s *Server) handleCreateJD(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Company string `json:"company"`
-		Role    string `json:"role"`
-		Content string `json:"content"`
-	}
+	var req jdPayload
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	if strings.TrimSpace(req.Role) == "" || strings.TrimSpace(req.Content) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请填写目标岗位与 JD 正文"})
+	company := strings.TrimSpace(req.Company)
+	role := strings.TrimSpace(req.Role)
+	if company == "" && role == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请填写目标公司或目标岗位"})
 		return
 	}
-	saved, err := s.upsertJobDescription(req.Company, req.Role, req.Content)
-	if err != nil {
+	nowStr := time.Now().Format(time.RFC3339)
+	saved := interview.JobDescription{
+		ID:                newSessionID("jd", time.Now()),
+		Company:           company,
+		Role:              role,
+		Content:           normalizeJDContent(req.Content),
+		SheetID:           strings.TrimSpace(req.SheetID),
+		Department:        strings.TrimSpace(req.Department),
+		JobType:           strings.TrimSpace(req.JobType),
+		Location:          strings.TrimSpace(req.Location),
+		Status:            strings.TrimSpace(req.Status),
+		AppliedDate:       strings.TrimSpace(req.AppliedDate),
+		NextInterviewDate: strings.TrimSpace(req.NextInterviewDate),
+		Channel:           strings.TrimSpace(req.Channel),
+		URL:               strings.TrimSpace(req.URL),
+		Notes:             strings.TrimSpace(req.Notes),
+		CustomFields:      cleanCustomFields(req.CustomFields),
+		CreatedAt:         nowStr,
+		UpdatedAt:         nowStr,
+	}
+	if _, err := s.store.MutateJobDescriptions(func(list *[]interview.JobDescription) error {
+		*list = append([]interview.JobDescription{saved}, *list...)
+		return nil
+	}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
@@ -243,28 +330,293 @@ func (s *Server) handleCreateJD(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateJD(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	var req struct {
-		Company string `json:"company"`
-		Role    string `json:"role"`
-		Content string `json:"content"`
-	}
+	var req jdPayload
 	if !decodeBody(w, r, &req) {
+		return
+	}
+	company := strings.TrimSpace(req.Company)
+	role := strings.TrimSpace(req.Role)
+	if company == "" && role == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请填写目标公司或目标岗位"})
 		return
 	}
 	nowStr := time.Now().Format(time.RFC3339)
 	if _, err := s.store.MutateJobDescriptions(func(list *[]interview.JobDescription) error {
 		for i := range *list {
 			if (*list)[i].ID == id {
-				(*list)[i].Company = strings.TrimSpace(req.Company)
-				(*list)[i].Role = strings.TrimSpace(req.Role)
-				(*list)[i].Content = strings.TrimSpace(req.Content)
+				(*list)[i].Company = company
+				(*list)[i].Role = role
+				(*list)[i].Content = normalizeJDContent(req.Content)
+				(*list)[i].SheetID = strings.TrimSpace(req.SheetID)
+				(*list)[i].Department = strings.TrimSpace(req.Department)
+				(*list)[i].JobType = strings.TrimSpace(req.JobType)
+				(*list)[i].Location = strings.TrimSpace(req.Location)
+				(*list)[i].Status = strings.TrimSpace(req.Status)
+				(*list)[i].AppliedDate = strings.TrimSpace(req.AppliedDate)
+				(*list)[i].NextInterviewDate = strings.TrimSpace(req.NextInterviewDate)
+				(*list)[i].Channel = strings.TrimSpace(req.Channel)
+				(*list)[i].URL = strings.TrimSpace(req.URL)
+				(*list)[i].Notes = strings.TrimSpace(req.Notes)
+				(*list)[i].CustomFields = cleanCustomFields(req.CustomFields)
 				(*list)[i].UpdatedAt = nowStr
 				return nil
 			}
 		}
-		return errMsg("岗位 JD 不存在")
+		return errMsg("岗位记录不存在")
 	}); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	s.respondInterviewMutated(w, r, nil)
+}
+
+func (s *Server) handleUpdateJobBoard(w http.ResponseWriter, r *http.Request) {
+	var req interview.JobBoard
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	nowStr := time.Now().Format(time.RFC3339)
+	if _, err := s.store.MutateJobBoard(func(b *interview.JobBoard) error {
+		b.SchemaVersion = req.SchemaVersion
+		if len(req.Sheets) > 0 {
+			b.Sheets = req.Sheets
+		}
+		if len(req.StatusOptions) > 0 {
+			b.StatusOptions = req.StatusOptions
+		}
+		if len(req.ChannelOptions) > 0 {
+			b.ChannelOptions = req.ChannelOptions
+		}
+		if len(req.LocationOptions) > 0 {
+			b.LocationOptions = req.LocationOptions
+		}
+		if len(req.JobTypeOptions) > 0 {
+			b.JobTypeOptions = req.JobTypeOptions
+		}
+		b.CustomFields = req.CustomFields
+		b.ColumnLabels = cleanCustomFields(req.ColumnLabels)
+		b.HiddenColumns = req.HiddenColumns
+		if len(req.ColumnWidths) > 0 {
+			cleanWidths := make(map[string]int, len(req.ColumnWidths))
+			for k, v := range req.ColumnWidths {
+				if v >= 56 && v <= 640 {
+					cleanWidths[k] = v
+				}
+			}
+			b.ColumnWidths = cleanWidths
+		} else {
+			b.ColumnWidths = nil
+		}
+		b.ColumnOrder = req.ColumnOrder
+		b.RowDensity = strings.TrimSpace(req.RowDensity)
+		b.SortKey = strings.TrimSpace(req.SortKey)
+		if b.SortKey == "" || b.SortKey == "updated" {
+			if req.SortAscending != nil && *req.SortAscending {
+				b.SortKey = "updated"
+				v := true
+				b.SortAscending = &v
+			} else {
+				b.SortKey = ""
+				b.SortAscending = nil
+			}
+		} else {
+			b.SortAscending = req.SortAscending
+		}
+		if req.Records != nil {
+			b.Records = req.Records
+		}
+		b.UpdatedAt = nowStr
+		return nil
+	}); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	s.respondInterviewMutated(w, r, nil)
+}
+
+type jobApplicationPayload struct {
+	SheetID           string                                 `json:"sheetId"`
+	Company           string                                 `json:"company"`
+	Department        string                                 `json:"department"`
+	Role              string                                 `json:"role"`
+	Location          string                                 `json:"location"`
+	Status            string                                 `json:"status"`
+	AppliedDate       string                                 `json:"appliedDate"`
+	NextInterviewDate string                                 `json:"nextInterviewDate"`
+	Channel           string                                 `json:"channel"`
+	URL               string                                 `json:"url"`
+	Notes             string                                 `json:"notes"`
+	JDID              string                                 `json:"jdId"`
+	CustomFields      map[string]string                      `json:"customFields"`
+	Timeline          *[]interview.JobApplicationTimelineEntry `json:"timeline"`
+}
+
+func cleanTimelineEntries(in []interview.JobApplicationTimelineEntry) []interview.JobApplicationTimelineEntry {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]interview.JobApplicationTimelineEntry, 0, len(in))
+	for i, e := range in {
+		label := strings.TrimSpace(e.Label)
+		date := strings.TrimSpace(e.Date)
+		if label == "" && date == "" {
+			continue
+		}
+		id := strings.TrimSpace(e.ID)
+		if id == "" {
+			id = fmt.Sprintf("tl-%d-%d", time.Now().UnixMilli(), i)
+		}
+		outcome := strings.TrimSpace(e.Outcome)
+		if outcome != "pass" && outcome != "fail" {
+			outcome = ""
+		}
+		out = append(out, interview.JobApplicationTimelineEntry{
+			ID:       id,
+			Date:     date,
+			Label:    label,
+			StatusID: strings.TrimSpace(e.StatusID),
+			Outcome:  outcome,
+			Note:     strings.TrimSpace(e.Note),
+		})
+	}
+	slices.SortStableFunc(out, func(a, b interview.JobApplicationTimelineEntry) int {
+		return strings.Compare(a.Date, b.Date)
+	})
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func (s *Server) handleCreateJobApplication(w http.ResponseWriter, r *http.Request) {
+	var req jobApplicationPayload
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	company := strings.TrimSpace(req.Company)
+	role := strings.TrimSpace(req.Role)
+	if company == "" && role == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请填写目标公司或目标岗位"})
+		return
+	}
+	now := time.Now()
+	nowStr := now.Format(time.RFC3339)
+	todayStr := now.Format("2006-01-02")
+	var saved interview.JobApplication
+	if _, err := s.store.MutateJobBoard(func(b *interview.JobBoard) error {
+		sheetID := strings.TrimSpace(req.SheetID)
+		if sheetID == "" && len(b.Sheets) > 0 {
+			sheetID = b.Sheets[0].ID
+		}
+		statusID := strings.TrimSpace(req.Status)
+		appliedDate := strings.TrimSpace(req.AppliedDate)
+		var timeline []interview.JobApplicationTimelineEntry
+		if req.Timeline != nil {
+			timeline = cleanTimelineEntries(*req.Timeline)
+		} else if statusID != "" {
+			label := statusID
+			for _, o := range b.StatusOptions {
+				if o.ID == statusID {
+					label = o.Label
+					break
+				}
+			}
+			d := appliedDate
+			if d == "" {
+				d = todayStr
+			}
+			timeline = []interview.JobApplicationTimelineEntry{{
+				ID:       newSessionID("tl", now),
+				Date:     d,
+				Label:    label,
+				StatusID: statusID,
+			}}
+		}
+		saved = interview.JobApplication{
+			ID:                newSessionID("app", now),
+			SheetID:           sheetID,
+			Company:           company,
+			Department:        strings.TrimSpace(req.Department),
+			Role:              role,
+			Location:          strings.TrimSpace(req.Location),
+			Status:            statusID,
+			AppliedDate:       appliedDate,
+			NextInterviewDate: strings.TrimSpace(req.NextInterviewDate),
+			Channel:           strings.TrimSpace(req.Channel),
+			URL:               strings.TrimSpace(req.URL),
+			Notes:             strings.TrimSpace(req.Notes),
+			JDID:              strings.TrimSpace(req.JDID),
+			CustomFields:      cleanCustomFields(req.CustomFields),
+			Timeline:          timeline,
+			CreatedAt:         nowStr,
+			UpdatedAt:         nowStr,
+		}
+		b.Records = append([]interview.JobApplication{saved}, b.Records...)
+		b.UpdatedAt = nowStr
+		return nil
+	}); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	s.respondInterviewMutated(w, r, map[string]any{"savedApplicationId": saved.ID})
+}
+
+func (s *Server) handleUpdateJobApplication(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req jobApplicationPayload
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	company := strings.TrimSpace(req.Company)
+	role := strings.TrimSpace(req.Role)
+	if company == "" && role == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请填写目标公司或目标岗位"})
+		return
+	}
+	nowStr := time.Now().Format(time.RFC3339)
+	if _, err := s.store.MutateJobBoard(func(b *interview.JobBoard) error {
+		for i := range b.Records {
+			if b.Records[i].ID == id {
+				if sid := strings.TrimSpace(req.SheetID); sid != "" {
+					b.Records[i].SheetID = sid
+				}
+				b.Records[i].Company = company
+				b.Records[i].Department = strings.TrimSpace(req.Department)
+				b.Records[i].Role = role
+				b.Records[i].Location = strings.TrimSpace(req.Location)
+				b.Records[i].Status = strings.TrimSpace(req.Status)
+				b.Records[i].AppliedDate = strings.TrimSpace(req.AppliedDate)
+				b.Records[i].NextInterviewDate = strings.TrimSpace(req.NextInterviewDate)
+				b.Records[i].Channel = strings.TrimSpace(req.Channel)
+				b.Records[i].URL = strings.TrimSpace(req.URL)
+				b.Records[i].Notes = strings.TrimSpace(req.Notes)
+				b.Records[i].JDID = strings.TrimSpace(req.JDID)
+				b.Records[i].CustomFields = cleanCustomFields(req.CustomFields)
+				if req.Timeline != nil {
+					b.Records[i].Timeline = cleanTimelineEntries(*req.Timeline)
+				}
+				b.Records[i].UpdatedAt = nowStr
+				b.UpdatedAt = nowStr
+				return nil
+			}
+		}
+		return errMsg("投递记录不存在")
+	}); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	s.respondInterviewMutated(w, r, nil)
+}
+
+func (s *Server) handleDeleteJobApplication(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	nowStr := time.Now().Format(time.RFC3339)
+	if _, err := s.store.MutateJobBoard(func(b *interview.JobBoard) error {
+		b.Records = slices.DeleteFunc(b.Records, func(x interview.JobApplication) bool { return x.ID == id })
+		b.UpdatedAt = nowStr
+		return nil
+	}); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
 	s.respondInterviewMutated(w, r, nil)
@@ -979,7 +1331,7 @@ func (s *Server) persistJDMemorization(
 ) {
 	loc := clientLocation(r)
 	now := time.Now().In(loc)
-	savedJD, _ := s.upsertJobDescription(company, role, jdContent)
+	savedJD, _ := s.upsertJobDescription(req.JDID, company, role, jdContent)
 	jdTitle := role
 	if company != "" {
 		jdTitle = company + " · " + role

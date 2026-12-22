@@ -4,6 +4,7 @@ import SwiftUI
 struct ExternalAIInterviewSheet: View {
     @ObservedObject var store: InterviewStore
     var initialJobDescriptionID: String? = nil
+    var initialPreviousSessionID: String? = nil
     var openSettings: (() -> Void)? = nil
     var openImportReceipt: (() -> Void)? = nil
     var openAgentWorkspace: (() -> Void)? = nil
@@ -14,6 +15,10 @@ struct ExternalAIInterviewSheet: View {
     @State private var modelOverride = ""
     @State private var companyName = ""
     @State private var role = ""
+    @State private var selectedPreviousSessionID = ""
+    @State private var useCompanyHints = true
+    @State private var previousHandoff = ExternalAIInterviewPrompt.PreviousRoundHandoff()
+    @State private var companyHints = ExternalAIInterviewPrompt.CompanyHintsPayload()
     @State private var selectedJDSelection = "" // "" = none, "__new__" = paste new, else saved JD id
     @State private var jobDescription = ""
     @State private var round: ExternalInterviewRound = .firstRound
@@ -109,6 +114,10 @@ struct ExternalAIInterviewSheet: View {
         return store.jobDescriptions.first { $0.id == selectedJDSelection }
     }
 
+    private var completedFreeSessions: [FreeAIInterviewSession] {
+        store.freeSessions.filter { !$0.active }
+    }
+
     private var config: ExternalInterviewConfig {
         ExternalInterviewConfig(
             companyName: companyName,
@@ -122,7 +131,9 @@ struct ExternalAIInterviewSheet: View {
             jobDescription: selectedJDSelection.isEmpty ? "" : jobDescription,
             projectContext: projectContextPayload.text,
             experienceContext: experienceContextText,
-            pressureVerify: pressureVerify
+            pressureVerify: pressureVerify,
+            previousRoundContext: previousHandoff.text,
+            companyHintsContext: useCompanyHints ? companyHints.text : ""
         )
     }
 
@@ -182,17 +193,26 @@ struct ExternalAIInterviewSheet: View {
             } else {
                 resumeSource = .manualUpload
             }
+            if let initialPrev = initialPreviousSessionID,
+               completedFreeSessions.contains(where: { $0.id == initialPrev }) {
+                selectedPreviousSessionID = initialPrev
+                applyPreviousSessionDefaults(initialPrev)
+            }
             selectedProjectIDs = Set(store.projects.compactMap { project in
                 let pid = project.text("id")
                 return projectGroundingBadge(for: pid).hasSource ? pid : nil
             })
             reloadProjectContext()
+            reloadHandoffAndCompanyHints()
         }
         .task(id: "\(resumeSource.rawValue)|\(selectedResumeID)|\(store.resumes.count)") {
             reloadResumePayload()
         }
         .task(id: "\(selectedProjectIDs.sorted().joined(separator: ","))|\(store.projects.count)|\(store.projectDocs.documents.count)") {
             reloadProjectContext()
+        }
+        .task(id: "\(selectedPreviousSessionID)|\(companyName)|\(store.questions.count)|\(store.personalInterviews.count)|\(store.freeSessions.count)") {
+            reloadHandoffAndCompanyHints()
         }
         .fileImporter(
             isPresented: $importingResume,
@@ -219,15 +239,38 @@ private extension ExternalAIInterviewSheet {
             VStack(alignment: .leading, spacing: 12) {
                 modelPickerSection
 
+                if !completedFreeSessions.isEmpty {
+                    previousRoundSection
+                }
+
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 6) {
-                        FieldLabel(title: "目标公司（可选）")
+                        FieldLabel(title: "目标公司")
                         TextField("如：字节跳动", text: $companyName).dqInput()
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         FieldLabel(title: "目标岗位")
                         TextField("如：后端工程师", text: $role).dqInput()
                     }
+                }
+
+                if companyHints.questionCount > 0 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("参考「\(companyHints.displayName)」题单高频考点", isOn: $useCompanyHints)
+                            .toggleStyle(.checkbox)
+                            .font(.system(size: 12, weight: .medium))
+                        Text(
+                            companyHints.includedCount > 0
+                                ? "命中 \(companyHints.sourceCount) 场面经 · \(companyHints.questionCount) 题，精选 Top \(companyHints.includedCount) 考点作选题参考（已避开前序已问）"
+                                : "命中 \(companyHints.sourceCount) 场面经 · \(companyHints.questionCount) 题（当前均与前序已问重合）"
+                        )
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(DQStyle.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .dqCard(radius: 10)
                 }
 
                 jobDescriptionSection
@@ -260,7 +303,7 @@ private extension ExternalAIInterviewSheet {
                 .padding(12).dqCard(radius: 10)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    FieldLabel(title: "面试内容（至少 1 项）")
+                    FieldLabel(title: "面试内容")
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
                         ForEach(ExternalInterviewTopic.allCases) { topic in
                             Toggle(topic.title, isOn: Binding(
@@ -289,7 +332,7 @@ private extension ExternalAIInterviewSheet {
 
                 if !store.experiences.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        FieldLabel(title: "附加实习/正职上下文（可选）")
+                        FieldLabel(title: "附加实习/正职上下文")
                         ForEach(store.experiences.indices, id: \.self) { idx in
                             let exp = store.experiences[idx]
                             let eid = exp.text("id")
@@ -314,11 +357,11 @@ private extension ExternalAIInterviewSheet {
                 .padding(12).dqCard(radius: 10)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    FieldLabel(title: "补充考察重点（可选）")
+                    FieldLabel(title: "补充考察重点")
                     TextField("例如：重点拷打 Redis、MySQL 锁与高并发", text: $extraFocus).dqInput()
                 }
             }
-            .padding(2)
+            .padding(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 6))
         }
     }
 }
@@ -328,7 +371,7 @@ private extension ExternalAIInterviewSheet {
         let normalizedJD = ExternalAIInterviewPrompt.normalizeJobDescription(jobDescription)
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                FieldLabel(title: "岗位 JD（可选）")
+                FieldLabel(title: "岗位 JD")
                 Spacer()
                 if let openManageJDs {
                     Button("管理 JD…") {
@@ -359,7 +402,7 @@ private extension ExternalAIInterviewSheet {
                 if !store.jobDescriptions.isEmpty {
                     Divider()
                     ForEach(store.jobDescriptions) { jd in
-                        Text(jd.displayTitle).tag(jd.id)
+                        Text(jd.pickerLabel).tag(jd.id)
                     }
                 }
             }
@@ -653,7 +696,7 @@ private extension ExternalAIInterviewSheet {
                 }
             }
             HStack(spacing: 6) {
-                TextField("模型名称（可临时覆盖）", text: $modelOverride).dqInput()
+                TextField("模型名称", text: $modelOverride).dqInput()
                     .onChange(of: modelOverride) { _, _ in connectionResult = nil }
                 if let models = selectedProfile?.cachedModels, !models.isEmpty {
                     Menu {
@@ -712,6 +755,84 @@ private extension ExternalAIInterviewSheet {
         }
     }
 
+    var previousRoundSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                FieldLabel(title: "衔接上一轮面评")
+                Spacer()
+                if previousHandoff.roundCount > 0 {
+                    Text("已载入前 \(previousHandoff.roundCount) 轮")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(DQStyle.accent)
+                }
+            }
+            Picker("衔接上一轮面评", selection: $selectedPreviousSessionID) {
+                Text("不衔接（新开一轮）").tag("")
+                ForEach(completedFreeSessions.prefix(20)) { session in
+                    let scoreText = session.resultSummary?.overallScore.map { " · \($0)分" } ?? ""
+                    Text("\(session.displayTitle) · \(session.roundTitle)\(scoreText)")
+                        .tag(session.id)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .onChange(of: selectedPreviousSessionID) { _, newID in
+                if !newID.isEmpty {
+                    applyPreviousSessionDefaults(newID)
+                }
+                reloadHandoffAndCompanyHints()
+            }
+            if previousHandoff.roundCount > 0 {
+                Text("将自动带入前序面评交接单：已通过考点不原题重复，薄弱点换场景复核。")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(DQStyle.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12).dqCard(radius: 10)
+    }
+
+    func applyPreviousSessionDefaults(_ sessionID: String) {
+        guard let prev = completedFreeSessions.first(where: { $0.id == sessionID }) else { return }
+        if let comp = prev.companyName, !comp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            companyName = comp
+        }
+        if !prev.role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            role = prev.role
+        }
+        let next = ExternalInterviewRound.nextRound(after: prev.roundTitle)
+        round = next
+        topics = Set(next.recommendedTopics)
+        if let jdID = prev.jobDescriptionID, store.jobDescriptions.contains(where: { $0.id == jdID }) {
+            selectedJDSelection = jdID
+            jobDescription = store.jobDescriptions.first(where: { $0.id == jdID })?.content ?? (prev.jobDescription ?? "")
+        } else if let jdText = prev.jobDescription, !jdText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            selectedJDSelection = "__new__"
+            jobDescription = jdText
+        }
+        if let rTitle = prev.resumeTitle,
+           let matchedResume = store.resumes.first(where: { $0.title == rTitle }) {
+            selectedResumeID = matchedResume.id
+            resumeSource = .inApp
+        }
+    }
+
+    func reloadHandoffAndCompanyHints() {
+        let passScore = store.config.integer("pass_score", 60)
+        if selectedPreviousSessionID.isEmpty {
+            previousHandoff = .init()
+        } else {
+            let chain = store.previousFreeSessionChain(from: selectedPreviousSessionID, maxDepth: 2)
+            previousHandoff = ExternalAIInterviewPrompt.buildPreviousRoundContext(chain: chain, passScore: passScore)
+        }
+        companyHints = ExternalAIInterviewPrompt.buildCompanyHighFreqHints(
+            companyName: companyName,
+            questions: store.questions,
+            personalInterviews: store.personalInterviews,
+            excludeTitles: previousHandoff.askedTitles
+        )
+    }
+
     func startInAppInterview() {
         guard resumeReadyForInApp else {
             localError = "软件内直连需要可提取文本的软件内简历；当前为手动上传或扫描件，请点「复制给外部 AI」。"
@@ -724,7 +845,8 @@ private extension ExternalAIInterviewSheet {
                 resume: activeResumePayload,
                 profileID: selectedProfile?.id,
                 modelOverride: effectiveModelName,
-                jobDescriptionID: selectedSavedJD?.id
+                jobDescriptionID: selectedSavedJD?.id,
+                previousSessionID: selectedPreviousSessionID.isEmpty ? nil : selectedPreviousSessionID
             )
             dismiss()
         } catch {
@@ -767,7 +889,8 @@ private extension ExternalAIInterviewSheet {
         store.rememberExternalInterviewDraft(
             config: config,
             resumeTitle: resumeTitle,
-            jobDescriptionID: savedJDID
+            jobDescriptionID: savedJDID,
+            previousSessionID: selectedPreviousSessionID.isEmpty ? nil : selectedPreviousSessionID
         )
         NSPasteboard.general.clearContents()
         let ok = NSPasteboard.general.setString(generatedPrompt, forType: .string)

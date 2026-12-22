@@ -638,11 +638,22 @@ func BuildExternalPrompt(cfg ExternalPromptConfig) string {
 	roundTitle := map[string]string{
 		"firstRound":  "技术一面",
 		"secondRound": "技术二面",
+		"thirdRound":  "技术三面",
 		"pressure":    "压力深挖",
 		"coaching":    "温和引导",
 	}[cfg.Round]
 	if roundTitle == "" {
 		roundTitle = "技术一面"
+	}
+	roundPersona := map[string]string{
+		"firstRound":  "重点考察简历项目真实性、核心技术原理与工程基础。",
+		"secondRound": "重点考察系统架构权衡（trade-off）、高并发/高可用场景及线上排障思路。",
+		"thirdRound":  "主管/综合面视角：重点考察复杂项目全局决策、技术演进与业务权衡、疑难事故复盘、跨团队协作与工程成长上限，并对前序轮次存疑点做换角度复核。",
+		"pressure":    "节奏紧凑，对模糊或背书式回答立即追问底层实现、数据依据与极端边界条件。",
+		"coaching":    "保持真实面试节奏，候选人明显卡壳时给 1 句方向性线索但不剧透完整答案。",
+	}[cfg.Round]
+	if roundPersona == "" {
+		roundPersona = "重点考察简历项目真实性、核心技术原理与工程基础。"
 	}
 	topics := cfg.Topics
 	if len(topics) == 0 {
@@ -689,10 +700,18 @@ func BuildExternalPrompt(cfg ExternalPromptConfig) string {
 	if strings.TrimSpace(cfg.Company) != "" {
 		companyPrefix = fmt.Sprintf("（目标公司：%s）", strings.TrimSpace(cfg.Company))
 	}
-	fmt.Fprintf(&b, "# 角色与任务\n你是一位严苛但专业的「%s」面试官%s，请对我进行一场「%s」模拟技术面试。\n\n", role, companyPrefix, roundTitle)
+	fmt.Fprintf(&b, "# 角色与任务\n你是一位严苛但专业的「%s」面试官%s，请对我进行一场「%s」模拟技术面试。%s\n\n", role, companyPrefix, roundTitle, roundPersona)
 	fmt.Fprintf(&b, "# 本场面试配置\n- 轮次风格：%s\n- 计划总题数：%d 题（分配：%s）\n- 追问深度：%s\n- 反馈节奏：%s\n", roundTitle, qCount, strings.Join(dist, " / "), depthLabel, fbLabel)
 	if cfg.PressureVerify {
 		b.WriteString("- 压力验真：开启（对关键数据、并发模型与线上事故细节进行反问压测）\n")
+	}
+	prevText := strings.TrimSpace(cfg.PreviousRoundContext)
+	if prevText != "" {
+		b.WriteString("- 前序轮次面评：已附在文末 `<previous_round_feedback>` 标签内（本场为续面，须严守去重与复核策略）\n")
+	}
+	companyHints := strings.TrimSpace(cfg.CompanyHintsContext)
+	if companyHints != "" {
+		b.WriteString("- 目标公司高频考点参考：已附在文末 `<company_high_freq_hints>` 标签内（仅作选题倾向参考，须结合简历与本轮定位自然融入，严禁照搬题干或脱离简历硬塞）\n")
 	}
 	b.WriteString(`
 # 铁律
@@ -710,6 +729,9 @@ func BuildExternalPrompt(cfg ExternalPromptConfig) string {
 
 	if strings.TrimSpace(cfg.JobDescription) != "" {
 		b.WriteString("\n# JD × 简历交叉提问策略\n优先围绕岗位 JD 核心要求与简历经历的交集与缺口设计问题，在终局报告中给出 JD 匹配度、契合亮点与能力缺口。\n")
+	}
+	if prevText != "" {
+		fmt.Fprintf(&b, "\n# 续面交接与去重策略（本场衔接前序轮次，必须执行）\n- 严禁原题复读：`<previous_round_feedback>` 中列为「已通过考点」的八股或项目问题不得原样再问；若需围绕同一核心项目继续考察，必须切换维度并升维（如架构取舍、10 倍流量/数据量瓶颈、极端故障兜底、灰度与演进决策）。\n- 定向复核薄弱点：从前序轮次的「薄弱/存疑点」中至多挑选 1–2 项，换一个新的业务或故障场景验证候选人是否真正理解，而非照搬原题重考。\n- 逐轮拉升视角：围绕本轮（%s）定位展开增量考察，在终局复盘总评中简要对比前序轮次指出进步项与残留风险。\n", roundTitle)
 	}
 
 	b.WriteString(`
@@ -766,6 +788,12 @@ func BuildExternalPrompt(cfg ExternalPromptConfig) string {
 	if len(cfg.ExpContexts) > 0 {
 		joined := truncateRunes(strings.Join(cfg.ExpContexts, "\n\n---\n\n"), 6000)
 		fmt.Fprintf(&b, "\n<experiences>\n%s\n</experiences>\n", joined)
+	}
+	if prevText != "" {
+		fmt.Fprintf(&b, "\n# 前序轮次面试反馈（内部交接单，用于避重与复核）\n<previous_round_feedback>\n%s\n</previous_round_feedback>\n", truncateRunes(prevText, 3500))
+	}
+	if companyHints != "" {
+		fmt.Fprintf(&b, "\n# 目标公司历年面经高频考点参考（已过滤前序轮次已问考点）\n<company_high_freq_hints>\n%s\n</company_high_freq_hints>\n", truncateRunes(companyHints, 2500))
 	}
 
 	b.WriteString("\n# 启动指令\n现在直接开始面试，提出第 1 题（首行带进度锚点）。\n")

@@ -50,7 +50,7 @@ struct MultiDeviceSyncSection: View {
                     }
                     if sync.status.state == "epoch_mismatch" {
                         HStack(spacing: 8) {
-                            SecureField(store.text("新口令或恢复密钥（可选）", "New passphrase/key (optional)"), text: $rejoinKey).textFieldStyle(.roundedBorder)
+                            SecureField(store.text("新口令或恢复密钥", "New passphrase/key"), text: $rejoinKey).textFieldStyle(.roundedBorder)
                             Button(store.text("迁移并保留离线修改", "Rejoin & Merge")) {
                                 run {
                                     let trimmed = rejoinKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -136,22 +136,22 @@ struct MultiDeviceSyncSection: View {
                 }.pickerStyle(.segmented).labelsHidden()
 
                 if provider == "webdav" {
-                    syncField(store.text("WebDAV 服务器地址（必填）", "WebDAV URL (required)")) {
+                    syncField(store.text("WebDAV 地址", "WebDAV URL")) {
                         TextField("https://dav.example.com/dav", text: $baseURL).textFieldStyle(.roundedBorder)
                     }
                     HStack(spacing: 8) {
-                        syncField(store.text("WebDAV 用户名", "WebDAV Username")) {
-                            TextField(store.text("网盘 WebDAV 账号", "WebDAV username"), text: $username).textFieldStyle(.roundedBorder)
+                        syncField(store.text("用户名", "Username")) {
+                            TextField(store.text("用户名", "Username"), text: $username).textFieldStyle(.roundedBorder)
                         }
-                        syncField(store.text("WebDAV 应用密码", "WebDAV App Password")) {
-                            SecureField(store.text("网盘应用密码（非加密口令）", "WebDAV password"), text: $password).textFieldStyle(.roundedBorder)
+                        syncField(store.text("应用密码", "App Password")) {
+                            SecureField(store.text("应用密码", "App Password"), text: $password).textFieldStyle(.roundedBorder)
                         }
                     }
-                    syncField(store.text("远程同步目录（各端须一致）", "Remote Folder (same on all devices)")) {
-                        TextField(store.text("/Way2Offer/（留空或 / 为根目录）", "/Way2Offer/ (or / for root)"), text: $remoteDir).textFieldStyle(.roundedBorder)
+                    syncField(store.text("远程目录", "Remote Folder")) {
+                        TextField("/Way2Offer/", text: $remoteDir).textFieldStyle(.roundedBorder)
                     }
                 } else {
-                    syncField(store.text("同步目录路径（须在业务目录之外）", "Sync folder path (outside data dir)")) {
+                    syncField(store.text("同步目录", "Sync Folder")) {
                         HStack(spacing: 8) {
                             TextField(store.text("同步目录路径", "Sync folder path"), text: $folderPath).textFieldStyle(.roundedBorder)
                             Button(store.text("选择…", "Choose…")) { pickFolder() }.buttonStyle(DQButtonStyle())
@@ -161,8 +161,8 @@ struct MultiDeviceSyncSection: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text(authMode == "passphrase"
-                             ? store.text("端到端加密口令（必填，各端一致）", "Encryption Passphrase (required)")
-                             : store.text("恢复密钥（忘记口令加入已有仓库时填）", "Recovery Key (to join without passphrase)"))
+                             ? store.text("加密口令", "Passphrase")
+                             : store.text("恢复密钥", "Recovery Key"))
                             .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                         Spacer()
                         Picker("", selection: $authMode) {
@@ -171,7 +171,7 @@ struct MultiDeviceSyncSection: View {
                         }.pickerStyle(.segmented).labelsHidden().fixedSize()
                     }
                     if authMode == "passphrase" {
-                        SecureField(store.text("≥6 位，新建或加入仓库均填此项", "≥6 chars, same across devices"), text: $passphrase)
+                        SecureField(store.text("至少 6 位", "≥6 chars"), text: $passphrase)
                             .textFieldStyle(.roundedBorder)
                     } else {
                         SecureField("W2O-XXXX-XXXX-...", text: $recoveryKey)

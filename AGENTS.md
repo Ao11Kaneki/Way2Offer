@@ -19,3 +19,6 @@
   1. 在 `web/backend/internal/syncproto/field_manifest.json` 分类登记所有新增字段与嵌套实体，并在 `syncproto` 编解码器（`*_codec*.go` / `*_apply*.go`）校验规范化；
   2. 检查 `web/backend/internal/syncengine/` 中的冲突合并（`merge_*.go`）、题号/实体 ID 重写（`library_id_reconcile.go`）与物化逻辑；
   3. 同步补齐 `manifest_test.go`、`SyncM0*FieldAuditTests.swift` 及往返测试，并运行 `./macos/scripts/rebuild-local.sh` 重新打包内嵌到 macOS 应用中的 `way2offer-sync-helper`。
+- **发布变更日志自动维护（`CHANGELOG.md`）**：仓库根目录 `CHANGELOG.md` 记录相邻 GitHub 版本之间的改动，供发版时直接用作 Release 说明。
+  - 凡对 `macos/`、`web/`、共享模板/Skill 或同步协议做出面向用户的功能新增、问题修复、体验优化或重要文档变更时，**必须在完成改动前自动更新 `CHANGELOG.md` 顶部的 `## [Unreleased]` 段落**（无需用户提醒），按 `新增 / 修复 / 优化 / 文档` 归类；同一未发布功能有连续修改时合并精炼到对应条目，避免堆砌过程性碎记录。
+  - 正式发布新版本（打 GitHub Tag / Release）时，将 `## [Unreleased]` 归档为 `## [vX.Y.Z] - YYYY-MM-DD`，并在顶部保留新的空 `## [Unreleased]` 段落。

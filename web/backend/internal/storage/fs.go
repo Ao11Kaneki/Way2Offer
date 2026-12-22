@@ -11,10 +11,11 @@ import (
 
 // Preferences stores UI appearance, language, and optional Obsidian sync path persisted across restarts.
 type Preferences struct {
-	Language        string `json:"language"`
-	Appearance      string `json:"appearance"`
-	ActiveAIProfile string `json:"activeAIProfileID,omitempty"`
-	ObsidianDir     string `json:"obsidianDir,omitempty"`
+	Language                   string `json:"language"`
+	Appearance                 string `json:"appearance"`
+	ActiveAIProfile            string `json:"activeAIProfileID,omitempty"`
+	ObsidianDir                string `json:"obsidianDir,omitempty"`
+	DefaultLibraryMemorization bool   `json:"defaultLibraryMemorization,omitempty"`
 }
 
 // Store manages thread-safe atomic file persistence under dataDir.

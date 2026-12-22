@@ -11,7 +11,6 @@ struct QuickNoteEntryButton: View {
     var compact: Bool = false
     @State private var showPopover = false
     @State private var query = ""
-    @State private var agentSheetTarget: QuickNotePromptScope?
 
     private var groups: [QuickNoteDayGroup] {
         noteStore.dayGroups(matching: query)
@@ -42,22 +41,6 @@ struct QuickNoteEntryButton: View {
         .help(quota.text("打开或新建独立便签窗口（不切换当前页面）", "Open or create a floating note without leaving this page"))
         .popover(isPresented: $showPopover, arrowEdge: .bottom) {
             popoverBody
-        }
-        .sheet(isPresented: Binding(
-            get: { agentSheetTarget != nil },
-            set: { if !$0 { agentSheetTarget = nil } }
-        )) {
-            if let scope = agentSheetTarget {
-                QuickNoteAgentPromptSheet(
-                    noteStore: noteStore,
-                    interview: interview,
-                    initialScope: scope,
-                    preselectedNoteIDs: {
-                        if case .single(let id) = scope { return [id] }
-                        return []
-                    }()
-                )
-            }
         }
     }
 
@@ -149,7 +132,14 @@ struct QuickNoteEntryButton: View {
                     Spacer()
                     Button {
                         showPopover = false
-                        agentSheetTarget = .all
+                        DispatchQueue.main.async {
+                            noteWindows.openAgentPromptWindow(
+                                noteStore: noteStore,
+                                interview: interview,
+                                quota: quota,
+                                initialScope: .all
+                            )
+                        }
                     } label: {
                         Label("问外部 Agent", systemImage: "sparkles")
                             .font(.system(size: 11.5, weight: .medium))
@@ -203,7 +193,15 @@ struct QuickNoteEntryButton: View {
 
             Button {
                 showPopover = false
-                agentSheetTarget = .single(note.id)
+                DispatchQueue.main.async {
+                    noteWindows.openAgentPromptWindow(
+                        noteStore: noteStore,
+                        interview: interview,
+                        quota: quota,
+                        initialScope: .single(note.id),
+                        preselectedNoteIDs: [note.id]
+                    )
+                }
             } label: {
                 Image(systemName: "sparkles")
                     .font(.system(size: 11))

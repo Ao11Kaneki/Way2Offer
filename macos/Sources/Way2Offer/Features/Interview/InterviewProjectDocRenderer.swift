@@ -27,6 +27,8 @@ enum InterviewProjectDocRenderer {
 
         var fenceChar: Character?
         var fenceLen = 0
+        var prevWasBlockquote = false
+        var prevBlockquoteIsCallout = false
         var imageCache: [String: EmbeddedImage] = [:]
 
         while idx < lines.count {
@@ -43,10 +45,31 @@ enum InterviewProjectDocRenderer {
                 continue
             }
             if let open = openingFence(trimmed) {
+                if prevWasBlockquote {
+                    out.append("")
+                    prevWasBlockquote = false
+                    prevBlockquoteIsCallout = false
+                }
                 fenceChar = open.0
                 fenceLen = open.1
                 out.append(line)
                 continue
+            }
+
+            let isBlockquote = trimmed.hasPrefix(">")
+            if prevWasBlockquote && !isBlockquote && !trimmed.isEmpty {
+                if prevBlockquoteIsCallout || shouldBreakBlockquote(trimmed) {
+                    out.append("")
+                }
+                prevWasBlockquote = false
+                prevBlockquoteIsCallout = false
+            } else if trimmed.isEmpty {
+                prevWasBlockquote = false
+                prevBlockquoteIsCallout = false
+            }
+            if isBlockquote {
+                prevWasBlockquote = true
+                if trimmed.contains("📌") { prevBlockquoteIsCallout = true }
             }
 
             var processed = rewriteLocalImages(in: line, baseDir: sourceDirectory, cache: &imageCache)
@@ -142,6 +165,18 @@ extension InterviewProjectDocRenderer {
     private static func isClosingFence(_ trimmed: String, char: Character, minLen: Int) -> Bool {
         let count = trimmed.prefix { $0 == char }.count
         return count >= minLen && trimmed.dropFirst(count).trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// Prevent CommonMark lazy blockquote continuation from swallowing following lists (`2.`/`3.`) or headings.
+    private static func shouldBreakBlockquote(_ trimmed: String) -> Bool {
+        if trimmed.hasPrefix("#") || trimmed.hasPrefix("![") { return true }
+        if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") { return true }
+        let digits = trimmed.prefix(while: \.isNumber)
+        if !digits.isEmpty {
+            let rest = trimmed.dropFirst(digits.count)
+            if rest.hasPrefix(". ") || rest.hasPrefix(") ") { return true }
+        }
+        return false
     }
 
     private struct EmbeddedImage {
@@ -356,12 +391,14 @@ extension InterviewProjectDocRenderer {
       font-size: 14.5px; line-height: 1.72; -webkit-font-smoothing: antialiased;
     }
     .markdown-body { max-width: 920px; margin: 0 auto; padding: 18px 28px 64px; }
-    h1, h2, h3, h4 { margin: 1.5em 0 0.6em; line-height: 1.35; font-weight: 650; scroll-margin-top: 14px; }
+    h1, h2, h3, h4, h5 { margin: 1.5em 0 0.6em; line-height: 1.35; font-weight: 650; scroll-margin-top: 14px; }
     h1 { font-size: 1.65em; margin-top: 0.2em; padding-bottom: 0.35em; border-bottom: 1px solid var(--line); }
-    h2 { font-size: 1.32em; padding-bottom: 0.28em; border-bottom: 1px solid var(--line); }
-    h3 { font-size: 1.12em; }
-    h4 { font-size: 1.0em; color: var(--fg); }
+    h2 { font-size: 1.34em; padding-bottom: 0.28em; border-bottom: 1px solid var(--line); }
+    h3 { font-size: 1.18em; }
+    h4 { font-size: 1.06em; color: var(--fg); padding-left: 9px; border-left: 3px solid var(--accent); }
+    h5 { font-size: 1.0em; color: var(--fg); margin: 1.15em 0 0.45em; line-height: 1.45; }
     .heading-flash { animation: hflash 1.4s ease-out; border-radius: 6px; }
+    h4.heading-flash { border-radius: 0 6px 6px 0; }
     @keyframes hflash { 0% { background: var(--highlight); } 100% { background: transparent; } }
     p { margin: 0.7em 0; }
     hr { border: 0; border-top: 1px solid var(--line); margin: 1.6em 0; }
@@ -706,6 +743,7 @@ extension InterviewProjectDocRenderer {
               found.classList.remove('heading-flash');
               void found.offsetWidth;
               found.classList.add('heading-flash');
+              found.addEventListener('animationend', () => found.classList.remove('heading-flash'), { once: true });
             };
             snap();
             const pendingBefore = mermaidWraps.filter(w =>

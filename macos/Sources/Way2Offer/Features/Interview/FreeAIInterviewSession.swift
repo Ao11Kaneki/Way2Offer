@@ -16,13 +16,127 @@ struct FreeAIInterviewTurn: Codable, Equatable, Identifiable, Sendable {
     var isAssistant: Bool { role == "assistant" }
 }
 
+enum JobApplicationStatus: String, CaseIterable, Identifiable, Sendable {
+    case planned = "planned"
+    case applied = "applied"
+    case writtenTest = "written_test"
+    case interview1 = "interview_1"
+    case interview2 = "interview_2"
+    case interview3 = "interview_3"
+    case hr = "hr"
+    case offer = "offer"
+    case rejected = "rejected"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .planned: "待投递"
+        case .applied: "已投递"
+        case .writtenTest: "笔试测评"
+        case .interview1: "一面"
+        case .interview2: "二面"
+        case .interview3: "三面"
+        case .hr: "HR面"
+        case .offer: "Offer"
+        case .rejected: "已结束"
+        }
+    }
+
+    var stageRank: Int {
+        switch self {
+        case .planned: 0
+        case .applied: 1
+        case .writtenTest: 2
+        case .interview1: 3
+        case .interview2: 4
+        case .interview3: 5
+        case .hr: 6
+        case .offer: 7
+        case .rejected: 8
+        }
+    }
+
+    var isSubmitted: Bool { self != .planned }
+    var isInProgress: Bool { [.writtenTest, .interview1, .interview2, .interview3, .hr].contains(self) }
+    var reachedInterview: Bool { [.interview1, .interview2, .interview3, .hr, .offer].contains(self) }
+
+    static func parse(_ raw: String?) -> JobApplicationStatus {
+        let key = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let direct = JobApplicationStatus(rawValue: key) { return direct }
+        switch key {
+        case "已投递": return .applied
+        case "笔试", "笔试测评", "测评": return .writtenTest
+        case "一面": return .interview1
+        case "二面": return .interview2
+        case "三面": return .interview3
+        case "HR面", "HR": return .hr
+        case "Offer", "offer": return .offer
+        case "已结束", "已挂", "未通过", "终止": return .rejected
+        default: return .planned
+        }
+    }
+}
+
+enum JobApplicationType: String, CaseIterable, Identifiable, Sendable {
+    case summerIntern = "summer_intern"
+    case dailyIntern = "daily_intern"
+    case autumnCampus = "autumn_campus"
+    case springCampus = "spring_campus"
+    case social = "social"
+    case other = "other"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .summerIntern: "暑期实习"
+        case .dailyIntern: "日常实习"
+        case .autumnCampus: "秋招"
+        case .springCampus: "春招"
+        case .social: "社招"
+        case .other: "其他"
+        }
+    }
+
+    static func displayLabel(_ raw: String?) -> String {
+        let clean = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return "" }
+        if let matched = JobApplicationType(rawValue: clean) { return matched.title }
+        return clean
+    }
+}
+
 struct InterviewJobDescription: Codable, Equatable, Identifiable, Sendable {
     var id: String
     var company: String
     var role: String
     var content: String
+    var sheetId: String? = nil
+    var department: String? = nil
+    var jobType: String? = nil
+    var location: String? = nil
+    var status: String? = nil
+    var appliedDate: String? = nil
+    var nextInterviewDate: String? = nil
+    var channel: String? = nil
+    var url: String? = nil
+    var notes: String? = nil
+    var customFields: [String: String]? = nil
     var createdAt: String
     var updatedAt: String
+
+    var hasJDContent: Bool {
+        !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var effectiveStatus: JobApplicationStatus {
+        JobApplicationStatus.parse(status)
+    }
+
+    var jobTypeLabel: String {
+        JobApplicationType.displayLabel(jobType)
+    }
 
     var displayTitle: String {
         let c = company.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -30,10 +144,15 @@ struct InterviewJobDescription: Codable, Equatable, Identifiable, Sendable {
         let safeRole = r.isEmpty ? "未命名岗位" : r
         return c.isEmpty ? safeRole : "\(c) · \(safeRole)"
     }
+
+    var pickerLabel: String {
+        hasJDContent ? displayTitle : "\(displayTitle)（未填 JD）"
+    }
 }
 
 enum InterviewJobDescriptions {
     static let fileRelativePath = "data/job_descriptions.json"
+    static let channelPresets = ["官网", "内推", "Boss直聘", "实习僧", "牛客", "猎聘"]
 
     static func fileURL(in libraryRoot: URL) -> URL {
         libraryRoot.appendingPathComponent(fileRelativePath)
@@ -54,6 +173,11 @@ enum InterviewJobDescriptions {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try encoder.encode(items).write(to: url, options: .atomic)
+    }
+
+    private static func cleanOptional(_ value: String?) -> String? {
+        let trimmed = (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     @discardableResult
@@ -80,8 +204,9 @@ enum InterviewJobDescriptions {
             return updated
         }
         if let idx = items.firstIndex(where: {
-            $0.company == cleanCompany && $0.role == cleanRole && $0.content == cleanContent
+            $0.company == cleanCompany && $0.role == cleanRole && ($0.content == cleanContent || !$0.hasJDContent)
         }) {
+            items[idx].content = cleanContent
             items[idx].updatedAt = now
             let existing = items.remove(at: idx)
             items.insert(existing, at: 0)
@@ -92,6 +217,85 @@ enum InterviewJobDescriptions {
             company: cleanCompany,
             role: cleanRole,
             content: cleanContent,
+            createdAt: now,
+            updatedAt: now
+        )
+        items.insert(created, at: 0)
+        return created
+    }
+
+    private static func cleanCustomFields(_ map: [String: String]?) -> [String: String]? {
+        guard let map, !map.isEmpty else { return nil }
+        var out: [String: String] = [:]
+        for (k, v) in map {
+            let ck = k.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cv = v.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !ck.isEmpty && !cv.isEmpty { out[ck] = cv }
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    @discardableResult
+    static func saveApplication(
+        existingID: String?,
+        company: String,
+        role: String,
+        sheetId: String? = nil,
+        department: String? = nil,
+        jobType: String? = nil,
+        location: String? = nil,
+        status: String? = nil,
+        appliedDate: String? = nil,
+        nextInterviewDate: String? = nil,
+        channel: String? = nil,
+        url: String? = nil,
+        notes: String? = nil,
+        customFields: [String: String]? = nil,
+        content: String = "",
+        in items: inout [InterviewJobDescription]
+    ) -> InterviewJobDescription? {
+        let cleanCompany = company.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanRole = role.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanCompany.isEmpty || !cleanRole.isEmpty else { return nil }
+        let cleanContent = ExternalAIInterviewPrompt.normalizeJobDescription(content, maxCharacters: 20_000).text
+        let now = InterviewClock.timestamp()
+
+        if let existingID, let idx = items.firstIndex(where: { $0.id == existingID }) {
+            items[idx].company = cleanCompany
+            items[idx].role = cleanRole
+            items[idx].content = cleanContent
+            items[idx].sheetId = cleanOptional(sheetId)
+            items[idx].department = cleanOptional(department)
+            items[idx].jobType = cleanOptional(jobType)
+            items[idx].location = cleanOptional(location)
+            items[idx].status = cleanOptional(status)
+            items[idx].appliedDate = cleanOptional(appliedDate)
+            items[idx].nextInterviewDate = cleanOptional(nextInterviewDate)
+            items[idx].channel = cleanOptional(channel)
+            items[idx].url = cleanOptional(url)
+            items[idx].notes = cleanOptional(notes)
+            items[idx].customFields = cleanCustomFields(customFields)
+            items[idx].updatedAt = now
+            let updated = items.remove(at: idx)
+            items.insert(updated, at: 0)
+            return updated
+        }
+        let created = InterviewJobDescription(
+            id: "jd-\(InterviewClock.day().replacingOccurrences(of: "-", with: ""))-\(UUID().uuidString.prefix(8))",
+            company: cleanCompany,
+            role: cleanRole,
+            content: cleanContent,
+            sheetId: cleanOptional(sheetId),
+            department: cleanOptional(department),
+            jobType: cleanOptional(jobType),
+            location: cleanOptional(location),
+            status: cleanOptional(status),
+            appliedDate: cleanOptional(appliedDate),
+            nextInterviewDate: cleanOptional(nextInterviewDate),
+            channel: cleanOptional(channel),
+            url: cleanOptional(url),
+            notes: cleanOptional(notes),
+            customFields: cleanCustomFields(customFields),
             createdAt: now,
             updatedAt: now
         )
@@ -215,6 +419,7 @@ struct ExternalInterviewDraftContext: Codable, Equatable, Sendable {
     var jobDescriptionID: String?
     var jobDescription: String?
     var copiedAt: String
+    var previousSessionID: String? = nil
 }
 
 struct FreeAIInterviewResultSummary: Codable, Equatable, Sendable {
@@ -260,6 +465,7 @@ struct FreeAIInterviewSession: Codable, Equatable, Identifiable, Sendable {
     var jobDescription: String? = nil
     var resultSummary: FreeAIInterviewResultSummary? = nil
     var source: FreeAIInterviewSource? = nil
+    var previousSessionID: String? = nil
 
     var effectiveSource: FreeAIInterviewSource { source ?? .inApp }
     var isExternalReceipt: Bool { effectiveSource == .externalReceipt }
@@ -473,6 +679,372 @@ extension InterviewStore {
         return saved
     }
 
+    @discardableResult
+    func saveJobApplication(
+        existingID: String?,
+        company: String,
+        role: String,
+        sheetId: String? = nil,
+        department: String? = nil,
+        jobType: String? = nil,
+        location: String? = nil,
+        status: String? = nil,
+        appliedDate: String? = nil,
+        nextInterviewDate: String? = nil,
+        channel: String? = nil,
+        url: String? = nil,
+        notes: String? = nil,
+        customFields: [String: String]? = nil,
+        content: String = ""
+    ) -> InterviewJobDescription? {
+        guard let saved = InterviewJobDescriptions.saveApplication(
+            existingID: existingID,
+            company: company,
+            role: role,
+            sheetId: sheetId,
+            department: department,
+            jobType: jobType,
+            location: location,
+            status: status,
+            appliedDate: appliedDate,
+            nextInterviewDate: nextInterviewDate,
+            channel: channel,
+            url: url,
+            notes: notes,
+            customFields: customFields,
+            content: content,
+            in: &jobDescriptions
+        ) else { return nil }
+        persistJobDescriptions("保存投递记录失败")
+        return saved
+    }
+
+    func mutateJobApplication(id: String, _ transform: (inout InterviewJobDescription) -> Void) {
+        guard let idx = jobDescriptions.firstIndex(where: { $0.id == id }) else { return }
+        transform(&jobDescriptions[idx])
+        jobDescriptions[idx].updatedAt = InterviewClock.timestamp()
+        persistJobDescriptions("更新投递记录失败")
+    }
+
+    func updateJobApplicationStatus(id: String, statusID: String) {
+        let opt = jobBoard.resolveStatusOption(for: statusID)
+        mutateJobApplication(id: id) { item in
+            item.status = opt.id
+            if opt.resolvedStage != .planned && (item.appliedDate ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                item.appliedDate = InterviewClock.day()
+            }
+        }
+    }
+
+    func saveJobBoard(_ board: JobBoardSchema) {
+        var normalized = JobBoardSchema.normalized(board)
+        normalized.updatedAt = InterviewClock.timestamp()
+        jobBoard = normalized
+        if let libraryRoot = root {
+            do {
+                try JobBoardSchema.save(normalized, to: libraryRoot)
+                onLibraryMutated?()
+            } catch {
+                self.error = "保存表格配置失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    @discardableResult
+    func saveJobApplicationRecord(
+        existingID: String?,
+        sheetId: String,
+        company: String,
+        department: String? = nil,
+        role: String,
+        location: String? = nil,
+        status: String? = nil,
+        appliedDate: String? = nil,
+        nextInterviewDate: String? = nil,
+        channel: String? = nil,
+        url: String? = nil,
+        notes: String? = nil,
+        jdId: String? = nil,
+        customFields: [String: String]? = nil,
+        timeline: [JobApplicationTimelineEntry]? = nil
+    ) -> JobApplicationRecord? {
+        let cleanCompany = company.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanRole = role.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanCompany.isEmpty || !cleanRole.isEmpty else { return nil }
+        func cleanOpt(_ s: String?) -> String? {
+            let t = (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : t
+        }
+        var cleanCF: [String: String] = [:]
+        for (k, v) in customFields ?? [:] {
+            let ck = k.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cv = v.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !ck.isEmpty && !cv.isEmpty { cleanCF[ck] = cv }
+        }
+        var next = jobBoard
+        var list = next.allRecords
+        let now = InterviewClock.timestamp()
+        let resolvedSheet = sheetId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (next.sheets.first?.id ?? "")
+            : sheetId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let saved: JobApplicationRecord
+        let cleanTimeline: [JobApplicationTimelineEntry]? = timeline.map { entries in
+            entries.compactMap { e -> JobApplicationTimelineEntry? in
+                let lbl = e.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                let dt = e.date.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !lbl.isEmpty || !dt.isEmpty else { return nil }
+                let out = (e.outcome == "pass" || e.outcome == "fail") ? e.outcome : nil
+                let note = (e.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return JobApplicationTimelineEntry(
+                    id: e.id.isEmpty ? "tl-\(UUID().uuidString.prefix(8).lowercased())" : e.id,
+                    date: JobBoardSchema.normalizeTimelineDate(dt),
+                    label: lbl,
+                    statusId: e.statusId ?? next.inferStatusID(forLabel: lbl, outcome: nil),
+                    outcome: out,
+                    note: note.isEmpty ? nil : note
+                )
+            }.sorted { $0.date < $1.date }
+        }
+        if let existingID, let idx = list.firstIndex(where: { $0.id == existingID }) {
+            list[idx].sheetId = resolvedSheet
+            list[idx].company = cleanCompany
+            list[idx].department = cleanOpt(department)
+            list[idx].role = cleanRole
+            list[idx].location = cleanOpt(location)
+            list[idx].status = cleanOpt(status)
+            list[idx].appliedDate = cleanOpt(appliedDate)
+            list[idx].nextInterviewDate = cleanOpt(nextInterviewDate)
+            list[idx].channel = cleanOpt(channel)
+            list[idx].url = cleanOpt(url)
+            list[idx].notes = cleanOpt(notes)
+            list[idx].jdId = cleanOpt(jdId)
+            list[idx].customFields = cleanCF.isEmpty ? nil : cleanCF
+            if let cleanTimeline {
+                list[idx].timeline = cleanTimeline.isEmpty ? nil : cleanTimeline
+            }
+            list[idx].updatedAt = now
+            saved = list.remove(at: idx)
+            list.insert(saved, at: 0)
+        } else {
+            let statusOpt = next.resolveStatusOption(for: status)
+            let seedDate = cleanOpt(appliedDate) ?? InterviewClock.day()
+            var finalTimeline: [JobApplicationTimelineEntry] = cleanTimeline ?? []
+            if finalTimeline.isEmpty && cleanOpt(status) != nil {
+                finalTimeline = [JobApplicationTimelineEntry(
+                    id: "tl-\(UUID().uuidString.prefix(8).lowercased())",
+                    date: seedDate,
+                    label: statusOpt.label,
+                    statusId: statusOpt.id
+                )]
+            }
+            let initialTimeline: [JobApplicationTimelineEntry]? = finalTimeline.isEmpty ? nil : finalTimeline
+            saved = JobApplicationRecord(
+                id: "app-\(InterviewClock.day().replacingOccurrences(of: "-", with: ""))-\(UUID().uuidString.prefix(8))",
+                sheetId: resolvedSheet,
+                company: cleanCompany,
+                department: cleanOpt(department),
+                role: cleanRole,
+                location: cleanOpt(location),
+                status: cleanOpt(status),
+                appliedDate: cleanOpt(appliedDate),
+                nextInterviewDate: cleanOpt(nextInterviewDate),
+                channel: cleanOpt(channel),
+                url: cleanOpt(url),
+                notes: cleanOpt(notes),
+                jdId: cleanOpt(jdId),
+                customFields: cleanCF.isEmpty ? nil : cleanCF,
+                timeline: initialTimeline,
+                createdAt: now,
+                updatedAt: now
+            )
+            list.insert(saved, at: 0)
+        }
+        next.records = list
+        saveJobBoard(next)
+        return saved
+    }
+
+    func mutateJobApplicationRecord(id: String, _ transform: (inout JobApplicationRecord) -> Void) {
+        var next = jobBoard
+        var list = next.allRecords
+        guard let idx = list.firstIndex(where: { $0.id == id }) else { return }
+        transform(&list[idx])
+        list[idx].updatedAt = InterviewClock.timestamp()
+        next.records = list
+        saveJobBoard(next)
+    }
+
+    func updateJobApplicationRecordStatus(id: String, statusID: String) {
+        let boardCopy = jobBoard
+        let opt = boardCopy.resolveStatusOption(for: statusID)
+        let today = InterviewClock.day()
+        mutateJobApplicationRecord(id: id) { row in
+            let changed = row.status != opt.id
+            row.status = opt.id
+            if opt.resolvedStage != .planned && (row.appliedDate ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                row.appliedDate = today
+            }
+            if changed {
+                row.timeline = boardCopy.syncTimelineForStatusChange(row.timeline, to: opt, today: today)
+            }
+        }
+    }
+
+    func addJobApplicationTimelineEntry(
+        recordID: String,
+        rawDate: String,
+        label: String,
+        statusId: String? = nil,
+        outcome: String? = nil,
+        note: String? = nil
+    ) {
+        let cleanLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanLabel.isEmpty else { return }
+        let normalizedDate = JobBoardSchema.normalizeTimelineDate(rawDate)
+        let cleanNote = (note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanOutcome = (outcome == "pass" || outcome == "fail") ? outcome : nil
+        let resolvedSID = (statusId ?? "").isEmpty
+            ? jobBoard.inferStatusID(forLabel: cleanLabel, outcome: nil)
+            : statusId
+        let boardCopy = jobBoard
+        mutateJobApplicationRecord(id: recordID) { row in
+            var tl = row.timeline ?? []
+            tl.append(JobApplicationTimelineEntry(
+                id: "tl-\(UUID().uuidString.prefix(8).lowercased())",
+                date: normalizedDate,
+                label: cleanLabel,
+                statusId: resolvedSID,
+                outcome: cleanOutcome,
+                note: cleanNote.isEmpty ? nil : cleanNote
+            ))
+            tl = boardCopy.autoPassPrecedingTimelineNodes(tl)
+            row.timeline = tl
+            row.status = boardCopy.deriveStatusID(from: tl, fallback: row.status ?? "applied")
+            if let appliedNode = tl.first(where: { $0.statusId == "applied" || $0.label.contains("投递") }) ?? tl.first {
+                row.appliedDate = String(appliedNode.date.prefix(10))
+            }
+        }
+    }
+
+    func updateJobApplicationTimelineEntry(recordID: String, entry: JobApplicationTimelineEntry) {
+        let cleanLabel = entry.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanLabel.isEmpty else { return }
+        var copy = entry
+        copy.date = JobBoardSchema.normalizeTimelineDate(entry.date)
+        copy.label = cleanLabel
+        copy.outcome = (entry.outcome == "pass" || entry.outcome == "fail") ? entry.outcome : nil
+        if (copy.statusId ?? "").isEmpty {
+            copy.statusId = jobBoard.inferStatusID(forLabel: cleanLabel, outcome: nil)
+        }
+        let cleanNote = (entry.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        copy.note = cleanNote.isEmpty ? nil : cleanNote
+        let boardCopy = jobBoard
+        mutateJobApplicationRecord(id: recordID) { row in
+            var tl = row.timeline ?? []
+            if let idx = tl.firstIndex(where: { $0.id == copy.id }) {
+                tl[idx] = copy
+                tl.sort { $0.date < $1.date }
+                row.timeline = tl
+                row.status = boardCopy.deriveStatusID(from: tl, fallback: row.status ?? "applied")
+            }
+        }
+    }
+
+    func deleteJobApplicationTimelineEntry(recordID: String, entryID: String) {
+        let boardCopy = jobBoard
+        mutateJobApplicationRecord(id: recordID) { row in
+            var tl = row.timeline ?? []
+            tl.removeAll { $0.id == entryID }
+            row.timeline = tl.isEmpty ? nil : tl
+            if !tl.isEmpty {
+                row.status = boardCopy.deriveStatusID(from: tl, fallback: row.status ?? "applied")
+            }
+        }
+    }
+
+    func batchMutateJobApplicationRecords(ids: Set<String>, transform: (inout JobApplicationRecord) -> Void) {
+        guard !ids.isEmpty else { return }
+        var next = jobBoard
+        var list = next.allRecords
+        let now = InterviewClock.timestamp()
+        var touched = false
+        for i in list.indices where ids.contains(list[i].id) {
+            transform(&list[i])
+            list[i].updatedAt = now
+            touched = true
+        }
+        guard touched else { return }
+        next.records = list
+        saveJobBoard(next)
+    }
+
+    func batchUpdateJobApplicationStatus(ids: Set<String>, statusID: String) {
+        let boardCopy = jobBoard
+        let opt = boardCopy.resolveStatusOption(for: statusID)
+        let today = InterviewClock.day()
+        batchMutateJobApplicationRecords(ids: ids) { row in
+            let changed = row.status != opt.id
+            row.status = opt.id
+            if opt.resolvedStage != .planned && (row.appliedDate ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                row.appliedDate = today
+            }
+            if changed {
+                row.timeline = boardCopy.syncTimelineForStatusChange(row.timeline, to: opt, today: today)
+            }
+        }
+    }
+
+    func batchDeleteJobApplicationRecords(ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        var next = jobBoard
+        next.records = next.allRecords.filter { !ids.contains($0.id) }
+        saveJobBoard(next)
+    }
+
+    func duplicateJobApplicationRecords(ids: [String]) -> [JobApplicationRecord] {
+        guard !ids.isEmpty else { return [] }
+        var next = jobBoard
+        var list = next.allRecords
+        let now = InterviewClock.timestamp()
+        var created: [JobApplicationRecord] = []
+        for id in ids {
+            guard let src = list.first(where: { $0.id == id }) else { continue }
+            var copy = src
+            copy.id = "app-\(UUID().uuidString.prefix(8).lowercased())"
+            copy.createdAt = now
+            copy.updatedAt = now
+            copy.timeline = src.timeline?.map {
+                JobApplicationTimelineEntry(
+                    id: "tl-\(UUID().uuidString.prefix(8).lowercased())",
+                    date: $0.date, label: $0.label, statusId: $0.statusId, note: $0.note
+                )
+            }
+            list.insert(copy, at: 0)
+            created.append(copy)
+        }
+        guard !created.isEmpty else { return [] }
+        next.records = list
+        saveJobBoard(next)
+        return created
+    }
+
+    func deleteJobApplicationRecord(id: String) {
+        var next = jobBoard
+        next.records = next.allRecords.filter { $0.id != id }
+        saveJobBoard(next)
+    }
+
+    private func persistJobDescriptions(_ errorPrefix: String) {
+        if let libraryRoot = root {
+            do {
+                try InterviewJobDescriptions.save(jobDescriptions, to: libraryRoot)
+                onLibraryMutated?()
+            } catch {
+                self.error = "\(errorPrefix)：\(error.localizedDescription)"
+            }
+        }
+    }
+
     func deleteJobDescription(_ jd: InterviewJobDescription) throws {
         guard let libraryRoot = root else { throw InterviewError.message("资料库暂不可用。") }
         jobDescriptions.removeAll { $0.id == jd.id }
@@ -485,7 +1057,8 @@ extension InterviewStore {
         resume: ExternalInterviewResumePayload,
         profileID: String?,
         modelOverride: String?,
-        jobDescriptionID: String? = nil
+        jobDescriptionID: String? = nil,
+        previousSessionID: String? = nil
     ) throws {
         guard let libraryRoot = root else {
             throw InterviewError.message("资料库暂不可用，请先在设置中检查资料目录。")
@@ -515,6 +1088,7 @@ extension InterviewStore {
                 content: normalizedJD
             )
         let company = config.normalizedCompanyName
+        let prevID = previousSessionID?.trimmingCharacters(in: .whitespacesAndNewlines)
         let session = FreeAIInterviewSession(
             id: "free-\(InterviewClock.day().replacingOccurrences(of: "-", with: ""))-\(UUID().uuidString.prefix(8))",
             createdAt: InterviewClock.timestamp(),
@@ -533,7 +1107,8 @@ extension InterviewStore {
             companyName: company.isEmpty ? nil : company,
             jobDescriptionID: savedJD?.id ?? jobDescriptionID,
             jobDescription: normalizedJD.isEmpty ? nil : normalizedJD,
-            resultSummary: nil
+            resultSummary: nil,
+            previousSessionID: prevID?.isEmpty == false ? prevID : nil
         )
         try FreeAIInterviewStorage.save(session, to: libraryRoot)
         freeSessions.insert(session, at: 0)
@@ -618,10 +1193,23 @@ extension InterviewStore {
         return try? JSONDecoder().decode(ExternalInterviewDraftContext.self, from: data)
     }
 
+    func previousFreeSessionChain(from sessionID: String, maxDepth: Int = 2) -> [FreeAIInterviewSession] {
+        var chain: [FreeAIInterviewSession] = []
+        var visited = Set<String>()
+        var currentID: String? = sessionID
+        while let id = currentID, !id.isEmpty, chain.count < maxDepth, visited.insert(id).inserted {
+            guard let session = freeSessions.first(where: { $0.id == id }) else { break }
+            chain.append(session)
+            currentID = session.previousSessionID
+        }
+        return chain.reversed()
+    }
+
     func rememberExternalInterviewDraft(
         config: ExternalInterviewConfig,
         resumeTitle: String?,
-        jobDescriptionID: String?
+        jobDescriptionID: String?,
+        previousSessionID: String? = nil
     ) {
         let allocations = ExternalAIInterviewPrompt.allocateQuestionCounts(
             total: config.clampedQuestionCount,
@@ -629,6 +1217,7 @@ extension InterviewStore {
         )
         let topicsSummary = allocations.map { "\($0.topic.title)\($0.count)" }.joined(separator: "·")
         let normalizedJD = ExternalAIInterviewPrompt.normalizeJobDescription(config.jobDescription, maxCharacters: 20_000).text
+        let prevID = previousSessionID?.trimmingCharacters(in: .whitespacesAndNewlines)
         let draft = ExternalInterviewDraftContext(
             companyName: config.normalizedCompanyName,
             role: config.normalizedRole,
@@ -638,7 +1227,8 @@ extension InterviewStore {
             resumeTitle: resumeTitle,
             jobDescriptionID: jobDescriptionID,
             jobDescription: normalizedJD.isEmpty ? nil : normalizedJD,
-            copiedAt: InterviewClock.timestamp()
+            copiedAt: InterviewClock.timestamp(),
+            previousSessionID: prevID?.isEmpty == false ? prevID : nil
         )
         if let data = try? JSONEncoder().encode(draft) {
             preferences.set(data, forKey: Self.externalDraftDefaultsKey)
@@ -658,7 +1248,8 @@ extension InterviewStore {
         resumeTitle: String? = nil,
         jobDescriptionID: String? = nil,
         jobDescription: String = "",
-        interviewDate: Date = Date()
+        interviewDate: Date = Date(),
+        previousSessionID: String? = nil
     ) throws -> FreeAIInterviewSession {
         guard let libraryRoot = root else {
             throw InterviewError.message("资料库暂不可用，请先在设置中检查资料目录。")
@@ -719,7 +1310,8 @@ extension InterviewStore {
             jobDescriptionID: savedJD?.id ?? jobDescriptionID,
             jobDescription: normalizedJD.isEmpty ? nil : normalizedJD,
             resultSummary: parsed.summary,
-            source: .externalReceipt
+            source: .externalReceipt,
+            previousSessionID: previousSessionID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? previousSessionID : nil
         )
         try FreeAIInterviewStorage.save(session, to: libraryRoot)
         freeSessions.insert(session, at: 0)

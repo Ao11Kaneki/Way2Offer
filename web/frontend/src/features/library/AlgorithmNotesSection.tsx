@@ -18,6 +18,11 @@ import {
 import { DQButton, DQCard, DQIconButton, DQInput, DQTextarea } from '@/components/dq'
 import { interviewApi } from '@/lib/interviewApi'
 import { libraryApi } from '@/lib/libraryApi'
+import {
+  extractImageFilesFromClipboard,
+  extractImageFilesFromDrop,
+  insertMarkdownAtSelection,
+} from '@/lib/markdownImagePaste'
 import { questionLeetCodeSlug, type AlgorithmSolution, type BankQuestion } from '@/lib/libraryTypes'
 import { useAppStore } from '@/stores/useAppStore'
 import { useLibraryStore } from '@/stores/useLibraryStore'
@@ -233,10 +238,37 @@ export function AlgorithmNotesSection({ question, readOnly = false }: AlgorithmN
               rows={2}
               value={draftNote}
               onChange={(e) => setDraftNote(e.target.value)}
-              placeholder="思路与时间/空间复杂度要点（选填，支持 Markdown）"
+              onPaste={async (e) => {
+                const imgs = extractImageFilesFromClipboard(e)
+                if (imgs.length === 0) return
+                e.preventDefault()
+                const el = e.currentTarget
+                try {
+                  const uploaded = await Promise.all(imgs.map((f) => libraryApi.uploadQuestionAsset(f)))
+                  const lines = uploaded.map((u) => `![图片](${u.relativePath})`)
+                  setDraftNote((prev) => insertMarkdownAtSelection(el, prev, lines).nextValue)
+                } catch {
+                  // keep current draft untouched on upload error
+                }
+              }}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={async (e) => {
+                const imgs = extractImageFilesFromDrop(e)
+                if (imgs.length === 0) return
+                e.preventDefault()
+                const el = e.currentTarget
+                try {
+                  const uploaded = await Promise.all(imgs.map((f) => libraryApi.uploadQuestionAsset(f)))
+                  const lines = uploaded.map((u) => `![图片](${u.relativePath})`)
+                  setDraftNote((prev) => insertMarkdownAtSelection(el, prev, lines).nextValue)
+                } catch {
+                  // keep current draft untouched on upload error
+                }
+              }}
+              placeholder="思路与时间/空间复杂度要点"
             />
             <div className="space-y-1">
-              <div className="text-[11px] font-medium text-dq-secondary">解题代码（核心代码模式）</div>
+              <div className="text-[11px] font-medium text-dq-secondary">解题代码</div>
               <textarea
                 rows={10}
                 spellCheck={false}
@@ -247,13 +279,13 @@ export function AlgorithmNotesSection({ question, readOnly = false }: AlgorithmN
               />
             </div>
             <div className="space-y-1">
-              <div className="text-[11px] font-medium text-dq-secondary">ACM 完整可运行代码（选填）</div>
+              <div className="text-[11px] font-medium text-dq-secondary">ACM 完整可运行代码</div>
               <textarea
                 rows={5}
                 spellCheck={false}
                 value={draftACM}
                 onChange={(e) => setDraftACM(e.target.value)}
-                placeholder="// 含标准输入输出 main() 的 ACM 版本（选填）"
+                placeholder="// 含标准输入输出 main() 的 ACM 版本"
                 className="w-full rounded-[9px] border border-dq-line bg-dq-canvas px-3 py-2 font-mono text-[12px] leading-[1.5] text-dq-ink outline-none focus:border-dq-accent"
               />
             </div>

@@ -300,3 +300,42 @@ func TestM4JoiningPeerPrewarmsLocalObjectsAndAppliesReadyTxsBefore429(t *testing
 		t.Fatalf("expected 0 diff on B after inheriting A bank, got committed=%v err=%v", committed, err)
 	}
 }
+
+func TestM4CompanySeenInAndPersonalInterviewsConcurrentMerge(t *testing.T) {
+	rem := syncengine.NewMemoryRemote()
+	a := newPeerWithRemote(t, rem, "devA", "zh", testGoal1, 3)
+	b := newPeerWithRemote(t, rem, "devB", "zh", testGoal1, 3)
+
+	baseBank := `{"schema_version":1,"questions":[{"id":"BG-001","section":"八股","topic":"Redis","title":"缓存穿透","seen_in":["2026-03-01 字节一面"]}]}`
+	writeLibFile(t, a.eng.LibraryDir(), "data/bank.json", []byte(baseBank))
+	if _, ok, err := a.eng.CommitLibraryScan(false); err != nil || !ok {
+		t.Fatalf("A base commit failed: %v", err)
+	}
+	syncAll(t, a, b)
+
+	// Device A imports Tencent source; Device B concurrently imports Tengyu + personal interview source on BG-001.
+	writeLibFile(t, a.eng.LibraryDir(), "data/bank.json", []byte(`{"schema_version":1,"questions":[{"id":"BG-001","section":"八股","topic":"Redis","title":"缓存穿透","seen_in":["2026-03-01 字节一面","2026-04-01 腾讯后台一面"]}]}`))
+	writeLibFile(t, b.eng.LibraryDir(), "data/bank.json", []byte(`{"schema_version":1,"questions":[{"id":"BG-001","section":"八股","topic":"Redis","title":"缓存穿透","seen_in":["2026-03-01 字节一面","2026-04-02 腾娱一面","2026-05-01 一面"],"personal_seen_in":["2026-05-01 一面"]}],"personal_interviews":[{"id":"pi-tx","source_name":"2026-05-01 一面","company":"腾讯","items":[{"question_id":"BG-001","raw_question":"缓存穿透"}]}]}`))
+	if _, ok, err := a.eng.CommitLibraryScan(false); err != nil || !ok {
+		t.Fatalf("A update commit failed: %v", err)
+	}
+	if _, ok, err := b.eng.CommitLibraryScan(false); err != nil || !ok {
+		t.Fatalf("B update commit failed: %v", err)
+	}
+
+	syncAll(t, a, b)
+
+	for name, dir := range map[string]string{"A": a.eng.LibraryDir(), "B": b.eng.LibraryDir()} {
+		bank := readBankDoc(t, dir)
+		q := bank["questions"].([]any)[0].(map[string]any)
+		seen := q["seen_in"].([]any)
+		pseen := q["personal_seen_in"].([]any)
+		pis := bank["personal_interviews"].([]any)
+		if len(seen) != 4 || len(pseen) != 1 || len(pis) != 1 {
+			t.Fatalf("peer %s lost company sources after merge: seen=%v pseen=%v pis=%v", name, seen, pseen, pis)
+		}
+		if pis[0].(map[string]any)["company"] != "腾讯" {
+			t.Fatalf("peer %s personal_interview company mismatch: %+v", name, pis[0])
+		}
+	}
+}

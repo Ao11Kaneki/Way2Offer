@@ -146,4 +146,83 @@ struct InterviewRankingTests {
         let docs = InterviewBankExport.documents(questions: rows, projects: raw.records("projects"), selected: Set(raw.strings("memorization_bank_ids")), tag: "")
         try InterviewBankExport.write(docs, to: repo.url("验收导出"))
     }
+
+    @Test func companyCatalogAggregatesRelatedSubsidiariesAndRanksByCompanyFrequency() throws {
+        func bg(_ id: String, seenIn: [String], personal: [String] = [], archived: [String] = []) -> InterviewQuestion {
+            var raw: InterviewRecord = [
+                "id": .string(id), "title": .string(id), "section": .string("八股"),
+                "project_id": .null, "topic": .string("Redis"), "answer": .string("答案"),
+                "seen_in": .strings(seenIn)
+            ]
+            if !personal.isEmpty { raw["personal_seen_in"] = .strings(personal) }
+            if !archived.isEmpty { raw["archived_seen_in"] = .strings(archived) }
+            return InterviewQuestion(raw: raw)
+        }
+        let algo = InterviewQuestion(raw: ["id": .string("ALG-001"), "title": .string("LRU"), "section": .string("算法"), "topic": .string("链表"), "seen_in": .strings(["2026-04-01 腾讯一面"])])
+        let q1 = bg("BG-001", seenIn: ["2026-03-10 腾讯后台一面", "2026-04-02 腾娱一面", "2026-10-20 TME 后端 一面", "2025-03-11 WXG 微信支付团队一面"])
+        let q2 = bg("BG-002", seenIn: ["2026-04-01 字节一面", "2026-04-02 字节二面", "2026-04-03 字节三面", "2026-04-05 腾讯云智一面"])
+        let q3 = bg("BG-003", seenIn: ["2026-04-01 strategy apartment senior"], archived: ["2026-01-01 腾讯旧面经"])
+        let q4 = bg("BG-004", seenIn: ["2026-05-01 一面"], personal: ["2026-05-01 一面"])
+        let pi = PersonalInterview(raw: ["id": .string("PI-1"), "source_name": .string("2026-05-01 一面"), "company": .string("腾娱")])
+        let all = [algo, q1, q2, q3, q4]
+
+        let tencent = try #require(InterviewCompanyCatalog.query("腾讯公司", questions: all, personalInterviews: [pi]))
+        #expect(tencent.resolution.displayName == "腾讯")
+        #expect(tencent.resolution.family?.name == "腾讯")
+        // q4 has personal Tencent match -> top; then q1 (4 Tencent sources) before q2 (1 Tencent source despite 4 total); algo & q3 excluded.
+        #expect(tencent.matches.map(\.question.id) == ["BG-004", "BG-001", "BG-002"])
+        #expect(tencent.matches[1].companySeenCount == 4)
+        #expect(tencent.uniqueSourceCount == 6)
+
+        // Direct subsidiary query resolves parentFamily for 1-click expansion and does not false-match ASCII substrings.
+        let tengyu = try #require(InterviewCompanyCatalog.query("腾娱", questions: all, personalInterviews: [pi]))
+        #expect(tengyu.resolution.parentFamily?.name == "腾讯")
+        #expect(tengyu.matches.map(\.question.id) == ["BG-004", "BG-001"])
+
+        // Unlisted company free-text query works directly.
+        let custom = bg("BG-005", seenIn: ["2026-05-30 法大大Java实习面经"])
+        let fadada = try #require(InterviewCompanyCatalog.query("法大大公司", questions: all + [custom]))
+        #expect(fadada.matches.map(\.question.id) == ["BG-005"])
+
+        let available = InterviewCompanyCatalog.availableCompanies(questions: all + [custom], personalInterviews: [pi])
+        #expect(available.first?.name == "腾讯")
+        #expect(available.contains(where: { $0.name == "字节跳动" && $0.questionCount == 1 }))
+    }
+
+    @Test func markdownViewParsesFencedCodeBlocksPreservingIndentationAndAngleBrackets() {
+        let md = """
+        简介段落。
+
+        ```cpp
+        class ThreadPool {
+        public:
+            void submit() {
+                std::lock_guard<std::mutex> lock(mutex_);
+            }
+        };
+        ```
+
+        - 要点一
+          ```sql
+          SELECT * FROM t;
+          ```
+        """
+        let blocks = InterviewMarkdownView.parseBlocks(md)
+        let expectedCpp = [
+            "class ThreadPool {",
+            "public:",
+            "    void submit() {",
+            "        std::lock_guard<std::mutex> lock(mutex_);",
+            "    }",
+            "};"
+        ].joined(separator: "\n")
+        #expect(blocks == [
+            .paragraph("简介段落。"),
+            .spacer,
+            .codeBlock(language: "cpp", code: expectedCpp),
+            .spacer,
+            .bullet(level: 0, body: "要点一"),
+            .codeBlock(language: "sql", code: "SELECT * FROM t;")
+        ])
+    }
 }

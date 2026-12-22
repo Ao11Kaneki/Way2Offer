@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { DQButton, DQIconButton, DQInput } from '@/components/dq'
 import { libraryApi } from '@/lib/libraryApi'
+import { extractImageFilesFromClipboard } from '@/lib/markdownImagePaste'
 import { questionDisplayID } from '@/lib/libraryTypes'
 import { useAppStore } from '@/stores/useAppStore'
 import { detailTabKey, useLibraryStore } from '@/stores/useLibraryStore'
@@ -332,6 +333,13 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
               ref={editorRef}
               value={draftContent}
               onChange={(e) => setDraftContent(e.target.value)}
+              onPaste={(e) => {
+                const imgs = extractImageFilesFromClipboard(e)
+                if (imgs.length > 0) {
+                  e.preventDefault()
+                  for (const img of imgs) void handleUploadAsset(img)
+                }
+              }}
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 const file = e.dataTransfer.files?.[0]
@@ -340,7 +348,7 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
                   void handleUploadAsset(file)
                 }
               }}
-              placeholder="编写全景文档（支持 Markdown、KaTeX 公式 $...$/$$...$$、Mermaid 图表、[[OF-001]] 题目跳转；拖拽图片可直接上传）…"
+              placeholder="编写全景文档…"
               className="h-full min-w-0 w-full resize-none bg-dq-canvas/60 p-4 font-mono text-[13px] leading-[1.65] text-dq-ink outline-none"
             />
             {mode === 'split' && (

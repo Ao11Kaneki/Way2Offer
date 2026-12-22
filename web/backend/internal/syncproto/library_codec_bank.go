@@ -14,6 +14,9 @@ func canonicalizeBank(m FieldManifest, raw []byte) (map[string]any, error) {
 	if v, ok := biz["memorization_bank_ids"]; ok {
 		biz["memorization_bank_ids"] = sortStringList(v, false)
 	}
+	if v, ok := biz["pinned_question_ids"]; ok {
+		biz["pinned_question_ids"] = dedupeOrderedStringList(v)
+	}
 	if err := canonicalizeList(m, biz, "projects", "BankProject", "bank", func(p map[string]any, path string) error {
 		return normISOKeys(p, path, "last_synced_at")
 	}); err != nil {
@@ -42,7 +45,33 @@ func canonicalizeBank(m FieldManifest, raw []byte) (map[string]any, error) {
 	return biz, nil
 }
 
+func dedupeOrderedStringList(v any) any {
+	arr, ok := v.([]any)
+	if !ok {
+		return v
+	}
+	seen := make(map[string]struct{}, len(arr))
+	out := make([]any, 0, len(arr))
+	for _, item := range arr {
+		s, ok := item.(string)
+		if !ok || s == "" {
+			continue
+		}
+		if _, dup := seen[s]; dup {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	return out
+}
+
 func canonicalizeBankQuestion(m FieldManifest, q map[string]any, path string) error {
+	for _, setKey := range []string{"seen_in", "personal_seen_in"} {
+		if v, ok := q[setKey]; ok {
+			q[setKey] = sortStringList(v, false)
+		}
+	}
 	if err := canonicalizeList(m, q, "solutions", "BankAlgorithmSolution", path, func(s map[string]any, _ string) error {
 		if id, ok := s["id"].(string); ok {
 			s["id"] = normUUID(id)
@@ -140,4 +169,40 @@ func canonicalizeJobDescriptions(m FieldManifest, raw []byte) ([]any, error) {
 		out[i] = biz
 	}
 	return out, nil
+}
+
+func canonicalizeJobBoard(m FieldManifest, raw []byte) (map[string]any, error) {
+	obj, err := decodeJSONObject(raw)
+	if err != nil {
+		return nil, err
+	}
+	biz, err := m.ValidateAndFilterObject("JobBoard", "job_board", obj)
+	if err != nil {
+		return nil, err
+	}
+	if err := normISOKeys(biz, "job_board", "updatedAt"); err != nil {
+		return nil, err
+	}
+	if err := canonicalizeList(m, biz, "sheets", "JobBoardSheet", "job_board.sheets", nil); err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"statusOptions", "channelOptions", "locationOptions", "jobTypeOptions"} {
+		if err := canonicalizeList(m, biz, key, "JobBoardOption", "job_board."+key, nil); err != nil {
+			return nil, err
+		}
+	}
+	if err := canonicalizeList(m, biz, "customFields", "JobBoardField", "job_board.customFields", func(f map[string]any, p string) error {
+		return canonicalizeList(m, f, "options", "JobBoardOption", p+".options", nil)
+	}); err != nil {
+		return nil, err
+	}
+	if err := canonicalizeList(m, biz, "records", "JobApplication", "job_board.records", func(rec map[string]any, p string) error {
+		if err := normISOKeys(rec, p, "createdAt", "updatedAt"); err != nil {
+			return err
+		}
+		return canonicalizeList(m, rec, "timeline", "JobApplicationTimelineEntry", p+".timeline", nil)
+	}); err != nil {
+		return nil, err
+	}
+	return biz, nil
 }

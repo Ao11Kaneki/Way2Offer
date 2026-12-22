@@ -97,12 +97,24 @@ func TestStep5AIProxyMockInterviewAndFreeSSE(t *testing.T) {
 		t.Fatalf("test AI connection failed: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// 2. JD CRUD
+	// 2. JD & independent Application Board CRUD
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/interview/jds", strings.NewReader(
 		`{"company":"字节跳动","role":"后端工程师","content":"熟悉 Go/Redis/MySQL 高并发设计"}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("create JD: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/interview/job-applications", strings.NewReader(
+		`{"company":"小米","role":"后端开发实习生","sheetId":"sheet-summer","department":"手机部","location":"北京","status":"interview_1","appliedDate":"2026-03-15","channel":"实习僧","url":"https://jobs.mi.com","customFields":{"cf-1":"高"}}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"channel":"实习僧"`) || !strings.Contains(rec.Body.String(), `"savedApplicationId"`) {
+		t.Fatalf("create independent job application: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/interview/job-board", strings.NewReader(
+		`{"schemaVersion":1,"sheets":[{"id":"sheet-summer","name":"暑期实习","color":"blue","defaults":{"status":"applied","appliedDate":"@today"}}],"statusOptions":[{"id":"applied","label":"已投递","color":"blue","stage":"applied"}],"channelOptions":[{"id":"实习僧","label":"实习僧","color":"orange"}],"jobTypeOptions":[{"id":"summer_intern","label":"暑期实习","color":"blue"}],"customFields":[{"id":"cf-1","name":"优先级","kind":"select","defaultValue":"高","options":[{"id":"高","label":"高","color":"red"}]}]}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"优先级"`) || !strings.Contains(rec.Body.String(), `"company":"小米"`) {
+		t.Fatalf("update job board must preserve existing records: %d %s", rec.Code, rec.Body.String())
 	}
 
 	for _, body := range []string{`{"sections":["八股"]}`, `{"planId":"missing","sections":["八股"]}`} {

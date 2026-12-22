@@ -19,7 +19,7 @@ func applyLibraryDocEntity(docs map[string]any, kind, uid string, merged map[str
 	switch kind {
 	case "bank_meta":
 		bank := ensureObj("data/bank.json")
-		for _, k := range []string{"schema_version", "topic_catalog", "group_order", "question_order", "memorization_bank_ids", "codetop_top_n", "hot100_enabled", "interviews"} {
+		for _, k := range []string{"schema_version", "topic_catalog", "group_order", "question_order", "memorization_bank_ids", "pinned_question_ids", "codetop_top_n", "hot100_enabled", "interviews"} {
 			if v, has := merged[k]; has {
 				if v == nil {
 					delete(bank, k)
@@ -71,6 +71,29 @@ func applyLibraryDocEntity(docs map[string]any, kind, uid string, merged map[str
 		arr, _ := docs["data/job_descriptions.json"].([]any)
 		clean, ord := cleanEntityFields(merged, nil)
 		docs["data/job_descriptions.json"] = upsertByID(arr, uid, clean, ord, deleted)
+	case "job_board":
+		if deleted {
+			delete(docs, "data/job_board.json")
+		} else {
+			jb := ensureObj("data/job_board.json")
+			for _, k := range []string{"schemaVersion", "sheets", "statusOptions", "channelOptions", "locationOptions", "jobTypeOptions", "customFields", "columnLabels", "hiddenColumns", "columnWidths", "columnOrder", "rowDensity", "sortKey", "sortAscending", "updatedAt"} {
+				if v, has := merged[k]; has {
+					if v == nil {
+						delete(jb, k)
+					} else {
+						jb[k] = v
+					}
+				}
+			}
+		}
+	case "job_application":
+		jb := ensureObj("data/job_board.json")
+		if _, ok := jb["schemaVersion"]; !ok {
+			jb["schemaVersion"] = 1
+		}
+		clean, ord := cleanEntityFields(merged, nil)
+		arr, _ := jb["records"].([]any)
+		jb["records"] = upsertByID(arr, uid, clean, ord, deleted)
 	case "batch_draft":
 		if deleted {
 			delete(docs, "面经/批量草稿.json")

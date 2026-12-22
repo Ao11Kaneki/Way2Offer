@@ -228,7 +228,7 @@ func (e *Engine) materializeSnapshotLibrary(ls *loadedSnapshot) error {
 	for rel := range ls.LibDocs {
 		switch {
 		case rel == "data/bank.json", rel == "data/project-docs.json", rel == "data/experience-docs.json",
-			rel == "data/resumes.json", rel == "data/job_descriptions.json", rel == "面经/批量草稿.json":
+			rel == "data/resumes.json", rel == "data/job_descriptions.json", rel == "data/job_board.json", rel == "面经/批量草稿.json":
 			touchedDocs[rel] = true
 		case strings.HasPrefix(rel, "面经/导入记录/"):
 			touchedPerFile[rel] = "import_record"

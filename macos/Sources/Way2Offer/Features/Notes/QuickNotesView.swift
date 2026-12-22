@@ -10,7 +10,6 @@ struct QuickNotesView: View {
     @State private var filterDayKey: String = ""
     @State private var activeNoteID: UUID?
     @State private var checkedNoteIDs: Set<UUID> = []
-    @State private var agentSheetScope: QuickNotePromptScope?
     @State private var pendingDeleteNote: QuickNote?
     @State private var confirmBatchDelete = false
     @State private var focusBridge = QuickNoteFocusBridge()
@@ -32,6 +31,20 @@ struct QuickNotesView: View {
         if !checkedNoteIDs.isEmpty { return .selected }
         if !filterDayKey.isEmpty { return .day(filterDayKey) }
         return .all
+    }
+
+    private func openAgentPrompt(_ scope: QuickNotePromptScope) {
+        let preselected: Set<UUID> = {
+            if case .single(let id) = scope { return [id] }
+            return checkedNoteIDs
+        }()
+        noteWindows.openAgentPromptWindow(
+            noteStore: noteStore,
+            interview: interview,
+            quota: quota,
+            initialScope: scope,
+            preselectedNoteIDs: preselected
+        )
     }
 
     var body: some View {
@@ -78,22 +91,6 @@ struct QuickNotesView: View {
             }
             if !filterDayKey.isEmpty, !noteStore.allDayKeys.contains(filterDayKey) {
                 filterDayKey = ""
-            }
-        }
-        .sheet(isPresented: Binding(
-            get: { agentSheetScope != nil },
-            set: { if !$0 { agentSheetScope = nil } }
-        )) {
-            if let scope = agentSheetScope {
-                QuickNoteAgentPromptSheet(
-                    noteStore: noteStore,
-                    interview: interview,
-                    initialScope: scope,
-                    preselectedNoteIDs: {
-                        if case .single(let id) = scope { return [id] }
-                        return checkedNoteIDs
-                    }()
-                )
             }
         }
         .confirmationDialog(
@@ -174,7 +171,7 @@ struct QuickNotesView: View {
             Spacer(minLength: 4)
 
             Button {
-                agentSheetScope = defaultAgentScope
+                openAgentPrompt(defaultAgentScope)
             } label: {
                 let label = checkedNoteIDs.isEmpty
                     ? "问外部 Agent"
@@ -214,7 +211,7 @@ struct QuickNotesView: View {
             }
             .buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
             Button("用已勾选问 Agent") {
-                agentSheetScope = .selected
+                openAgentPrompt(.selected)
             }
             .buttonStyle(DQButtonStyle(prominent: true))
             Button("批量删除") {
@@ -247,7 +244,7 @@ struct QuickNotesView: View {
                                         .foregroundStyle(DQStyle.secondary.opacity(0.75))
                                     Spacer()
                                     Button {
-                                        agentSheetScope = .day(group.dayKey)
+                                        openAgentPrompt(.day(group.dayKey))
                                     } label: {
                                         Image(systemName: "sparkles")
                                             .font(.system(size: 10.5))
@@ -386,7 +383,7 @@ struct QuickNotesView: View {
                     .help("在独立可移动窗口中打开此便签，方便边学边记")
 
                     Button {
-                        agentSheetScope = .single(noteID)
+                        openAgentPrompt(.single(noteID))
                     } label: {
                         Label("问 Agent（此条）", systemImage: "sparkles")
                             .font(.system(size: 12))

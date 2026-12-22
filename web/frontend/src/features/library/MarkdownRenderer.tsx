@@ -30,12 +30,16 @@ function stripFrontmatter(md: string): string {
 }
 
 function resolveDocImageURL(src: string, assetBaseUrl?: string): string {
-  const s = src.trim()
+  const s = src.trim().replace(/^<|>$/g, '')
   if (!s || /^https?:\/\//i.test(s) || /^data:image\//i.test(s) || s.startsWith('/')) {
     return s
   }
-  if (!assetBaseUrl) return s
   const cleaned = s.replace(/^\.\//, '')
+  if (cleaned.startsWith('题目图片/')) {
+    const rest = cleaned.slice('题目图片/'.length)
+    return `/api/library/question-assets/${rest.split('/').map(encodeURIComponent).join('/')}`
+  }
+  if (!assetBaseUrl) return s
   return `${assetBaseUrl.replace(/\/$/, '')}/${cleaned}`
 }
 
@@ -60,12 +64,46 @@ function preprocessMarkdown(
     }
   }
 
+  // Prevent CommonMark lazy continuation from pulling `2.`/`3.` or blocks after `>` / standalone images into the prior block.
+  const separateBlockContinuations = (seg: string) => {
+    const lines = seg.split('\n')
+    const res: string[] = []
+    let prevBQ = false
+    let prevCallout = false
+    let prevImg = false
+    for (const line of lines) {
+      const trimmed = line.trim()
+      const isBQ = trimmed.startsWith('>')
+      const isImg = /^!\[[^\]]*\]\([^)]+\)$/.test(trimmed)
+      if (prevBQ && !isBQ && trimmed !== '') {
+        if (prevCallout || /^(?:#{1,6}\s|!\[|[-*+]\s|\d+[.)]\s)/.test(trimmed)) {
+          res.push('')
+        }
+        prevBQ = false
+        prevCallout = false
+      } else if (prevImg && trimmed !== '' && /^\d+[.)]\s/.test(trimmed)) {
+        res.push('')
+      }
+      if (trimmed === '') {
+        prevBQ = false
+        prevCallout = false
+      }
+      if (isBQ) {
+        prevBQ = true
+        if (trimmed.includes('📌')) prevCallout = true
+      }
+      prevImg = isImg
+      res.push(line)
+    }
+    return res.join('\n')
+  }
+
   // Split by fenced code blocks so we never touch code fences
   const parts = stripFrontmatter(raw).split(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/g)
   const out = parts.map((seg, idx) => {
     if (idx % 2 === 1) return seg // fenced code untouched
     // Protect display math $$...$$
-    let s = seg.replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => `\n${stashMath(expr, true)}\n`)
+    let s = separateBlockContinuations(seg).replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => `\n${stashMath(expr, true)}\n`)
     // Protect inline math $...$ (avoid currency like $100)
     s = s.replace(/(?<!\\)\$(?!\s)([^\n$]+?)(?<!\s)\$/g, (full, expr) => {
       if (/^\d[\d,.]*$/.test(expr.trim())) return full
@@ -152,16 +190,18 @@ export function MarkdownRenderer({
         },
         image({ href, title, text: alt }) {
           const resolved = resolveDocImageURL(href || '', assetBaseUrl)
-          const safeAlt = (alt || '').replace(/"/g, '&quot;')
+          const trimmedAlt = (alt || '').trim()
+          const safeAlt = trimmedAlt.replace(/"/g, '&quot;')
           const safeTitle = title ? ` title="${title.replace(/"/g, '&quot;')}"` : ''
-          if (!compact && alt) {
+          const showCaption = !compact && trimmedAlt && trimmedAlt !== '图片' && trimmedAlt.toLowerCase() !== 'image'
+          if (showCaption) {
             return `<figure class="doc-figure"><img class="doc-img" src="${resolved}" alt="${safeAlt}"${safeTitle} loading="lazy" /><figcaption>${safeAlt}</figcaption></figure>`
           }
           return `<img class="doc-img" src="${resolved}" alt="${safeAlt}"${safeTitle} loading="lazy" />`
         },
         blockquote({ tokens }) {
           const body = this.parser.parse(tokens)
-          const isCallout = /\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i.test(body)
+          const isCallout = /\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i.test(body) || body.includes('📌')
           const cleaned = body.replace(/<p>\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i, '<p><strong>$1</strong> ')
           return `<blockquote${isCallout ? ' class="callout"' : ''}>${cleaned}</blockquote>\n`
         },

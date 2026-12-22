@@ -1122,16 +1122,53 @@ struct JDMemorizationTests {
         tagged[0].questionID = "BG2"
         tagged[1].projectIDs = ["p1"]
         let beforeCount = store.questions.count
+        let savedJD = try #require(store.saveJobDescription(existingID: nil, company: "字节跳动", role: "后端", content: "熟悉 Redis 与分布式系统"))
         let created = try store.createPersonalInterview(
             company: "字节跳动", role: "后端", round: "一面", date: "2026-12-15",
             result: "通过", notes: "", rawText: "1. 讲一下 BG2\n2. 题库里没有的新问题（应独立保留）",
-            items: tagged
+            items: tagged,
+            jdID: savedJD.id
         )
         // Must NOT create any new bank question, and must keep both items standalone
         #expect(store.questions.count == beforeCount)
+        #expect(created.jdID == savedJD.id)
         #expect(created.items.count == 2)
         #expect(created.items[1].linkedQuestionIDs.isEmpty)
         #expect(created.items[1].projectIDs == ["p1"])
+        // Quick-update and clear jd_id cleanly
+        try store.updatePersonalInterviewJD(created, jdID: "")
+        let clearedPI = try #require(store.personalInterviews.first { $0.id == created.id })
+        #expect(clearedPI.jdID.isEmpty)
+        try store.updatePersonalInterview(clearedPI, company: "字节跳动", role: "后端", round: "一面", date: "2026-12-15", result: "通过", notes: "", jdID: savedJD.id)
+        let relinkedPI = try #require(store.personalInterviews.first { $0.id == created.id })
+        #expect(relinkedPI.jdID == savedJD.id)
+
+        // Multi-round chaining: 1面 -> 2面 -> 3面, JD auto-inheritance, cycle guard, delete-middle healing
+        let round2 = try store.createPersonalInterview(
+            company: "字节跳动", role: "后端", round: "二面", date: "2026-12-16",
+            result: "通过", notes: "", rawText: "1. 系统设计",
+            items: [PersonalInterviewItem(rawQuestion: "系统设计")],
+            previousInterviewID: relinkedPI.id
+        )
+        #expect(round2.previousInterviewID == relinkedPI.id)
+        #expect(round2.jdID == savedJD.id) // inherited from round 1
+        let round3 = try store.createPersonalInterview(
+            company: "字节跳动", role: "后端", round: "三面", date: "2026-12-17",
+            result: "待结果", notes: "", rawText: "1. 主管面项目复盘",
+            items: [PersonalInterviewItem(rawQuestion: "主管面项目复盘")],
+            previousInterviewID: round2.id
+        )
+        let chain = PersonalInterview.chain(containing: round2.id, in: store.personalInterviews)
+        #expect(chain.map(\.id) == [relinkedPI.id, round2.id, round3.id])
+        #expect(PersonalInterview.wouldCreateCycle(selfID: relinkedPI.id, previousID: round3.id, in: store.personalInterviews))
+        #expect(throws: Error.self) {
+            try store.updatePersonalInterviewLink(relinkedPI, previousInterviewID: round3.id)
+        }
+        // Deleting round 2 re-links round 3 directly to round 1
+        let latestRound2 = try #require(store.personalInterviews.first { $0.id == round2.id })
+        try store.deletePersonalInterview(latestRound2)
+        let healedChain = PersonalInterview.chain(containing: round3.id, in: store.personalInterviews)
+        #expect(healedChain.map(\.id) == [relinkedPI.id, round3.id])
         // BG2 (personalSeen == 1) must rank ahead of BG1 (seen == 3, personalSeen == 0)
         let bgRanked = InterviewBankCatalog.ranked(store.questions.filter { $0.section == "八股" })
         #expect(bgRanked.first?.id == "BG2")

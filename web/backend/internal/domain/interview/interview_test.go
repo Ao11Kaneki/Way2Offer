@@ -101,3 +101,61 @@ func TestGradePacketAndReceiptParser(t *testing.T) {
 		t.Fatalf("expected BuildExternalPrompt to request follow_up_answers")
 	}
 }
+
+func TestMultiRoundHandoffAndThirdRoundPrompt(t *testing.T) {
+	s88, s52, ov := 88, 52, 76
+	r1 := FreeSession{
+		ID:          "free-1",
+		CreatedAt:   "2026-12-16T10:00:00Z",
+		Role:        "后端工程师",
+		RoundTitle:  "技术一面",
+		CompanyName: "字节跳动",
+		ResultSummary: &FreeResultSummary{
+			OverallScore:       &ov,
+			HireRecommendation: "推荐",
+			Summary:            "基础扎实，分布式锁边界略弱。",
+			Questions: []FreeQuestionReview{
+				{Title: "Redis 持久化", Score: &s88},
+				{Title: "分布式锁脑裂", Score: &s52, Missed: []string{"Fencing Token"}},
+			},
+		},
+	}
+	r2 := FreeSession{
+		ID:                "free-2",
+		CreatedAt:         "2026-12-17T10:00:00Z",
+		Role:              "后端工程师",
+		RoundTitle:        "技术二面",
+		CompanyName:       "字节跳动",
+		PreviousSessionID: "free-1",
+		Messages: []FreeTurn{
+			{Role: "assistant", Content: "[第 1/5 题 · 场景与系统设计]\n请设计高并发秒杀系统库存扣减方案。"},
+			{Role: "assistant", Content: "[第 1/5 题 · 追问 1/2]\n如何防止超卖？"},
+		},
+	}
+	chain := PreviousFreeSessionChain([]FreeSession{r1, r2}, "free-2", 2)
+	if len(chain) != 2 || chain[0].ID != "free-1" || chain[1].ID != "free-2" {
+		t.Fatalf("expected [free-1, free-2], got %+v", chain)
+	}
+	handoff := BuildPreviousRoundContext(chain, 60, 3500)
+	for _, want := range []string{"已通过考点", "Redis 持久化", "薄弱/存疑点", "Fencing Token", "高并发秒杀系统"} {
+		if !strings.Contains(handoff, want) {
+			t.Fatalf("expected handoff to contain %q, got:\n%s", want, handoff)
+		}
+	}
+	if strings.Contains(handoff, "如何防止超卖") {
+		t.Fatalf("follow-up turn should not be listed as main question fallback")
+	}
+
+	prompt := BuildExternalPrompt(ExternalPromptConfig{
+		Company:              "字节跳动",
+		Role:                 "后端工程师",
+		Round:                "thirdRound",
+		PreviousRoundContext: handoff,
+		CompanyHintsContext:  "- [MySQL] MVCC 底层原理（字节跳动面经出现 4 次）",
+	})
+	for _, want := range []string{"技术三面", "主管/综合面", "续面交接与去重策略", "<previous_round_feedback>", "<company_high_freq_hints>", "MVCC 底层原理"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("expected thirdRound prompt to contain %q", want)
+		}
+	}
+}

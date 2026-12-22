@@ -1,4 +1,5 @@
-import type { BankQuestion } from './libraryTypes'
+import { queryCompanyQuestions } from './companyCatalog'
+import type { BankQuestion, PersonalInterview } from './libraryTypes'
 
 export type APIProtocol = 'responses' | 'chatCompletions' | 'anthropicMessages'
 
@@ -28,11 +29,111 @@ export interface AIProfilesResponse {
   activeID: string
 }
 
+export type JobBoardColor =
+  | 'blue'
+  | 'teal'
+  | 'green'
+  | 'amber'
+  | 'orange'
+  | 'red'
+  | 'pink'
+  | 'purple'
+  | 'indigo'
+  | 'gray'
+
+export type JobBoardStage = 'planned' | 'applied' | 'in_progress' | 'interview' | 'offer' | 'closed'
+export type JobBoardFieldKind = 'text' | 'note' | 'select' | 'multi_select' | 'date' | 'number' | 'url'
+
+export interface JobBoardOption {
+  id: string
+  label: string
+  color: string
+  stage?: string
+}
+
+export interface JobBoardSheet {
+  id: string
+  name: string
+  color: string
+  defaultJobType?: string
+  defaults?: Record<string, string>
+}
+
+export interface JobBoardField {
+  id: string
+  name: string
+  kind: JobBoardFieldKind
+  sheetId?: string
+  defaultValue?: string
+  options?: JobBoardOption[]
+}
+
+export interface JobApplicationTimelineEntry {
+  id: string
+  date: string
+  label: string
+  statusId?: string
+  outcome?: 'pass' | 'fail' | ''
+  note?: string
+}
+
+export interface JobApplication {
+  id: string
+  sheetId: string
+  company: string
+  department?: string
+  role: string
+  location?: string
+  status?: string
+  appliedDate?: string
+  nextInterviewDate?: string
+  channel?: string
+  url?: string
+  notes?: string
+  jdId?: string
+  customFields?: Record<string, string>
+  timeline?: JobApplicationTimelineEntry[]
+  createdAt: string
+  updatedAt: string
+}
+
+export type JobBoardRowDensity = 'compact' | 'normal' | 'tall'
+
+export interface JobBoard {
+  schemaVersion: number
+  sheets: JobBoardSheet[]
+  statusOptions: JobBoardOption[]
+  channelOptions: JobBoardOption[]
+  locationOptions?: JobBoardOption[]
+  jobTypeOptions: JobBoardOption[]
+  customFields: JobBoardField[]
+  records?: JobApplication[]
+  columnLabels?: Record<string, string>
+  hiddenColumns?: string[]
+  columnWidths?: Record<string, number>
+  columnOrder?: string[]
+  rowDensity?: JobBoardRowDensity
+  sortKey?: string
+  sortAscending?: boolean
+  updatedAt?: string
+}
+
 export interface JobDescription {
   id: string
   company: string
   role: string
   content: string
+  sheetId?: string
+  department?: string
+  jobType?: string
+  location?: string
+  status?: string
+  appliedDate?: string
+  nextInterviewDate?: string
+  channel?: string
+  url?: string
+  notes?: string
+  customFields?: Record<string, string>
   createdAt: string
   updatedAt: string
 }
@@ -182,6 +283,7 @@ export interface FreeSession {
   jobDescription?: string
   resultSummary?: FreeResultSummary
   source?: 'inApp' | 'externalReceipt'
+  previousSessionID?: string
 }
 
 export interface DueItem {
@@ -229,6 +331,7 @@ export interface InterviewOverview {
   memorizations: MemorizationList[]
   freeSessions: FreeSession[]
   jobDescriptions: JobDescription[]
+  jobBoard?: JobBoard
   due: DueItem[]
   weak: WeakItem[]
   progress: {
@@ -243,6 +346,7 @@ export interface InterviewOverview {
   freeSession?: FreeSession
   importedSessionId?: string
   savedJdId?: string
+  savedApplicationId?: string
 }
 
 export interface ParsedReceipt {
@@ -281,4 +385,96 @@ export function extractProgressTag(messages: FreeTurn[]): string | null {
 
 export function jdDisplayTitle(jd: JobDescription): string {
   return jd.company?.trim() ? `${jd.company.trim()} · ${jd.role.trim()}` : jd.role.trim()
+}
+
+export function nextRoundKey(roundTitle: string): 'secondRound' | 'thirdRound' | 'pressure' {
+  if (roundTitle.includes('一面')) return 'secondRound'
+  if (roundTitle.includes('二面')) return 'thirdRound'
+  if (roundTitle.includes('三面')) return 'pressure'
+  return 'secondRound'
+}
+
+export function nextRoundButtonTitle(roundTitle: string): string {
+  const map = { secondRound: '技术二面', thirdRound: '技术三面', pressure: '压力深挖' } as const
+  return `进入${map[nextRoundKey(roundTitle)]}`
+}
+
+export function recommendedTopicsForRound(roundKey: string): string[] {
+  if (roundKey === 'secondRound') return ['project', 'systemDesign', 'fundamentals']
+  if (roundKey === 'thirdRound') return ['project', 'systemDesign']
+  if (roundKey === 'pressure') return ['project', 'fundamentals', 'systemDesign']
+  return ['project', 'fundamentals']
+}
+
+export function previousFreeSessionChain(sessions: FreeSession[], startId: string, maxDepth = 2): FreeSession[] {
+  const byId = new Map(sessions.map((s) => [s.id, s]))
+  const rev: FreeSession[] = []
+  const visited = new Set<string>()
+  let cur: string | undefined = startId.trim()
+  while (cur && rev.length < maxDepth && !visited.has(cur)) {
+    const s = byId.get(cur)
+    if (!s) break
+    visited.add(cur)
+    rev.push(s)
+    cur = s.previousSessionID?.trim()
+  }
+  return rev.reverse()
+}
+
+export function extractAskedTitles(chain: FreeSession[]): string[] {
+  const out: string[] = []
+  for (const s of chain) {
+    const qs = s.resultSummary?.questions ?? []
+    if (qs.length > 0) {
+      for (const q of qs) {
+        if (q.title?.trim()) out.push(q.title.trim())
+        if (q.askedQuestion?.trim()) out.push(q.askedQuestion.trim())
+      }
+      continue
+    }
+    for (const m of s.messages ?? []) {
+      if (m.role !== 'assistant') continue
+      const lines = m.content.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+      if (lines[0]?.startsWith('[第') && !lines[0].includes('追问')) {
+        out.push((lines[1] || lines[0]).slice(0, 90))
+      }
+    }
+  }
+  return out
+}
+
+function normalizeHintKey(raw: string): string {
+  return raw.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '')
+}
+
+export function buildCompanyHintsText(
+  company: string,
+  questions: BankQuestion[],
+  personalInterviews: PersonalInterview[] = [],
+  excludeTitles: string[] = [],
+  maxItems = 15,
+): { text: string; questionCount: number; sourceCount: number; includedCount: number; displayName: string } {
+  const trimmed = company.trim()
+  if (!trimmed) return { text: '', questionCount: 0, sourceCount: 0, includedCount: 0, displayName: '' }
+  const res = queryCompanyQuestions(trimmed, questions, personalInterviews)
+  if (!res || res.matches.length === 0) {
+    return { text: '', questionCount: 0, sourceCount: 0, includedCount: 0, displayName: '' }
+  }
+  const exKeys = excludeTitles.map(normalizeHintKey).filter((k) => k.length >= 4)
+  const filtered = res.matches.filter((m) => {
+    const key = normalizeHintKey(m.question.title)
+    if (!key) return false
+    return !exKeys.some((ex) => ex === key || (key.length >= 4 && (ex.includes(key) || key.includes(ex))))
+  })
+  const picked = filtered.slice(0, maxItems)
+  const text = picked
+    .map((m) => `- [${m.question.topic || '未分类'}] ${m.question.title}（${res.resolution.displayName}面经出现 ${m.companySeenCount} 次）`)
+    .join('\n')
+  return {
+    text,
+    questionCount: res.matches.length,
+    sourceCount: res.uniqueSourceCount,
+    includedCount: picked.length,
+    displayName: res.resolution.displayName,
+  }
 }

@@ -43,6 +43,10 @@ func (s *Store) ResumesDir() string {
 	return filepath.Join(s.LibraryDir(), "个人简历")
 }
 
+func (s *Store) QuestionAssetsDir() string {
+	return filepath.Join(s.LibraryDir(), "题目图片")
+}
+
 // SafeJoin resolves rel under base and rejects any path traversal outside base.
 func SafeJoin(base, rel string) (string, error) {
 	cleanBase := filepath.Clean(base)
@@ -110,7 +114,7 @@ func ensureBankDefaults(bank library.Record) {
 	if _, ok := bank["schema_version"]; !ok {
 		bank["schema_version"] = float64(1)
 	}
-	for _, k := range []string{"projects", "experiences", "questions", "interviews", "personal_interviews", "memorization_bank_ids", "group_order"} {
+	for _, k := range []string{"projects", "experiences", "questions", "interviews", "personal_interviews", "memorization_bank_ids", "pinned_question_ids", "group_order"} {
 		if _, ok := bank[k]; !ok || bank[k] == nil {
 			bank[k] = []any{}
 		}

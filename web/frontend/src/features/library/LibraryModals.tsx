@@ -1,9 +1,18 @@
 import {NewProjectModal,NewExperienceModal} from './EntityRegistration'
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Link2, Plus, RefreshCw, Sparkles, Trash2, Upload } from 'lucide-react'
+import { AlertTriangle, Eye, GripVertical, ImagePlus, Link2, Pencil, Plus, RefreshCw, Sparkles, Trash2, Upload } from 'lucide-react'
 import { DQButton, DQDialog, DQIconButton, DQInput, DQTextarea, FieldError, FieldLabel } from '@/components/dq'
+import { SortableItem, SortableList } from '@/components/dq/SortableList'
 import { libraryApi } from '@/lib/libraryApi'
 import {
+  extractImageFilesFromClipboard,
+  extractImageFilesFromDrop,
+  insertMarkdownAtSelection,
+} from '@/lib/markdownImagePaste'
+import {
+  nextPersonalRoundLabel,
+  personalInterviewDate,
+  personalInterviewTitle,
   personalItemLinkedIds,
   questionDisplayID,
   questionFollowups,
@@ -12,10 +21,12 @@ import {
   type PersonalInterviewItem,
   type QuestionFollowup,
 } from '@/lib/libraryTypes'
+import { jdDisplayTitle } from '@/lib/interviewTypes'
 import { formatLocalDayKey } from '@/lib/quotaTypes'
 import { useInterviewStore } from '@/stores/useInterviewStore'
 import { useLibraryStore } from '@/stores/useLibraryStore'
 import { ImportWorkbenchModal } from './ImportWorkbenchModal'
+import { MarkdownRenderer } from './MarkdownRenderer'
 import { PersonalQuestionLinkDialog } from './PersonalQuestionLinkDialog'
 
 export function LibraryModals() {
@@ -48,7 +59,12 @@ export function LibraryModals() {
       {modal.kind === 'newDoc' && (
         <NewDocModal docKind={modal.docKind} defaultEntityId={modal.defaultEntityId} onClose={() => setModal(null)} />
       )}
-      {modal.kind === 'newPersonalInterview' && <NewPersonalInterviewModal onClose={() => setModal(null)} />}
+      {modal.kind === 'newPersonalInterview' && (
+        <NewPersonalInterviewModal
+          initialPreviousInterviewId={modal.previousInterviewId}
+          onClose={() => setModal(null)}
+        />
+      )}
       {modal.kind === 'importWorkbench' && <ImportWorkbenchModal open initialScenario={modal.optimize?'project':'interview'} personal={modal.personal} onClose={() => setModal(null)} />}
     </>
   )
@@ -96,12 +112,14 @@ function QuestionEditorModal({
   const [slug, setSlug] = useState(editingQuestion?.slug || '')
   const [answer, setAnswer] = useState(editingQuestion?.answer || defaultAnswer || '')
   const [aliasesText, setAliasesText] = useState((editingQuestion?.aliases ?? []).join('\n'))
-  const [followups, setFollowups] = useState<QuestionFollowup[]>(() => {
-    const existing = editingQuestion ? questionFollowups(editingQuestion) : []
+  const fupSeqRef = useRef(0)
+  const makeFup = (f?: QuestionFollowup) => ({ uid: `fup-${++fupSeqRef.current}`, q: f?.q ?? '', a: f?.a ?? '' })
+  const [followups, setFollowups] = useState<Array<QuestionFollowup & { uid: string }>>(() => {
+    const existing = editingQuestion ? questionFollowups(editingQuestion).map((f) => makeFup(f)) : []
     const scoped = initialSection === '项目' || initialSection === '实习/正职'
     if (scoped) {
       const padded = [...existing]
-      while (padded.length < 2) padded.push({ q: '', a: '' })
+      while (padded.length < 2) padded.push(makeFup())
       return padded
     }
     return existing
@@ -109,9 +127,34 @@ function QuestionEditorModal({
   const [addToMemo, setAddToMemo] = useState(false)
   const [dups, setDups] = useState<DuplicateMatch[]>([])
   const [err, setErr] = useState<string | null>(null)
+  const [imgNotice, setImgNotice] = useState<string | null>(null)
+  const [uploadingImg, setUploadingImg] = useState(false)
+  const [previewAnswer, setPreviewAnswer] = useState(false)
+  const answerRef = useRef<HTMLTextAreaElement>(null)
+  const imgInputRef = useRef<HTMLInputElement>(null)
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
   const [topicManagerOpen, setTopicManagerOpen] = useState(false)
+
+  const uploadAndInsertImages = async (
+    files: File[],
+    el: HTMLTextAreaElement | null,
+    applyValue: (updater: (prev: string) => string) => void,
+  ) => {
+    if (files.length === 0) return
+    setUploadingImg(true)
+    setErr(null)
+    try {
+      const uploaded = await Promise.all(files.map((f) => libraryApi.uploadQuestionAsset(f)))
+      const mdLines = uploaded.map((u) => `![图片](${u.relativePath})`)
+      applyValue((prev) => insertMarkdownAtSelection(el, prev, mdLines).nextValue)
+      setImgNotice(`已插入 ${uploaded.length} 张图片，可点击「预览」查看显示效果。`)
+    } catch (e) {
+      setErr((e as Error).message || '图片上传失败')
+    } finally {
+      setUploadingImg(false)
+    }
+  }
 
   useEffect(() => {
     const trimmed = title.trim()
@@ -243,7 +286,7 @@ function QuestionEditorModal({
                 if (next === '项目' || next === '实习/正职') {
                   setFollowups((list) => {
                     const padded = [...list]
-                    while (padded.length < 2) padded.push({ q: '', a: '' })
+                    while (padded.length < 2) padded.push(makeFup())
                     return padded
                   })
                 }
@@ -294,7 +337,7 @@ function QuestionEditorModal({
           {section === '八股' && (
             <div className="sm:col-span-2">
               <div className="flex items-center justify-between">
-                <FieldLabel>技术主题（支持 大类/子类）</FieldLabel>
+                <FieldLabel>技术主题</FieldLabel>
                 <button
                   type="button"
                   onClick={() => setTopicManagerOpen(true)}
@@ -391,7 +434,7 @@ function QuestionEditorModal({
               </select>
             </div>
             <div>
-              <FieldLabel>题单标签（选填）</FieldLabel>
+              <FieldLabel>题单标签</FieldLabel>
               <DQInput value={algorithmSet} onChange={(e) => setAlgorithmSet(e.target.value)} placeholder="自定义题单" />
             </div>
             <div className="sm:col-span-3">
@@ -402,17 +445,75 @@ function QuestionEditorModal({
         ) : (
           <>
             <div>
-              <FieldLabel>标准回答</FieldLabel>
-              <DQTextarea
-                rows={9}
-                value={answer}
-                onChange={(e) => setAnswer(e.target.value)}
-                placeholder="结论先行 + 分点原理解析 + 注意/边界…"
-              />
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11.5px] font-medium text-dq-secondary">标准回答</span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    ref={imgInputRef}
+                    type="file"
+                    multiple
+                    accept=".png,.jpg,.jpeg,.webp,.gif,.svg"
+                    className="hidden"
+                    onChange={(e) => {
+                      const list = e.target.files ? Array.from(e.target.files) : []
+                      if (list.length > 0) void uploadAndInsertImages(list, answerRef.current, setAnswer)
+                      e.target.value = ''
+                    }}
+                  />
+                  <DQIconButton
+                    disabled={uploadingImg}
+                    onClick={() => imgInputRef.current?.click()}
+                    title="选择图片插入答案（也支持在输入框内直接粘贴截图或拖入图片）"
+                  >
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    <span>{uploadingImg ? '上传中…' : '插图'}</span>
+                  </DQIconButton>
+                  <DQIconButton
+                    active={previewAnswer}
+                    onClick={() => setPreviewAnswer((v) => !v)}
+                    title={previewAnswer ? '返回编辑' : '预览排版与图片显示效果'}
+                  >
+                    {previewAnswer ? <Pencil className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    <span>{previewAnswer ? '编辑' : '预览'}</span>
+                  </DQIconButton>
+                </div>
+              </div>
+              {imgNotice && <div className="mb-1.5 text-[11.5px] text-dq-accent">{imgNotice}</div>}
+              {previewAnswer ? (
+                <div className="min-h-[212px] max-h-[300px] overflow-y-auto rounded-[9px] border border-dq-line bg-dq-surface p-3">
+                  {answer.trim() ? (
+                    <MarkdownRenderer markdown={answer} className="w2o-question-md" />
+                  ) : (
+                    <span className="text-[12.5px] text-dq-secondary">（答案为空）</span>
+                  )}
+                </div>
+              ) : (
+                <textarea
+                  ref={answerRef}
+                  rows={9}
+                  value={answer}
+                  onChange={(e) => setAnswer(e.target.value)}
+                  onPaste={(e) => {
+                    const imgs = extractImageFilesFromClipboard(e)
+                    if (imgs.length === 0) return
+                    e.preventDefault()
+                    void uploadAndInsertImages(imgs, e.currentTarget, setAnswer)
+                  }}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    const imgs = extractImageFilesFromDrop(e)
+                    if (imgs.length === 0) return
+                    e.preventDefault()
+                    void uploadAndInsertImages(imgs, e.currentTarget, setAnswer)
+                  }}
+                  placeholder="结论先行 + 分点原理解析 + 注意/边界…"
+                  className="w-full resize-y rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2 text-[13px] leading-[1.6] text-dq-ink outline-none placeholder:text-dq-secondary/70 focus:border-dq-accent"
+                />
+              )}
             </div>
 
             <div>
-              <FieldLabel>常见等价问法 / 别名（每行一条，选填）</FieldLabel>
+              <FieldLabel>别名</FieldLabel>
               <DQTextarea
                 rows={2}
                 value={aliasesText}
@@ -424,46 +525,93 @@ function QuestionEditorModal({
             {!isAlgo && (
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <FieldLabel>
-                    {isScoped ? '深度追问（项目/经历题至少 2 组）' : '深度追问（八股可选，无数量上限）'}
-                  </FieldLabel>
-                  <DQIconButton onClick={() => setFollowups((list) => [...list, { q: '', a: '' }])}>
+                  <FieldLabel>深度追问</FieldLabel>
+                  <DQIconButton onClick={() => setFollowups((list) => [...list, makeFup()])}>
                     <Plus className="h-3 w-3" />
                     <span>添加追问</span>
                   </DQIconButton>
                 </div>
-                {followups.map((f, idx) => (
-                  <div key={idx} className="space-y-1.5 rounded-[10px] border border-dq-line bg-dq-surface p-3">
-                    <div className="flex items-center gap-2">
-                      <DQInput
-                        value={f.q}
-                        onChange={(e) =>
-                          setFollowups((list) =>
-                            list.map((it, i) => (i === idx ? { ...it, q: e.target.value } : it)),
-                          )
-                        }
-                        placeholder={`追问 ${idx + 1} 问题`}
-                      />
-                      {(!isScoped || followups.length > 2) && (
-                        <DQIconButton
-                          onClick={() => setFollowups((list) => list.filter((_, i) => i !== idx))}
-                        >
-                          <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
-                        </DQIconButton>
+                <SortableList
+                  ids={followups.map((f) => f.uid)}
+                  disabled={followups.length <= 1}
+                  onReorder={(nextIDs) =>
+                    setFollowups((list) => {
+                      const byID = new Map(list.map((it) => [it.uid, it]))
+                      return nextIDs.map((id) => byID.get(id)!).filter(Boolean)
+                    })
+                  }
+                >
+                  {followups.map((f, idx) => (
+                    <SortableItem key={f.uid} id={f.uid} disabled={followups.length <= 1}>
+                      {({ attributes, listeners }) => (
+                        <div className="space-y-1.5 rounded-[10px] border border-dq-line bg-dq-surface p-3">
+                          <div className="flex items-center gap-2">
+                            {followups.length > 1 && (
+                              <button
+                                type="button"
+                                {...attributes}
+                                {...listeners}
+                                title="拖拽调整追问顺序"
+                                className="cursor-grab rounded p-0.5 text-dq-secondary hover:bg-dq-hover active:cursor-grabbing"
+                              >
+                                <GripVertical className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            <DQInput
+                              value={f.q}
+                              onChange={(e) =>
+                                setFollowups((list) =>
+                                  list.map((it) => (it.uid === f.uid ? { ...it, q: e.target.value } : it)),
+                                )
+                              }
+                              placeholder={`追问 ${idx + 1} 问题`}
+                            />
+                            {(!isScoped || followups.length > 2) && (
+                              <DQIconButton
+                                onClick={() => setFollowups((list) => list.filter((it) => it.uid !== f.uid))}
+                              >
+                                <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
+                              </DQIconButton>
+                            )}
+                          </div>
+                          <DQTextarea
+                            rows={3}
+                            value={f.a}
+                            onChange={(e) =>
+                              setFollowups((list) =>
+                                list.map((it) => (it.uid === f.uid ? { ...it, a: e.target.value } : it)),
+                              )
+                            }
+                            onPaste={(e) => {
+                              const imgs = extractImageFilesFromClipboard(e)
+                              if (imgs.length === 0) return
+                              e.preventDefault()
+                              const el = e.currentTarget
+                              void uploadAndInsertImages(imgs, el, (updater) =>
+                                setFollowups((list) =>
+                                  list.map((it) => (it.uid === f.uid ? { ...it, a: updater(it.a) } : it)),
+                                ),
+                              )
+                            }}
+                            onDragOver={(e) => e.preventDefault()}
+                            onDrop={(e) => {
+                              const imgs = extractImageFilesFromDrop(e)
+                              if (imgs.length === 0) return
+                              e.preventDefault()
+                              const el = e.currentTarget
+                              void uploadAndInsertImages(imgs, el, (updater) =>
+                                setFollowups((list) =>
+                                  list.map((it) => (it.uid === f.uid ? { ...it, a: updater(it.a) } : it)),
+                                ),
+                              )
+                            }}
+                            placeholder={`追问 ${idx + 1} 回答`}
+                          />
+                        </div>
                       )}
-                    </div>
-                    <DQTextarea
-                      rows={3}
-                      value={f.a}
-                      onChange={(e) =>
-                        setFollowups((list) =>
-                          list.map((it, i) => (i === idx ? { ...it, a: e.target.value } : it)),
-                        )
-                      }
-                      placeholder={`追问 ${idx + 1} 回答`}
-                    />
-                  </div>
-                ))}
+                    </SortableItem>
+                  ))}
+                </SortableList>
               </div>
             )}
           </>
@@ -687,7 +835,7 @@ function NewDocModal({
           <DQInput value={title} onChange={(e) => setTitle(e.target.value)} placeholder="如：OrderFlow 全景架构与压测复盘" />
         </div>
         <div>
-          <FieldLabel>或直接上传本地 Markdown 文件（选填）</FieldLabel>
+          <FieldLabel>上传本地 Markdown 文件</FieldLabel>
           <input
             ref={fileRef}
             type="file"
@@ -708,21 +856,43 @@ function NewDocModal({
   )
 }
 
-function NewPersonalInterviewModal({ onClose }: { onClose: () => void }) {
+function NewPersonalInterviewModal({
+  initialPreviousInterviewId,
+  onClose,
+}: {
+  initialPreviousInterviewId?: string
+  onClose: () => void
+}) {
   const snapshot = useLibraryStore((s) => s.snapshot)!
   const run = useLibraryStore((s) => s.run)
   const setSelectedPI = useLibraryStore((s) => s.setSelectedPersonalInterviewId)
   const setScope = useLibraryStore((s) => s.setScope)
   const aiProfiles = useInterviewStore((s) => s.aiProfiles)
+  const interviewOverview = useInterviewStore((s) => s.overview)
+  const interviewLoading = useInterviewStore((s) => s.loading)
+  const loadInterview = useInterviewStore((s) => s.load)
   const activeAIProfile = aiProfiles?.profiles.find((p) => p.id === aiProfiles.activeID)
   const modelReady = Boolean(activeAIProfile?.model)
+  const jobDescriptions = interviewOverview?.jobDescriptions ?? []
+  const existingPersonalInterviews = snapshot.bank.personal_interviews ?? []
+  const initialPrev = initialPreviousInterviewId
+    ? existingPersonalInterviews.find((p) => p.id === initialPreviousInterviewId)
+    : undefined
+
+  useEffect(() => {
+    if (!interviewOverview && !interviewLoading) {
+      void loadInterview()
+    }
+  }, [interviewOverview, interviewLoading, loadInterview])
 
   const [step, setStep] = useState<1 | 2>(1)
-  const [company, setCompany] = useState('')
-  const [role, setRole] = useState('后端研发')
-  const [round, setRound] = useState('一面')
+  const [company, setCompany] = useState(initialPrev?.company ?? '')
+  const [role, setRole] = useState(initialPrev?.role || '后端研发')
+  const [round, setRound] = useState(initialPrev ? nextPersonalRoundLabel(initialPrev.round) : '一面')
   const [date, setDate] = useState(() => formatLocalDayKey(new Date()))
   const [result, setResult] = useState('待结果')
+  const [jdId, setJdId] = useState(initialPrev?.jd_id ?? '')
+  const [previousInterviewId, setPreviousInterviewId] = useState(initialPrev?.id ?? '')
   const [notes, setNotes] = useState('')
   const [rawText, setRawText] = useState('')
   const [items, setItems] = useState<PersonalInterviewItem[]>([])
@@ -776,6 +946,8 @@ function NewPersonalInterviewModal({ onClose }: { onClose: () => void }) {
           round,
           date,
           result,
+          jdId,
+          previousInterviewId,
           notes,
           rawText,
           projectReviewStatus: 'confirmed',
@@ -871,7 +1043,7 @@ function NewPersonalInterviewModal({ onClose }: { onClose: () => void }) {
                   <DQInput value={round} onChange={(e) => setRound(e.target.value)} placeholder="一面/二面/HR" />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 <div>
                   <FieldLabel>面试日期</FieldLabel>
                   <DQInput type="date" value={date} onChange={(e) => setDate(e.target.value)} />
@@ -888,18 +1060,70 @@ function NewPersonalInterviewModal({ onClose }: { onClose: () => void }) {
                     <option value="未通过">未通过</option>
                   </select>
                 </div>
+                <div>
+                  <FieldLabel>关联岗位 JD（可选）</FieldLabel>
+                  <select
+                    value={jdId}
+                    disabled={jobDescriptions.length === 0}
+                    onChange={(e) => {
+                      const nextId = e.target.value
+                      setJdId(nextId)
+                      const jd = jobDescriptions.find((j) => j.id === nextId)
+                      if (jd) {
+                        if (!company.trim() && jd.company) setCompany(jd.company)
+                        if ((!role.trim() || role === '后端研发') && jd.role) setRole(jd.role)
+                      }
+                    }}
+                    className="w-full rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2 text-[13px] text-dq-ink outline-none disabled:opacity-60"
+                  >
+                    <option value="">{jobDescriptions.length === 0 ? '暂无已保存 JD' : '不关联'}</option>
+                    {jobDescriptions.map((jd) => (
+                      <option key={jd.id} value={jd.id}>
+                        {jdDisplayTitle(jd)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
+              {existingPersonalInterviews.length > 0 && (
+                <div>
+                  <FieldLabel>衔接上一轮面试（可选）</FieldLabel>
+                  <select
+                    value={previousInterviewId}
+                    onChange={(e) => {
+                      const nextId = e.target.value
+                      setPreviousInterviewId(nextId)
+                      const prev = existingPersonalInterviews.find((p) => p.id === nextId)
+                      if (prev) {
+                        if (!company.trim() && prev.company) setCompany(prev.company)
+                        if ((!role.trim() || role === '后端研发') && prev.role) setRole(prev.role)
+                        if (!round.trim() || round === '一面') setRound(nextPersonalRoundLabel(prev.round))
+                        if (!jdId && prev.jd_id) setJdId(prev.jd_id)
+                      }
+                    }}
+                    className="w-full rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2 text-[13px] text-dq-ink outline-none"
+                  >
+                    <option value="">不串联（新面试流程）</option>
+                    {existingPersonalInterviews.map((prev) => (
+                      <option key={prev.id} value={prev.id}>
+                        {personalInterviewTitle(prev)}
+                        {personalInterviewDate(prev) ? ` (${personalInterviewDate(prev)})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
-                <FieldLabel>原始面经原文（粘贴后逐题提取）</FieldLabel>
+                <FieldLabel>原始面经原文</FieldLabel>
                 <DQTextarea
                   rows={8}
                   value={rawText}
                   onChange={(e) => setRawText(e.target.value)}
-                  placeholder="粘贴真实面试问题清单、录音转写或速记（每行一题或带编号，系统自动提取）…"
+                  placeholder="粘贴真实面试问题清单、录音转写或速记…"
                 />
               </div>
               <div>
-                <FieldLabel>整体复盘笔记（选填）</FieldLabel>
+                <FieldLabel>整体复盘笔记</FieldLabel>
                 <DQTextarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="记录回答亮点与薄弱环节…" />
               </div>
             </>
@@ -952,7 +1176,7 @@ function NewPersonalInterviewModal({ onClose }: { onClose: () => void }) {
                       {(snapshot.bank.projects.length > 0 || snapshot.bank.experiences.length > 0) && (
                         <div className="space-y-1">
                           <div className="text-[10.5px] text-dq-secondary">
-                            标记关联项目 / 实习正职（可多选，未选视为通用题）
+                            关联项目 / 实习正职
                           </div>
                           <div className="flex flex-wrap gap-1.5">
                             {snapshot.bank.projects.map((p) => {

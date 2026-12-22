@@ -56,21 +56,16 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
     @Published private(set) var collapsedNoteIDs: Set<UUID> = []
 
     private var windows: [UUID: QuickNoteNSWindow] = [:]
+    private(set) var agentPromptWindow: NSWindow?
     private var expandedSizes: [UUID: NSSize] = [:]
     private var cascadeOffset: CGFloat = 0
     private var lastFocusedNoteID: UUID?
     private weak var lastNoteStore: QuickNoteStore?
-    private var appLifecycleCancellables: Set<AnyCancellable> = []
+    private let levelCoordinator: SecondaryWindowLevelCoordinator
 
-    override init() {
+    init(levelCoordinator: SecondaryWindowLevelCoordinator = .shared) {
+        self.levelCoordinator = levelCoordinator
         super.init()
-        let center = NotificationCenter.default
-        center.publisher(for: NSApplication.didBecomeActiveNotification)
-            .sink { [weak self] _ in self?.syncAllWindowLevels(appActive: true) }
-            .store(in: &appLifecycleCancellables)
-        center.publisher(for: NSApplication.didResignActiveNotification)
-            .sink { [weak self] _ in self?.syncAllWindowLevels(appActive: false) }
-            .store(in: &appLifecycleCancellables)
     }
 
     func isOpen(_ noteID: UUID) -> Bool {
@@ -91,7 +86,7 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
         if let existing = windows[noteID] {
             if existing.isMiniaturized { existing.deminiaturize(nil) }
             if collapsedNoteIDs.contains(noteID) { toggleCollapse(for: noteID) }
-            syncWindowLevel(for: noteID)
+            levelCoordinator.register(existing)
             activateWindow(existing, noteID: noteID)
             return
         }
@@ -144,7 +139,7 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
         window.contentView = container
         windows[noteID] = window
         openNoteIDs.insert(noteID)
-        syncWindowLevel(for: noteID)
+        levelCoordinator.register(window)
         activateWindow(window, noteID: noteID)
     }
 
@@ -162,6 +157,7 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
 
     func closeWindow(for noteID: UUID) {
         guard let window = windows.removeValue(forKey: noteID) else { return }
+        levelCoordinator.unregister(window)
         window.makeFirstResponder(nil)
         lastNoteStore?.flushPendingSave()
         openNoteIDs.remove(noteID)
@@ -209,9 +205,81 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
         window.title = title
     }
 
+    func openAgentPromptWindow(
+        noteStore: QuickNoteStore,
+        interview: InterviewStore,
+        quota: QuotaStore,
+        initialScope: QuickNotePromptScope,
+        preselectedNoteIDs: Set<UUID> = []
+    ) {
+        let content = QuickNoteAgentPromptSheet(
+            noteStore: noteStore,
+            interview: interview,
+            initialScope: initialScope,
+            preselectedNoteIDs: preselectedNoteIDs,
+            onClose: { [weak self] in self?.closeAgentPromptWindow() }
+        )
+        .background(WindowTitlebarDoubleClick().frame(width: 0, height: 0))
+        .environment(\.locale, quota.language.locale)
+        .tint(DQStyle.accent)
+        .foregroundStyle(DQStyle.ink)
+
+        let hosting = NSHostingView(rootView: content)
+        hosting.sizingOptions = []
+
+        let window: NSWindow
+        if let existing = agentPromptWindow {
+            existing.contentView = hosting
+            if existing.isMiniaturized { existing.deminiaturize(nil) }
+            window = existing
+        } else {
+            let initialSize = NSSize(width: 920, height: 660)
+            let origin = centeredOrigin(for: initialSize)
+            let created = NSWindow(
+                contentRect: NSRect(origin: origin, size: initialSize),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            created.isReleasedWhenClosed = false
+            created.contentMinSize = NSSize(width: 780, height: 540)
+            created.title = "向外部 Agent 提问"
+            created.titlebarAppearsTransparent = true
+            created.isMovableByWindowBackground = true
+            created.tabbingMode = .disallowed
+            created.delegate = self
+            created.contentView = hosting
+            agentPromptWindow = created
+            window = created
+        }
+
+        levelCoordinator.register(window)
+        NSApp?.activate()
+        window.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window, self.agentPromptWindow === window, window.isVisible else { return }
+            NSApp?.activate()
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func closeAgentPromptWindow() {
+        guard let window = agentPromptWindow else { return }
+        agentPromptWindow = nil
+        levelCoordinator.unregister(window)
+        window.delegate = nil
+        window.close()
+    }
+
     func windowWillClose(_ notification: Notification) {
-        guard let closed = notification.object as? NSWindow,
-              let match = windows.first(where: { $0.value === closed })?.key else { return }
+        guard let closed = notification.object as? NSWindow else { return }
+        if closed === agentPromptWindow {
+            levelCoordinator.unregister(closed)
+            agentPromptWindow = nil
+            return
+        }
+        guard let match = windows.first(where: { $0.value === closed })?.key else { return }
+        levelCoordinator.unregister(closed)
         closed.makeFirstResponder(nil)
         lastNoteStore?.flushPendingSave()
         windows.removeValue(forKey: match)
@@ -220,23 +288,11 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
         expandedSizes.removeValue(forKey: match)
     }
 
-    private func syncWindowLevel(for noteID: UUID, appActive: Bool? = nil) {
-        guard let window = windows[noteID] else { return }
-        let active = appActive ?? (NSApp?.isActive ?? true)
-        // Stay above Way2Offer's main window while active; drop to normal when switching to other apps.
-        window.level = active ? .floating : .normal
-    }
-
-    private func syncAllWindowLevels(appActive: Bool) {
-        for noteID in windows.keys {
-            syncWindowLevel(for: noteID, appActive: appActive)
-        }
-    }
-
     private func activateWindow(_ window: NSWindow, noteID: UUID) {
         lastFocusedNoteID = noteID
         NSApp?.activate()
-        window.makeKeyAndOrderFront(nil)
+        let focusTarget = SecondaryWindowLevelCoordinator.topmostAttachedSheet(of: window) ?? window
+        focusTarget.makeKeyAndOrderFront(nil)
         // Re-assert key focus on the next tick so dismissing a SwiftUI popover cannot steal it back.
         DispatchQueue.main.async { [weak self, weak window] in
             guard let self, let window,
@@ -244,7 +300,8 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
                   self.windows[noteID] === window,
                   window.isVisible else { return }
             NSApp?.activate()
-            window.makeKeyAndOrderFront(nil)
+            let target = SecondaryWindowLevelCoordinator.topmostAttachedSheet(of: window) ?? window
+            target.makeKeyAndOrderFront(nil)
         }
     }
 
@@ -258,6 +315,14 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
         let y = min(max(baseY, visible.minY + 24), visible.maxY - size.height - 24)
         return NSPoint(x: x, y: y)
     }
+
+    private func centeredOrigin(for size: NSSize) -> NSPoint {
+        let visible = (NSApp?.keyWindow?.screen ?? NSScreen.main)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let x = min(max(visible.midX - size.width / 2, visible.minX + 16), max(visible.minX + 16, visible.maxX - size.width - 16))
+        let y = min(max(visible.midY - size.height / 2, visible.minY + 16), max(visible.minY + 16, visible.maxY - size.height - 16))
+        return NSPoint(x: x, y: y)
+    }
 }
 
 private struct QuickNoteFloatingWindowView: View {
@@ -266,7 +331,6 @@ private struct QuickNoteFloatingWindowView: View {
     @EnvironmentObject private var noteStore: QuickNoteStore
     @EnvironmentObject private var interview: InterviewStore
     @EnvironmentObject private var quota: QuotaStore
-    @State private var showAgentPrompt = false
     @State private var confirmDelete = false
     @State private var focusBridge = QuickNoteFocusBridge()
 
@@ -304,7 +368,13 @@ private struct QuickNoteFloatingWindowView: View {
                             Spacer(minLength: 4)
                         }
                         Button {
-                            showAgentPrompt = true
+                            windowManager.openAgentPromptWindow(
+                                noteStore: noteStore,
+                                interview: interview,
+                                quota: quota,
+                                initialScope: .single(noteID),
+                                preselectedNoteIDs: [noteID]
+                            )
                         } label: {
                             if collapsed {
                                 Image(systemName: "sparkles")
@@ -393,14 +463,6 @@ private struct QuickNoteFloatingWindowView: View {
                     }
                 } message: {
                     Text("删除后不可恢复。")
-                }
-                .sheet(isPresented: $showAgentPrompt) {
-                    QuickNoteAgentPromptSheet(
-                        noteStore: noteStore,
-                        interview: interview,
-                        initialScope: .single(noteID),
-                        preselectedNoteIDs: [noteID]
-                    )
                 }
             } else {
                 InterviewEmptyState(icon: "note.text", title: "该便签已删除", detail: "可以关闭此窗口。")

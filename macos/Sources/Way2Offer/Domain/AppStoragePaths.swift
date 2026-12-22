@@ -26,6 +26,7 @@ enum AppStoragePaths {
     static let interviewDraftsFolderPath = "面经/应用草稿"
     static let interviewBatchDraftPath = "面经/批量草稿.json"
     static let interviewStagedImagesFolderPath = "面经/.待识别图片"
+    static let interviewQuestionImagesFolder = "题目图片"
 
     static var appSupportFolder: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]

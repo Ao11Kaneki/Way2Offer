@@ -37,6 +37,8 @@ export function LibraryView() {
   const memorizationOnly = useLibraryStore((s) => s.memorizationOnly)
   const memoSectionFilter = useLibraryStore((s) => s.memoSectionFilter)
   const search = useLibraryStore((s) => s.search)
+  const companyQuery = useLibraryStore((s) => s.companyQuery)
+  const companyGroupFilter = useLibraryStore((s) => s.companyGroupFilter)
   const setSearch = useLibraryStore((s) => s.setSearch)
   const editMode = useLibraryStore((s) => s.editMode)
   const setEditMode = useLibraryStore((s) => s.setEditMode)
@@ -68,7 +70,7 @@ export function LibraryView() {
   }, [snapshot, loading, load])
 
   const scopedData = useMemo(() => {
-    if (!snapshot) return { questions: [], title: '全部题目' }
+    if (!snapshot) return { questions: [], title: '全部题目', companyResult: null }
     return computeScopedQuestions(
       snapshot,
       scope,
@@ -78,8 +80,10 @@ export function LibraryView() {
       activeCompanyId,
       companyCatalogs,
       companyTopN,
+      companyQuery,
+      companyGroupFilter,
     )
-  }, [snapshot, scope, memorizationOnly, memoSectionFilter, search, activeCompanyId, companyCatalogs, companyTopN])
+  }, [snapshot, scope, memorizationOnly, memoSectionFilter, search, activeCompanyId, companyCatalogs, companyTopN, companyQuery, companyGroupFilter])
 
   // Focus-mode Up/Down arrow stepping (exact mirror of FocusModeKeyMonitor in InterviewDetailTabs.swift)
   useEffect(() => {
@@ -158,6 +162,7 @@ export function LibraryView() {
       <LibraryListPane
         visibleQuestions={scopedData.questions}
         scopeTitle={scopedData.title}
+        companyResult={scopedData.companyResult}
         onCollapse={() => setMiddleCollapsed(true)}
       />
     )
@@ -199,6 +204,16 @@ export function LibraryView() {
             <QuestionDetailPane
               question={activeQuestion}
               position={activeQuestionPos}
+              companySources={
+                scope.kind === 'company' && scopedData.companyResult
+                  ? (() => {
+                      const m = scopedData.companyResult.matches.find((x) => x.question.id === activeQuestion.id)
+                      return m
+                        ? { name: scopedData.companyResult.resolution.displayName, sources: m.matchedSources }
+                        : null
+                    })()
+                  : null
+              }
               onCollapse={() => setRightCollapsed(true)}
             />
           ) : (
@@ -285,7 +300,7 @@ export function LibraryView() {
           <DQIconButton disabled={loading} onClick={() => void load()} title="刷新资料库">
             <RotateCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           </DQIconButton>
-          <DQIconButton title="设置" onClick={() => useAppStore.getState().setRoute({ kind: 'settings' })}>
+          <DQIconButton title="设置" onClick={() => useAppStore.getState().setRoute({ kind: 'settings', section: 'library' })}>
             <SlidersHorizontal className="size-3.5" />
           </DQIconButton>
         </div>

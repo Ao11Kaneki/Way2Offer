@@ -32,6 +32,7 @@
   ],
   "topic_catalog": {"存储与缓存": ["Redis", "MySQL"], "算法": ["哈希表"]},
   "memorization_bank_ids": ["BG-001", "OF-001"],
+  "pinned_question_ids": ["OF-001"],
   "codetop_top_n": 10,
   "codetop_seeded_version": 1,
   "hot100_enabled": true,

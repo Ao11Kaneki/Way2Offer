@@ -177,6 +177,75 @@ func RankQuestions(questions []Record) []Record {
 	return out
 }
 
+// ReorderSubset replaces the positions occupied by orderedSubset within fullOrder,
+// preserving relative positions of items outside orderedSubset.
+func ReorderSubset(orderedSubset, fullOrder []string) []string {
+	seen := make(map[string]struct{}, len(orderedSubset))
+	deduped := make([]string, 0, len(orderedSubset))
+	for _, id := range orderedSubset {
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		deduped = append(deduped, id)
+	}
+	if len(deduped) == 0 {
+		return append([]string(nil), fullOrder...)
+	}
+	result := make([]string, 0, max(len(fullOrder), len(deduped)))
+	nextIdx := 0
+	for _, id := range fullOrder {
+		if _, inSub := seen[id]; inSub {
+			if nextIdx < len(deduped) {
+				result = append(result, deduped[nextIdx])
+				nextIdx++
+			}
+		} else {
+			result = append(result, id)
+		}
+	}
+	for nextIdx < len(deduped) {
+		result = append(result, deduped[nextIdx])
+		nextIdx++
+	}
+	return result
+}
+
+// ApplyPinnedOrder moves questions whose IDs appear in pinnedIDs to the front
+// in the exact order of pinnedIDs, preserving the existing order of unpinned items.
+func ApplyPinnedOrder(questions []Record, pinnedIDs []string) []Record {
+	if len(pinnedIDs) == 0 || len(questions) <= 1 {
+		return questions
+	}
+	byID := make(map[string]Record, len(questions))
+	for _, q := range questions {
+		byID[q.Str("id")] = q
+	}
+	placed := make(map[string]struct{}, len(pinnedIDs))
+	out := make([]Record, 0, len(questions))
+	for _, id := range pinnedIDs {
+		if _, dup := placed[id]; dup {
+			continue
+		}
+		if q, ok := byID[id]; ok {
+			placed[id] = struct{}{}
+			out = append(out, q)
+		}
+	}
+	if len(placed) == 0 {
+		return questions
+	}
+	for _, q := range questions {
+		if _, ok := placed[q.Str("id")]; !ok {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
 func GroupOf(q Record, projects, experiences []Record, catalog map[string][]string) BankGroup {
 	sec := q.Str("section")
 	switch sec {

@@ -179,6 +179,17 @@ final class QuotaStore: ObservableObject {
         data.categories.removeAll { $0.id == id }
         if !save() { data = original }
     }
+    @discardableResult
+    func reorderCategories(_ orderedIDs: [UUID]) -> Bool {
+        guard orderedIDs.count == data.categories.count, Set(orderedIDs).count == orderedIDs.count else { return false }
+        let lookup = Dictionary(uniqueKeysWithValues: data.categories.map { ($0.id, $0) })
+        let reordered = orderedIDs.compactMap { lookup[$0] }
+        guard reordered.count == data.categories.count, reordered != data.categories else { return false }
+        let original = data
+        data.categories = reordered
+        guard save() else { data = original; return false }
+        return true
+    }
     func addTask(_ draft: TaskDraft, now: Date = Date()) {
         guard data.goals == nil || activeGoal != nil else { return }
         guard draft.isValid, let target = draft.validTarget else { return }

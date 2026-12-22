@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct InterviewQuestionDraft {
     var title: String
@@ -265,6 +266,11 @@ struct InterviewQuestionEditor: View {
     @State private var aiNotice: String?
     @State private var error: String?
     @State private var showTopics = false
+    @State private var previewAnswer = false
+    @State private var pickingImage = false
+    @State private var draggingFollowupID: String?
+    @State private var draggingFollowupSection: String?
+    @State private var dropTargetFollowupID: String?
     var onCreated: ((String) -> Void)?
     var onOpenExisting: ((String) -> Void)?
     @Environment(\.dismiss) private var dismiss
@@ -419,18 +425,35 @@ struct InterviewQuestionEditor: View {
                                 ForEach(values, id: \.self) { Text($0).tag($0) }
                             }.labelsHidden()
                         }
-                        field("细分考点（可选）") {
+                        field("细分考点") {
                             TextField("例如：索引失效", text: Binding(get: { draft.topic.split(separator: "/", maxSplits: 1).dropFirst().first.map(String.init) ?? "" }, set: { value in draft.topic = draft.topic.components(separatedBy: "/")[0] + (value.isEmpty ? "" : "/" + value) }))
                         }
                     } else if draft.section == "算法" {
                         field("分类") { TextField("例如：回溯", text: $draft.topic) }
-                        field("题单（可选）") { TextField("例如：LeetCode Hot 100", text: $draft.algorithmSet) }
+                        field("题单") { TextField("例如：LeetCode Hot 100", text: $draft.algorithmSet) }
                     } else { field("主题") { TextField("核心考点或项目章节", text: $draft.topic) } }
                     if draft.section != "算法" {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 8) {
                                 Text("答案").font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.secondary)
                                 Spacer()
+                                Button {
+                                    pickingImage = true
+                                } label: {
+                                    Label("插图", systemImage: "photo.badge.plus")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                }
+                                .buttonStyle(DQButtonStyle())
+                                .disabled(store.root == nil)
+                                .help("选择图片并插入到答案（也支持在编辑框直接 ⌘V 粘贴截图或拖入图片）")
+                                Button {
+                                    previewAnswer.toggle()
+                                } label: {
+                                    Label(previewAnswer ? "编辑" : "预览", systemImage: previewAnswer ? "pencil" : "eye")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                }
+                                .buttonStyle(DQButtonStyle(prominent: previewAnswer))
+                                .help(previewAnswer ? "返回 Markdown 编辑" : "预览答案排版与图片显示效果")
                                 Button {
                                     generateAnswerWithSkill()
                                 } label: {
@@ -440,12 +463,13 @@ struct InterviewQuestionEditor: View {
                                         } else {
                                             Image(systemName: "sparkles").font(.system(size: 11))
                                         }
-                                        Text(generatingAI ? "正在按内置 Skill 生成…" : "AI 用内置 Skill 写答案")
+                                        Text(generatingAI ? "正在按内置 Skill 生成…" : "AI 写答案")
                                             .font(.system(size: 11.5, weight: .medium))
                                     }
                                 }
                                 .buttonStyle(DQButtonStyle())
                                 .disabled(generatingAI || draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                .help("AI 用内置 Skill 生成答案")
                                 Button {
                                     let prompt = InterviewQuestionAnswerGenerator.externalSkillPrompt(
                                         draft: draft,
@@ -464,29 +488,53 @@ struct InterviewQuestionEditor: View {
                             if let aiNotice {
                                 Text(aiNotice).font(.system(size: 11)).foregroundStyle(DQStyle.accent)
                             }
-                            TextEditor(text: $draft.answer)
-                                .font(.system(size: 13))
+                            if previewAnswer {
+                                ScrollView {
+                                    InterviewMarkdownView(
+                                        text: draft.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "（答案为空）" : draft.answer,
+                                        fontSize: 13.5,
+                                        libraryRoot: store.root
+                                    )
+                                    .padding(10)
+                                }
                                 .frame(height: 250)
-                                .padding(6)
                                 .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 6))
                                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line))
+                            } else {
+                                MarkdownImageTextEditor(
+                                    text: $draft.answer,
+                                    libraryRoot: store.root,
+                                    fontSize: 13,
+                                    onImageInserted: { count in
+                                        aiNotice = "已粘贴 \(count) 张图片，可点击「预览」查看显示效果。"
+                                        error = nil
+                                    },
+                                    onImageError: { msg in error = msg }
+                                )
+                                .frame(height: 250)
+                                .padding(4)
+                                .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 6))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line))
+                            }
                         }
                         if let question, question.hasLegacySections || !question.points.isEmpty {
-                            DisclosureGroup("旧版字段（总结 / 要点 / 边界，清空后切为单答案）") {
+                            DisclosureGroup("旧版字段") {
                                 VStack(alignment: .leading, spacing: 12) {
-                                    textArea("总结 · 背诵版（旧版）", text: $draft.summary, height: 90)
-                                    textArea("关键要点（每行一条）", text: $draft.points, height: 70)
-                                    textArea("边界（每行一条，旧版）", text: $draft.boundaries, height: 70)
+                                    textArea("总结 · 背诵版", text: $draft.summary, height: 90, supportsImages: true)
+                                    textArea("关键要点", text: $draft.points, height: 70)
+                                    textArea("边界", text: $draft.boundaries, height: 70)
                                 }.padding(.top, 8)
                             }.font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                         }
                     }
-                    textArea("别名（每行一条）", text: $draft.aliases, height: 65)
+                    textArea("别名", text: $draft.aliases, height: 65)
                     if draft.section != "算法" {
                         let isScoped = draft.section == "项目" || draft.section == "实习/正职"
+                        let followupIDs = draft.followups.map { $0.id.uuidString }
+                        let canDragFollowups = draft.followups.count > 1
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Text(isScoped ? "追问（至少 2 条）" : "追问（可选，无数量上限）")
+                                Text("追问")
                                     .font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.secondary)
                                 Spacer()
                                 Button {
@@ -497,9 +545,24 @@ struct InterviewQuestionEditor: View {
                                 }
                                 .buttonStyle(DQButtonStyle())
                             }
-                            ForEach(Array(draft.followups.enumerated()), id: \.element.id) { idx, _ in
+                            ForEach(Array(draft.followups.enumerated()), id: \.element.id) { idx, item in
+                                let fid = item.id.uuidString
+                                let dropEdge = RowReorderDropDelegate.dropEdge(
+                                    for: fid,
+                                    section: "editor-followups",
+                                    orderedIDs: followupIDs,
+                                    draggingID: draggingFollowupID,
+                                    draggingSection: draggingFollowupSection,
+                                    dropTargetID: dropTargetFollowupID
+                                )
                                 VStack(alignment: .leading, spacing: 8) {
-                                    HStack {
+                                    HStack(spacing: 6) {
+                                        if canDragFollowups {
+                                            Image(systemName: "line.3.horizontal")
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundStyle(DQStyle.secondary.opacity(0.65))
+                                                .help("拖动标题栏调整追问顺序")
+                                        }
                                         Text("追问 \(idx + 1)").font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.secondary)
                                         Spacer()
                                         if !isScoped || draft.followups.count > 2 {
@@ -508,13 +571,44 @@ struct InterviewQuestionEditor: View {
                                                 .font(.system(size: 11)).foregroundStyle(DQStyle.danger)
                                         }
                                     }
+                                    .contentShape(Rectangle())
+                                    .onDrag {
+                                        guard canDragFollowups else { return NSItemProvider() }
+                                        draggingFollowupID = fid
+                                        draggingFollowupSection = "editor-followups"
+                                        return NSItemProvider(object: "fup:\(fid)" as NSString)
+                                    }
                                     TextField("问题", text: $draft.followups[idx].question, axis: .vertical)
-                                    textArea("追问 \(idx + 1) · 回答", text: $draft.followups[idx].answer, height: 80)
+                                    textArea("追问 \(idx + 1) · 回答", text: $draft.followups[idx].answer, height: 86, supportsImages: true)
                                 }
+                                .padding(10)
+                                .background(DQStyle.surface.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(DQStyle.line.opacity(0.7)))
+                                .opacity(draggingFollowupID == fid && dropTargetFollowupID != nil ? 0.45 : 1)
+                                .overlay(RowDropIndicatorOverlay(edge: dropEdge))
+                                .onDrop(
+                                    of: [.text],
+                                    delegate: RowReorderDropDelegate(
+                                        section: "editor-followups",
+                                        targetID: fid,
+                                        orderedIDs: followupIDs,
+                                        draggingID: $draggingFollowupID,
+                                        draggingSection: $draggingFollowupSection,
+                                        dropTargetID: $dropTargetFollowupID
+                                    ) { nextIDs in
+                                        let byID = Dictionary(uniqueKeysWithValues: draft.followups.map { ($0.id.uuidString, $0) })
+                                        let reordered = nextIDs.compactMap { byID[$0] }
+                                        if reordered.count == draft.followups.count {
+                                            draft.followups = reordered
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
-                }.padding(.trailing, 8).textFieldStyle(.roundedBorder)
+                }
+                .padding(EdgeInsets(top: 4, leading: 5, bottom: 6, trailing: 10))
+                .textFieldStyle(.roundedBorder)
             }
             if let error { FieldError(message: error) }
             HStack {
@@ -566,6 +660,35 @@ struct InterviewQuestionEditor: View {
                 if value == "八股" {
                     if InterviewDocuments.topicFamily(draft.topic, catalog: store.topicCatalog) == "其他" { draft.topic = store.topicCatalog.values.flatMap { $0 }.sorted().first ?? "" }
                     family = InterviewDocuments.topicFamily(draft.topic, catalog: store.topicCatalog)
+                }
+            }
+            .fileImporter(
+                isPresented: $pickingImage,
+                allowedContentTypes: InterviewQuestionAssets.allowedContentTypes,
+                allowsMultipleSelection: true
+            ) { result in
+                guard let root = store.root else { return }
+                switch result {
+                case .success(let urls):
+                    do {
+                        var inserted: [String] = []
+                        for url in urls {
+                            let scoped = url.startAccessingSecurityScopedResource()
+                            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                            let rel = try InterviewQuestionAssets.saveImageFile(at: url, libraryRoot: root)
+                            inserted.append("![图片](\(rel))")
+                        }
+                        if !inserted.isEmpty {
+                            let prefix = draft.answer.isEmpty || draft.answer.hasSuffix("\n") ? "" : "\n"
+                            draft.answer += prefix + inserted.joined(separator: "\n") + "\n"
+                            aiNotice = "已插入 \(inserted.count) 张图片，可点击「预览」查看显示效果。"
+                            error = nil
+                        }
+                    } catch {
+                        self.error = error.localizedDescription
+                    }
+                case .failure(let err):
+                    self.error = err.localizedDescription
                 }
             }
     }
@@ -627,8 +750,27 @@ struct InterviewQuestionEditor: View {
     private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) { Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.secondary); content() }.frame(maxWidth: .infinity, alignment: .leading)
     }
-    private func textArea(_ title: String, text: Binding<String>, height: CGFloat) -> some View {
-        field(title) { TextEditor(text: text).font(.system(size: 13)).frame(height: height).padding(6).background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line)) }
+    private func textArea(_ title: String, text: Binding<String>, height: CGFloat, supportsImages: Bool = false) -> some View {
+        field(title) {
+            if supportsImages {
+                MarkdownImageTextEditor(
+                    text: text,
+                    libraryRoot: store.root,
+                    fontSize: 13,
+                    onImageInserted: { count in
+                        aiNotice = "已粘贴 \(count) 张图片并保存至题库。"
+                        error = nil
+                    },
+                    onImageError: { msg in error = msg }
+                )
+                .frame(height: height)
+                .padding(4)
+                .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line))
+            } else {
+                TextEditor(text: text).font(.system(size: 13)).frame(height: height).padding(6).background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line))
+            }
+        }
     }
 }
 

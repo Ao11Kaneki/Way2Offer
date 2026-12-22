@@ -238,10 +238,7 @@ struct InterviewAlgorithmNotesSection: View {
                     Text("思路与复杂度")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(DQStyle.accent)
-                    Text(InterviewDocuments.styledAnswer(item.note))
-                        .font(.system(size: 13))
-                        .lineSpacing(5)
-                        .fixedSize(horizontal: false, vertical: true)
+                    InterviewMarkdownView(text: item.note, fontSize: 13, libraryRoot: store?.root)
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -463,10 +460,9 @@ struct InterviewAlgorithmNotesSection: View {
                     .textFieldStyle(.roundedBorder)
             }
             VStack(alignment: .leading, spacing: 5) {
-                Text("思路与复杂度要点（可选）").font(.system(size: 11, weight: .medium)).foregroundStyle(DQStyle.secondary)
-                TextEditor(text: noteBinding)
-                    .font(.system(size: 12.5))
-                    .frame(height: 54)
+                Text("思路与复杂度").font(.system(size: 11, weight: .medium)).foregroundStyle(DQStyle.secondary)
+                MarkdownImageTextEditor(text: noteBinding, libraryRoot: store?.root, fontSize: 12.5)
+                    .frame(height: 68)
                     .padding(4)
                     .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line))

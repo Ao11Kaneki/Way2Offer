@@ -423,14 +423,14 @@ export function InterviewSetupModal({
                 <option value="__new__">粘贴新 JD（自动保存）</option>
                 {jds.map((j) => (
                   <option key={j.id} value={j.id}>
-                    {jdDisplayTitle(j)}
+                    {jdDisplayTitle(j)}{j.content?.trim() ? '' : '（未填 JD）'}
                   </option>
                 ))}
               </select>
             </label>
             <DQInput
               aria-label="公司名称"
-              placeholder="公司名称（可选，例如：字节跳动）"
+              placeholder="公司名称，例如：字节跳动"
               value={jdCompany}
               onChange={(e) => setJdCompany(e.target.value)}
             />

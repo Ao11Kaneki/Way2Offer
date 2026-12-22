@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"mime"
@@ -411,6 +413,170 @@ func (s *Server) handleServeDocAsset(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", ct)
 	}
 	http.ServeFile(w, r, target)
+}
+
+func imageExtFromNameOrContent(filename, headerCT string, raw []byte) string {
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
+	if ext == "jpeg" {
+		ext = "jpg"
+	}
+	if allowedDocImageExts[ext] {
+		return ext
+	}
+	for _, ct := range []string{headerCT, http.DetectContentType(raw)} {
+		ct = strings.ToLower(strings.TrimSpace(strings.Split(ct, ";")[0]))
+		switch ct {
+		case "image/png":
+			return "png"
+		case "image/jpeg":
+			return "jpg"
+		case "image/webp":
+			return "webp"
+		case "image/gif":
+			return "gif"
+		case "image/svg+xml":
+			return "svg"
+		}
+	}
+	return ""
+}
+
+func (s *Server) handleUploadQuestionAsset(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseMultipartForm(16 << 20); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "图片上传失败"})
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "未收到图片文件"})
+		return
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, (16<<20)+1))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "读取图片失败"})
+		return
+	}
+	if len(raw) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "图片内容为空"})
+		return
+	}
+	if len(raw) > 16<<20 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "单张图片不能超过 16 MB"})
+		return
+	}
+	ext := imageExtFromNameOrContent(header.Filename, header.Header.Get("Content-Type"), raw)
+	if !allowedDocImageExts[ext] {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "仅支持 png/jpg/webp/gif/svg 图片"})
+		return
+	}
+	sum := sha256.Sum256(raw)
+	filename := hex.EncodeToString(sum[:8]) + "." + ext
+	target, err := storage.SafeJoin(s.store.QuestionAssetsDir(), filename)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	if _, statErr := os.Stat(target); os.IsNotExist(statErr) {
+		if err := storage.WriteFileAtomic(target, raw, 0o644); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
+	}
+	relPath := "题目图片/" + filename
+	writeJSON(w, http.StatusOK, map[string]any{
+		"relativePath": relPath,
+		"url":          "/api/library/question-assets/" + filename,
+		"filename":     filename,
+	})
+}
+
+func (s *Server) handleServeQuestionAsset(w http.ResponseWriter, r *http.Request) {
+	rel := r.PathValue("filepath")
+	target, err := storage.SafeJoin(s.store.QuestionAssetsDir(), rel)
+	if err != nil {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(target), "."))
+	if !allowedDocImageExts[ext] {
+		http.Error(w, "unsupported asset type", http.StatusForbidden)
+		return
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	if ext == "svg" {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+	} else if ct := mime.TypeByExtension("." + ext); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	http.ServeFile(w, r, target)
+}
+
+func (s *Server) handleReorderDocs(w http.ResponseWriter, r *http.Request) {
+	kind := r.PathValue("kind")
+	if kind != "project" && kind != "experience" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid doc kind"})
+		return
+	}
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	var err error
+	if kind == "project" {
+		_, err = s.store.MutateProjectDocs(func(reg *library.ProjectDocsRegistry) error {
+			byID := make(map[string]library.ProjectDoc, len(reg.Documents))
+			for _, d := range reg.Documents {
+				byID[d.ID] = d
+			}
+			next := make([]library.ProjectDoc, 0, len(reg.Documents))
+			seen := map[string]bool{}
+			for _, id := range req.IDs {
+				if item, ok := byID[id]; ok && !seen[id] {
+					next = append(next, item)
+					seen[id] = true
+				}
+			}
+			for _, item := range reg.Documents {
+				if !seen[item.ID] {
+					next = append(next, item)
+				}
+			}
+			reg.Documents = next
+			return nil
+		})
+	} else {
+		_, err = s.store.MutateExperienceDocs(func(reg *library.ExperienceDocsRegistry) error {
+			byID := make(map[string]library.ExperienceDoc, len(reg.Documents))
+			for _, d := range reg.Documents {
+				byID[d.ID] = d
+			}
+			next := make([]library.ExperienceDoc, 0, len(reg.Documents))
+			seen := map[string]bool{}
+			for _, id := range req.IDs {
+				if item, ok := byID[id]; ok && !seen[id] {
+					next = append(next, item)
+					seen[id] = true
+				}
+			}
+			for _, item := range reg.Documents {
+				if !seen[item.ID] {
+					next = append(next, item)
+				}
+			}
+			reg.Documents = next
+			return nil
+		})
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	s.respondLibrary(w)
 }
 
 // --- Personal Resumes ---

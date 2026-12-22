@@ -5,6 +5,7 @@ struct FreeAIInterviewSessionView: View {
     @ObservedObject var store: InterviewStore
     let session: FreeAIInterviewSession
     var openHistory: () -> Void
+    var startNextRound: ((FreeAIInterviewSession) -> Void)? = nil
     @State private var draft = ""
     @State private var copied = false
     @State private var showJDPopover = false
@@ -183,7 +184,7 @@ private extension FreeAIInterviewSessionView {
                 .focused($inputFocused)
                 .overlay(alignment: .topLeading) {
                     if draft.isEmpty && !inputFocused {
-                        Text("输入你的回答…（支持 ⌘↩ 发送）")
+                        Text("输入你的回答…")
                             .font(.system(size: 14)).foregroundStyle(DQStyle.secondary)
                             .padding(.horizontal, 5).padding(.top, 8).allowsHitTesting(false)
                     }
@@ -235,9 +236,16 @@ private extension FreeAIInterviewSessionView {
                 store.activeFreeSessionID = nil
                 openHistory()
             }.buttonStyle(DQButtonStyle())
+            if let startNextRound {
+                Button {
+                    startNextRound(session)
+                } label: {
+                    Label(ExternalInterviewRound.nextRoundButtonTitle(after: session.roundTitle), systemImage: "arrow.right.circle")
+                }.buttonStyle(DQButtonStyle(prominent: true))
+            }
             Button("返回首页") {
                 store.activeFreeSessionID = nil
-            }.buttonStyle(DQButtonStyle(prominent: true))
+            }.buttonStyle(DQButtonStyle(prominent: startNextRound == nil))
         }
         .padding(12)
         .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 12))

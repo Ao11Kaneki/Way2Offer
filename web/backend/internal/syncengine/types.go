@@ -163,6 +163,22 @@ func KnownOpKind(kind string) bool {
 	}
 }
 
+func KnownEntityKind(kind string) bool {
+	if isLibraryEntityKind(kind) {
+		return true
+	}
+	switch kind {
+	case "quick_note",
+		"goal", "goal_record", "goal_state", "category", "goal_phase",
+		"task", "leave", "task_note", "task_lifecycle", "rest_day",
+		"history_day", "day_record", "task_work_conversion", "task_option_allocation",
+		"task_record", "task_progress":
+		return true
+	default:
+		return false
+	}
+}
+
 func formatPackPath(epoch int64, deviceID string, firstSeq, lastSeq uint64, bodyHash string) string {
 	shortHash := bodyHash
 	if len(shortHash) > 12 {

@@ -108,6 +108,7 @@ export const quotaApi = {
   convertWorkUnits: (id: string, conversions: TaskWorkConversionInput[]) =>
     reqWorkspace(`/api/tasks/${id}/convert-units`, 'POST', { conversions }),
   reorderTasks: (orderedIDs: string[]) => reqWorkspace('/api/tasks/reorder', 'POST', { orderedIDs }),
+  reorderCategories: (orderedIDs: string[]) => reqWorkspace('/api/categories/reorder', 'POST', { orderedIDs }),
   mergeTasks: (primaryID: string, secondaryID: string, draft: TaskDraftInput, historySource: TaskMergeHistorySource) =>
     reqWorkspace('/api/tasks/merge', 'POST', { primaryID, secondaryID, draft, historySource }),
   deleteArchivedTask: (id: string) => reqWorkspace(`/api/archive/tasks/${id}`, 'DELETE'),

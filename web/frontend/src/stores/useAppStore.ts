@@ -1,13 +1,15 @@
 import { create } from 'zustand'
 import { api, ApiError, type AppLanguage, type AppearanceMode } from '@/lib/api'
 
+export type SettingsSection = 'general' | 'library' | 'interview' | 'sync'
+
 export type Route =
   | { kind: 'goals' }
   | { kind: 'workspace' }
   | { kind: 'interview' }
   | { kind: 'library' }
   | { kind: 'notes' }
-  | { kind: 'settings' }
+  | { kind: 'settings'; section?: SettingsSection }
   | { kind: 'category'; id: string }
 
 export interface ToastItem {
@@ -31,6 +33,7 @@ interface AppState {
   obsidianConfigured: boolean
   language: AppLanguage
   appearance: AppearanceMode
+  defaultLibraryMemorization: boolean
   resolvedDark: boolean
   route: Route
   visited: Record<string, boolean>
@@ -48,6 +51,7 @@ interface AppState {
   setRoute: (route: Route) => void
   setLanguage: (lang: AppLanguage) => Promise<void>
   setAppearance: (mode: AppearanceMode) => Promise<void>
+  setDefaultLibraryMemorization: (enabled: boolean) => Promise<void>
   syncSystemDark: (isDark: boolean) => void
   setMobileSidebarOpen: (open: boolean) => void
   showToast: (text: string, kind?: 'success' | 'failure') => void
@@ -94,6 +98,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   obsidianConfigured: false,
   language: 'zh',
   appearance: 'system',
+  defaultLibraryMemorization: false,
   resolvedDark: resolveDark('system'),
   route: { kind: 'workspace' },
   visited: { workspace: true },
@@ -123,6 +128,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         obsidianConfigured: boot.obsidianConfigured,
         language: boot.preferences.language,
         appearance: boot.preferences.appearance,
+        defaultLibraryMemorization: Boolean(boot.preferences.defaultLibraryMemorization),
         resolvedDark: dark,
       })
     } catch (err) {
@@ -167,6 +173,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (err) {
       const fallbackDark = applyAppearanceToDOM(prev)
       set({ appearance: prev, resolvedDark: fallbackDark })
+      get().showToast(err instanceof Error ? err.message : 'Save failed', 'failure')
+    }
+  },
+
+  setDefaultLibraryMemorization: async (defaultLibraryMemorization) => {
+    const prev = get().defaultLibraryMemorization
+    set({ defaultLibraryMemorization })
+    try {
+      await api.updatePreferences({ defaultLibraryMemorization })
+    } catch (err) {
+      set({ defaultLibraryMemorization: prev })
       get().showToast(err instanceof Error ? err.message : 'Save failed', 'failure')
     }
   },

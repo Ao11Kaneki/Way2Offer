@@ -1,6 +1,7 @@
 import { bankReport, copyText, downloadMarkdown, exportPlan, freeReport, studyText } from './interviewExport'
 import { useMemo, useState } from 'react'
 import {
+  ArrowRight,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -20,6 +21,7 @@ import { MarkdownRenderer } from '@/features/library/MarkdownRenderer'
 import { interviewApi } from '@/lib/interviewApi'
 import {
   bankSessionAverage,
+  nextRoundButtonTitle,
   stripReceiptFence,
   type BankSession,
   type FreeQuestionReview,
@@ -388,18 +390,34 @@ function FreeSessionReview({
   const [rawOpen, setRawOpen] = useState(false)
   const sum = session.resultSummary
   const passScore = useInterviewStore((s) => s.overview?.config.pass_score ?? 60)
+  const freeSessions = useInterviewStore((s) => s.overview?.freeSessions ?? [])
+  const openHistoryItem = useInterviewStore((s) => s.openHistoryItem)
+  const setModal = useInterviewStore((s) => s.setModal)
+  const prevSession = session.previousSessionID
+    ? freeSessions.find((s) => s.id === session.previousSessionID)
+    : undefined
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-full bg-dq-soft px-2 py-0.5 text-[11px] font-semibold text-dq-accent">
               {session.source === 'externalReceipt' ? '外部 AI 回执' : '自由 AI 面试'}
             </span>
             <span className="text-[11.5px] text-dq-secondary">
               {session.providerName} · {session.roundTitle}
             </span>
+            {prevSession && (
+              <button
+                type="button"
+                onClick={() => openHistoryItem(`free:${prevSession.id}`)}
+                className="rounded-full bg-dq-soft/75 px-2 py-0.5 text-[11px] font-medium text-dq-accent hover:bg-dq-soft cursor-pointer"
+                title="查看上一轮复盘"
+              >
+                续面自 · {prevSession.roundTitle}
+              </button>
+            )}
           </div>
           <h2 className="mt-1 text-[20px] font-semibold text-dq-ink">
             {session.companyName ? `${session.companyName} · ${session.role}` : session.role}
@@ -407,9 +425,17 @@ function FreeSessionReview({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <ReportActions name={session.role + ' · 自由面试'} make={() => freeReport(session)} />
-          {session.active && (
+          {session.active ? (
             <DQButton prominent icon={<Play className="h-3.5 w-3.5" />} onClick={onResume}>
               继续面试
+            </DQButton>
+          ) : (
+            <DQButton
+              prominent
+              icon={<ArrowRight className="h-3.5 w-3.5" />}
+              onClick={() => setModal({ kind: 'freeSetup', previousSessionId: session.id })}
+            >
+              {nextRoundButtonTitle(session.roundTitle)}
             </DQButton>
           )}
           <DQIconButton

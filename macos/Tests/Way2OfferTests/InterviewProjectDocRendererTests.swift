@@ -143,6 +143,29 @@ final class InterviewProjectDocRendererTests: XCTestCase {
         XCTAssertTrue(result.contains("data-qid=\"ORDERFLOW-012\""))
     }
 
+    func testPreprocessSeparatesBlockquoteFromFollowingNumberedListItem() {
+        let dir = FileManager.default.temporaryDirectory
+        let md = """
+        > 📌 **面试呼应 `NA-006`**
+        > 必答关键词：预留+max_tokens / usage 冲正
+        3. **模型调用回执**：
+           * 设想一个故障
+        """
+        let result = InterviewProjectDocRenderer.preprocessMarkdown(
+            md,
+            sourceDirectory: dir,
+            questionDisplayIDs: ["NA-006"]
+        )
+        XCTAssertTrue(
+            result.contains("必答关键词：预留+max_tokens / usage 冲正\n\n3. **模型调用回执**："),
+            "Callout blockquote must be separated by a blank line from a following ordered list item"
+        )
+        XCTAssertTrue(
+            result.contains("NA-006</a>**\n> 必答关键词"),
+            "Lines belonging to the same blockquote must stay grouped"
+        )
+    }
+
     func testAnswerGeneratorExtractsChineseKeywordsAndAgentSingleAnswerRules() throws {
         let keywords = InterviewQuestionAnswerGenerator.extractKeywords(from: "缓存穿透、击穿与雪崩及 Redis 分布式锁怎么实现？")
         XCTAssertTrue(keywords.contains("Redis"))

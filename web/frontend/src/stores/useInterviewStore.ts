@@ -11,7 +11,7 @@ export type InterviewModal =
       preselectedJdId?: string
     }
   | { kind: 'jds' }
-  | { kind: 'freeSetup'; preselectedJdId?: string }
+  | { kind: 'freeSetup'; preselectedJdId?: string; previousSessionId?: string }
   | { kind: 'importReceipt' }
   | null
 
@@ -21,7 +21,7 @@ interface InterviewStoreState {
   loading: boolean
   busyLabel: string | null
 
-  mainTab: 'practice' | 'history'
+  mainTab: 'practice' | 'applications' | 'history'
   reviewSubTab: 'records' | 'review'
   selectedHistoryKey: string | null // "bank:<id>" | "free:<id>" | "mem:<id>"
   activeBankSessionId: string | null
@@ -33,7 +33,7 @@ interface InterviewStoreState {
   applyOverview: (ov: InterviewOverview) => void
   run: (op: () => Promise<InterviewOverview>, toast?: string, busyText?: string) => Promise<InterviewOverview | null>
 
-  setMainTab: (tab: 'practice' | 'history') => void
+  setMainTab: (tab: 'practice' | 'applications' | 'history') => void
   setReviewSubTab: (sub: 'records' | 'review') => void
   openHistoryItem: (key: string) => void
   setActiveBankSessionId: (id: string | null) => void

@@ -33,6 +33,7 @@ var (
 		"data/resumes.json",
 		"data/coach-config.json",
 		"data/job_descriptions.json",
+		"data/job_board.json",
 	}
 	interviewUserDirs = []string{
 		"data/plans",
@@ -44,6 +45,7 @@ var (
 		"个人简历",
 		"面经/原文",
 		"面经/导入记录",
+		"题目图片",
 	}
 )
 

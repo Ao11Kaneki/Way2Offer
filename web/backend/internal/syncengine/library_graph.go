@@ -9,7 +9,7 @@ import (
 func isLibraryEntityKind(kind string) bool {
 	switch kind {
 	case "bank_meta", "bank_project", "bank_experience", "bank_question", "personal_interview",
-		"project_doc", "experience_doc", "resume", "job_description",
+		"project_doc", "experience_doc", "resume", "job_description", "job_board", "job_application",
 		"batch_draft", "import_record", "library_file",
 		"interview_plan", "interview_session", "interview_memorization", "free_session":
 		return true
@@ -20,6 +20,7 @@ func isLibraryEntityKind(kind string) bool {
 
 func isInterviewDocPath(rel string) bool {
 	return rel == "data/job_descriptions.json" ||
+		rel == "data/job_board.json" ||
 		strings.HasPrefix(rel, "data/plans/") ||
 		strings.HasPrefix(rel, "练习记录/sessions/") ||
 		strings.HasPrefix(rel, "练习记录/memorization/") ||
@@ -43,7 +44,7 @@ func extractLibraryDocEntities(docs map[string]any, resolveQuestionUID func(loca
 
 	if bank, ok := docs["data/bank.json"].(map[string]any); ok {
 		meta := map[string]any{}
-		for _, k := range []string{"schema_version", "topic_catalog", "group_order", "question_order", "memorization_bank_ids", "codetop_top_n", "hot100_enabled", "interviews"} {
+		for _, k := range []string{"schema_version", "topic_catalog", "group_order", "question_order", "memorization_bank_ids", "pinned_question_ids", "codetop_top_n", "hot100_enabled", "interviews"} {
 			if v, has := bank[k]; has {
 				meta[k] = v
 			}
@@ -96,6 +97,16 @@ func extractLibraryDocEntities(docs map[string]any, resolveQuestionUID func(loca
 				ents[entKey("job_description", uid)] = entityRef{Kind: "job_description", UID: uid, Fields: f}
 			}
 		}
+	}
+	if jb, ok := docs["data/job_board.json"].(map[string]any); ok {
+		meta := map[string]any{}
+		for _, k := range []string{"schemaVersion", "sheets", "statusOptions", "channelOptions", "locationOptions", "jobTypeOptions", "customFields", "columnLabels", "hiddenColumns", "columnWidths", "columnOrder", "rowDensity", "sortKey", "sortAscending", "updatedAt"} {
+			if v, has := jb[k]; has {
+				meta[k] = v
+			}
+		}
+		ents[entKey("job_board", "board")] = entityRef{Kind: "job_board", UID: "board", Fields: meta}
+		extractReg("data/job_board.json", "records", "job_application")
 	}
 	if bd, ok := docs["面经/批量草稿.json"].(map[string]any); ok {
 		ents[entKey("batch_draft", "batch")] = entityRef{Kind: "batch_draft", UID: "batch", Fields: cloneFields(bd)}

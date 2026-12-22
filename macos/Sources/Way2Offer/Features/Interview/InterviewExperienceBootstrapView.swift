@@ -36,7 +36,7 @@ struct InterviewExperienceRegistrationSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("经历类型（必填）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                        Text("经历类型").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                         DQSegmented(
                             selection: $kind,
                             options: InterviewExperienceKind.allCases.map { ($0, $0.title) },
@@ -45,31 +45,31 @@ struct InterviewExperienceRegistrationSheet: View {
                     }
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("经历名称（建议脱敏展示名）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                            Text("经历名称").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                             TextField("例如：XX科技-搜索推荐实习", text: $name).dqInput()
                         }
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("题号前缀（大写字母/数字）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                            Text("题号前缀").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                             TextField("例如：SX1 / WK", text: $prefix).dqInput()
                         }.frame(width: 150)
                     }
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("公司 / 组织（选填）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                            Text("公司 / 组织").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                             TextField("如：XX 科技", text: $company).dqInput()
                         }
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("部门 / 团队（选填）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                            Text("部门 / 团队").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                             TextField("如：推荐基础设施组", text: $team).dqInput()
                         }
                     }
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("岗位角色（选填）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                            Text("岗位角色").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                             TextField("如：后端开发实习生 / 资深后端", text: $role).dqInput()
                         }
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("起止时间（选填）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                            Text("起止时间").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                             TextField("如：2026-06 ~ 2026-09", text: $period).dqInput()
                         }.frame(width: 180)
                     }
@@ -82,7 +82,7 @@ struct InterviewExperienceRegistrationSheet: View {
                         )
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("素材工作区目录（可选）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                        Text("素材工作区目录").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                         HStack(spacing: 8) {
                             TextField("/path/to/your/work-materials", text: $workspaceRoot).dqInput()
                             Button("选择目录…") { chooseWorkspaceFolder() }.buttonStyle(DQButtonStyle())
@@ -93,16 +93,16 @@ struct InterviewExperienceRegistrationSheet: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("个人职责（选填）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                        Text("个人职责").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                         TextField("如：主导召回链路延迟优化与监控建设，协作完成灰度发布", text: $ownership).dqInput()
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("核心技术栈（选填，逗号分隔）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                        Text("核心技术栈").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                         TextField("如：Go, Redis, Kafka, ClickHouse", text: $techStackText).dqInput()
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("已有实习/正职文档（可选，Markdown）").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                            Text("已有实习/正职文档").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                             Spacer()
                             DQSegmented(selection: $docMode, options: [(.linked, "关联源文件"), (.copied, "复制到资料库")])
                         }
@@ -127,7 +127,7 @@ struct InterviewExperienceRegistrationSheet: View {
                             }
                         }
                     }
-                }.padding(1)
+                }.padding(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 6))
             }
 
             HStack {
@@ -294,7 +294,7 @@ struct InterviewExperienceBootstrapSection: View {
                     Spacer()
                 }
 
-                TextField("补充考察重点（可选，如：重点挖异步批处理重构与线上 OOM 排障）", text: $options.extraFocus).dqInput()
+                TextField("例如：重点挖异步批处理重构与线上 OOM 排障", text: $options.extraFocus).dqInput()
 
                 HStack(spacing: 10) {
                     Button {

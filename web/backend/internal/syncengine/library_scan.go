@@ -19,7 +19,7 @@ func libraryFileSyncPriority(rel string) int {
 	switch {
 	case strings.HasPrefix(rel, "个人简历/"):
 		return 0
-	case strings.HasPrefix(rel, "项目文档/"), strings.HasPrefix(rel, "实习正职文档/"):
+	case strings.HasPrefix(rel, "项目文档/"), strings.HasPrefix(rel, "实习正职文档/"), strings.HasPrefix(rel, "题目图片/"):
 		return 1
 	case strings.HasPrefix(rel, "面经/应用草稿/"):
 		return 2
@@ -30,7 +30,7 @@ func libraryFileSyncPriority(rel string) int {
 
 var allLibraryEntityKinds = []string{
 	"bank_meta", "bank_project", "bank_experience", "bank_question", "personal_interview",
-	"project_doc", "experience_doc", "resume", "job_description",
+	"project_doc", "experience_doc", "resume", "job_description", "job_board", "job_application",
 	"batch_draft", "import_record", "library_file",
 	"interview_plan", "interview_session", "interview_memorization", "free_session",
 }
@@ -155,6 +155,8 @@ func (e *Engine) CommitLibraryScan(allowMassDelete bool) (retTx Transaction, ret
 		prevProjects, curProjects := 0, 0
 		prevFiles, curFiles := 0, 0
 		prevImports, curImports := 0, 0
+		prevJobApps, curJobApps := 0, 0
+		hadBeforeJobBoard, hasAfterJobBoard := false, false
 		for _, ref := range beforeEnts {
 			switch ref.Kind {
 			case "bank_project":
@@ -163,6 +165,10 @@ func (e *Engine) CommitLibraryScan(allowMassDelete bool) (retTx Transaction, ret
 				prevFiles++
 			case "import_record":
 				prevImports++
+			case "job_application":
+				prevJobApps++
+			case "job_board":
+				hadBeforeJobBoard = true
 			}
 		}
 		for _, ref := range afterEnts {
@@ -173,11 +179,17 @@ func (e *Engine) CommitLibraryScan(allowMassDelete bool) (retTx Transaction, ret
 				curFiles++
 			case "import_record":
 				curImports++
+			case "job_application":
+				curJobApps++
+			case "job_board":
+				hasAfterJobBoard = true
 			}
 		}
 		if (prevProjects > 0 && curProjects == 0 && curQCount > 0) ||
 			(prevFiles >= 10 && curFiles == 0) ||
 			(prevImports >= 20 && curImports*2 < prevImports) ||
+			(hadBeforeJobBoard && !hasAfterJobBoard && prevJobApps > 0) ||
+			(prevJobApps >= 10 && curJobApps == 0) ||
 			(len(beforeEnts) >= 20 && len(afterEnts)*2 < len(beforeEnts)) {
 			return Transaction{}, false, ErrLibraryMassDeletionGuard
 		}
@@ -293,7 +305,7 @@ func libraryStatFingerprint(libDir string) (string, time.Time) {
 	}
 	singleFiles := []string{
 		"data/bank.json", "data/project-docs.json", "data/experience-docs.json",
-		"data/resumes.json", "data/job_descriptions.json", "面经/批量草稿.json",
+		"data/resumes.json", "data/job_descriptions.json", "data/job_board.json", "面经/批量草稿.json",
 	}
 	for _, rel := range singleFiles {
 		if fi, err := os.Stat(filepath.Join(libDir, filepath.FromSlash(rel))); err == nil && !fi.IsDir() {
@@ -315,7 +327,7 @@ func libraryStatFingerprint(libDir string) (string, time.Time) {
 			}
 		}
 	}
-	blobDirs := []string{"项目文档", "实习正职文档", "个人简历", "面经/原文", "面经/应用草稿", "面经/.待识别图片"}
+	blobDirs := []string{"项目文档", "实习正职文档", "个人简历", "面经/原文", "面经/应用草稿", "面经/.待识别图片", "题目图片"}
 	for _, sub := range blobDirs {
 		root := filepath.Join(libDir, filepath.FromSlash(sub))
 		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {

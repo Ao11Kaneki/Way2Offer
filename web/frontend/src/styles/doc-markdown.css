@@ -42,7 +42,8 @@
 .w2o-doc-root h1,
 .w2o-doc-root h2,
 .w2o-doc-root h3,
-.w2o-doc-root h4 {
+.w2o-doc-root h4,
+.w2o-doc-root h5 {
   margin: 1.4em 0 0.55em;
   line-height: 1.35;
   font-weight: 600;
@@ -63,12 +64,24 @@
   border-bottom: 1px solid var(--doc-line);
 }
 
-.w2o-doc-root h3 { font-size: 1.12em; }
-.w2o-doc-root h4 { font-size: 1em; }
+.w2o-doc-root h3 { font-size: 1.18em; }
+.w2o-doc-root h4 { font-size: 1.06em; }
+.w2o-doc-root:not(.w2o-compact) h4 {
+  padding-left: 9px;
+  border-left: 3px solid var(--doc-accent);
+}
+.w2o-doc-root h5 {
+  font-size: 1em;
+  margin: 1.15em 0 0.45em;
+  line-height: 1.45;
+}
 
 .w2o-doc-root .heading-flash {
   animation: w2o-hflash 1.4s ease-out;
   border-radius: 6px;
+}
+.w2o-doc-root:not(.w2o-compact) h4.heading-flash {
+  border-radius: 0 6px 6px 0;
 }
 
 @keyframes w2o-hflash {
@@ -183,11 +196,23 @@
 .w2o-doc-root .doc-img,
 .w2o-doc-root img {
   max-width: 100%;
+  width: auto;
   height: auto;
   border-radius: 8px;
   cursor: zoom-in;
   display: block;
   margin: 0.6em auto;
+}
+.w2o-doc-root.w2o-question-md .doc-img,
+.w2o-doc-root.w2o-question-md img,
+.w2o-doc-root.w2o-compact .doc-img,
+.w2o-doc-root.w2o-compact img {
+  max-height: 440px;
+  object-fit: contain;
+  margin: 0.6em 0;
+  padding: 5px;
+  background: var(--doc-surface);
+  border: 1px solid var(--doc-line);
 }
 .w2o-doc-root .doc-figure figcaption {
   margin-top: 8px;

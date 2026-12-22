@@ -6,6 +6,7 @@ struct InterviewJobDescriptionsSheet: View {
     var startFreeInterview: (String) -> Void
     var startJDMemorization: ((String) -> Void)? = nil
     var openFreeSession: (String) -> Void
+    var openPersonalInterview: ((String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     fileprivate enum EditorMode: Equatable {
@@ -45,6 +46,25 @@ struct InterviewJobDescriptionsSheet: View {
                     && (session.companyName ?? "") == jd.company
                     && session.role == jd.role)
         }
+    }
+
+    private func linkedPersonalInterviews(for jd: InterviewJobDescription) -> [PersonalInterview] {
+        store.personalInterviews.filter { !$0.jdID.isEmpty && $0.jdID == jd.id }
+    }
+
+    private func personalInterviewSummary(_ interview: PersonalInterview, jd: InterviewJobDescription) -> String {
+        var parts: [String] = []
+        if !interview.company.isEmpty && interview.company != jd.company {
+            parts.append(interview.company)
+        }
+        if !interview.round.isEmpty {
+            parts.append(interview.round)
+        }
+        parts.append("\(interview.items.count) 题")
+        if !interview.result.isEmpty {
+            parts.append(interview.result)
+        }
+        return parts.isEmpty ? interview.displayTitle : parts.joined(separator: " · ")
     }
 
     var body: some View {
@@ -137,7 +157,6 @@ private extension InterviewJobDescriptionsSheet {
                         }
                     }
                 )) { jd in
-                    let linkedCount = linkedSessions(for: jd).count
                     VStack(alignment: .leading, spacing: 5) {
                         Text(jd.displayTitle)
                             .font(.system(size: 13.5, weight: .medium))
@@ -146,10 +165,6 @@ private extension InterviewJobDescriptionsSheet {
                             Text("\(jd.content.count) 字")
                             Text("·")
                             Text(String(jd.updatedAt.prefix(10)))
-                            if linkedCount > 0 {
-                                Text("· \(linkedCount) 场面试")
-                                    .foregroundStyle(DQStyle.accent)
-                            }
                         }
                         .font(.system(size: 11))
                         .foregroundStyle(DQStyle.secondary)
@@ -192,6 +207,7 @@ private extension InterviewJobDescriptionsSheet {
 private extension InterviewJobDescriptionsSheet {
     func viewerPane(_ jd: InterviewJobDescription) -> some View {
         let linked = linkedSessions(for: jd)
+        let linkedPersonal = linkedPersonalInterviews(for: jd)
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -223,13 +239,42 @@ private extension InterviewJobDescriptionsSheet {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(jd.content)
-                        .font(.system(size: 13.5)).lineSpacing(5.5)
-                        .foregroundStyle(DQStyle.ink)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                        .dqCard(radius: 10)
+                    if !linkedPersonal.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("关联个人面试（\(linkedPersonal.count) 场）")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(DQStyle.secondary)
+                            ForEach(linkedPersonal) { interview in
+                                Button {
+                                    dismiss()
+                                    openPersonalInterview?(interview.id)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Text("个人面试")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(DQStyle.accent)
+                                            .padding(.horizontal, 6).padding(.vertical, 2)
+                                            .background(DQStyle.soft, in: Capsule())
+                                        if !interview.date.isEmpty {
+                                            Text(interview.date)
+                                                .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary).monospacedDigit()
+                                        }
+                                        Text(personalInterviewSummary(interview, jd: jd))
+                                            .font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.ink)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(DQStyle.secondary)
+                                    }
+                                    .padding(.horizontal, 12).padding(.vertical, 9)
+                                    .dqCard(radius: 8)
+                                    .contentShape(RoundedRectangle(cornerRadius: 8))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
 
                     if !linked.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
@@ -265,8 +310,16 @@ private extension InterviewJobDescriptionsSheet {
                             }
                         }
                     }
+
+                    Text(jd.content)
+                        .font(.system(size: 13.5)).lineSpacing(5.5)
+                        .foregroundStyle(DQStyle.ink)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                        .dqCard(radius: 10)
                 }
-                .padding(.trailing, 4)
+                .padding(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 8))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -290,7 +343,7 @@ private extension InterviewJobDescriptionsSheet {
 
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
-                    FieldLabel(title: "目标公司（可选）")
+                    FieldLabel(title: "目标公司")
                     TextField("如：字节跳动 / 腾讯", text: $draftCompany).dqInput()
                 }
                 VStack(alignment: .leading, spacing: 6) {

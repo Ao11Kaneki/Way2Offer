@@ -25,6 +25,10 @@ func (s *Store) JobDescriptionsPath() string {
 	return filepath.Join(s.LibraryDir(), "data", "job_descriptions.json")
 }
 
+func (s *Store) JobBoardPath() string {
+	return filepath.Join(s.LibraryDir(), "data", "job_board.json")
+}
+
 func (s *Store) PlansDir() string {
 	return filepath.Join(s.LibraryDir(), "data", "plans")
 }
@@ -173,6 +177,85 @@ func (s *Store) MutateJobDescriptions(fn func(list *[]interview.JobDescription) 
 		return nil, err
 	}
 	return list, nil
+}
+
+// --- Job Board Schema (data/job_board.json) ---
+
+func normalizeJobBoard(b interview.JobBoard) interview.JobBoard {
+	def := interview.DefaultJobBoard()
+	if b.SchemaVersion <= 0 {
+		b.SchemaVersion = 1
+	}
+	if len(b.Sheets) == 0 {
+		b.Sheets = def.Sheets
+	}
+	if len(b.StatusOptions) == 0 {
+		b.StatusOptions = def.StatusOptions
+	}
+	if len(b.ChannelOptions) == 0 {
+		b.ChannelOptions = def.ChannelOptions
+	}
+	if len(b.LocationOptions) == 0 {
+		b.LocationOptions = def.LocationOptions
+	}
+	if len(b.JobTypeOptions) == 0 {
+		b.JobTypeOptions = def.JobTypeOptions
+	}
+	if b.CustomFields == nil {
+		b.CustomFields = []interview.JobBoardField{}
+	}
+	if b.Records == nil {
+		b.Records = []interview.JobApplication{}
+	}
+	return b
+}
+
+func (s *Store) loadJobBoardLocked() (interview.JobBoard, error) {
+	raw, err := os.ReadFile(s.JobBoardPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return interview.DefaultJobBoard(), nil
+	}
+	if err != nil {
+		return interview.DefaultJobBoard(), err
+	}
+	var b interview.JobBoard
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return interview.DefaultJobBoard(), err
+	}
+	return normalizeJobBoard(b), nil
+}
+
+func (s *Store) LoadJobBoard() (interview.JobBoard, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.loadJobBoardLocked()
+}
+
+func (s *Store) SaveJobBoard(b interview.JobBoard) (interview.JobBoard, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b = normalizeJobBoard(b)
+	if err := WriteJSONAtomic(s.JobBoardPath(), b); err != nil {
+		return b, err
+	}
+	return b, nil
+}
+
+func (s *Store) MutateJobBoard(fn func(b *interview.JobBoard) error) (interview.JobBoard, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, err := s.loadJobBoardLocked()
+	if err != nil {
+		return b, err
+	}
+	if err := fn(&b); err != nil {
+		return b, err
+	}
+	b = normalizeJobBoard(b)
+	if err := WriteJSONAtomic(s.JobBoardPath(), b); err != nil {
+		return b, err
+	}
+	return b, nil
 }
 
 // --- Plans (data/plans/<id>-plan.json) ---

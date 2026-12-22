@@ -19,7 +19,11 @@ extension InterviewStore {
     var bankGroups: [InterviewBankGroup] { cachedBankGroups }
     var memorizationBank: [InterviewQuestion] { cachedMemorizationBank }
     func bankQuestions(in group: InterviewBankGroup) -> [InterviewQuestion] {
-        InterviewBankCatalog.ranked(questions.filter { InterviewBankCatalog.group($0, projects: projects, experiences: experiences, catalog: topicCatalog) == group })
+        InterviewBankCatalog.ranked(
+            questions.filter { InterviewBankCatalog.group($0, projects: projects, experiences: experiences, catalog: topicCatalog) == group },
+            customOrder: questionOrder[group.id] ?? [],
+            pinnedIDs: pinnedQuestionIDs
+        )
     }
     func editableBank() throws -> (InterviewRepository, InterviewRecord) {
         guard !busy, !syncing else { throw InterviewError.message("请等待评分或同步完成。") }
@@ -138,6 +142,36 @@ extension InterviewStore {
         try saveBank(bank, reason: .edit, repository: repo)
         bankDidChange(message: "已恢复「\(group.title)」默认题目顺序。")
     }
+    func togglePinned(_ question: InterviewQuestion) throws {
+        try setQuestionPinned(question, pinned: !pinnedQuestionIDSet.contains(question.id))
+    }
+    func setQuestionPinned(_ question: InterviewQuestion, pinned: Bool) throws {
+        let (repo, original) = try editableBank()
+        let knownIDs = Set(original.records("questions").map { $0.text("id") })
+        var next = InterviewBankCatalog.pinnedQuestionIDs(in: original).filter { knownIDs.contains($0) && $0 != question.id }
+        if pinned {
+            guard knownIDs.contains(question.id) else { throw InterviewError.message("题目不存在，请刷新后重试。") }
+            next.insert(question.id, at: 0)
+        }
+        var bank = original
+        if next.isEmpty { bank.removeValue(forKey: "pinned_question_ids") }
+        else { bank["pinned_question_ids"] = .strings(next) }
+        if bank == original { return }
+        try saveBank(bank, reason: .edit, repository: repo)
+        bankDidChange(message: pinned ? "已置顶题目。" : "已取消置顶。")
+    }
+    func reorderPinnedQuestions(_ orderedSubsetIDs: [String]) throws {
+        let (repo, original) = try editableBank()
+        let knownIDs = Set(original.records("questions").map { $0.text("id") })
+        let current = InterviewBankCatalog.pinnedQuestionIDs(in: original).filter { knownIDs.contains($0) }
+        let validSubset = orderedSubsetIDs.filter { knownIDs.contains($0) }
+        let next = InterviewBankCatalog.reorderSubset(validSubset, in: current)
+        guard next != current else { return }
+        var bank = original
+        bank["pinned_question_ids"] = .strings(next)
+        try saveBank(bank, reason: .edit, repository: repo)
+        bankDidChange(message: "置顶顺序已更新。")
+    }
     static func reconcilePersonalSeenIn(for sourceName: String, in bank: inout InterviewRecord) {
         let cleanSource = sourceName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanSource.isEmpty else { return }
@@ -186,7 +220,9 @@ extension InterviewStore {
         notes: String,
         rawText: String,
         items: [PersonalInterviewItem],
-        projectReviewStatus: String = "confirmed"
+        projectReviewStatus: String = "confirmed",
+        jdID: String = "",
+        previousInterviewID: String = ""
     ) throws -> PersonalInterview {
         let cleanItems = items.compactMap { item -> PersonalInterviewItem? in
             let rq = item.rawQuestion.importTrimmed
@@ -230,6 +266,17 @@ extension InterviewStore {
         }
         let allProjectIDs = storeOrderedIDs(Set(validatedItems.flatMap(\.projectIDs)), from: bankOriginal.records("projects"))
         let allExperienceIDs = storeOrderedIDs(Set(validatedItems.flatMap(\.experienceIDs)), from: bankOriginal.records("experiences"))
+        let cleanPrevID = previousInterviewID.importTrimmed
+        var resolvedJDID = jdID.importTrimmed
+        if !cleanPrevID.isEmpty {
+            let parsedExisting = interviews.map(PersonalInterview.init(raw:))
+            guard let parent = parsedExisting.first(where: { $0.id == cleanPrevID }) else {
+                throw InterviewError.message("所选上一轮面试不存在。")
+            }
+            if resolvedJDID.isEmpty && !parent.jdID.isEmpty {
+                resolvedJDID = parent.jdID
+            }
+        }
         let newID = "PI-" + InterviewClock.identifier()
         let record: InterviewRecord = [
             "id": .string(newID),
@@ -239,6 +286,8 @@ extension InterviewStore {
             "round": .string(cleanRound),
             "date": .string(cleanDate),
             "result": .string(cleanResult),
+            "jd_id": .string(resolvedJDID),
+            "previous_interview_id": .string(cleanPrevID),
             "project_ids": .strings(allProjectIDs),
             "experience_ids": .strings(allExperienceIDs),
             "project_review_status": .string(projectReviewStatus == "pending" ? "pending" : "confirmed"),
@@ -309,7 +358,7 @@ extension InterviewStore {
         bankDidChange(message: "已更新个人面经题目关联与项目标记。")
     }
 
-    func updatePersonalInterview(_ original: PersonalInterview, company: String, role: String, round: String, date: String, result: String, notes: String) throws {
+    func updatePersonalInterview(_ original: PersonalInterview, company: String, role: String, round: String, date: String, result: String, notes: String, jdID: String? = nil, previousInterviewID: String? = nil) throws {
         let (repo, bankOriginal) = try editableBank()
         var interviews = bankOriginal.records("personal_interviews")
         guard let index = interviews.firstIndex(where: { PersonalInterview(raw: $0).id == original.id }),
@@ -323,6 +372,25 @@ extension InterviewStore {
         updated["date"] = .string(date.importTrimmed)
         updated["result"] = .string(result.importTrimmed.isEmpty ? "待结果" : result.importTrimmed)
         updated["notes"] = .string(notes.trimmingCharacters(in: .whitespacesAndNewlines))
+        if let jdID {
+            updated["jd_id"] = .string(jdID.importTrimmed)
+        }
+        if let previousInterviewID {
+            let cleanPrev = previousInterviewID.importTrimmed
+            if !cleanPrev.isEmpty {
+                let parsed = interviews.map(PersonalInterview.init(raw:))
+                guard let parent = parsed.first(where: { $0.id == cleanPrev }) else {
+                    throw InterviewError.message("所选上一轮面试不存在。")
+                }
+                if PersonalInterview.wouldCreateCycle(selfID: original.id, previousID: cleanPrev, in: parsed) {
+                    throw InterviewError.message("不能形成循环串联，请选择更早的面试轮次。")
+                }
+                if jdID == nil && updated.text("jd_id").isEmpty && !parent.jdID.isEmpty {
+                    updated["jd_id"] = .string(parent.jdID)
+                }
+            }
+            updated["previous_interview_id"] = .string(cleanPrev)
+        }
         if updated == interviews[index] { return }
         interviews[index] = updated
         var bank = bankOriginal
@@ -330,6 +398,55 @@ extension InterviewStore {
         try saveBank(bank, reason: .edit, repository: repo)
         bankDidChange(message: "个人面经复盘已保存。")
     }
+
+    func updatePersonalInterviewJD(_ original: PersonalInterview, jdID: String) throws {
+        let (repo, bankOriginal) = try editableBank()
+        var interviews = bankOriginal.records("personal_interviews")
+        guard let index = interviews.firstIndex(where: { PersonalInterview(raw: $0).id == original.id }),
+              interviews[index] == original.raw else {
+            throw InterviewError.message("个人面经已被修改，请刷新后重试。")
+        }
+        var updated = interviews[index]
+        let cleanJD = jdID.importTrimmed
+        updated["jd_id"] = .string(cleanJD)
+        if updated == interviews[index] { return }
+        interviews[index] = updated
+        var bank = bankOriginal
+        bank["personal_interviews"] = .array(interviews.map(InterviewValue.object))
+        try saveBank(bank, reason: .edit, repository: repo)
+        bankDidChange(message: cleanJD.isEmpty ? "已取消关联岗位 JD。" : "已更新关联岗位 JD。")
+    }
+
+    func updatePersonalInterviewLink(_ original: PersonalInterview, previousInterviewID: String) throws {
+        let (repo, bankOriginal) = try editableBank()
+        var interviews = bankOriginal.records("personal_interviews")
+        guard let index = interviews.firstIndex(where: { PersonalInterview(raw: $0).id == original.id }),
+              interviews[index] == original.raw else {
+            throw InterviewError.message("个人面经已被修改，请刷新后重试。")
+        }
+        var updated = interviews[index]
+        let cleanPrev = previousInterviewID.importTrimmed
+        if !cleanPrev.isEmpty {
+            let parsed = interviews.map(PersonalInterview.init(raw:))
+            guard let parent = parsed.first(where: { $0.id == cleanPrev }) else {
+                throw InterviewError.message("所选上一轮面试不存在。")
+            }
+            if PersonalInterview.wouldCreateCycle(selfID: original.id, previousID: cleanPrev, in: parsed) {
+                throw InterviewError.message("不能形成循环串联，请选择更早的面试轮次。")
+            }
+            if updated.text("jd_id").isEmpty && !parent.jdID.isEmpty {
+                updated["jd_id"] = .string(parent.jdID)
+            }
+        }
+        updated["previous_interview_id"] = .string(cleanPrev)
+        if updated == interviews[index] { return }
+        interviews[index] = updated
+        var bank = bankOriginal
+        bank["personal_interviews"] = .array(interviews.map(InterviewValue.object))
+        try saveBank(bank, reason: .edit, repository: repo)
+        bankDidChange(message: cleanPrev.isEmpty ? "已取消上一轮面试串联。" : "已串联上一轮面试。")
+    }
+
     func deletePersonalInterview(_ interview: PersonalInterview) throws {
         let (repo, bankOriginal) = try editableBank()
         var interviews = bankOriginal.records("personal_interviews")
@@ -337,7 +454,11 @@ extension InterviewStore {
               interviews[index] == interview.raw else {
             throw InterviewError.message("个人面经已被修改，请刷新后重试。")
         }
+        let parentID = interview.previousInterviewID
         interviews.remove(at: index)
+        for i in interviews.indices where interviews[i].text("previous_interview_id") == interview.id {
+            interviews[i]["previous_interview_id"] = .string(parentID)
+        }
         var bank = bankOriginal
         bank["personal_interviews"] = .array(interviews.map(InterviewValue.object))
         Self.reconcilePersonalSeenIn(for: interview.sourceName, in: &bank)
@@ -826,6 +947,11 @@ extension InterviewStore {
         })
         if bank["memorization_bank_ids"] != nil {
             bank["memorization_bank_ids"] = .strings(bank.strings("memorization_bank_ids").filter { !removedIDs.contains($0) })
+        }
+        if bank["pinned_question_ids"] != nil {
+            let remaining = bank.strings("pinned_question_ids").filter { !removedIDs.contains($0) }
+            if remaining.isEmpty { bank.removeValue(forKey: "pinned_question_ids") }
+            else { bank["pinned_question_ids"] = .strings(remaining) }
         }
         if case .object(var qOrder) = bank["question_order"] {
             for (k, v) in qOrder {
@@ -1687,6 +1813,30 @@ extension InterviewStore {
         registry.resumes = reordered
         try InterviewResumes.save(registry, to: repo.root)
         resumes = registry.resumes
+    }
+
+    func reorderProjectDocs(_ orderedIDs: [String]) throws {
+        let repo = try requireRepository()
+        var registry = try InterviewProjectDocs.load(from: repo.root)
+        let byID = Dictionary(uniqueKeysWithValues: registry.documents.map { ($0.id, $0) })
+        let reordered = orderedIDs.compactMap { byID[$0] }
+        guard reordered.count == registry.documents.count, reordered != registry.documents else { return }
+        registry.documents = reordered
+        try InterviewProjectDocs.save(registry, to: repo.root)
+        try reload()
+        onLibraryMutated?()
+    }
+
+    func reorderExperienceDocs(_ orderedIDs: [String]) throws {
+        let repo = try requireRepository()
+        var registry = try InterviewExperienceDocs.load(from: repo.root)
+        let byID = Dictionary(uniqueKeysWithValues: registry.documents.map { ($0.id, $0) })
+        let reordered = orderedIDs.compactMap { byID[$0] }
+        guard reordered.count == registry.documents.count, reordered != registry.documents else { return }
+        registry.documents = reordered
+        try InterviewExperienceDocs.save(registry, to: repo.root)
+        try reload()
+        onLibraryMutated?()
     }
 }
 

@@ -728,6 +728,58 @@ struct InterviewBankTests {
         #expect(f.store().bankGroups.filter { $0.section == "八股" }.map(\.id) == reversed)
     }
 
+    @Test func pinQuestionsFloatsToTopSupportsMultiPinnedReorderAndCleansOnDelete() throws {
+        let f = try BankFixture(); defer { f.remove() }
+        let repo = f.repo
+        var bank = try repo.read("data/bank.json")
+        var qs = bank.records("questions")
+        qs.append(BankFixture.question("R3", topic: "Redis", sources: []).raw)
+        bank["questions"] = .array(qs.map(InterviewValue.object))
+        try repo.write(bank, path: "data/bank.json")
+
+        let store = f.store()
+        let r1 = try #require(store.questions.first { $0.id == "R1" })
+        let r3 = try #require(store.questions.first { $0.id == "R3" })
+        let a1 = try #require(store.questions.first { $0.id == "A1" })
+        let redisGroup = InterviewBankCatalog.group(r1, projects: store.projects, experiences: store.experiences, catalog: store.topicCatalog)
+
+        // Default order in Redis group: R2 (3 seen), R1 (1 seen), R3 (0 seen)
+        #expect(store.cachedRankedByGroup[redisGroup.id]?.map(\.id) == ["R2", "R1", "R3"])
+
+        // Pin R3 (0 seen) -> jumps ahead of R2 (3 seen) and R1
+        try store.setQuestionPinned(r3, pinned: true)
+        #expect(store.cachedRankedByGroup[redisGroup.id]?.map(\.id) == ["R3", "R2", "R1"])
+
+        // Pin A1 in another group, then pin R1 in Redis -> pinned order is [R1, A1, R3]
+        try store.setQuestionPinned(a1, pinned: true)
+        try store.setQuestionPinned(r1, pinned: true)
+        #expect(store.pinnedQuestionIDs == ["R1", "A1", "R3"])
+        #expect(store.cachedRankedByGroup[redisGroup.id]?.map(\.id) == ["R1", "R3", "R2"])
+
+        // Drag-reorder pinned questions inside Redis: [R3, R1] -> A1's slot stays untouched
+        try store.reorderPinnedQuestions(["R3", "R1"])
+        #expect(store.pinnedQuestionIDs == ["R3", "A1", "R1"])
+        #expect(f.store().cachedRankedByGroup[redisGroup.id]?.map(\.id) == ["R3", "R1", "R2"])
+
+        // Unpin R3 -> R1 stays pinned at #1, R2 (higher seen) ranks ahead of unpinned R3
+        try store.setQuestionPinned(r3, pinned: false)
+        #expect(store.pinnedQuestionIDs == ["A1", "R1"])
+        #expect(store.cachedRankedByGroup[redisGroup.id]?.map(\.id) == ["R1", "R2", "R3"])
+
+        // Deleting pinned question R1 cleans pinned_question_ids
+        let freshR1 = try #require(store.questions.first { $0.id == "R1" })
+        try store.deleteQuestion(freshR1)
+        #expect(store.pinnedQuestionIDs == ["A1"])
+
+        // Default memorization view preference persists in coach-config.json
+        #expect(!store.defaultLibraryMemorization)
+        try store.setDefaultLibraryMemorization(true)
+        #expect(store.defaultLibraryMemorization)
+        #expect(f.store().defaultLibraryMemorization)
+        try store.setDefaultLibraryMemorization(false)
+        #expect(!f.store().defaultLibraryMemorization)
+    }
+
     @Test func editorPreservesThirdFollowupAndDeleteProjectCleansOrphanReferences() throws {
         let f = try BankFixture(); defer { f.remove() }
         let repo = f.repo

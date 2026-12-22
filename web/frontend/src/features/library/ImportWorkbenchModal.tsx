@@ -563,8 +563,8 @@ export function ImportWorkbenchModal({
                   aria-label="补充考察重点"
                   placeholder={
                     tab === 'project'
-                      ? '补充考察重点（可选，如：重点梳理 Agent 调度与容错恢复）'
-                      : '补充考察重点（可选，如：重点挖异步批处理重构与线上 OOM 排障）'
+                      ? '例如：重点梳理 Agent 调度与容错恢复'
+                      : '例如：重点挖异步批处理重构与线上 OOM 排障'
                   }
                   value={b.focus}
                   onChange={(e) => setB({ ...b, focus: e.target.value })}
@@ -669,8 +669,8 @@ export function ImportWorkbenchModal({
               )}
               {tab === 'bulk' && (
                 <>
-                  {!!bank.projects.length && ids(bank.projects, '涉及项目（留空自动识别）')}
-                  {!!bank.experiences.length && ids(bank.experiences, '涉及实习/正职（可多选）')}
+                  {!!bank.projects.length && ids(bank.projects, '涉及项目')}
+                  {!!bank.experiences.length && ids(bank.experiences, '涉及实习/正职')}
                 </>
               )}
               {(tab === 'bulk' || !mine) && (
