@@ -340,6 +340,61 @@ struct FreeAIInterviewAndProfilesTests {
         )
         #expect(boardWithEval.resolvedDisplayStatusOption(for: evalEndedRec).label == "评估挂")
 
+        // Custom timeline node substring match ("部门评估" -> custom option "评估") + display latest custom label
+        boardWithEval.statusOptions.insert(JobBoardOption(id: "st-screen", label: "初筛", color: "blue", stage: "in_progress"), at: 3)
+        #expect(boardWithEval.inferStatusID(forLabel: "部门评估") == "st-eval")
+        let deptEvalTimeline = [
+            JobApplicationTimelineEntry(id: "d1", date: "2026-12-21", label: "已投递", statusId: "applied", outcome: "pass"),
+            JobApplicationTimelineEntry(id: "d2", date: "2026-12-21", label: "初筛", statusId: "st-screen", outcome: "pass"),
+            JobApplicationTimelineEntry(id: "d3", date: "2026-12-22", label: "部门评估", statusId: nil)
+        ]
+        #expect(boardWithEval.deriveStatusID(from: deptEvalTimeline, fallback: "st-screen") == "st-eval")
+        #expect(boardWithEval.paletteForTimelineEntry(deptEvalTimeline[2]) == .indigo)
+        // Legacy record persisted before substring matching still reconciles on normalize and displays "部门评估"
+        var legacyBoard = boardWithEval
+        legacyBoard.records = [
+            JobApplicationRecord(
+                id: "r3", sheetId: "sheet-daily", company: "米哈游", role: "测开", status: "st-screen",
+                timeline: deptEvalTimeline, createdAt: "2026-12-21T00:00:00Z", updatedAt: "2026-12-22T00:00:00Z"
+            )
+        ]
+        let reconciledBoard = JobBoardSchema.normalized(legacyBoard)
+        let reconciledRec = try #require(reconciledBoard.records?.first)
+        #expect(reconciledRec.status == "st-eval")
+        let deptDisplay = reconciledBoard.resolvedDisplayStatusOption(for: reconciledRec)
+        #expect(deptDisplay.id == "st-eval")
+        #expect(deptDisplay.label == "部门评估")
+        #expect(deptDisplay.color == "indigo")
+
+        var deptPassedRec = reconciledRec
+        deptPassedRec.timeline?[2].outcome = "pass"
+        #expect(reconciledBoard.resolvedDisplayStatusOption(for: deptPassedRec).label == "部门评估通过")
+
+        // Completely unmapped custom label ("谈薪") falls back in statusId while still displaying "谈薪" in table
+        let unmappedTimeline = [
+            JobApplicationTimelineEntry(id: "u1", date: "2026-12-21", label: "初筛", statusId: "st-screen", outcome: "pass"),
+            JobApplicationTimelineEntry(id: "u2", date: "2026-12-22", label: "谈薪", statusId: nil)
+        ]
+        #expect(boardWithEval.inferStatusID(forLabel: "谈薪") == nil)
+        let unmappedRec = JobApplicationRecord(
+            id: "r4", sheetId: "sheet-daily", company: "Test", role: "Dev",
+            status: boardWithEval.deriveStatusID(from: unmappedTimeline, fallback: "applied"),
+            timeline: unmappedTimeline, createdAt: "2026-12-21T00:00:00Z", updatedAt: "2026-12-22T00:00:00Z"
+        )
+        #expect(unmappedRec.status == "st-screen")
+        #expect(boardWithEval.resolvedDisplayStatusOption(for: unmappedRec).label == "谈薪")
+
+        // Explicit status override is preserved when latest node has a different bound statusId
+        let overrideRec = JobApplicationRecord(
+            id: "r5", sheetId: "sheet-daily", company: "Test", role: "Dev", status: "st-screen",
+            timeline: [
+                JobApplicationTimelineEntry(id: "o1", date: "2026-12-22", label: "初筛", statusId: "st-screen"),
+                JobApplicationTimelineEntry(id: "o2", date: "2026-12-25", label: "二面", statusId: "interview_2")
+            ],
+            createdAt: "2026-12-21T00:00:00Z", updatedAt: "2026-12-22T00:00:00Z"
+        )
+        #expect(boardWithEval.resolvedDisplayStatusOption(for: overrideRec).label == "初筛")
+
         // 3. Result summary parser extracts scores, recommendation, highlights, and gaps.
         let report = """
         ## 模拟面试复盘报告

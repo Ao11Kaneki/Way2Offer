@@ -761,10 +761,15 @@ function TimelineCard({
                         prominent
                         disabled={!editLabel.trim()}
                         onClick={() => {
+                          const cleanEditLabel = editLabel.trim()
+                          const labelChanged = cleanEditLabel !== entry.label.trim()
                           const updated: JobApplicationTimelineEntry = {
                             ...entry,
                             date: normalizeTimelineDate(editDate),
-                            label: editLabel.trim(),
+                            label: cleanEditLabel,
+                            statusId: labelChanged
+                              ? inferStatusIdFromTimeline(board, cleanEditLabel)
+                              : entry.statusId || inferStatusIdFromTimeline(board, cleanEditLabel),
                             outcome: editOutcome || undefined,
                             note: editNote.trim() || undefined,
                           }

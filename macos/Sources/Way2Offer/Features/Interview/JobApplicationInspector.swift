@@ -721,6 +721,9 @@ private struct JobApplicationTimelineCard: View {
                                     Button("取消") { editingEntryID = nil }.buttonStyle(DQButtonStyle())
                                     Button("保存") {
                                         var updated = entry
+                                        if editLabel.trimmingCharacters(in: .whitespacesAndNewlines) != entry.label.trimmingCharacters(in: .whitespacesAndNewlines) {
+                                            updated.statusId = nil
+                                        }
                                         updated.date = editDate
                                         updated.label = editLabel
                                         updated.outcome = editOutcome.isEmpty ? nil : editOutcome

@@ -212,7 +212,7 @@ export function defaultJobBoard(): JobBoard {
 export function normalizeBoard(raw?: JobBoard): JobBoard {
   const def = defaultJobBoard()
   if (!raw) return def
-  return {
+  const out: JobBoard = {
     schemaVersion: raw.schemaVersion || 1,
     sheets: raw.sheets?.length ? raw.sheets : def.sheets,
     statusOptions: raw.statusOptions?.length ? raw.statusOptions : def.statusOptions,
@@ -230,6 +230,21 @@ export function normalizeBoard(raw?: JobBoard): JobBoard {
     sortAscending: raw.sortAscending,
     updatedAt: raw.updatedAt,
   }
+  // Reconcile records whose latest timeline node previously failed to infer a statusId.
+  out.records = (out.records ?? []).map((rec) => {
+    if (!rec.timeline?.length) return rec
+    const sorted = [...rec.timeline].sort((a, b) => a.date.localeCompare(b.date))
+    const last = sorted[sorted.length - 1]
+    if (!last || (last.statusId ?? '').trim()) return rec
+    const curStage = resolveOptionStage(resolveStatusOption(out, rec.status))
+    if (curStage === 'closed' || curStage === 'offer') return rec
+    if (inferStatusIdFromTimeline(out, last.label, last.outcome)) {
+      const nextStatus = deriveStatusIdFromTimeline(out, sorted, rec.status ?? 'applied')
+      if (nextStatus !== rec.status) return { ...rec, status: nextStatus }
+    }
+    return rec
+  })
+  return out
 }
 
 export function resolveSheetId(board: JobBoard, item: JobApplication): string {
@@ -307,8 +322,11 @@ export function resolveDisplayStatusOption(board: JobBoard, item: JobApplication
     if (base.id === 'rejected') {
       const prev = [...tl].reverse().find((e) => {
         const opt = resolveEntryStatusOption(board, e)
-        const st = opt ? resolveOptionStage(opt) : undefined
-        return st === 'in_progress' || st === 'interview'
+        if (opt) {
+          const st = resolveOptionStage(opt)
+          return st === 'in_progress' || st === 'interview'
+        }
+        return Boolean(e.label.trim())
       })
       if (prev) {
         const lbl = prev.label.trim()
@@ -317,11 +335,29 @@ export function resolveDisplayStatusOption(board: JobBoard, item: JobApplication
         }
       }
     }
-  } else if (stage !== 'offer' && stage !== 'planned') {
+  } else if (stage !== 'offer') {
     const last = tl[tl.length - 1]
-    if (last && last.outcome === 'pass' && (last.statusId === base.id || last.label === base.label)) {
+    if (last) {
       const lbl = last.label.trim()
-      if (lbl) return { ...base, label: lbl.endsWith('通过') ? lbl : `${lbl}通过` }
+      const lastOpt = resolveEntryStatusOption(board, last)
+      const unbound = !(last.statusId ?? '').trim()
+      const isAligned = lastOpt?.id === base.id || last.label === base.label
+      const isUnmapped = !lastOpt
+      if (lbl && (isAligned || unbound || isUnmapped)) {
+        const target = (unbound ? lastOpt : undefined) ?? base
+        const targetStage = resolveOptionStage(target)
+        if (targetStage !== 'closed' && targetStage !== 'offer' && (isUnmapped || targetStage !== 'planned')) {
+          if (last.outcome === 'pass') {
+            return { ...target, label: lbl.endsWith('通过') ? lbl : `${lbl}通过` }
+          }
+          if (lbl !== target.label) {
+            return { ...target, label: lbl }
+          }
+          if (target.id !== base.id) {
+            return target
+          }
+        }
+      }
     }
   }
   return base
@@ -469,9 +505,20 @@ export function inferStatusIdFromTimeline(
     return board.statusOptions.find((o) => resolveOptionStage(o) === 'closed')?.id ?? 'rejected'
   }
   const clean = label.trim()
+  if (!clean) return undefined
   const exact = board.statusOptions.find((o) => o.label === clean || o.id === clean)
   if (exact) return exact.id
   const lower = clean.toLowerCase()
+  // Match custom/built-in option labels contained in the node label (longest wins; ties favor later stage).
+  let bestSub: { id: string; length: number } | undefined
+  for (const opt of board.statusOptions) {
+    const optLower = opt.label.trim().toLowerCase()
+    if (optLower.length < 2 || !lower.includes(optLower)) continue
+    if (!bestSub || optLower.length >= bestSub.length) {
+      bestSub = { id: opt.id, length: optLower.length }
+    }
+  }
+  if (bestSub) return bestSub.id
   if (lower.includes('offer') || lower.includes('oc')) {
     return board.statusOptions.find((o) => resolveOptionStage(o) === 'offer')?.id ?? 'offer'
   }
@@ -671,8 +718,10 @@ export function resolveTimelineColor(
   const byLabel = board.statusOptions.find((o) => o.label === entry.label || o.id === entry.label)
   if (byLabel) return byLabel.color
   const l = entry.label.toLowerCase()
-  if (l.includes('offer') || l.includes('oc') || l.includes('录用')) return 'green'
   if (l.includes('挂') || l.includes('拒') || l.includes('结束') || l.includes('淘汰')) return 'red'
+  const inferred = resolveEntryStatusOption(board, entry)
+  if (inferred) return inferred.color
+  if (l.includes('offer') || l.includes('oc') || l.includes('录用')) return 'green'
   if (l.includes('hr')) return 'amber'
   if (l.includes('三面') || l.includes('终面')) return 'orange'
   if (l.includes('二面') || l.includes('复试')) return 'pink'

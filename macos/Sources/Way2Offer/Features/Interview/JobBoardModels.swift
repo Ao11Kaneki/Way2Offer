@@ -418,6 +418,21 @@ extension JobBoardSchema {
         if (out.locationOptions ?? []).isEmpty { out.locationOptions = def.locationOptions }
         if out.jobTypeOptions.isEmpty { out.jobTypeOptions = def.jobTypeOptions }
         if out.records == nil { out.records = [] }
+        // Reconcile records whose latest timeline node previously failed to infer a statusId.
+        if var recs = out.records {
+            for idx in recs.indices {
+                guard let tl = recs[idx].timeline, !tl.isEmpty else { continue }
+                let sorted = tl.sorted { $0.date < $1.date }
+                guard let last = sorted.last,
+                      (last.statusId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                let curStage = out.resolveStatusOption(for: recs[idx].status).resolvedStage
+                if curStage == .closed || curStage == .offer { continue }
+                if out.inferStatusID(forLabel: last.label, outcome: last.outcome) != nil {
+                    recs[idx].status = out.deriveStatusID(from: sorted, fallback: recs[idx].status ?? "applied")
+                }
+            }
+            out.records = recs
+        }
         return out
     }
 
@@ -512,8 +527,10 @@ extension JobBoardSchema {
             if base.id == "rejected",
                let prev = tl.last(where: { entry in
                    let opt = statusOption(for: entry)
-                   let st = opt?.resolvedStage
-                   return st == .inProgress || st == .interview
+                   if let st = opt?.resolvedStage {
+                       return st == .inProgress || st == .interview
+                   }
+                   return !entry.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                }) {
                 let lbl = prev.label.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !lbl.isEmpty && lbl != base.label {
@@ -521,13 +538,28 @@ extension JobBoardSchema {
                     return JobBoardOption(id: base.id, label: display, color: base.color, stage: base.stage)
                 }
             }
-        } else if base.resolvedStage != .offer && base.resolvedStage != .planned {
-            if let last = tl.last, last.isPass,
-               last.statusId == base.id || last.label == base.label {
+        } else if base.resolvedStage != .offer {
+            if let last = tl.last {
                 let lbl = last.label.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !lbl.isEmpty {
-                    let display = lbl.hasSuffix("通过") ? lbl : "\(lbl)通过"
-                    return JobBoardOption(id: base.id, label: display, color: base.color, stage: base.stage)
+                let lastOpt = statusOption(for: last)
+                let unbound = (last.statusId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let isAligned = lastOpt?.id == base.id || last.label == base.label
+                let isUnmapped = lastOpt == nil
+                if !lbl.isEmpty && (isAligned || unbound || isUnmapped) {
+                    let target = (unbound ? lastOpt : nil) ?? base
+                    let targetStage = target.resolvedStage
+                    if targetStage != .closed && targetStage != .offer && (isUnmapped || targetStage != .planned) {
+                        if last.isPass {
+                            let display = lbl.hasSuffix("通过") ? lbl : "\(lbl)通过"
+                            return JobBoardOption(id: target.id, label: display, color: target.color, stage: target.stage)
+                        }
+                        if lbl != target.label {
+                            return JobBoardOption(id: target.id, label: lbl, color: target.color, stage: target.stage)
+                        }
+                        if target.id != base.id {
+                            return target
+                        }
+                    }
                 }
             }
         }
@@ -709,10 +741,21 @@ extension JobBoardSchema {
             return statusOptions.first { $0.resolvedStage == .closed }?.id ?? "rejected"
         }
         let clean = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return nil }
         if let exact = statusOptions.first(where: { $0.label == clean || $0.id == clean }) {
             return exact.id
         }
         let lower = clean.lowercased()
+        // Match custom/built-in option labels contained in the node label (longest wins; ties favor later stage).
+        var bestSub: (id: String, length: Int)? = nil
+        for opt in statusOptions {
+            let optLower = opt.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard optLower.count >= 2, lower.contains(optLower) else { continue }
+            if bestSub == nil || optLower.count >= bestSub!.length {
+                bestSub = (opt.id, optLower.count)
+            }
+        }
+        if let bestSub { return bestSub.id }
         if lower.contains("offer") || lower.contains("oc") { return statusOptions.first { $0.resolvedStage == .offer }?.id ?? "offer" }
         if lower.contains("hr") { return statusOptions.first { $0.id == "hr" }?.id }
         if lower.contains("三面") { return statusOptions.first { $0.id == "interview_3" }?.id }
@@ -1005,8 +1048,11 @@ extension JobBoardSchema {
             return opt.palette
         }
         let l = entry.label.lowercased()
-        if l.contains("offer") || l.contains("oc") || l.contains("录用") { return .green }
         if l.contains("挂") || l.contains("拒") || l.contains("结束") || l.contains("淘汰") { return .red }
+        if let opt = statusOption(for: entry) {
+            return opt.palette
+        }
+        if l.contains("offer") || l.contains("oc") || l.contains("录用") { return .green }
         if l.contains("hr") { return .amber }
         if l.contains("三面") || l.contains("终面") { return .orange }
         if l.contains("二面") || l.contains("复试") { return .pink }
