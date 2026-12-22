@@ -247,6 +247,7 @@
       "topic_catalog": "business",
       "memorization_bank_ids": "business",
       "pinned_question_ids": "business",
+      "starred_question_ids": "business",
       "codetop_top_n": "business",
       "codetop_seeded_version": "rebuildable_cache",
       "hot100_enabled": "business",

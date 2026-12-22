@@ -17,6 +17,7 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
+  Star,
   X,
 } from 'lucide-react'
 import { DQButton, DQIconButton, DQInput } from '@/components/dq'
@@ -99,6 +100,7 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, companyResult, o
   const memoSet = useMemo(() => new Set(bank?.memorization_bank_ids ?? []), [bank?.memorization_bank_ids])
   const pinnedIdsAll = useMemo(() => bank?.pinned_question_ids ?? [], [bank?.pinned_question_ids])
   const pinnedSet = useMemo(() => new Set(pinnedIdsAll), [pinnedIdsAll])
+  const starredSet = useMemo(() => new Set(bank?.starred_question_ids ?? []), [bank?.starred_question_ids])
   const availableCompanies = useMemo(
     () =>
       bank ? discoverAvailableCompanies(bank.questions ?? [], bank.personal_interviews ?? []) : [],
@@ -240,6 +242,7 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, companyResult, o
     const isSelected = activeTabKey === detailTabKey({ kind: 'question', id: q.id })
     const isAlgo = q.section === '算法'
     const isBookmarked = memoSet.has(q.id)
+    const isStarred = starredSet.has(q.id)
 
     let subtitle = ''
     if (!isAlgo) {
@@ -344,7 +347,14 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, companyResult, o
               <Pin className="h-3 w-3 fill-current" />
             </button>
           )}
-          {reorder?.showArrows ? (
+          {(isStarred || (isBookmarked && !reorder?.showArrows)) && (
+            <QuestionMarkBadge
+              isBookmarked={isBookmarked}
+              isStarred={isStarred}
+              isSelected={isSelected}
+            />
+          )}
+          {reorder?.showArrows && (
             <div className="flex flex-col gap-0.5">
               <button
                 type="button"
@@ -369,13 +379,7 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, companyResult, o
                 <ChevronDown className="h-3 w-3" />
               </button>
             </div>
-          ) : isBookmarked ? (
-            <Bookmark
-              className={`mt-1 h-3 w-3 shrink-0 ${
-                isSelected ? 'fill-white text-white' : 'fill-dq-accent text-dq-accent'
-              }`}
-            />
-          ) : null}
+          )}
         </div>
       </div>
     )
@@ -1136,6 +1140,18 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, companyResult, o
             type="button"
             onClick={() =>
               void run(
+                () => libraryApi.toggleStarred(ctxMenu.q.id, !starredSet.has(ctxMenu.q.id)),
+                starredSet.has(ctxMenu.q.id) ? '已取消标记' : '已标记题目',
+              )
+            }
+            className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
+          >
+            {starredSet.has(ctxMenu.q.id) ? '取消标记' : '标记此题'}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              void run(
                 () =>
                   libraryApi.toggleMemorization([ctxMenu.q.id], !memoSet.has(ctxMenu.q.id)),
                 memoSet.has(ctxMenu.q.id) ? '已移出背诵题库' : '已加入背诵题库',
@@ -1284,4 +1300,56 @@ export function computeScopedQuestions(
       : rankQuestions(scoped, customOrder, pinnedIDs)
   const searched = search.trim() ? ranked.filter((q) => matchesQuestionSearch(q, search)) : ranked
   return { questions: searched, title, companyResult }
+}
+
+function QuestionMarkBadge({
+  isBookmarked,
+  isStarred,
+  isSelected,
+}: {
+  isBookmarked: boolean
+  isStarred: boolean
+  isSelected: boolean
+}) {
+  const starColor = isSelected ? '#FDE047' : '#F5A81F'
+  if (isStarred && isBookmarked) {
+    return (
+      <svg
+        viewBox="0 0 16 16"
+        className="mt-0.5 h-4 w-4 shrink-0"
+        aria-label="已标记 · 已加入背诵题库"
+      >
+        <title>已标记 · 已加入背诵题库</title>
+        <polygon
+          points="8,0.7 10.44,4.94 15.32,5.92 11.95,9.58 12.53,14.53 8,12.45 3.47,14.53 4.05,9.58 0.68,5.92 5.56,4.94"
+          fill={starColor}
+          stroke={starColor}
+          strokeWidth="0.9"
+          strokeLinejoin="round"
+        />
+        <path d="M6.1 5.55 H9.9 V11.15 L8 9.75 L6.1 11.15 Z" fill="#1D4ED8" />
+      </svg>
+    )
+  }
+  if (isStarred) {
+    return (
+      <span title="已标记题目" className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center">
+        <Star
+          className="h-3.5 w-3.5"
+          style={{ color: starColor, fill: starColor }}
+        />
+      </span>
+    )
+  }
+  if (isBookmarked) {
+    return (
+      <Bookmark
+        aria-label="已加入背诵题库"
+        className={`mt-1 h-3 w-3 shrink-0 ${
+          isSelected ? 'fill-white text-white' : 'fill-dq-accent text-dq-accent'
+        }`}
+      />
+    )
+  }
+  return null
 }

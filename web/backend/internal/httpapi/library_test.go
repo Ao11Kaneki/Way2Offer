@@ -583,4 +583,36 @@ func TestPinnedQuestionsToggleReorderAndDeleteCleanup(t *testing.T) {
 	if pinned := bank.Strings("pinned_question_ids"); !slices.Equal(pinned, []string{q2}) {
 		t.Fatalf("expected [%s] after delete cleanup, got %v", q2, pinned)
 	}
+
+	// Star q1 and q2 -> sorted set, unstar q1, then delete q2 -> cleaned from starred_question_ids
+	toggleStar := func(id string, starred bool) []string {
+		raw, _ := json.Marshal(map[string]any{"id": id, "starred": starred})
+		r := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(r, httptest.NewRequest(http.MethodPost, "/api/library/star/toggle", bytes.NewReader(raw)))
+		if r.Code != http.StatusOK {
+			t.Fatalf("POST /api/library/star/toggle failed: %d %s", r.Code, r.Body.String())
+		}
+		b, _ := store.LoadBank()
+		return b.Strings("starred_question_ids")
+	}
+	toggleStar(q2, true)
+	gotStar := toggleStar(q1, true)
+	wantStar := []string{q1, q2}
+	slices.Sort(wantStar)
+	if !slices.Equal(gotStar, wantStar) {
+		t.Fatalf("expected sorted starred %v, got %v", wantStar, gotStar)
+	}
+	gotStar = toggleStar(q1, false)
+	if !slices.Equal(gotStar, []string{q2}) {
+		t.Fatalf("expected [%s] after unstar, got %v", q2, gotStar)
+	}
+	delQ2 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(delQ2, httptest.NewRequest(http.MethodDelete, "/api/library/questions/"+q2, nil))
+	if delQ2.Code != http.StatusOK {
+		t.Fatalf("delete q2 failed: %d %s", delQ2.Code, delQ2.Body.String())
+	}
+	bankAfter, _ := store.LoadBank()
+	if starred := bankAfter.Strings("starred_question_ids"); len(starred) != 0 {
+		t.Fatalf("expected empty starred_question_ids after delete cleanup, got %v", starred)
+	}
 }

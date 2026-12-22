@@ -277,6 +277,7 @@ func TestPinnedQuestionIDsPreserveExactOrderInCanonicalBank(t *testing.T) {
 		"projects": [],
 		"experiences": [],
 		"pinned_question_ids": ["BG-009", "BG-001", "BG-009", "BG-005"],
+		"starred_question_ids": ["BG-005", "BG-001", "BG-005"],
 		"questions": []
 	}`
 	if err := os.WriteFile(filepath.Join(dataDir, "bank.json"), []byte(bankJSON), 0o644); err != nil {
@@ -296,6 +297,11 @@ func TestPinnedQuestionIDsPreserveExactOrderInCanonicalBank(t *testing.T) {
 		if pinned[i] != w {
 			t.Fatalf("pinned[%d] = %v, want %s (order must NOT be sorted alphabetically)", i, pinned[i], w)
 		}
+	}
+	starred := bank["starred_question_ids"].([]any)
+	wantStar := []string{"BG-001", "BG-005"}
+	if len(starred) != len(wantStar) || starred[0] != wantStar[0] || starred[1] != wantStar[1] {
+		t.Fatalf("starred mismatch: got %v want %v", starred, wantStar)
 	}
 }
 

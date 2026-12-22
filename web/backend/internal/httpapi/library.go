@@ -272,6 +272,8 @@ func (s *Server) handleDeleteQuestion(w http.ResponseWriter, r *http.Request) {
 		bank["memorization_bank_ids"] = toStrAnySlice(memo)
 		pinned := slices.DeleteFunc(bank.Strings("pinned_question_ids"), func(x string) bool { return x == id })
 		bank["pinned_question_ids"] = toStrAnySlice(pinned)
+		starred := slices.DeleteFunc(bank.Strings("starred_question_ids"), func(x string) bool { return x == id })
+		bank["starred_question_ids"] = toStrAnySlice(starred)
 		if qo, ok := bank["question_order"].(map[string]any); ok {
 			for k := range qo {
 				filtered := slices.DeleteFunc(library.Record(qo).Strings(k), func(x string) bool { return x == id })
@@ -312,6 +314,51 @@ func (s *Server) handleToggleMemorization(w http.ResponseWriter, r *http.Request
 			memo = slices.DeleteFunc(memo, func(id string) bool { return set[id] })
 		}
 		bank["memorization_bank_ids"] = toStrAnySlice(memo)
+		return nil
+	})
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	s.respondLibrary(w)
+}
+
+func (s *Server) handleToggleStarred(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID      string `json:"id"`
+		Starred bool   `json:"starred"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	id := strings.TrimSpace(req.ID)
+	if id == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "缺少题目 ID"})
+		return
+	}
+	_, err := s.store.MutateBank(func(bank library.Record) error {
+		knownIDs := map[string]bool{}
+		for _, q := range bank.Records("questions") {
+			if qid := q.Str("id"); qid != "" {
+				knownIDs[qid] = true
+			}
+		}
+		if req.Starred && !knownIDs[id] {
+			return errMsg("题目不存在")
+		}
+		seen := map[string]bool{}
+		next := make([]string, 0)
+		for _, x := range bank.Strings("starred_question_ids") {
+			if x != "" && x != id && knownIDs[x] && !seen[x] {
+				seen[x] = true
+				next = append(next, x)
+			}
+		}
+		if req.Starred {
+			next = append(next, id)
+		}
+		slices.Sort(next)
+		bank["starred_question_ids"] = toStrAnySlice(next)
 		return nil
 	})
 	if err != nil {

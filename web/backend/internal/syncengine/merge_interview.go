@@ -9,7 +9,7 @@ import (
 
 func tryMergeInterviewField(entityKind, field string, base any, writes, maxW []fieldWrite) (any, bool, bool) {
 	switch {
-	case (entityKind == "bank_meta" && field == "memorization_bank_ids") ||
+	case (entityKind == "bank_meta" && (field == "memorization_bank_ids" || field == "starred_question_ids")) ||
 		(entityKind == "bank_question" && (field == "personal_seen_in" || field == "seen_in")) ||
 		((entityKind == "interview_plan" || entityKind == "interview_memorization") && field == "reviews"):
 		return mergeStringORSet(base, writes, maxW), true, false

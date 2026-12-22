@@ -38,6 +38,9 @@ enum InterviewBankCatalog {
         var seen = Set<String>()
         return bank.strings("pinned_question_ids").filter { !$0.isEmpty && seen.insert($0).inserted }
     }
+    static func starredQuestionIDs(in bank: InterviewRecord) -> Set<String> {
+        Set(bank.strings("starred_question_ids").filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+    }
     static func reorderSubset(_ orderedSubset: [String], in fullOrder: [String]) -> [String] {
         var seen = Set<String>()
         let deduped = orderedSubset.filter { !$0.isEmpty && seen.insert($0).inserted }

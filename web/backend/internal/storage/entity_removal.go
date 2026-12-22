@@ -76,6 +76,7 @@ func (s *Store) RemoveLibraryEntity(kind, id string) error {
 	bank["questions"] = questions
 	removeQuestionIDs(bank, "memorization_bank_ids")
 	removeQuestionIDs(bank, "pinned_question_ids")
+	removeQuestionIDs(bank, "starred_question_ids")
 	bank["group_order"] = slices.DeleteFunc(append([]string{}, bank.Strings("group_order")...), func(groupID string) bool { return groupID == group+id })
 	if order, ok := bank["question_order"].(map[string]any); ok {
 		delete(order, group+id)

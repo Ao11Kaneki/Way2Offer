@@ -15,7 +15,7 @@ func TestM5FreeSessionMemorizationORSetAndT08PlanRewrite(t *testing.T) {
 	// 1. Seed bank with memorization_bank_ids=["BG-001","BG-002"] + a FreeSession with 2 weak review items.
 	freePath := "练习记录/free_sessions/free-m5-1.json"
 	writeLibFile(t, a.eng.LibraryDir(), "data/bank.json", []byte(`{
-		"schema_version":1,"memorization_bank_ids":["BG-001","BG-002"],
+		"schema_version":1,"memorization_bank_ids":["BG-001","BG-002"],"starred_question_ids":["BG-001","BG-002"],
 		"questions":[
 			{"id":"BG-001","section":"八股","title":"Q1"},
 			{"id":"BG-002","section":"八股","title":"Q2"},
@@ -38,7 +38,7 @@ func TestM5FreeSessionMemorizationORSetAndT08PlanRewrite(t *testing.T) {
 	// 2. Concurrent OR-Set edit on memorization_bank_ids (A removes BG-001; B adds BG-003)
 	// AND concurrent disjoint mastered toggles on FreeSession weak questions (A masters Q1; B masters Q2)!
 	writeLibFile(t, a.eng.LibraryDir(), "data/bank.json", []byte(`{
-		"schema_version":1,"memorization_bank_ids":["BG-002"],
+		"schema_version":1,"memorization_bank_ids":["BG-002"],"starred_question_ids":["BG-002"],
 		"questions":[
 			{"id":"BG-001","section":"八股","title":"Q1"},
 			{"id":"BG-002","section":"八股","title":"Q2"},
@@ -46,7 +46,7 @@ func TestM5FreeSessionMemorizationORSetAndT08PlanRewrite(t *testing.T) {
 		]
 	}`))
 	writeLibFile(t, b.eng.LibraryDir(), "data/bank.json", []byte(`{
-		"schema_version":1,"memorization_bank_ids":["BG-001","BG-002","BG-003"],
+		"schema_version":1,"memorization_bank_ids":["BG-001","BG-002","BG-003"],"starred_question_ids":["BG-001","BG-002","BG-003"],
 		"questions":[
 			{"id":"BG-001","section":"八股","title":"Q1"},
 			{"id":"BG-002","section":"八股","title":"Q2"},
@@ -82,6 +82,10 @@ func TestM5FreeSessionMemorizationORSetAndT08PlanRewrite(t *testing.T) {
 		mids := bank["memorization_bank_ids"].([]any)
 		if len(mids) != 2 || mids[0] != "BG-002" || mids[1] != "BG-003" {
 			t.Fatalf("%s OR-Set memorization_bank_ids mismatch: want [BG-002 BG-003], got %v", name, mids)
+		}
+		sids := bank["starred_question_ids"].([]any)
+		if len(sids) != 2 || sids[0] != "BG-002" || sids[1] != "BG-003" {
+			t.Fatalf("%s OR-Set starred_question_ids mismatch: want [BG-002 BG-003], got %v", name, sids)
 		}
 		fs := readJSONMap(t, eng.LibraryDir(), freePath)
 		qs := fs["resultSummary"].(map[string]any)["questions"].([]any)

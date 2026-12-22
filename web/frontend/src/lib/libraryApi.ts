@@ -55,6 +55,8 @@ export const libraryApi = {
   }) => req<LibrarySnapshot>('/api/library/order', 'PUT', payload),
   togglePinned: (id: string, pinned: boolean) =>
     req<LibrarySnapshot>('/api/library/order', 'PUT', { togglePin: { id, pinned } }),
+  toggleStarred: (id: string, starred: boolean) =>
+    req<LibrarySnapshot>('/api/library/star/toggle', 'POST', { id, starred }),
   reorderPinned: (ids: string[]) =>
     req<LibrarySnapshot>('/api/library/order', 'PUT', { reorderPinned: ids }),
   updateTopics: (payload: {

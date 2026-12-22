@@ -648,6 +648,7 @@ enum InterviewLibrary {
         }
         try validateMemorizationBank(bank)
         try validatePinnedQuestions(bank)
+        try validateStarredQuestions(bank)
         try InterviewBankCatalog.validateCatalog(in: bank)
     }
     static func validateMemorizationBank(_ bank: InterviewRecord) throws {
@@ -661,6 +662,12 @@ enum InterviewLibrary {
         guard let value = bank["pinned_question_ids"] else { return }
         guard case .array(let items) = value, items.allSatisfy({ if case .string(let id) = $0 { return !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }; return false }), Set(items.map(\.text)).count == items.count else {
             throw InterviewError.message("置顶题目列表格式无效或包含重复题号，请刷新检查。")
+        }
+    }
+    static func validateStarredQuestions(_ bank: InterviewRecord) throws {
+        guard let value = bank["starred_question_ids"] else { return }
+        guard case .array(let items) = value, items.allSatisfy({ if case .string(let id) = $0 { return !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }; return false }), Set(items.map(\.text)).count == items.count else {
+            throw InterviewError.message("星标题目列表格式无效或包含重复题号，请刷新检查。")
         }
     }
     static func removingBusinessSection(from original: InterviewRecord) throws -> InterviewRecord {

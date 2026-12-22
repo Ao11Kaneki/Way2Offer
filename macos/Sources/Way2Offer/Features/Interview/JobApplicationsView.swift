@@ -14,6 +14,7 @@ struct JobApplicationsView: View {
     @State private var filterStatusID: String? = nil
     @State private var filterChannelID: String? = nil
     @State private var showSummary = true
+    @State private var expandedTable = false
 
     @State private var selectedID: String? = nil
     @State private var showInspector = false
@@ -256,8 +257,10 @@ struct JobApplicationsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sheetTabsBar
-            if showSummary { compactSummaryCard }
+            if !expandedTable {
+                sheetTabsBar
+                if showSummary { compactSummaryCard }
+            }
             HStack(spacing: 0) {
                 feishuTableCard.frame(maxWidth: .infinity, maxHeight: .infinity)
                 if showInspector {
@@ -723,6 +726,17 @@ private extension JobApplicationsView {
                     }
                     .menuStyle(.borderlessButton).fixedSize()
                     .help("切换表格行高（紧凑 / 适中 / 宽松）")
+                    Button {
+                        withAnimation(DQStyle.spring) { expandedTable.toggle() }
+                    } label: {
+                        Image(systemName: expandedTable ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(expandedTable ? DQStyle.accent : DQStyle.secondary)
+                            .frame(width: 24, height: 22)
+                            .background(expandedTable ? DQStyle.soft : DQStyle.canvas, in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain)
+                    .help(expandedTable ? "恢复顶部栏（显示分表与统计条）" : "放大表格（隐藏顶部栏）")
                     Text("共 \(filteredRows.count) 条").font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary).monospacedDigit()
                 }
             }

@@ -1813,6 +1813,9 @@ struct InterviewBankView: View {
             .item(store.pinnedQuestionIDSet.contains(q.id) ? "取消置顶" : "置顶此题") {
                 store.perform { try store.togglePinned(q) }
             },
+            .item(store.starredQuestionIDs.contains(q.id) ? "取消标记" : "标记此题") {
+                store.perform { try store.toggleStarred(q) }
+            },
             .item(store.memorizationBankIDs.contains(q.id) ? "移出背诵题库" : "加入背诵题库") {
                 toggle(q)
             }
@@ -1893,6 +1896,11 @@ struct InterviewBankView: View {
                     .disabled(store.syncing || store.busy)
                     .help("已置顶（点击取消置顶）")
                 }
+                let isStarred = store.starredQuestionIDs.contains(q.id)
+                let isBookmarked = store.memorizationBankIDs.contains(q.id)
+                if isStarred || (isBookmarked && !(reorderContext?.showArrows ?? false)) {
+                    QuestionMarkBadge(isBookmarked: isBookmarked, isStarred: isStarred, isSelected: isSelected)
+                }
                 if let ctx = reorderContext, ctx.showArrows {
                     HStack(spacing: 2) {
                         Button {
@@ -1921,11 +1929,6 @@ struct InterviewBankView: View {
                         .opacity(ctx.index >= ctx.orderedIDs.count - 1 ? 0.25 : 1)
                         .help(isPinned ? "置顶下移" : "下移一题")
                     }
-                } else if store.memorizationBankIDs.contains(q.id) {
-                    Image(systemName: "bookmark.fill")
-                        .font(.system(size: 10))
-                        .foregroundStyle(isSelected ? .white.opacity(0.9) : DQStyle.accent)
-                        .help("已加入背诵题库")
                 }
             }
         }
@@ -2087,6 +2090,17 @@ struct InterviewBankView: View {
                     Label(isPinned ? "取消置顶" : "置顶",
                           systemImage: isPinned ? "pin.fill" : "pin")
                         .lineLimit(1).fixedSize()
+                }.buttonStyle(DQButtonStyle()).fixedSize().disabled(store.syncing || store.busy)
+                let isStarred = store.starredQuestionIDs.contains(q.id)
+                Button {
+                    store.perform { try store.toggleStarred(q) }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: isStarred ? "star.fill" : "star")
+                            .foregroundStyle(isStarred ? Color(red: 0.96, green: 0.66, blue: 0.12) : DQStyle.ink)
+                        Text(isStarred ? "已标记" : "标记")
+                    }
+                    .lineLimit(1).fixedSize()
                 }.buttonStyle(DQButtonStyle()).fixedSize().disabled(store.syncing || store.busy)
                 if q.isAlgorithm,
                    let url = URL(string: q.leetcodeURL),
@@ -3808,5 +3822,78 @@ struct InterviewMarkdownView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Renders the question-row trailing indicator:
+/// - Starred + Bookmarked: golden rounded 5-point star with an embedded deep-blue bookmark silhouette
+/// - Starred only: golden 5-point star
+/// - Bookmarked only: classic accent bookmark
+private struct QuestionMarkBadge: View {
+    let isBookmarked: Bool
+    let isStarred: Bool
+    let isSelected: Bool
+
+    private var starColor: Color {
+        isSelected
+            ? Color(red: 0.99, green: 0.88, blue: 0.28)
+            : Color(red: 0.96, green: 0.66, blue: 0.12)
+    }
+
+    private var innerBookmarkColor: Color {
+        Color(red: 0.11, green: 0.30, blue: 0.85)
+    }
+
+    var body: some View {
+        if isStarred && isBookmarked {
+            Canvas { ctx, size in
+                let sx = size.width / 16.0
+                let sy = size.height / 16.0
+                let star = Self.roundedStarPath(sx: sx, sy: sy)
+                ctx.fill(star, with: .color(starColor))
+                ctx.stroke(star, with: .color(starColor), style: StrokeStyle(lineWidth: 0.9 * sx, lineJoin: .round))
+
+                let bm = Self.innerBookmarkPath(sx: sx, sy: sy)
+                ctx.fill(bm, with: .color(innerBookmarkColor))
+            }
+            .frame(width: 16, height: 16)
+            .help("已标记 · 已加入背诵题库")
+        } else if isStarred {
+            Image(systemName: "star.fill")
+                .font(.system(size: 11.5))
+                .foregroundStyle(starColor)
+                .frame(width: 16, height: 16)
+                .help("已标记题目")
+        } else if isBookmarked {
+            Image(systemName: "bookmark.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(isSelected ? .white.opacity(0.9) : DQStyle.accent)
+                .help("已加入背诵题库")
+        }
+    }
+
+    private static func roundedStarPath(sx: CGFloat, sy: CGFloat) -> Path {
+        let pts: [(CGFloat, CGFloat)] = [
+            (8.00, 0.70), (10.44, 4.94), (15.32, 5.92), (11.95, 9.58), (12.53, 14.53),
+            (8.00, 12.45), (3.47, 14.53), (4.05, 9.58), (0.68, 5.92), (5.56, 4.94)
+        ]
+        var p = Path()
+        for (i, pt) in pts.enumerated() {
+            let point = CGPoint(x: pt.0 * sx, y: pt.1 * sy)
+            if i == 0 { p.move(to: point) } else { p.addLine(to: point) }
+        }
+        p.closeSubpath()
+        return p
+    }
+
+    private static func innerBookmarkPath(sx: CGFloat, sy: CGFloat) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: 6.10 * sx, y: 5.55 * sy))
+        p.addLine(to: CGPoint(x: 9.90 * sx, y: 5.55 * sy))
+        p.addLine(to: CGPoint(x: 9.90 * sx, y: 11.15 * sy))
+        p.addLine(to: CGPoint(x: 8.00 * sx, y: 9.75 * sy))
+        p.addLine(to: CGPoint(x: 6.10 * sx, y: 11.15 * sy))
+        p.closeSubpath()
+        return p
     }
 }

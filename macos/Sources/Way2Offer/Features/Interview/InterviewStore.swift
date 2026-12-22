@@ -9,6 +9,7 @@ final class InterviewStore: ObservableObject {
     @Published private(set) var memorizationBankIDs = Set<String>()
     @Published private(set) var pinnedQuestionIDs: [String] = []
     private(set) var pinnedQuestionIDSet = Set<String>()
+    @Published private(set) var starredQuestionIDs = Set<String>()
     @Published private(set) var topicCatalog = InterviewBankCatalog.topics
     @Published private(set) var groupOrder: [String] = []
     @Published private(set) var questionOrder: [String: [String]] = [:]
@@ -245,6 +246,7 @@ final class InterviewStore: ObservableObject {
         memorizationBankIDs = Set(bank.strings("memorization_bank_ids"))
         pinnedQuestionIDs = InterviewBankCatalog.pinnedQuestionIDs(in: bank)
         pinnedQuestionIDSet = Set(pinnedQuestionIDs)
+        starredQuestionIDs = InterviewBankCatalog.starredQuestionIDs(in: bank)
         codetopTopN = bank.integer("codetop_top_n", 0)
         codetopUpdatedAt = InterviewLibrary.loadCodeTopCatalogInfo(libraryRoot: repo.root).updatedAt
         hot100UpdatedAt = InterviewLibrary.loadHot100CatalogInfo(libraryRoot: repo.root).updatedAt

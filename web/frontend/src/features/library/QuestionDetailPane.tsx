@@ -7,6 +7,7 @@ import {
   Minimize2,
   Pencil,
   Pin,
+  Star,
   Trash2,
 } from 'lucide-react'
 import { DQButton, DQCard, DQIconButton } from '@/components/dq'
@@ -51,6 +52,7 @@ export function QuestionDetailPane({ question, position, companySources, onColla
   const memoSet = new Set(snapshot.bank.memorization_bank_ids ?? [])
   const isBookmarked = memoSet.has(question.id)
   const isPinned = (snapshot.bank.pinned_question_ids ?? []).includes(question.id)
+  const isStarred = (snapshot.bank.starred_question_ids ?? []).includes(question.id)
   const isAlgo = question.section === '算法'
   const lcUrl = questionLeetCodeURL(question)
   const did = questionDisplayID(question)
@@ -97,6 +99,24 @@ export function QuestionDetailPane({ question, position, companySources, onColla
             }
           >
             {isPinned ? '取消置顶' : '置顶'}
+          </DQButton>
+
+          <DQButton
+            icon={
+              <Star
+                className={`h-3.5 w-3.5 ${
+                  isStarred ? 'fill-amber-400 text-amber-400' : ''
+                }`}
+              />
+            }
+            onClick={() =>
+              void run(
+                () => libraryApi.toggleStarred(question.id, !isStarred),
+                isStarred ? '已取消标记' : '已标记题目',
+              )
+            }
+          >
+            {isStarred ? '已标记' : '标记'}
           </DQButton>
 
           {isAlgo && lcUrl && (

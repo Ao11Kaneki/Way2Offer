@@ -114,7 +114,7 @@ func ensureBankDefaults(bank library.Record) {
 	if _, ok := bank["schema_version"]; !ok {
 		bank["schema_version"] = float64(1)
 	}
-	for _, k := range []string{"projects", "experiences", "questions", "interviews", "personal_interviews", "memorization_bank_ids", "pinned_question_ids", "group_order"} {
+	for _, k := range []string{"projects", "experiences", "questions", "interviews", "personal_interviews", "memorization_bank_ids", "pinned_question_ids", "starred_question_ids", "group_order"} {
 		if _, ok := bank[k]; !ok || bank[k] == nil {
 			bank[k] = []any{}
 		}

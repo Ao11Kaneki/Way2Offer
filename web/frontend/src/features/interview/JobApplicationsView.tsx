@@ -18,6 +18,8 @@ import {
   Link2,
   ListChecks,
   MapPin,
+  Maximize2,
+  Minimize2,
   Palette,
   Pencil,
   Plus,
@@ -124,6 +126,7 @@ export function JobApplicationsView() {
   const [filterStatusId, setFilterStatusId] = useState<string | null>(null)
   const [filterChannelId, setFilterChannelId] = useState<string | null>(null)
   const [showSummary, setShowSummary] = useState(true)
+  const [expandedTable, setExpandedTable] = useState(false)
   const rawSortKey = (board.sortKey ?? '').trim()
   const missingCustomSort =
     rawSortKey.startsWith('cf:') && !board.customFields.some((f) => `cf:${f.id}` === rawSortKey)
@@ -534,6 +537,7 @@ export function JobApplicationsView() {
   return (
     <div className="flex h-full min-h-0 flex-col gap-2.5">
       {/* Row 1: Sheet Tabs + Single Settings Menu + New Record */}
+      {!expandedTable && (
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <SheetTabPill
@@ -712,9 +716,10 @@ export function JobApplicationsView() {
           </DQButton>
         </div>
       </div>
+      )}
 
       {/* Row 2: Single Sleek Collapsible Summary Strip */}
-      {showSummary && (
+      {!expandedTable && showSummary && (
         <DQCard radius={10} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2">
           <div className="flex flex-wrap items-center gap-3.5">
             <InlineStat label="总投递" value={String(total)} color="blue" />
@@ -945,6 +950,18 @@ export function JobApplicationsView() {
                       <option value="tall">宽松</option>
                     </select>
                   </div>
+                  <button
+                    type="button"
+                    title={expandedTable ? '恢复顶部栏（显示分表与统计条）' : '放大表格（隐藏顶部栏）'}
+                    onClick={() => setExpandedTable((v) => !v)}
+                    className={`inline-flex h-[22px] w-[24px] items-center justify-center rounded-[6px] transition-colors cursor-pointer ${
+                      expandedTable
+                        ? 'bg-dq-soft text-dq-accent'
+                        : 'bg-dq-canvas text-dq-secondary hover:text-dq-ink'
+                    }`}
+                  >
+                    {expandedTable ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
+                  </button>
                   <span className="dq-tabular text-[11.5px] text-dq-secondary">共 {filteredRows.length} 条</span>
                 </div>
               </>

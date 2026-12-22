@@ -159,6 +159,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PUT /api/library/questions/{id}", s.requireAuth(s.handleUpdateQuestion))
 	s.mux.HandleFunc("DELETE /api/library/questions/{id}", s.requireAuth(s.handleDeleteQuestion))
 	s.mux.HandleFunc("POST /api/library/memorization/toggle", s.requireAuth(s.handleToggleMemorization))
+	s.mux.HandleFunc("POST /api/library/star/toggle", s.requireAuth(s.handleToggleStarred))
 	s.mux.HandleFunc("PUT /api/library/order", s.requireAuth(s.handleUpdateOrder))
 	s.mux.HandleFunc("PUT /api/library/topics", s.requireAuth(s.handleUpdateTopics))
 	s.mux.HandleFunc("POST /api/library/projects", s.requireAuth(s.handleCreateProject))

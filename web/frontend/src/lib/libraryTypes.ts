@@ -117,6 +117,7 @@ export interface BankData {
   topic_catalog: Record<string, string[]>
   memorization_bank_ids: string[]
   pinned_question_ids?: string[]
+  starred_question_ids?: string[]
   codetop_top_n?: number
   codetop_seeded_version?: number
   hot100_enabled?: boolean

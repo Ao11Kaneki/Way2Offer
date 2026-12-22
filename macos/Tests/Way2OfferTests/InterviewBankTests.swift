@@ -771,6 +771,18 @@ struct InterviewBankTests {
         try store.deleteQuestion(freshR1)
         #expect(store.pinnedQuestionIDs == ["A1"])
 
+        // Starred questions persist, toggle cleanly, and clean up on question delete
+        let freshR3 = try #require(store.questions.first { $0.id == "R3" })
+        let freshA1 = try #require(store.questions.first { $0.id == "A1" })
+        try store.toggleStarred(freshR3)
+        try store.toggleStarred(freshA1)
+        #expect(store.starredQuestionIDs == Set(["R3", "A1"]))
+        #expect(f.store().starredQuestionIDs == Set(["R3", "A1"]))
+        try store.toggleStarred(freshA1)
+        #expect(store.starredQuestionIDs == Set(["R3"]))
+        try store.deleteQuestion(try #require(store.questions.first { $0.id == "R3" }))
+        #expect(store.starredQuestionIDs.isEmpty)
+
         // Default memorization view preference persists in coach-config.json
         #expect(!store.defaultLibraryMemorization)
         try store.setDefaultLibraryMemorization(true)

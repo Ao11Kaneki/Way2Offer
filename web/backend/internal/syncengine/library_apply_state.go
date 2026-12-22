@@ -19,7 +19,7 @@ func applyLibraryDocEntity(docs map[string]any, kind, uid string, merged map[str
 	switch kind {
 	case "bank_meta":
 		bank := ensureObj("data/bank.json")
-		for _, k := range []string{"schema_version", "topic_catalog", "group_order", "question_order", "memorization_bank_ids", "pinned_question_ids", "codetop_top_n", "hot100_enabled", "interviews"} {
+		for _, k := range []string{"schema_version", "topic_catalog", "group_order", "question_order", "memorization_bank_ids", "pinned_question_ids", "starred_question_ids", "codetop_top_n", "hot100_enabled", "interviews"} {
 			if v, has := merged[k]; has {
 				if v == nil {
 					delete(bank, k)

@@ -44,7 +44,7 @@ func extractLibraryDocEntities(docs map[string]any, resolveQuestionUID func(loca
 
 	if bank, ok := docs["data/bank.json"].(map[string]any); ok {
 		meta := map[string]any{}
-		for _, k := range []string{"schema_version", "topic_catalog", "group_order", "question_order", "memorization_bank_ids", "pinned_question_ids", "codetop_top_n", "hot100_enabled", "interviews"} {
+		for _, k := range []string{"schema_version", "topic_catalog", "group_order", "question_order", "memorization_bank_ids", "pinned_question_ids", "starred_question_ids", "codetop_top_n", "hot100_enabled", "interviews"} {
 			if v, has := bank[k]; has {
 				meta[k] = v
 			}

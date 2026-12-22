@@ -183,6 +183,10 @@ def validate(bank):
         pinned = bank["pinned_question_ids"]
         if not isinstance(pinned, list) or any(not isinstance(i, str) or not i.strip() for i in pinned) or len(set(pinned)) != len(pinned):
             raise ValueError("pinned_question_ids 必须是不重复的非空题号数组")
+    if "starred_question_ids" in bank:
+        starred = bank["starred_question_ids"]
+        if not isinstance(starred, list) or any(not isinstance(i, str) or not i.strip() for i in starred) or len(set(starred)) != len(starred):
+            raise ValueError("starred_question_ids 必须是不重复的非空题号数组")
     if "personal_interviews" in bank:
         if not isinstance(bank["personal_interviews"], list):
             raise ValueError("personal_interviews 必须是数组")

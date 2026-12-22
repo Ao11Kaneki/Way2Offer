@@ -172,6 +172,26 @@ extension InterviewStore {
         try saveBank(bank, reason: .edit, repository: repo)
         bankDidChange(message: "置顶顺序已更新。")
     }
+    func toggleStarred(_ question: InterviewQuestion) throws {
+        try setQuestionStarred(question, starred: !starredQuestionIDs.contains(question.id))
+    }
+    func setQuestionStarred(_ question: InterviewQuestion, starred: Bool) throws {
+        let (repo, original) = try editableBank()
+        let knownIDs = Set(original.records("questions").map { $0.text("id") })
+        var next = InterviewBankCatalog.starredQuestionIDs(in: original).filter { knownIDs.contains($0) }
+        if starred {
+            guard knownIDs.contains(question.id) else { throw InterviewError.message("题目不存在，请刷新后重试。") }
+            next.insert(question.id)
+        } else {
+            next.remove(question.id)
+        }
+        var bank = original
+        if next.isEmpty { bank.removeValue(forKey: "starred_question_ids") }
+        else { bank["starred_question_ids"] = .strings(next.sorted()) }
+        if bank == original { return }
+        try saveBank(bank, reason: .edit, repository: repo)
+        bankDidChange(message: starred ? "已标记题目。" : "已取消标记。")
+    }
     static func reconcilePersonalSeenIn(for sourceName: String, in bank: inout InterviewRecord) {
         let cleanSource = sourceName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanSource.isEmpty else { return }
@@ -952,6 +972,11 @@ extension InterviewStore {
             let remaining = bank.strings("pinned_question_ids").filter { !removedIDs.contains($0) }
             if remaining.isEmpty { bank.removeValue(forKey: "pinned_question_ids") }
             else { bank["pinned_question_ids"] = .strings(remaining) }
+        }
+        if bank["starred_question_ids"] != nil {
+            let remaining = bank.strings("starred_question_ids").filter { !removedIDs.contains($0) }
+            if remaining.isEmpty { bank.removeValue(forKey: "starred_question_ids") }
+            else { bank["starred_question_ids"] = .strings(remaining) }
         }
         if case .object(var qOrder) = bank["question_order"] {
             for (k, v) in qOrder {
