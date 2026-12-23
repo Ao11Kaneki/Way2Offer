@@ -410,7 +410,7 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
       </div>
 
       {/* Scrollable Body */}
-      <div className="min-h-0 flex-1 overflow-y-auto p-6">
+      <div key={pi.id} className="min-h-0 flex-1 overflow-y-auto p-6">
         <div className="mx-auto max-w-[820px] space-y-5">
           <div className="space-y-2">
             <h1 className="text-[20px] font-semibold text-dq-ink">{personalInterviewTitle(pi)}</h1>

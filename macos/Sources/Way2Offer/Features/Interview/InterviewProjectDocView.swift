@@ -101,6 +101,7 @@ struct InterviewProjectDocView: View {
                     onScrollYChange: onScrollYChange,
                     onOpenQuestionByDisplayID: onOpenQuestionByDisplayID
                 )
+                .id(doc.id)
             } else if loadFailed {
                 InterviewEmptyState(
                     icon: "doc.questionmark",
@@ -311,10 +312,8 @@ private struct InterviewProjectDocWebView: NSViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             (webView as? VisibilityAwareWebView)?.syncAnimationPlaybackState(force: true)
-            if initialScrollY > 0 {
-                let y = Int(initialScrollY.rounded())
-                webView.evaluateJavaScript("window.__restoreScroll ? window.__restoreScroll(\(y)) : window.scrollTo(0, \(y));", completionHandler: nil)
-            }
+            let y = initialScrollY > 0 ? Int(initialScrollY.rounded()) : 0
+            webView.evaluateJavaScript("window.__restoreScroll ? window.__restoreScroll(\(y)) : window.scrollTo(0, \(y));", completionHandler: nil)
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -331,6 +330,7 @@ private struct InterviewProjectDocWebView: NSViewRepresentable {
                     Self.revealConfinedFile(relativePath: decoded, within: sourceDirectory)
                 }
             case "scroll":
+                guard !(message.webView?.isHiddenOrHasHiddenAncestor ?? true) else { return }
                 if let y = dict["y"] as? Double {
                     onScrollYChange(y)
                 }
@@ -508,6 +508,7 @@ struct InterviewExperienceDocView: View {
                     initialScrollY: initialScrollY, scrollToTopTrigger: scrollToTopTrigger,
                     onScrollYChange: onScrollYChange, onOpenQuestionByDisplayID: onOpenQuestionByDisplayID
                 )
+                .id(doc.id)
             } else if loadFailed {
                 InterviewEmptyState(icon: "doc.questionmark", title: "无法读取实习/正职文档", detail: sourceURL?.path ?? "未找到文档源文件。")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

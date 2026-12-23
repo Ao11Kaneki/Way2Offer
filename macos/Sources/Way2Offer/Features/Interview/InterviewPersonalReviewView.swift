@@ -175,6 +175,7 @@ struct PersonalInterviewDetailColumn: View {
             }
             Group {
             if let interview {
+                Group {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         header(interview)
@@ -209,6 +210,8 @@ struct PersonalInterviewDetailColumn: View {
                     }
                     .padding(24)
                     .textSelection(.enabled)
+                }
+                .id(interview.id)
                 }
                 .onChange(of: interview.id) { _, _ in
                     editing = false

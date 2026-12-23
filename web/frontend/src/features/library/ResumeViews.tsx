@@ -319,7 +319,7 @@ export function ResumeDetailColumn({ onCollapse }: { onCollapse: () => void }) {
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-hidden bg-dq-canvas/50">
+      <div key={resume.id} className="min-h-0 flex-1 overflow-hidden bg-dq-canvas/50">
         {ext === 'pdf' ? (
           <iframe
             title={resume.title}

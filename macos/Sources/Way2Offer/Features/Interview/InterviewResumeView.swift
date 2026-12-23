@@ -303,6 +303,7 @@ struct InterviewResumeDetailColumn: View {
         let ext = resume.fileExtension.lowercased()
         if ext == "pdf" {
             ResumePDFView(url: url, zoomCommand: $zoomCommand)
+                .id(resume.id)
         } else if ["png", "jpg", "jpeg", "webp"].contains(ext) {
             ScrollView {
                 if let img = NSImage(contentsOf: url) {
@@ -317,6 +318,7 @@ struct InterviewResumeDetailColumn: View {
                         .padding(40)
                 }
             }
+            .id(resume.id)
         } else {
             ScrollView {
                 InterviewMarkdownView(text: textContent ?? "无法读取文件内容")
@@ -325,6 +327,7 @@ struct InterviewResumeDetailColumn: View {
                     .frame(maxWidth: 820, alignment: .leading)
                     .frame(maxWidth: .infinity)
             }
+            .id(resume.id)
         }
     }
 }

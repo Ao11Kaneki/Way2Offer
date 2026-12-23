@@ -321,6 +321,7 @@ private extension InterviewJobDescriptionsSheet {
                 }
                 .padding(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 8))
             }
+            .id(jd.id)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }

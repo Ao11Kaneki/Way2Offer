@@ -2345,6 +2345,7 @@ struct InterviewBankView: View {
             lastReplacedTab = (idx, current, tab, Date())
             openTabs[idx] = tab
             activeTab = tab
+            pruneClosedDocScrollPositions()
         } else {
             openTabs.append(tab)
             activeTab = tab
@@ -2392,9 +2393,22 @@ struct InterviewBankView: View {
         else { selected = nil }
     }
 
+    private func pruneClosedDocScrollPositions() {
+        var liveKeys = Set<String>()
+        for tab in openTabs {
+            switch tab {
+            case .projectDoc(let id): liveKeys.insert(id)
+            case .experienceDoc(let id): liveKeys.insert("exp:" + id)
+            case .question: break
+            }
+        }
+        docScrollPositions = docScrollPositions.filter { liveKeys.contains($0.key) }
+    }
+
     private func closeTab(_ tab: InterviewDetailTab) {
         guard let idx = openTabs.firstIndex(of: tab) else { return }
         openTabs.remove(at: idx)
+        pruneClosedDocScrollPositions()
         if activeTab == tab {
             let next: InterviewDetailTab? = openTabs.isEmpty ? nil : openTabs[min(idx, openTabs.count - 1)]
             selectTab(next)
@@ -2404,12 +2418,14 @@ struct InterviewBankView: View {
 
     private func closeOtherTabs(_ keep: InterviewDetailTab) {
         openTabs = [keep]
+        pruneClosedDocScrollPositions()
         selectTab(keep)
     }
 
     private func closeRightTabs(_ anchor: InterviewDetailTab) {
         guard let idx = openTabs.firstIndex(of: anchor) else { return }
         openTabs = Array(openTabs.prefix(idx + 1))
+        pruneClosedDocScrollPositions()
         if let active = activeTab, !openTabs.contains(active) {
             selectTab(anchor)
         }
@@ -2417,6 +2433,7 @@ struct InterviewBankView: View {
 
     private func closeAllTabs() {
         openTabs.removeAll()
+        pruneClosedDocScrollPositions()
         selectTab(nil)
         focusDetail = false
     }
@@ -2588,13 +2605,15 @@ struct InterviewHistoryView: View {
                 ScrollView {
                     if let list = store.memorizationLists.first(where: { "memorization:" + $0.id == selected }) {
                         InterviewMemorizationReview(store: store, list: list, delete: { deletingMemorization = list })
-                            .padding(.leading, 20).padding(.trailing, 18).padding(.vertical, 8).id(list.id)
+                            .padding(.leading, 20).padding(.trailing, 18).padding(.vertical, 8)
                     } else if let free = store.freeSessions.first(where: { "free:" + $0.id == selected }) {
-                        freeSessionDetail(free).padding(.leading, 20).padding(.trailing, 18).padding(.vertical, 8).id(free.id)
+                        freeSessionDetail(free).padding(.leading, 20).padding(.trailing, 18).padding(.vertical, 8)
                     } else if let s = store.sessions.first(where: { $0.id == selected }) {
-                        detail(s).padding(.leading, 20).padding(.trailing, 18).padding(.vertical, 8).id(s.id)
+                        detail(s).padding(.leading, 20).padding(.trailing, 18).padding(.vertical, 8)
                     } else { InterviewEmptyState(icon: "clock", title: "选择一条练习记录", detail: "") }
-                }.frame(minWidth: 230, maxWidth: .infinity)
+                }
+                .id(selected ?? "empty")
+                .frame(minWidth: 230, maxWidth: .infinity)
             }
             }
         }.onAppear {

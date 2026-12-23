@@ -980,7 +980,10 @@ function DueAndWeakPanel() {
           )}
         </DQCard>
 
-        <DQCard className="min-h-0 overflow-y-auto p-5">
+        <DQCard
+          key={sub === 'due' ? `due:${activeDue?.questionID ?? ''}` : `weak:${activeWeak?.id ?? ''}`}
+          className="min-h-0 overflow-y-auto p-5"
+        >
           {sub === 'due' && activeDue ? (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">

@@ -190,18 +190,21 @@ export function LibraryView() {
         <div className="min-h-0 flex-1 overflow-hidden">
           {activeTab?.kind === 'projectDoc' ? (
             <PanoramicDocPane
+              key={`project-${activeTab.id}`}
               kind="project"
               docId={activeTab.id}
               onCollapse={() => setRightCollapsed(true)}
             />
           ) : activeTab?.kind === 'experienceDoc' ? (
             <PanoramicDocPane
+              key={`experience-${activeTab.id}`}
               kind="experience"
               docId={activeTab.id}
               onCollapse={() => setRightCollapsed(true)}
             />
           ) : activeQuestion ? (
             <QuestionDetailPane
+              key={activeQuestion.id}
               question={activeQuestion}
               position={activeQuestionPos}
               companySources={
