@@ -51,7 +51,13 @@ struct MergeTasksSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
-                FormHeading(title: store.text("合并待办", "Merge tasks"))
+                HStack(alignment: .center, spacing: 10) {
+                    FormHeading(title: store.text("合并待办", "Merge tasks"))
+                    Spacer()
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .buttonStyle(DQIconButtonStyle())
+                        .accessibilityLabel(store.text("关闭", "Close"))
+                }
                 sourceHeaderBar
             }
             .frame(maxWidth: 660)

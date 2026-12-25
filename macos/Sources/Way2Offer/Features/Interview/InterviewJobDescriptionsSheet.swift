@@ -3,6 +3,7 @@ import SwiftUI
 
 struct InterviewJobDescriptionsSheet: View {
     @ObservedObject var store: InterviewStore
+    var initialSelectedID: String? = nil
     var startFreeInterview: (String) -> Void
     var startJDMemorization: ((String) -> Void)? = nil
     var openFreeSession: (String) -> Void
@@ -68,7 +69,7 @@ struct InterviewJobDescriptionsSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 10) {
                 FormHeading(title: "岗位 JD 管理")
                 if !store.jobDescriptions.isEmpty {
@@ -79,20 +80,34 @@ struct InterviewJobDescriptionsSheet: View {
                         .background(DQStyle.soft, in: Capsule())
                 }
                 Spacer()
-                Button { dismiss() } label: { Image(systemName: "xmark") }.buttonStyle(DQIconButtonStyle())
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(DQIconButtonStyle())
+                    .keyboardShortcut(.cancelAction)
             }
+            .padding(.horizontal, 22)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+            .background(DQStyle.surface)
 
-            HStack(alignment: .top, spacing: 16) {
-                listColumn.frame(width: 270)
-                detailColumn.frame(maxWidth: .infinity, maxHeight: .infinity)
+            Rectangle().fill(DQStyle.line).frame(height: 1)
+
+            HStack(spacing: 0) {
+                listColumn
+                    .frame(width: 288)
+                    .background(DQStyle.surface.opacity(0.55))
+                Rectangle().fill(DQStyle.line).frame(width: 1)
+                detailColumn
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(DQStyle.canvas)
             }
-            .frame(maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(22)
-        .frame(width: 900, height: 620)
+        .frame(width: 920, height: 640)
         .background(DQStyle.canvas)
         .onAppear {
-            if selectedID == nil {
+            if let initID = initialSelectedID, store.jobDescriptions.contains(where: { $0.id == initID }) {
+                selectedID = initID
+            } else if selectedID == nil {
                 selectedID = store.jobDescriptions.first?.id
             }
             if store.jobDescriptions.isEmpty {
@@ -120,22 +135,46 @@ struct InterviewJobDescriptionsSheet: View {
 
 private extension InterviewJobDescriptionsSheet {
     var listColumn: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                TextField("搜索公司、岗位或正文", text: $searchText).dqInput()
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(DQStyle.secondary)
+                    TextField("搜索公司、岗位或正文", text: $searchText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                    if !searchText.isEmpty {
+                        Button { searchText = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(DQStyle.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 32)
+                .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DQStyle.line))
+
                 Button {
                     beginCreate()
                 } label: {
                     Label("新建", systemImage: "plus")
                 }
                 .buttonStyle(DQButtonStyle(prominent: true))
+                .fixedSize()
             }
+            .padding(12)
+
+            Rectangle().fill(DQStyle.line.opacity(0.75)).frame(height: 1)
 
             if filteredJDs.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "briefcase")
                         .font(.system(size: 24, weight: .light))
-                        .foregroundStyle(DQStyle.secondary)
+                        .foregroundStyle(DQStyle.secondary.opacity(0.75))
                     Text(store.jobDescriptions.isEmpty ? "还没有保存的岗位 JD" : "没有匹配的岗位 JD")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(DQStyle.secondary)
@@ -145,48 +184,33 @@ private extension InterviewJobDescriptionsSheet {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .dqCard(radius: 10)
+                .padding(16)
             } else {
-                List(filteredJDs, selection: Binding(
-                    get: { editorMode == .create ? nil : selectedID },
-                    set: { newID in
-                        if let newID {
-                            selectedID = newID
-                            editorMode = nil
-                            localError = nil
+                ScrollView {
+                    LazyVStack(spacing: 6) {
+                        ForEach(filteredJDs) { jd in
+                            let isSelected = editorMode != .create && selectedID == jd.id
+                            let linkedTotal = linkedSessions(for: jd).count + linkedPersonalInterviews(for: jd).count
+                            JDListRow(jd: jd, isSelected: isSelected, linkedCount: linkedTotal) {
+                                selectedID = jd.id
+                                editorMode = nil
+                                localError = nil
+                            }
+                            .contextMenu {
+                                Button("用此 JD 开始自由面试") { launchInterview(with: jd) }
+                                if startJDMemorization != nil {
+                                    Button("用此 JD 生成背诵试卷") { launchJDMemorization(with: jd) }
+                                }
+                                Button("编辑") { beginEdit(jd) }
+                                Button("复制正文") { copyJD(jd) }
+                                Divider()
+                                Button("删除…", role: .destructive) { deleting = jd }
+                            }
                         }
                     }
-                )) { jd in
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(jd.displayTitle)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .lineLimit(1)
-                        HStack(spacing: 6) {
-                            Text("\(jd.content.count) 字")
-                            Text("·")
-                            Text(String(jd.updatedAt.prefix(10)))
-                        }
-                        .font(.system(size: 11))
-                        .foregroundStyle(DQStyle.secondary)
-                        .lineLimit(1)
-                    }
-                    .padding(.vertical, 6)
-                    .tag(jd.id)
-                    .contextMenu {
-                        Button("用此 JD 开始自由面试") { launchInterview(with: jd) }
-                        if startJDMemorization != nil {
-                            Button("用此 JD 生成背诵试卷") { launchJDMemorization(with: jd) }
-                        }
-                        Button("编辑") { beginEdit(jd) }
-                        Button("复制正文") { copyJD(jd) }
-                        Divider()
-                        Button("删除…", role: .destructive) { deleting = jd }
-                    }
+                    .padding(10)
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DQStyle.line))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
@@ -199,7 +223,7 @@ private extension InterviewJobDescriptionsSheet {
             viewerPane(jd)
         } else {
             InterviewEmptyState(icon: "briefcase", title: "选择一条岗位 JD", detail: "或点击左侧「新建」录入目标岗位职责与要求")
-                .dqCard(radius: 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
@@ -208,34 +232,70 @@ private extension InterviewJobDescriptionsSheet {
     func viewerPane(_ jd: InterviewJobDescription) -> some View {
         let linked = linkedSessions(for: jd)
         let linkedPersonal = linkedPersonalInterviews(for: jd)
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(jd.displayTitle)
-                        .font(.system(size: 19, weight: .semibold))
-                        .lineLimit(2)
-                    Text("\(jd.content.count) 字 · 更新于 \(jd.updatedAt.prefix(16).replacingOccurrences(of: "T", with: " "))")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(DQStyle.secondary)
+        let hasSplitMeta = !jd.company.isEmpty && !jd.role.isEmpty
+        return VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 8) {
+                            if hasSplitMeta {
+                                Text(jd.company)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(DQStyle.accent)
+                                    .padding(.horizontal, 8).padding(.vertical, 2.5)
+                                    .background(DQStyle.soft, in: Capsule())
+                                    .lineLimit(1)
+                            }
+                            Text("\(jd.content.count) 字 · 更新于 \(jd.updatedAt.prefix(16).replacingOccurrences(of: "T", with: " "))")
+                                .font(.system(size: 11.5))
+                                .monospacedDigit()
+                                .foregroundStyle(DQStyle.secondary)
+                                .lineLimit(1)
+                        }
+                        Text(hasSplitMeta ? jd.role : jd.displayTitle)
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(DQStyle.ink)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 8)
+                    HStack(spacing: 4) {
+                        Button { copyJD(jd) } label: { Image(systemName: "doc.on.doc") }
+                            .buttonStyle(DQIconButtonStyle()).help("复制 JD 正文")
+                        Button { deleting = jd } label: { Image(systemName: "trash") }
+                            .buttonStyle(DQIconButtonStyle()).help("删除这条 JD")
+                    }
                 }
-                Spacer(minLength: 8)
-                Button { deleting = jd } label: { Image(systemName: "trash") }
-                    .buttonStyle(DQIconButtonStyle()).help("删除这条 JD")
-                Button { copyJD(jd) } label: { Image(systemName: "doc.on.doc") }
-                    .buttonStyle(DQIconButtonStyle()).help("复制 JD 正文")
-                Button { beginEdit(jd) } label: { Label("编辑", systemImage: "pencil") }
-                    .buttonStyle(DQButtonStyle())
-                if startJDMemorization != nil {
-                    Button { launchJDMemorization(with: jd) } label: {
-                        Label("背诵试卷", systemImage: "text.book.closed")
+
+                HStack(spacing: 8) {
+                    Button { launchInterview(with: jd) } label: {
+                        Label("用此 JD 开始自由面试", systemImage: "play.fill")
+                    }
+                    .buttonStyle(DQButtonStyle(prominent: true))
+                    .fixedSize()
+
+                    if startJDMemorization != nil {
+                        Button { launchJDMemorization(with: jd) } label: {
+                            Label("背诵试卷", systemImage: "text.book.closed")
+                        }
+                        .buttonStyle(DQButtonStyle())
+                        .fixedSize()
+                    }
+
+                    Button { beginEdit(jd) } label: {
+                        Label("编辑", systemImage: "pencil")
                     }
                     .buttonStyle(DQButtonStyle())
+                    .fixedSize()
+
+                    Spacer(minLength: 0)
                 }
-                Button { launchInterview(with: jd) } label: {
-                    Label("用此 JD 开始自由面试", systemImage: "play.fill")
-                }
-                .buttonStyle(DQButtonStyle(prominent: true))
             }
+            .padding(.horizontal, 22)
+            .padding(.top, 16)
+            .padding(.bottom, 14)
+            .background(DQStyle.surface)
+
+            Rectangle().fill(DQStyle.line).frame(height: 1)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -311,15 +371,21 @@ private extension InterviewJobDescriptionsSheet {
                         }
                     }
 
-                    Text(jd.content)
-                        .font(.system(size: 13.5)).lineSpacing(5.5)
-                        .foregroundStyle(DQStyle.ink)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                        .dqCard(radius: 10)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("岗位职责与要求")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(DQStyle.secondary)
+                        Text(jd.content)
+                            .font(.system(size: 13.5)).lineSpacing(6)
+                            .foregroundStyle(DQStyle.ink)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .dqCard(radius: 10)
                 }
-                .padding(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 8))
+                .padding(20)
             }
             .id(jd.id)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -331,64 +397,76 @@ private extension InterviewJobDescriptionsSheet {
     func editorPane(_ mode: EditorMode) -> some View {
         let isCreating = mode == .create
         let trimmedCount = ExternalAIInterviewPrompt.normalizeJobDescription(draftContent, maxCharacters: 20_000).text.count
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
+        return VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 10) {
                 Text(isCreating ? "新建岗位 JD" : "编辑岗位 JD")
                     .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(DQStyle.ink)
                 Spacer()
                 if trimmedCount > 0 {
                     Text("\(trimmedCount) 字")
                         .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary).monospacedDigit()
                 }
             }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
+            .background(DQStyle.surface)
 
-            HStack(spacing: 10) {
+            Rectangle().fill(DQStyle.line).frame(height: 1)
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        FieldLabel(title: "目标公司")
+                        TextField("如：字节跳动 / 腾讯", text: $draftCompany).dqInput()
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        FieldLabel(title: "目标岗位")
+                        TextField("如：AI应用开发 / 后端工程师", text: $draftRole).dqInput()
+                    }
+                }
+
                 VStack(alignment: .leading, spacing: 6) {
-                    FieldLabel(title: "目标公司")
-                    TextField("如：字节跳动 / 腾讯", text: $draftCompany).dqInput()
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    FieldLabel(title: "目标岗位")
-                    TextField("如：AI应用开发 / 后端工程师", text: $draftRole).dqInput()
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    FieldLabel(title: "岗位 JD 正文")
-                    Spacer()
-                    if !draftContent.isEmpty {
-                        Button("清空") { draftContent = "" }.buttonStyle(DQButtonStyle())
-                    }
-                    Button {
-                        if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
-                            draftContent = text
+                    HStack {
+                        FieldLabel(title: "岗位 JD 正文")
+                        Spacer()
+                        if !draftContent.isEmpty {
+                            Button("清空") { draftContent = "" }.buttonStyle(DQButtonStyle())
                         }
-                    } label: {
-                        Label("从剪贴板粘贴", systemImage: "doc.on.clipboard")
-                    }
-                    .buttonStyle(DQButtonStyle())
-                }
-                TextEditor(text: $draftContent)
-                    .font(.system(size: 13)).lineSpacing(4.5)
-                    .scrollContentBackground(.hidden)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DQStyle.line))
-                    .overlay(alignment: .topLeading) {
-                        if draftContent.isEmpty {
-                            Text("粘贴目标岗位的职位职责与任职要求…")
-                                .font(.system(size: 12.5)).lineSpacing(5)
-                                .foregroundStyle(DQStyle.secondary)
-                                .padding(.horizontal, 15).padding(.vertical, 16)
-                                .allowsHitTesting(false)
+                        Button {
+                            if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
+                                draftContent = text
+                            }
+                        } label: {
+                            Label("从剪贴板粘贴", systemImage: "doc.on.clipboard")
                         }
+                        .buttonStyle(DQButtonStyle())
                     }
-            }
-            .frame(maxHeight: .infinity)
+                    TextEditor(text: $draftContent)
+                        .font(.system(size: 13)).lineSpacing(5)
+                        .scrollContentBackground(.hidden)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DQStyle.line))
+                        .overlay(alignment: .topLeading) {
+                            if draftContent.isEmpty {
+                                Text("粘贴目标岗位的职位职责与任职要求…")
+                                    .font(.system(size: 12.5)).lineSpacing(5)
+                                    .foregroundStyle(DQStyle.secondary)
+                                    .padding(.horizontal, 15).padding(.vertical, 16)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                }
+                .frame(maxHeight: .infinity)
 
-            if let localError { FieldError(message: localError) }
+                if let localError { FieldError(message: localError) }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Rectangle().fill(DQStyle.line).frame(height: 1)
 
             HStack(spacing: 10) {
                 Button("取消") {
@@ -407,9 +485,10 @@ private extension InterviewJobDescriptionsSheet {
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(trimmedCount == 0)
             }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
+            .background(DQStyle.surface)
         }
-        .padding(16)
-        .dqCard(radius: 10)
     }
 
     func beginCreate() {
@@ -462,5 +541,83 @@ private extension InterviewJobDescriptionsSheet {
     func launchJDMemorization(with jd: InterviewJobDescription) {
         dismiss()
         startJDMemorization?(jd.id)
+    }
+}
+
+private struct JDListRow: View {
+    let jd: InterviewJobDescription
+    let isSelected: Bool
+    let linkedCount: Int
+    let onSelect: () -> Void
+
+    @State private var hovering = false
+
+    private var hasSplitMeta: Bool { !jd.company.isEmpty && !jd.role.isEmpty }
+
+    var body: some View {
+        Button(action: onSelect) {
+            VStack(alignment: .leading, spacing: 5) {
+                if hasSplitMeta {
+                    HStack(spacing: 6) {
+                        Text(jd.company)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(isSelected ? DQStyle.accent : DQStyle.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(String(jd.updatedAt.prefix(10)))
+                            .font(.system(size: 10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(DQStyle.secondary)
+                    }
+                    Text(jd.role)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? DQStyle.accent : DQStyle.ink)
+                        .lineLimit(1)
+                } else {
+                    HStack(spacing: 6) {
+                        Text(jd.displayTitle)
+                            .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? DQStyle.accent : DQStyle.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(String(jd.updatedAt.prefix(10)))
+                            .font(.system(size: 10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(DQStyle.secondary)
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    Text("\(jd.content.count) 字")
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .foregroundStyle(DQStyle.secondary)
+                    if linkedCount > 0 {
+                        Text("·")
+                            .font(.system(size: 11))
+                            .foregroundStyle(DQStyle.secondary)
+                        Text("\(linkedCount) 场关联面试")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(DQStyle.accent)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 9)
+                    .fill(isSelected ? DQStyle.soft : (hovering ? DQStyle.hover : DQStyle.surface))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9)
+                    .strokeBorder(isSelected ? DQStyle.accent.opacity(0.45) : DQStyle.line.opacity(0.85), lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 9))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }

@@ -422,6 +422,7 @@ func (s *Server) handleUpdateJobBoard(w http.ResponseWriter, r *http.Request) {
 		} else {
 			b.SortAscending = req.SortAscending
 		}
+		b.Filters = cleanJobBoardFilters(req.Filters)
 		if req.Records != nil {
 			b.Records = req.Records
 		}
@@ -432,6 +433,53 @@ func (s *Server) handleUpdateJobBoard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.respondInterviewMutated(w, r, nil)
+}
+
+func cleanJobBoardFilters(in []interview.JobBoardFilter) []interview.JobBoardFilter {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]interview.JobBoardFilter, 0, len(in))
+	for _, f := range in {
+		col := strings.TrimSpace(f.Column)
+		op := strings.TrimSpace(f.Op)
+		if col == "" || op == "" {
+			continue
+		}
+		id := strings.TrimSpace(f.ID)
+		if id == "" {
+			id = fmt.Sprintf("flt-%d", len(out)+1)
+		}
+		switch op {
+		case "is_empty", "is_not_empty":
+			out = append(out, interview.JobBoardFilter{ID: id, Column: col, Op: op})
+		case "in", "not_in":
+			seen := make(map[string]struct{}, len(f.Values))
+			vals := make([]string, 0, len(f.Values))
+			for _, raw := range f.Values {
+				v := strings.TrimSpace(raw)
+				if v == "" {
+					continue
+				}
+				if _, dup := seen[v]; !dup {
+					seen[v] = struct{}{}
+					vals = append(vals, v)
+				}
+			}
+			if len(vals) > 0 {
+				out = append(out, interview.JobBoardFilter{ID: id, Column: col, Op: op, Values: vals})
+			}
+		case "contains", "not_contains", "equals", "gte", "lte":
+			v := strings.TrimSpace(f.Value)
+			if v != "" {
+				out = append(out, interview.JobBoardFilter{ID: id, Column: col, Op: op, Value: v})
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 type jobApplicationPayload struct {
@@ -467,16 +515,17 @@ func cleanTimelineEntries(in []interview.JobApplicationTimelineEntry) []intervie
 			id = fmt.Sprintf("tl-%d-%d", time.Now().UnixMilli(), i)
 		}
 		outcome := strings.TrimSpace(e.Outcome)
-		if outcome != "pass" && outcome != "fail" {
+		if outcome != "pending" && outcome != "pass" && outcome != "fail" && outcome != "declined" {
 			outcome = ""
 		}
 		out = append(out, interview.JobApplicationTimelineEntry{
-			ID:       id,
-			Date:     date,
-			Label:    label,
-			StatusID: strings.TrimSpace(e.StatusID),
-			Outcome:  outcome,
-			Note:     strings.TrimSpace(e.Note),
+			ID:                  id,
+			Date:                date,
+			Label:               label,
+			StatusID:            strings.TrimSpace(e.StatusID),
+			Outcome:             outcome,
+			Note:                strings.TrimSpace(e.Note),
+			PersonalInterviewID: strings.TrimSpace(e.PersonalInterviewID),
 		})
 	}
 	slices.SortStableFunc(out, func(a, b interview.JobApplicationTimelineEntry) int {

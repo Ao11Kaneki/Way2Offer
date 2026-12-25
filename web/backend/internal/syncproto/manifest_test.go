@@ -54,6 +54,7 @@ func TestAllGoPersistedStructFieldsClassified(t *testing.T) {
 		"JobBoardSheet":         reflect.TypeOf(interview.JobBoardSheet{}),
 		"JobBoardOption":        reflect.TypeOf(interview.JobBoardOption{}),
 		"JobBoardField":         reflect.TypeOf(interview.JobBoardField{}),
+		"JobBoardFilter":        reflect.TypeOf(interview.JobBoardFilter{}),
 		"JobApplication":              reflect.TypeOf(interview.JobApplication{}),
 		"JobApplicationTimelineEntry": reflect.TypeOf(interview.JobApplicationTimelineEntry{}),
 		"JDQuestionMatch":             reflect.TypeOf(interview.JDQuestionMatch{}),
@@ -123,7 +124,20 @@ func TestBankSchemaPropertiesClassified(t *testing.T) {
 	qProps := props["questions"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
 	checkProps("BankQuestion", qProps)
 	checkProps("BankAlgorithmSolution", qProps["solutions"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any))
+	if fuOneOf, ok := qProps["followups"].(map[string]any)["items"].(map[string]any)["oneOf"].([]any); ok {
+		for _, opt := range fuOneOf {
+			if om, ok := opt.(map[string]any); ok {
+				if fp, ok := om["properties"].(map[string]any); ok {
+					checkProps("BankFollowup", fp)
+				}
+			}
+		}
+	}
 	piProps := props["personal_interviews"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
 	checkProps("PersonalInterview", piProps)
-	checkProps("PersonalInterviewItem", piProps["items"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any))
+	piItemProps := piProps["items"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
+	checkProps("PersonalInterviewItem", piItemProps)
+	if lf, ok := piItemProps["linked_followups"].(map[string]any); ok {
+		checkProps("PersonalInterviewFollowupRef", lf["items"].(map[string]any)["properties"].(map[string]any))
+	}
 }

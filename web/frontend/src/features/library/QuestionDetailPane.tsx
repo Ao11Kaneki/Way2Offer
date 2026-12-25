@@ -13,6 +13,8 @@ import {
 import { DQButton, DQCard, DQIconButton } from '@/components/dq'
 import { libraryApi } from '@/lib/libraryApi'
 import {
+  followupFrequencyLabel,
+  followupPersonalSeenCount,
   questionDisplayID,
   questionFollowups,
   questionFrequencyLabel,
@@ -58,11 +60,9 @@ export function QuestionDetailPane({ question, position, companySources, onColla
   const did = questionDisplayID(question)
   const isOptimized =
     !isAlgo && (question.answer_optimized === true || Boolean(question.answer_optimized_at?.trim()))
-  const hasLegacy =
-    !isAlgo &&
-    (Boolean(question.memorization_answer?.trim()) || (question.boundaries ?? []).length > 0)
+  const hasOral = !isAlgo && Boolean(question.memorization_answer?.trim())
+  const hasLegacyBoundaries = !isAlgo && (question.boundaries ?? []).length > 0
   const followups = questionFollowups(question)
-  const personalSeen = question.personal_seen_in ?? []
 
   const diffStyle = (diff?: string) => {
     if (diff === '简单') return { color: 'var(--dq-success)', bg: 'color-mix(in srgb, var(--dq-success) 12%, transparent)' }
@@ -235,12 +235,6 @@ export function QuestionDetailPane({ question, position, companySources, onColla
           {/* Question Title */}
           <h1 className="text-pretty text-[17px] font-semibold leading-[1.4] sm:text-[19px] text-dq-ink">{question.title}</h1>
 
-          {personalSeen.length > 0 && (
-            <div className="text-[11.5px] font-medium text-dq-accent">
-              个人面经问过：{personalSeen.join('、')}
-            </div>
-          )}
-
           {companySources && companySources.sources.length > 0 && (
             <div className="rounded-[8px] bg-[color-mix(in_srgb,var(--dq-soft)_65%,transparent)] px-2.5 py-1.5 text-[11.5px] font-medium text-dq-secondary">
               {companySources.name} 面经来源（{companySources.sources.length} 场）：
@@ -255,11 +249,11 @@ export function QuestionDetailPane({ question, position, companySources, onColla
             <AlgorithmNotesSection question={question} />
           ) : (
             <div className="space-y-4">
-              {hasLegacy && question.memorization_answer?.trim() && (
+              {hasOral && (
                 <div className="rounded-[11px] border border-dq-accent/20 bg-[color-mix(in_srgb,var(--dq-soft)_65%,transparent)] p-3.5 space-y-1.5">
-                  <div className="text-[12px] font-semibold text-dq-accent">总结 · 核心要点</div>
+                  <div className="text-[12px] font-semibold text-dq-accent">口述速答</div>
                   <MarkdownRenderer
-                    markdown={question.memorization_answer}
+                    markdown={question.memorization_answer!}
                     compact
                     knownQuestionIDs={knownIDs}
                     onOpenQuestion={openQuestionByDisplayID}
@@ -267,6 +261,7 @@ export function QuestionDetailPane({ question, position, companySources, onColla
                 </div>
               )}
 
+              {hasOral && <div className="text-[12px] font-semibold text-dq-secondary">详细解析</div>}
               {question.answer?.trim() ? (
                 <MarkdownRenderer
                   markdown={question.answer}
@@ -278,7 +273,7 @@ export function QuestionDetailPane({ question, position, companySources, onColla
                 <p className="text-[13px] text-dq-secondary">暂无标准回答，点击「编辑题库 → 编辑此题」补充。</p>
               )}
 
-              {(question.boundaries ?? []).length > 0 && (
+              {hasLegacyBoundaries && (
                 <div className="space-y-1.5 rounded-[10px] border border-dq-line bg-dq-canvas/60 p-3.5">
                   <div className="text-[12px] font-semibold text-dq-secondary">边界与取舍</div>
                   <ul className="space-y-1 text-[13px] text-dq-ink">
@@ -299,21 +294,39 @@ export function QuestionDetailPane({ question, position, companySources, onColla
                   <div className="text-[13px] font-semibold text-dq-ink">
                     深度追问（{followups.length}）
                   </div>
-                  {followups.map((f, i) => (
-                    <DQCard key={i} radius={10} className="space-y-2 p-3.5">
-                      <div className="text-[13.5px] font-semibold text-dq-accent">
-                        追问 {i + 1} · {f.q}
-                      </div>
-                      {f.a && (
-                        <MarkdownRenderer
-                          markdown={f.a}
-                          compact
-                          knownQuestionIDs={knownIDs}
-                          onOpenQuestion={openQuestionByDisplayID}
-                        />
-                      )}
-                    </DQCard>
-                  ))}
+                  {followups.map((f, i) => {
+                    const freqLabel = followupFrequencyLabel(f)
+                    const isPersonal = followupPersonalSeenCount(f) > 0
+                    return (
+                      <DQCard key={i} radius={10} className="space-y-2 p-3.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="text-[13.5px] font-semibold text-dq-accent">
+                            追问 {i + 1} · {f.q}
+                          </div>
+                          {freqLabel && (
+                            <span
+                              title={(f.seen_in ?? []).join('、')}
+                              className={
+                                isPersonal
+                                  ? 'dq-tabular rounded-full bg-dq-soft px-2 py-[2px] text-[11px] font-semibold text-dq-accent'
+                                  : 'dq-tabular rounded-full bg-dq-canvas px-2 py-[2px] text-[11px] font-medium text-dq-secondary'
+                              }
+                            >
+                              {freqLabel}
+                            </span>
+                          )}
+                        </div>
+                        {f.a && (
+                          <MarkdownRenderer
+                            markdown={f.a}
+                            compact
+                            knownQuestionIDs={knownIDs}
+                            onOpenQuestion={openQuestionByDisplayID}
+                          />
+                        )}
+                      </DQCard>
+                    )
+                  })}
                 </div>
               )}
 

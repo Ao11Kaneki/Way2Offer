@@ -903,6 +903,57 @@ class LibraryToolTests(unittest.TestCase):
         # 6. --allow-similar overrides similarity gate
         self.run_tool('import', p2, '--dry-run', '--allow-similar')
 
+    def test_followup_seen_in_and_personal_seen_in_tracking(self):
+        self.packet()
+        self.run_tool('import', str(self.root / 'packet.json'))
+        self.run_tool('finalize')
+        qid = self.read('data/bank.json')['questions'][0]['id']
+
+        p2 = {
+            'workflow_version': 2,
+            'source': {'name': '2026-11-03 阿里 一面', 'company': '阿里', 'raw_text': '空值缓存的 TTL 一般设多久？'},
+            'coverage': [{'text': '空值缓存的 TTL 一般设多久？', 'question_indexes': [0]}],
+            'questions': [{
+                'id': qid, 'merge_followups': True,
+                'followups': [{'q': '空值缓存的 TTL 一般设多久？', 'a': '通常 1-5 分钟短 TTL，防止占满内存。'}],
+                'review': {'search_keywords': ['缓存穿透', '空值', 'TTL'], 'candidate_ids': [qid], 'decision': 'match', 'reason': '追问补充', 'topic_reason': '保留 Redis', 'status': 'verified', 'evidence': []}
+            }]
+        }
+        self.write('p2.json', p2)
+        self.run_tool('import', str(self.root / 'p2.json'))
+        self.run_tool('finalize')
+        fu = self.read('data/bank.json')['questions'][0]['followups'][0]
+        self.assertEqual(fu['seen_in'], ['2026-11-03 阿里 一面'])
+
+        p3 = {
+            'workflow_version': 2,
+            'source': {'name': '2026-11-04 腾讯 一面', 'company': '腾讯', 'raw_text': '空值缓存过期时间怎么定？'},
+            'coverage': [{'text': '空值缓存过期时间怎么定？', 'question_indexes': [0]}],
+            'questions': [{
+                'id': qid, 'hit_followups': ['空值缓存的 TTL 一般设多久？'],
+                'review': {'search_keywords': ['缓存穿透', '空值', 'TTL'], 'candidate_ids': [qid], 'decision': 'match', 'reason': '命中已有追问', 'topic_reason': '保留 Redis', 'status': 'verified', 'evidence': []}
+            }]
+        }
+        self.write('p3.json', p3)
+        self.run_tool('import', str(self.root / 'p3.json'))
+        self.run_tool('finalize')
+        fu = self.read('data/bank.json')['questions'][0]['followups'][0]
+        self.assertEqual(fu['seen_in'], ['2026-11-03 阿里 一面', '2026-11-04 腾讯 一面'])
+
+        p4 = {
+            'workflow_version': 2,
+            'source': {'name': '2026-11-05 字节 一面', 'company': '字节', 'is_personal': True, 'project_review_status': 'confirmed', 'raw_text': '空值缓存 TTL 怎么设？'},
+            'items': [{'id': 'item-1', 'raw_question': '空值缓存 TTL 怎么设？', 'linked_question_ids': [qid], 'linked_followups': [{'question_id': qid, 'q': '空值缓存的 TTL 一般设多久？'}]}]
+        }
+        self.write('p4.json', p4)
+        self.run_tool('import', str(self.root / 'p4.json'), '--personal')
+        self.run_tool('finalize')
+        q_after = self.read('data/bank.json')['questions'][0]
+        self.assertIn('2026-11-05 字节 一面', q_after['personal_seen_in'])
+        self.assertIn('2026-11-05 字节 一面', q_after['seen_in'])
+        self.assertEqual(q_after['followups'][0]['personal_seen_in'], ['2026-11-05 字节 一面'])
+        self.assertEqual(len(q_after['followups'][0]['seen_in']), 3)
+
 
 class SkillInstallTests(unittest.TestCase):
     def test_install_backs_up_workflow_preserves_personal_data_and_is_idempotent(self):

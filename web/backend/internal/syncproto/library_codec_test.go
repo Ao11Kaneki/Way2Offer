@@ -327,12 +327,13 @@ func TestJobBoardAndApplicationsCanonicalRoundTrip(t *testing.T) {
 		"locationOptions":[{"id":"北京","label":"北京","color":"orange"},{"id":"上海","label":"上海","color":"blue"}],
 		"jobTypeOptions":[{"id":"summer_intern","label":"暑期实习","color":"blue"}],
 		"customFields":[{"id":"cf-1","name":"优先级","kind":"select","sheetId":"sheet-summer","defaultValue":"高","options":[{"id":"高","label":"高","color":"red"}]},{"id":"cf-2","name":"招聘届次","kind":"multi_select","options":[{"id":"2027届","label":"2027届","color":"pink"},{"id":"2028届","label":"2028届","color":"green"}]}],
-		"records":[{"id":"app-1","sheetId":"sheet-summer","company":"小米","department":"手机部","role":"后端开发实习生","location":"北京 / 上海","status":"interview_1","appliedDate":"2026-03-15","channel":"Boss直聘","url":"https://jobs.mi.com","notes":"内推","customFields":{"cf-1":"高","cf-2":"2027届 / 2028届"},"timeline":[{"id":"tl-1","date":"2026-03-11","label":"初筛","statusId":"applied","outcome":"pass","note":"简历通过"},{"id":"tl-2","date":"2026-03-13","label":"一面","statusId":"interview_1","outcome":"fail"}],"createdAt":"2026-03-15T10:00:00Z","updatedAt":"2026-03-16T10:00:00Z"}],
+		"records":[{"id":"app-1","sheetId":"sheet-summer","company":"小米","department":"手机部","role":"后端开发实习生","location":"北京 / 上海","status":"interview_1","appliedDate":"2026-03-15","channel":"Boss直聘","url":"https://jobs.mi.com","notes":"内推","customFields":{"cf-1":"高","cf-2":"2027届 / 2028届"},"timeline":[{"id":"tl-1","date":"2026-03-11","label":"初筛","statusId":"applied","outcome":"pass","note":"简历通过"},{"id":"tl-2","date":"2026-03-13","label":"一面","statusId":"interview_1","outcome":"fail","personalInterviewId":"pi-1"}],"createdAt":"2026-03-15T10:00:00Z","updatedAt":"2026-03-16T10:00:00Z"}],
 		"columnWidths":{"company":210,"location":160},
 		"columnOrder":["status","location","channel","appliedDate","url","notes","cf-1","cf-2"],
 		"rowDensity":"tall",
 		"sortKey":"appliedDate",
 		"sortAscending":false,
+		"filters":[{"id":"flt-1","column":"status","op":"in","values":["interview_1"]},{"id":"flt-2","column":"company","op":"contains","value":"小米"}],
 		"updatedAt":"2026-03-16T10:00:00Z"
 	}`
 	if err := os.WriteFile(filepath.Join(dataDir, "job_descriptions.json"), []byte(jdsJSON), 0o644); err != nil {
@@ -354,7 +355,7 @@ func TestJobBoardAndApplicationsCanonicalRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyCanonicalJobDescriptions: %v", err)
 	}
-	if !strings.Contains(string(jbOut), `"appliedDate": "@today"`) || !strings.Contains(string(jbOut), `"id": "app-1"`) || !strings.Contains(string(jdOut), `"channel": "Boss直聘"`) {
+	if !strings.Contains(string(jbOut), `"appliedDate": "@today"`) || !strings.Contains(string(jbOut), `"id": "app-1"`) || !strings.Contains(string(jbOut), `"personalInterviewId": "pi-1"`) || !strings.Contains(string(jbOut), `"id": "flt-1"`) || !strings.Contains(string(jbOut), `"value": "小米"`) || !strings.Contains(string(jdOut), `"channel": "Boss直聘"`) {
 		t.Fatalf("round-trip dropped job board/application fields: jb=%s jd=%s", string(jbOut), string(jdOut))
 	}
 }

@@ -39,7 +39,13 @@ struct TaskEditorSheet: View {
     private var editor: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
-                FormHeading(title: task == nil ? store.text("新建待办", "New task") : store.text("编辑待办", "Edit task"))
+                HStack(alignment: .center, spacing: 10) {
+                    FormHeading(title: task == nil ? store.text("新建待办", "New task") : store.text("编辑待办", "Edit task"))
+                    Spacer()
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .buttonStyle(DQIconButtonStyle())
+                        .accessibilityLabel(store.text("关闭", "Close"))
+                }
                 TextField(store.text("任务名称", "Task name"), text: $draft.title)
                     .focused($nameFocused).dqInput().accessibilityLabel(store.text("任务名称", "Task name"))
                 settingsFields

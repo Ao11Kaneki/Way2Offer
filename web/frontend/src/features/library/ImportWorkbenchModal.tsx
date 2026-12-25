@@ -181,7 +181,10 @@ export function ImportWorkbenchModal({
   const [i, setI] = tab === 'bulk' ? bulkOptions : tab === 'refactor' ? refactorOptions : interviewOptions
   const [k, setK] = useState({
     ...knowledgeDefaults,
-    generate: !snapshot?.bank.questions.some((q) => q.section === '八股'),
+    mode: (snapshot?.bank.questions.some((q) => q.section === '八股') ? 'optimize' : 'new') as
+      | 'optimize'
+      | 'oral'
+      | 'new',
   })
   const [mine, setMine] = useState(personal)
   const [preview, setPreview] = useState(false)
@@ -309,9 +312,11 @@ export function ImportWorkbenchModal({
             (bootstrap
               ? '「' +
                 (tab === 'knowledge'
-                  ? k.generate
+                  ? k.mode === 'new'
                     ? '从 0 生成岗位八股'
-                    : '优化已有八股 · 联动项目'
+                    : k.mode === 'oral'
+                      ? '补齐口述速答'
+                      : '优化已有八股 · 联动项目'
                   : b.stage) +
                 '」'
               : '') +
@@ -586,15 +591,16 @@ export function ImportWorkbenchModal({
               <div className="overflow-x-auto">
                 <DQSegmented
                   fill
-                  value={k.generate ? 'new' : 'optimize'}
-                  onChange={(v) => setK({ ...k, generate: v === 'new' })}
+                  value={k.mode}
+                  onChange={(v) => setK({ ...k, mode: v as 'optimize' | 'oral' | 'new' })}
                   options={[
                     { value: 'optimize', title: '优化已有八股 · 联动项目' },
+                    { value: 'oral', title: '补齐口述速答' },
                     { value: 'new', title: '从 0 生成岗位八股' },
                   ]}
                 />
               </div>
-              {k.generate ? (
+              {k.mode === 'new' ? (
                 <div className="flex flex-wrap items-center gap-2.5">
                   <DQInput
                     className="min-w-48 flex-1"
@@ -615,17 +621,21 @@ export function ImportWorkbenchModal({
               ) : (
                 <div className="flex flex-wrap items-center gap-4">
                   <Toggle
-                    label="仅优化背诵题库中的八股"
+                    label={k.mode === 'oral' ? '仅处理背诵题库中的八股' : '仅优化背诵题库中的八股'}
                     checked={k.memo}
                     onChange={(memo) => setK({ ...k, memo })}
                   />
-                  <Toggle label="跳过已优化题目" checked={k.skip} onChange={(skip) => setK({ ...k, skip })} />
+                  <Toggle
+                    label={k.mode === 'oral' ? '跳过已有口述速答' : '跳过已优化题目'}
+                    checked={k.skip}
+                    onChange={(skip) => setK({ ...k, skip })}
+                  />
                 </div>
               )}
               <DQInput
                 aria-label="补充联动重点"
                 value={k.focus}
-                placeholder="补充联动重点或指定重写题号"
+                placeholder={k.mode === 'oral' ? '补充口述风格偏好或指定重写题号' : '补充联动重点或指定重写题号'}
                 onChange={(e) => setK({ ...k, focus: e.target.value })}
               />
               {promptActions}

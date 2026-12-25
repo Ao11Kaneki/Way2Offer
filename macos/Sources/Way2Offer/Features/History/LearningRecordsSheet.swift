@@ -4,6 +4,7 @@ import SwiftUI
 /// statistics, daily detail and backfill share the same goal and navigation.
 struct LearningRecordsSheet: View {
     @EnvironmentObject private var store: QuotaStore
+    @Environment(\.dismissSubwindow) private var dismiss
     let goalID: UUID?
     @State private var anchor: Date
     @State private var selectedDay: Date?
@@ -59,6 +60,10 @@ struct LearningRecordsSheet: View {
                         Label(store.text("补记", "Backfill"), systemImage: "calendar.badge.clock")
                     }.buttonStyle(DQButtonStyle())
                 }
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(DQIconButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel(store.text("关闭", "Close"))
             }
             if let workspace {
                 if let selectedDay {

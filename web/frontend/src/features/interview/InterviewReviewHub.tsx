@@ -28,7 +28,7 @@ import {
   type FreeSession,
   type MemorizationList,
 } from '@/lib/interviewTypes'
-import { questionDisplayID, questionFollowups } from '@/lib/libraryTypes'
+import { followupFrequencyLabel, followupPersonalSeenCount, questionDisplayID, questionFollowups } from '@/lib/libraryTypes'
 import { useAppStore } from '@/stores/useAppStore'
 import { useInterviewStore } from '@/stores/useInterviewStore'
 import { useLibraryStore } from '@/stores/useLibraryStore'
@@ -824,17 +824,49 @@ function MemorizationListReview({ list, onDelete }: { list: MemorizationList; on
                 <AlgorithmNotesSection question={q} readOnly />
               ) : (
                 <>
-                  {(q.memorization_answer || q.answer) && (
-                    <MarkdownRenderer markdown={q.memorization_answer || q.answer || ''} compact />
-                  )}
-                  {questionFollowups(q).map((f, fi) => (
-                    <div key={fi} className="rounded-[9px] bg-dq-canvas p-3 text-[12.5px]">
-                      <div className="font-semibold text-dq-accent">
-                        追问 {fi + 1} · {f.q}
-                      </div>
-                      {f.a && <p className="mt-1 text-dq-ink whitespace-pre-wrap">{f.a}</p>}
+                  {q.memorization_answer?.trim() ? (
+                    <div className="space-y-2">
+                      <div className="text-[11.5px] font-semibold text-dq-accent">口述速答</div>
+                      <MarkdownRenderer markdown={q.memorization_answer} compact />
+                      {q.answer?.trim() && (
+                        <details className="rounded-[8px] border border-dq-line bg-dq-canvas/60 px-3 py-2">
+                          <summary className="cursor-pointer text-[12px] font-medium text-dq-secondary select-none">
+                            展开详细解析
+                          </summary>
+                          <div className="mt-2">
+                            <MarkdownRenderer markdown={q.answer} compact />
+                          </div>
+                        </details>
+                      )}
                     </div>
-                  ))}
+                  ) : (
+                    q.answer && <MarkdownRenderer markdown={q.answer} compact />
+                  )}
+                  {questionFollowups(q).map((f, fi) => {
+                    const freqLabel = followupFrequencyLabel(f)
+                    const isPersonal = followupPersonalSeenCount(f) > 0
+                    return (
+                      <div key={fi} className="rounded-[9px] bg-dq-canvas p-3 text-[12.5px]">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="font-semibold text-dq-accent">
+                            追问 {fi + 1} · {f.q}
+                          </div>
+                          {freqLabel && (
+                            <span
+                              className={
+                                isPersonal
+                                  ? 'dq-tabular rounded-full bg-dq-soft px-2 py-[1px] text-[10.5px] font-semibold text-dq-accent'
+                                  : 'dq-tabular rounded-full bg-dq-surface px-2 py-[1px] text-[10.5px] font-medium text-dq-secondary'
+                              }
+                            >
+                              {freqLabel}
+                            </span>
+                          )}
+                        </div>
+                        {f.a && <p className="mt-1 text-dq-ink whitespace-pre-wrap">{f.a}</p>}
+                      </div>
+                    )
+                  })}
                 </>
               )}
             </div>

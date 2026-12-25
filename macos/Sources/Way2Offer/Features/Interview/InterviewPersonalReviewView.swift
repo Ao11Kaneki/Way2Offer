@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct PersonalInterviewListColumn: View {
     let interviews: [PersonalInterview]
@@ -6,6 +7,7 @@ struct PersonalInterviewListColumn: View {
     @Binding var selectedID: String?
     @Binding var search: String
     var openImport: () -> Void
+    var onOpenInNewTab: ((String) -> Void)? = nil
     var onCollapse: (() -> Void)? = nil
 
     private var filtered: [PersonalInterview] {
@@ -73,45 +75,60 @@ struct PersonalInterviewListColumn: View {
 
     private func row(_ item: PersonalInterview) -> some View {
         let active = selectedID == item.id
-        return Button {
-            selectedID = item.id
-        } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Text(item.displayTitle)
-                        .font(.system(size: 13, weight: active ? .semibold : .medium))
-                        .foregroundStyle(active ? DQStyle.accent : DQStyle.ink)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if item.needsProjectReview {
-                        Text("待标项目")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(DQStyle.warning)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(DQStyle.warning.opacity(0.14), in: Capsule())
-                    }
-                    if !item.result.isEmpty {
-                        resultPill(item.result)
-                    }
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(item.displayTitle)
+                    .font(.system(size: 13, weight: active ? .semibold : .medium))
+                    .foregroundStyle(active ? DQStyle.accent : DQStyle.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if item.needsProjectReview {
+                    Text("待标项目")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(DQStyle.warning)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(DQStyle.warning.opacity(0.14), in: Capsule())
                 }
-                HStack(spacing: 6) {
-                    Text(item.subtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(DQStyle.secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text("\(item.items.count) 题")
-                        .font(.system(size: 11))
-                        .foregroundStyle(DQStyle.secondary)
-                        .monospacedDigit()
+                if !item.result.isEmpty {
+                    resultPill(item.result)
                 }
             }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8).fill(active ? DQStyle.soft : DQStyle.surface.opacity(0.6)))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(active ? DQStyle.accent.opacity(0.28) : DQStyle.line.opacity(0.6)))
+            HStack(spacing: 6) {
+                Text(item.subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(DQStyle.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text("\(item.items.count) 题")
+                    .font(.system(size: 11))
+                    .foregroundStyle(DQStyle.secondary)
+                    .monospacedDigit()
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8).fill(active ? DQStyle.soft : DQStyle.surface.opacity(0.6)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(active ? DQStyle.accent.opacity(0.28) : DQStyle.line.opacity(0.6)))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let event = NSApp.currentEvent, event.type == .leftMouseUp, event.clickCount >= 2, let onOpenInNewTab {
+                onOpenInNewTab(item.id)
+            } else {
+                selectedID = item.id
+            }
+        }
+        .simultaneousGesture(
+            TapGesture(count: 2).onEnded {
+                onOpenInNewTab?(item.id)
+            }
+        )
+        .accessibilityAddTraits(.isButton)
+        .help("单击切换 · 双击在新标签页打开")
+        .contextMenu {
+            if let onOpenInNewTab {
+                Button("在新标签页打开") { onOpenInNewTab(item.id) }
+            }
+        }
     }
 
     private func resultPill(_ value: String) -> some View {
@@ -132,6 +149,7 @@ struct PersonalInterviewDetailColumn: View {
     @ObservedObject var store: InterviewStore
     let interview: PersonalInterview?
     let questionsByID: [String: InterviewQuestion]
+    @Binding var focusDetail: Bool
     var onJumpToQuestion: (String) -> Void
     var onSelectInterview: ((String) -> Void)? = nil
     var onCreateNextRound: ((PersonalInterview) -> Void)? = nil
@@ -147,7 +165,7 @@ struct PersonalInterviewDetailColumn: View {
     @State private var jdID = ""
     @State private var previousInterviewID = ""
     @State private var notes = ""
-    @State private var collapsedItems = Set<String>()
+    @State private var expandedLinked = Set<String>()
     @State private var confirmingDelete = false
     @State private var linkingItemIndex: Int?
     @State private var promotingItemIndex: Int?
@@ -158,6 +176,8 @@ struct PersonalInterviewDetailColumn: View {
     @State private var generatingNoteAI = false
     @State private var noteAINotice: String?
     @State private var noteAIError: String?
+    @State private var headerNotice: String?
+    @State private var showRawText = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -175,11 +195,15 @@ struct PersonalInterviewDetailColumn: View {
             }
             Group {
             if let interview {
+                let items = activeItems(for: interview)
+                let series = PersonalInterview.chain(containing: interview.id, in: store.personalInterviews)
+                let projNames = Dictionary(store.projects.map { ($0.text("id"), $0.text("name")) }, uniquingKeysWith: { first, _ in first })
+                let expNames = Dictionary(store.experiences.map { ($0.text("id"), $0.text("name")) }, uniquingKeysWith: { first, _ in first })
                 Group {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        header(interview)
-                        let series = PersonalInterview.chain(containing: interview.id, in: store.personalInterviews)
+                    LazyVStack(alignment: .leading, spacing: 16) {
+                        header(interview, series: series)
+                            .textSelection(.enabled)
                         if series.count > 1 {
                             roundChainCard(current: interview, chain: series)
                         }
@@ -190,26 +214,34 @@ struct PersonalInterviewDetailColumn: View {
                             editorCard(interview)
                         } else if !interview.notes.isEmpty {
                             notesCard(interview.notes)
+                                .textSelection(.enabled)
                         }
                         Divider().overlay(DQStyle.line)
-                        questionsSection(interview)
+                        questionsHeader(interview)
+                        ForEach(Array(items.enumerated()), id: \.offset) { idx, entry in
+                            personalItemCard(interview: interview, idx: idx, entry: entry, projNames: projNames, expNames: expNames)
+                                .textSelection(.enabled)
+                        }
                         if !interview.rawText.isEmpty {
                             Divider().overlay(DQStyle.line)
-                            DisclosureGroup("查看原始面经原文") {
-                                Text(interview.rawText)
-                                    .font(.system(size: 12.5))
-                                    .lineSpacing(5)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(12)
-                                    .background(DQStyle.soft.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
-                                    .padding(.top, 6)
+                            DisclosureGroup("查看原始面经原文", isExpanded: $showRawText) {
+                                if showRawText {
+                                    Text(interview.rawText)
+                                        .font(.system(size: 12.5))
+                                        .lineSpacing(5)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(12)
+                                        .background(DQStyle.canvas.opacity(0.8), in: RoundedRectangle(cornerRadius: 8))
+                                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(DQStyle.line.opacity(0.7)))
+                                        .padding(.top, 6)
+                                        .textSelection(.enabled)
+                                }
                             }
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(DQStyle.secondary)
                         }
                     }
                     .padding(24)
-                    .textSelection(.enabled)
                 }
                 .id(interview.id)
                 }
@@ -217,7 +249,8 @@ struct PersonalInterviewDetailColumn: View {
                     editing = false
                     editingItems = false
                     draftItems = []
-                    collapsedItems = []
+                    expandedLinked = []
+                    showRawText = false
                     linkingItemIndex = nil
                     promotingItemIndex = nil
                     editingNoteIndex = nil
@@ -225,6 +258,7 @@ struct PersonalInterviewDetailColumn: View {
                     generatingNoteAI = false
                     noteAINotice = nil
                     noteAIError = nil
+                    headerNotice = nil
                 }
                 .sheet(isPresented: Binding(
                     get: { linkingItemIndex != nil },
@@ -361,7 +395,7 @@ struct PersonalInterviewDetailColumn: View {
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(DQStyle.warning.opacity(0.4)))
     }
 
-    private func header(_ item: PersonalInterview) -> some View {
+    private func header(_ item: PersonalInterview, series: [PersonalInterview]) -> some View {
         let nonAlgIDs = Set(item.items.flatMap(\.linkedQuestionIDs).compactMap { qid -> String? in
             guard let q = questionsByID[qid], !q.isAlgorithm else { return nil }
             return q.id
@@ -369,161 +403,212 @@ struct PersonalInterviewDetailColumn: View {
         let allInMem = !nonAlgIDs.isEmpty && nonAlgIDs.isSubset(of: store.memorizationBankIDs)
 
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(item.displayTitle).font(.system(size: 20, weight: .semibold)).lineLimit(2)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            if !item.company.isEmpty { metaChip(item.company) }
-                            if !item.role.isEmpty { metaChip(item.role) }
-                            if !item.round.isEmpty { metaChip(item.round) }
-                            if !item.date.isEmpty { metaChip(item.date) }
-                            if !item.result.isEmpty { metaChip(item.result, accent: true) }
-                            if !store.jobDescriptions.isEmpty {
-                                let linkedJD = store.jobDescriptions.first { $0.id == item.jdID }
-                                Menu {
-                                    Button {
-                                        store.perform { try store.updatePersonalInterviewJD(item, jdID: "") }
-                                    } label: {
-                                        if linkedJD == nil {
-                                            Label("不关联岗位 JD", systemImage: "checkmark")
-                                        } else {
-                                            Text("不关联岗位 JD")
-                                        }
-                                    }
-                                    Divider()
-                                    ForEach(store.jobDescriptions) { jd in
-                                        Button {
-                                            store.perform { try store.updatePersonalInterviewJD(item, jdID: jd.id) }
-                                        } label: {
-                                            if linkedJD?.id == jd.id {
-                                                Label(jd.displayTitle, systemImage: "checkmark")
-                                            } else {
-                                                Text(jd.displayTitle)
-                                            }
-                                        }
-                                    }
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "briefcase").font(.system(size: 10))
-                                        Text(linkedJD.map { "JD · \($0.displayTitle)" } ?? "关联 JD")
-                                            .lineLimit(1)
-                                        Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .semibold))
-                                    }
-                                    .font(.system(size: 11, weight: .medium))
-                                    .fixedSize()
-                                    .foregroundStyle(linkedJD != nil ? DQStyle.accent : DQStyle.secondary)
-                                    .padding(.horizontal, 8).padding(.vertical, 3)
-                                    .background(linkedJD != nil ? DQStyle.soft : DQStyle.track, in: Capsule())
-                                }
-                                .menuStyle(.borderlessButton)
-                                .menuIndicator(.hidden)
-                                .fixedSize()
-                                .disabled(store.busy || store.syncing)
-                                .help(linkedJD.map { "已关联岗位 JD：\($0.displayTitle)（点击切换或取消）" } ?? "关联已有的岗位 JD")
-                            }
-                            let prevCandidates = PersonalInterview.eligiblePreviousCandidates(for: item, in: store.personalInterviews)
-                            if !prevCandidates.isEmpty {
-                                let linkedPrev = store.personalInterviews.first { $0.id == item.previousInterviewID }
-                                Menu {
-                                    Button {
-                                        store.perform { try store.updatePersonalInterviewLink(item, previousInterviewID: "") }
-                                    } label: {
-                                        if linkedPrev == nil {
-                                            Label("不串联上一轮", systemImage: "checkmark")
-                                        } else {
-                                            Text("不串联上一轮")
-                                        }
-                                    }
-                                    Divider()
-                                    ForEach(prevCandidates) { cand in
-                                        let label = cand.date.isEmpty ? cand.displayTitle : "\(cand.displayTitle) (\(cand.date))"
-                                        Button {
-                                            store.perform { try store.updatePersonalInterviewLink(item, previousInterviewID: cand.id) }
-                                        } label: {
-                                            if linkedPrev?.id == cand.id {
-                                                Label(label, systemImage: "checkmark")
-                                            } else {
-                                                Text(label)
-                                            }
-                                        }
-                                    }
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "link").font(.system(size: 10))
-                                        Text(linkedPrev.map { "上一轮 · \($0.round.isEmpty ? $0.displayTitle : $0.round)" } ?? "串联上一轮")
-                                            .lineLimit(1)
-                                        Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .semibold))
-                                    }
-                                    .font(.system(size: 11, weight: .medium))
-                                    .fixedSize()
-                                    .foregroundStyle(linkedPrev != nil ? DQStyle.accent : DQStyle.secondary)
-                                    .padding(.horizontal, 8).padding(.vertical, 3)
-                                    .background(linkedPrev != nil ? DQStyle.soft : DQStyle.track, in: Capsule())
-                                }
-                                .menuStyle(.borderlessButton)
-                                .menuIndicator(.hidden)
-                                .fixedSize()
-                                .disabled(store.busy || store.syncing)
-                                .help(linkedPrev.map { "已串联上一轮：\($0.displayTitle)（点击切换或取消）" } ?? "关联上一轮面试，串联 1→2→3 面流程")
-                            }
-                            if let onCreateNextRound,
-                               PersonalInterview.chain(containing: item.id, in: store.personalInterviews).count <= 1 {
-                                Button {
-                                    onCreateNextRound(item)
-                                } label: {
-                                    HStack(spacing: 3) {
-                                        Image(systemName: "plus").font(.system(size: 9.5, weight: .semibold))
-                                        Text("续录下一轮")
-                                    }
-                                    .font(.system(size: 11, weight: .medium))
-                                    .fixedSize()
-                                    .foregroundStyle(DQStyle.accent)
-                                    .padding(.horizontal, 8).padding(.vertical, 3)
-                                    .background(DQStyle.soft.opacity(0.75), in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .help("以本场为上一轮导入下一轮个人面经")
-                            }
-                            Text("共 \(item.items.count) 题")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(DQStyle.secondary)
-                                .lineLimit(1)
-                                .fixedSize()
-                                .padding(.leading, 2)
+            HStack(alignment: .center, spacing: 8) {
+                Text(item.displayTitle)
+                    .font(.system(size: 20, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button {
+                    focusDetail.toggle()
+                } label: {
+                    Image(systemName: focusDetail ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                }
+                .buttonStyle(DQIconButtonStyle())
+                .help(focusDetail ? "还原三栏视图" : "宽屏专注查看")
+                Menu {
+                    if !nonAlgIDs.isEmpty {
+                        Button {
+                            store.perform { try store.setMemorizationBank(nonAlgIDs, included: !allInMem) }
+                        } label: {
+                            Label(allInMem ? "整场移出背诵库" : "整场加入背诵库", systemImage: allInMem ? "bookmark.slash" : "bookmark")
                         }
                     }
+                    Button {
+                        if editingItems {
+                            editingItems = false
+                            draftItems = []
+                        } else {
+                            draftItems = item.items
+                            editingItems = true
+                        }
+                    } label: {
+                        Label(editingItems ? "退出标记项目与关联" : "标记项目与关联", systemImage: "tag")
+                    }
+                    Button {
+                        if editing {
+                            editing = false
+                        } else {
+                            company = item.company
+                            role = item.role
+                            round = item.round
+                            date = item.date
+                            result = item.result.isEmpty ? "待结果" : item.result
+                            jdID = store.jobDescriptions.contains(where: { $0.id == item.jdID }) ? item.jdID : ""
+                            previousInterviewID = store.personalInterviews.contains(where: { $0.id == item.previousInterviewID }) ? item.previousInterviewID : ""
+                            notes = item.notes
+                            editing = true
+                        }
+                    } label: {
+                        Label(editing ? "取消编辑场次" : "编辑场次与复盘", systemImage: "pencil")
+                    }
+                    Button {
+                        if let prompt = store.externalPersonalBatchAnswerPrompt(for: item) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(prompt, forType: .string)
+                            headerNotice = "已复制整场口述回答指令，粘贴给外部 Agent 即可批量重写并覆盖入库。"
+                        }
+                    } label: {
+                        Label("复制 Agent 写整场口述回答指令", systemImage: "sparkles")
+                    }
+                    if let onCreateNextRound, series.count <= 1 {
+                        Button {
+                            onCreateNextRound(item)
+                        } label: {
+                            Label("续录下一轮", systemImage: "plus.circle")
+                        }
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        confirmingDelete = true
+                    } label: {
+                        Label("删除本场个人面经", systemImage: "trash")
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("操作")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundStyle(DQStyle.ink)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(DQStyle.line, lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: 7))
                 }
-                Spacer()
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(store.busy || store.syncing)
+                .help("更多操作：整场背诵库、标记项目与关联、编辑复盘、外部 Agent 写口述回答、删除")
+            }
+
+            DQFlowLayout(spacing: 6, lineSpacing: 6) {
+                if !item.company.isEmpty { metaChip(item.company) }
+                if !item.role.isEmpty { metaChip(item.role) }
+                if !item.round.isEmpty { metaChip(item.round) }
+                if !item.date.isEmpty { metaChip(item.date) }
+                if !item.result.isEmpty { resultStatusChip(item.result) }
+                metaChip("共 \(item.items.count) 题")
                 if !nonAlgIDs.isEmpty {
-                    Button(allInMem ? "整场已在背诵库" : "整场加入背诵库") {
-                        store.perform { try store.setMemorizationBank(nonAlgIDs, included: !allInMem) }
-                    }
-                    .buttonStyle(DQButtonStyle(prominent: !allInMem))
-                    .disabled(store.busy || store.syncing)
+                    metaChip(allInMem ? "已全在背诵库（\(nonAlgIDs.count) 题）" : "关联 \(nonAlgIDs.count) 道题库卡", accent: allInMem)
                 }
-                Button(editing ? "取消编辑" : "编辑复盘") {
-                    if editing {
-                        editing = false
-                    } else {
-                        company = item.company
-                        role = item.role
-                        round = item.round
-                        date = item.date
-                        result = item.result.isEmpty ? "待结果" : item.result
-                        jdID = store.jobDescriptions.contains(where: { $0.id == item.jdID }) ? item.jdID : ""
-                        previousInterviewID = store.personalInterviews.contains(where: { $0.id == item.previousInterviewID }) ? item.previousInterviewID : ""
-                        notes = item.notes
-                        editing = true
+                if !store.jobDescriptions.isEmpty {
+                    let linkedJD = store.jobDescriptions.first { $0.id == item.jdID }
+                    Menu {
+                        Button {
+                            store.perform { try store.updatePersonalInterviewJD(item, jdID: "") }
+                        } label: {
+                            if linkedJD == nil { Label("不关联岗位 JD", systemImage: "checkmark") }
+                            else { Text("不关联岗位 JD") }
+                        }
+                        Divider()
+                        ForEach(store.jobDescriptions) { jd in
+                            Button {
+                                store.perform { try store.updatePersonalInterviewJD(item, jdID: jd.id) }
+                            } label: {
+                                if linkedJD?.id == jd.id { Label(jd.displayTitle, systemImage: "checkmark") }
+                                else { Text(jd.displayTitle) }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "briefcase").font(.system(size: 10))
+                            Text(linkedJD.map { "JD · \($0.displayTitle)" } ?? "关联 JD")
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .semibold))
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .fixedSize()
+                        .foregroundStyle(linkedJD != nil ? DQStyle.accent : DQStyle.secondary)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(linkedJD != nil ? DQStyle.soft : DQStyle.track, in: Capsule())
                     }
-                }
-                .buttonStyle(DQButtonStyle())
-                Button { confirmingDelete = true } label: { Image(systemName: "trash") }
-                    .buttonStyle(DQIconButtonStyle())
-                    .help("删除本场个人面经")
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
                     .disabled(store.busy || store.syncing)
+                    .help(linkedJD.map { "已关联岗位 JD：\($0.displayTitle)（点击切换或取消）" } ?? "关联已有的岗位 JD")
+                }
+                let prevCandidates = PersonalInterview.eligiblePreviousCandidates(for: item, in: store.personalInterviews)
+                if !prevCandidates.isEmpty {
+                    let linkedPrev = store.personalInterviews.first { $0.id == item.previousInterviewID }
+                    Menu {
+                        Button {
+                            store.perform { try store.updatePersonalInterviewLink(item, previousInterviewID: "") }
+                        } label: {
+                            if linkedPrev == nil { Label("不串联上一轮", systemImage: "checkmark") }
+                            else { Text("不串联上一轮") }
+                        }
+                        Divider()
+                        ForEach(prevCandidates) { cand in
+                            let label = cand.date.isEmpty ? cand.displayTitle : "\(cand.displayTitle) (\(cand.date))"
+                            Button {
+                                store.perform { try store.updatePersonalInterviewLink(item, previousInterviewID: cand.id) }
+                            } label: {
+                                if linkedPrev?.id == cand.id { Label(label, systemImage: "checkmark") }
+                                else { Text(label) }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "link").font(.system(size: 10))
+                            Text(linkedPrev.map { "上一轮 · \($0.round.isEmpty ? $0.displayTitle : $0.round)" } ?? "串联上一轮")
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .semibold))
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .fixedSize()
+                        .foregroundStyle(linkedPrev != nil ? DQStyle.accent : DQStyle.secondary)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(linkedPrev != nil ? DQStyle.soft : DQStyle.track, in: Capsule())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(store.busy || store.syncing)
+                    .help(linkedPrev.map { "已串联上一轮：\($0.displayTitle)（点击切换或取消）" } ?? "关联上一轮面试，串联 1→2→3 面流程")
+                }
+            }
+
+            if let headerNotice {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(DQStyle.accent)
+                    Text(headerNotice).font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
+                    Spacer()
+                    Button { self.headerNotice = nil } label: {
+                        Image(systemName: "xmark").font(.system(size: 9.5)).foregroundStyle(DQStyle.secondary)
+                    }.buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(DQStyle.surface.opacity(0.8), in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(DQStyle.line.opacity(0.8)))
             }
         }
+    }
+
+    private func resultStatusChip(_ value: String) -> some View {
+        let color: Color = switch value {
+        case "通过": Color(nsColor: .systemGreen)
+        case "未通过": Color(nsColor: .systemRed)
+        default: Color(nsColor: .systemOrange)
+        }
+        return Text(value)
+            .font(.system(size: 11, weight: .medium))
+            .lineLimit(1).fixedSize()
+            .foregroundStyle(color)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(color.opacity(0.14), in: Capsule())
     }
 
     private func editorCard(_ item: PersonalInterview) -> some View {
@@ -673,54 +758,41 @@ struct PersonalInterviewDetailColumn: View {
 
     private func notesCard(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("整体复盘笔记").font(.system(size: 12, weight: .semibold)).foregroundStyle(DQStyle.accent)
+            Text("整体复盘笔记").font(.system(size: 12, weight: .semibold)).foregroundStyle(DQStyle.secondary)
             Text(InterviewDocuments.styledAnswer(text))
                 .font(.system(size: 13.5)).lineSpacing(5)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(14)
-        .background(DQStyle.soft.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DQStyle.accent.opacity(0.18)))
+        .background(DQStyle.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DQStyle.line.opacity(0.8)))
     }
 
-    private func questionsSection(_ item: PersonalInterview) -> some View {
-        let items = activeItems(for: item)
-        let projNames = Dictionary(uniqueKeysWithValues: store.projects.map { ($0.text("id"), $0.text("name")) })
-        let expNames = Dictionary(uniqueKeysWithValues: store.experiences.map { ($0.text("id"), $0.text("name")) })
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Text("本场题目复盘").font(.system(size: 13, weight: .semibold)).foregroundStyle(DQStyle.secondary)
-                Spacer()
-                if editingItems {
-                    Button("按已标项目重新匹配") {
-                        draftItems = PersonalInterviewExtractor.rematchLocally(items: draftItems, questions: store.questions)
-                    }
-                    .buttonStyle(DQButtonStyle())
-                    Button("取消") {
+    private func questionsHeader(_ item: PersonalInterview) -> some View {
+        HStack(spacing: 8) {
+            Text("本场题目（\(activeItems(for: item).count)）")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DQStyle.secondary)
+            Spacer()
+            if editingItems {
+                Button("按已标项目重新匹配") {
+                    draftItems = PersonalInterviewExtractor.rematchLocally(items: draftItems, questions: store.questions)
+                }
+                .buttonStyle(DQButtonStyle())
+                Button("取消") {
+                    editingItems = false
+                    draftItems = []
+                }
+                .buttonStyle(DQButtonStyle())
+                Button("保存标记与关联") {
+                    store.perform {
+                        try store.updatePersonalInterviewItems(item, items: draftItems, projectReviewStatus: "confirmed")
                         editingItems = false
                         draftItems = []
                     }
-                    .buttonStyle(DQButtonStyle())
-                    Button("保存标记与关联") {
-                        store.perform {
-                            try store.updatePersonalInterviewItems(item, items: draftItems, projectReviewStatus: "confirmed")
-                            editingItems = false
-                            draftItems = []
-                        }
-                    }
-                    .buttonStyle(DQButtonStyle(prominent: true))
-                    .disabled(store.busy || store.syncing)
-                } else {
-                    Button("标记项目与关联") {
-                        draftItems = item.items
-                        editingItems = true
-                    }
-                    .buttonStyle(DQButtonStyle())
-                    .disabled(store.busy || store.syncing)
                 }
-            }
-            ForEach(Array(items.enumerated()), id: \.offset) { idx, entry in
-                personalItemCard(interview: item, idx: idx, entry: entry, projNames: projNames, expNames: expNames)
+                .buttonStyle(DQButtonStyle(prominent: true))
+                .disabled(store.busy || store.syncing)
             }
         }
     }
@@ -733,20 +805,26 @@ struct PersonalInterviewDetailColumn: View {
         expNames: [String: String]
     ) -> some View {
         let linkedQuestions = entry.linkedQuestionIDs.compactMap { questionsByID[$0] }
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let expandedInCard = linkedQuestions.filter { expandedLinked.contains("\(idx):\($0.id)") }
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 6) {
                 Text(String(format: "%02d", idx + 1))
                     .font(.system(size: 11, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(DQStyle.accent)
-                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(DQStyle.soft, in: Capsule())
-                Text(entry.rawQuestion.isEmpty ? (linkedQuestions.first?.title ?? "未命名问题") : entry.rawQuestion)
-                    .font(.system(size: 15, weight: .semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !editingItems && (!entry.projectIDs.isEmpty || !entry.experienceIDs.isEmpty) {
+                    ForEach(entry.projectIDs, id: \.self) { pid in
+                        metaChip("项目 · \(projNames[pid] ?? pid)")
+                    }
+                    ForEach(entry.experienceIDs, id: \.self) { eid in
+                        metaChip("经历 · \(expNames[eid] ?? eid)")
+                    }
+                }
+                Spacer(minLength: 4)
                 Menu {
-                    Button(editingNoteIndex == idx ? "收起编辑" : (entry.note.isEmpty ? "写回答" : "编辑回答")) {
+                    Button {
                         if editingNoteIndex == idx {
                             editingNoteIndex = nil
                             noteAINotice = nil
@@ -757,27 +835,68 @@ struct PersonalInterviewDetailColumn: View {
                             noteAINotice = nil
                             noteAIError = nil
                         }
+                    } label: {
+                        Label(editingNoteIndex == idx ? "收起编辑" : (entry.note.isEmpty ? "写口述回答" : "编辑口述回答"), systemImage: "pencil")
                     }
                     .disabled(generatingNoteAI)
-                    Button("转为题库题") {
-                        promotingItemIndex = idx
+                    Button {
+                        editingNoteIndex = idx
+                        noteDraft = entry.note
+                        generatePersonalNoteWithAI(interview: interview, entry: entry, existingDraft: entry.note)
+                    } label: {
+                        Label("AI 帮写口述回答", systemImage: "sparkles")
                     }
-                    Button(linkedQuestions.isEmpty ? "关联题库题" : "修改关联") {
+                    .disabled(generatingNoteAI || entry.rawQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button {
+                        let prompt = InterviewQuestionAnswerGenerator.externalPersonalAnswerPrompt(
+                            rawQuestion: entry.rawQuestion,
+                            company: interview.company,
+                            role: interview.role,
+                            round: interview.round,
+                            libraryRoot: store.root,
+                            projectNames: entry.projectIDs.map { projNames[$0] ?? $0 },
+                            experienceNames: entry.experienceIDs.map { expNames[$0] ?? $0 },
+                            linkedQuestionSummaries: linkedQuestions.map { "\($0.displayID)（\($0.title)）" },
+                            existingDraft: entry.note
+                        )
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(prompt, forType: .string)
+                        headerNotice = "已复制第 \(idx + 1) 题外部 Agent 口述回答提示词。"
+                    } label: {
+                        Label("复制给外部 Agent 写本题", systemImage: "doc.on.doc")
+                    }
+                    Divider()
+                    Button {
                         linkingItemIndex = idx
+                    } label: {
+                        Label(linkedQuestions.isEmpty ? "关联题库题" : "修改关联题库", systemImage: "link")
+                    }
+                    Button {
+                        promotingItemIndex = idx
+                    } label: {
+                        Label("转为题库题", systemImage: "plus.square")
                     }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(DQStyle.secondary)
-                        .frame(width: 26, height: 24)
-                        .contentShape(Rectangle())
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DQStyle.ink.opacity(0.85))
+                        .frame(width: 28, height: 24)
+                        .background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line, lineWidth: 1))
+                        .contentShape(RoundedRectangle(cornerRadius: 6))
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .disabled(store.busy || store.syncing)
-                .help("更多操作")
+                .help("本题操作：编辑回答、AI/外部 Agent 写回答、关联题库、转为题库题")
             }
+
+            Text(entry.rawQuestion.isEmpty ? (linkedQuestions.first?.title ?? "未命名问题") : entry.rawQuestion)
+                .font(.system(size: 16.5, weight: .semibold))
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             if editingItems {
                 personalItemEntityPicker(
@@ -790,97 +909,123 @@ struct PersonalInterviewDetailColumn: View {
                         set: { if idx < draftItems.count { draftItems[idx].experienceIDs = $0 } }
                     )
                 )
-            } else if !entry.projectIDs.isEmpty || !entry.experienceIDs.isEmpty {
-                DQFlowLayout(spacing: 6, lineSpacing: 6) {
-                    ForEach(entry.projectIDs, id: \.self) { pid in
-                        metaChip("项目 · \(projNames[pid] ?? pid)", accent: true)
-                    }
-                    ForEach(entry.experienceIDs, id: \.self) { eid in
-                        metaChip("经历 · \(expNames[eid] ?? eid)", accent: true)
-                    }
-                }
             }
 
             if editingNoteIndex == idx {
-                personalNoteEditorCard(interview: interview, idx: idx, entry: entry)
+                Divider().overlay(DQStyle.line.opacity(0.7))
+                personalNoteEditorCard(interview: interview, idx: idx, entry: entry, projNames: projNames, expNames: expNames, linkedQuestions: linkedQuestions)
             } else if !entry.note.isEmpty {
-                let noteKey = "note:\(idx)"
-                let noteExpanded = !collapsedItems.contains(noteKey)
-                VStack(alignment: .leading, spacing: 6) {
-                    DisclosureGroup(noteExpanded ? "收起个人回答 / 复盘笔记" : "展开个人回答 / 复盘笔记", isExpanded: Binding(
-                        get: { noteExpanded },
-                        set: { open in
-                            if open { collapsedItems.remove(noteKey) } else { collapsedItems.insert(noteKey) }
-                        }
-                    )) {
-                        InterviewMarkdownView(text: entry.note, fontSize: 13.5)
-                            .padding(.top, 6)
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(DQStyle.accent)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(DQStyle.soft.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(DQStyle.accent.opacity(0.2)))
+                Divider().overlay(DQStyle.line.opacity(0.7))
+                InterviewMarkdownView(text: entry.note, fontSize: 14)
             }
 
-            ForEach(linkedQuestions, id: \.id) { q in
-                let expandKey = "\(idx):\(q.id)"
-                let isExpanded = !collapsedItems.contains(expandKey)
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Text("\(q.displayID) · \(q.section) · \(q.topic)")
-                            .font(.system(size: 11.5, weight: .medium)).foregroundStyle(DQStyle.accent)
-                        Text(q.title)
-                            .font(.system(size: 12.5, weight: .medium)).foregroundStyle(DQStyle.ink)
-                            .lineLimit(1)
-                        Spacer()
-                        if !q.isAlgorithm {
-                            let inMem = store.memorizationBankIDs.contains(q.id)
-                            Button(inMem ? "移出背诵" : "加入背诵") {
-                                store.perform { try store.setMemorizationBank([q.id], included: !inMem) }
+            if !linkedQuestions.isEmpty {
+                if !entry.note.isEmpty || editingNoteIndex == idx {
+                    Divider().overlay(DQStyle.line.opacity(0.55))
+                }
+                DQFlowLayout(spacing: 6, lineSpacing: 6) {
+                    Text("关联题库")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(DQStyle.secondary)
+                        .padding(.vertical, 4)
+                    ForEach(linkedQuestions, id: \.id) { q in
+                        let expandKey = "\(idx):\(q.id)"
+                        let isExpanded = expandedLinked.contains(expandKey)
+                        let inMem = store.memorizationBankIDs.contains(q.id)
+                        Button {
+                            onJumpToQuestion(q.id)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(q.displayID)
+                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(DQStyle.accent)
+                                Text(q.title.count > 20 ? String(q.title.prefix(20)) + "…" : q.title)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(DQStyle.ink.opacity(0.88))
+                                    .lineLimit(1)
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(DQStyle.accent.opacity(0.8))
                             }
-                            .buttonStyle(DQButtonStyle())
-                            .disabled(store.busy || store.syncing)
+                            .padding(.horizontal, 9).padding(.vertical, 4)
+                            .background(DQStyle.soft.opacity(0.7), in: Capsule())
+                            .overlay(Capsule().stroke(DQStyle.accent.opacity(0.26), lineWidth: 0.9))
                         }
-                        Button("定位题库") { onJumpToQuestion(q.id) }
-                            .buttonStyle(DQButtonStyle())
-                    }
-                    DisclosureGroup(isExpanded ? "收起标准答案" : "展开标准答案", isExpanded: Binding(
-                        get: { isExpanded },
-                        set: { open in
-                            if open { collapsedItems.remove(expandKey) } else { collapsedItems.insert(expandKey) }
-                        }
-                    )) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            if q.isAlgorithm {
-                                InterviewAlgorithmNotesSection(question: q, store: nil)
-                            } else {
-                                InterviewMarkdownView(text: q.answer.isEmpty ? "答案待补充。" : q.answer, fontSize: 13.5)
-                                ForEach(Array(q.followups.enumerated()), id: \.offset) { n, f in
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text("追问 \(n + 1) · \(f.question)").font(.system(size: 12, weight: .semibold)).foregroundStyle(DQStyle.secondary)
-                                        InterviewMarkdownView(text: f.answer, fontSize: 13.5)
-                                    }.padding(.top, 4)
+                        .buttonStyle(.plain)
+                        .help("\(q.displayID) · \(q.section) · \(q.topic)\n\(q.title)\n点击在新标签页打开，右键可就地预览标准答案或加入背诵库")
+                        .contextMenu {
+                            Button("在新标签页打开") { onJumpToQuestion(q.id) }
+                            Button(isExpanded ? "收起就地预览" : "就地展开标准答案") {
+                                if isExpanded { expandedLinked.remove(expandKey) } else { expandedLinked.insert(expandKey) }
+                            }
+                            if !q.isAlgorithm {
+                                Divider()
+                                Button(inMem ? "移出背诵库" : "加入背诵库") {
+                                    store.perform { try store.setMemorizationBank([q.id], included: !inMem) }
                                 }
                             }
-                        }.padding(.top, 8)
+                        }
                     }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(DQStyle.secondary)
                 }
-                .padding(10)
-                .background(DQStyle.canvas.opacity(0.8), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(DQStyle.line.opacity(0.7)))
+
+                ForEach(expandedInCard, id: \.id) { q in
+                    let expandKey = "\(idx):\(q.id)"
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Text("\(q.displayID) · \(q.section) · \(q.topic)")
+                                .font(.system(size: 11, weight: .semibold)).foregroundStyle(DQStyle.accent)
+                            Text(q.title)
+                                .font(.system(size: 12.5, weight: .medium)).foregroundStyle(DQStyle.ink)
+                                .lineLimit(1)
+                            Spacer()
+                            Button("新标签页打开") { onJumpToQuestion(q.id) }
+                                .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(DQStyle.accent)
+                            Button { expandedLinked.remove(expandKey) } label: {
+                                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(DQStyle.secondary)
+                            }.buttonStyle(.plain)
+                        }
+                        if q.isAlgorithm {
+                            InterviewAlgorithmNotesSection(question: q, store: nil)
+                        } else {
+                            InterviewMarkdownView(text: q.answer.isEmpty ? "答案待补充。" : q.answer, fontSize: 13.5)
+                            ForEach(Array(q.followups.enumerated()), id: \.offset) { n, f in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Text("追问 \(n + 1) · \(f.question)")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(f.personalSeen > 0 ? DQStyle.accent : DQStyle.secondary)
+                                        if !f.frequencyLabel.isEmpty {
+                                            Text(f.frequencyLabel)
+                                                .font(.system(size: 10.5, weight: f.personalSeen > 0 ? .semibold : .medium))
+                                                .foregroundStyle(f.personalSeen > 0 ? DQStyle.accent : DQStyle.secondary)
+                                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                                .background(f.personalSeen > 0 ? DQStyle.soft : DQStyle.track, in: Capsule())
+                                        }
+                                    }
+                                    InterviewMarkdownView(text: f.answer, fontSize: 13.5)
+                                }.padding(.top, 4)
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .background(DQStyle.canvas.opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(DQStyle.line.opacity(0.75)))
+                }
             }
         }
-        .padding(14)
+        .padding(18)
         .background(DQStyle.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(DQStyle.line.opacity(0.7)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(DQStyle.line.opacity(0.75)))
     }
 
-    private func personalNoteEditorCard(interview: PersonalInterview, idx: Int, entry: PersonalInterviewItem) -> some View {
+    private func personalNoteEditorCard(
+        interview: PersonalInterview,
+        idx: Int,
+        entry: PersonalInterviewItem,
+        projNames: [String: String],
+        expNames: [String: String],
+        linkedQuestions: [InterviewQuestion]
+    ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("个人回答 / 复盘笔记")
@@ -895,7 +1040,7 @@ struct PersonalInterviewDetailColumn: View {
                         } else {
                             Image(systemName: "sparkles").font(.system(size: 11))
                         }
-                        Text(generatingNoteAI ? "正在生成…" : "AI 帮写参考回答")
+                        Text(generatingNoteAI ? "正在生成…" : "AI 帮写口述回答")
                             .font(.system(size: 11.5, weight: .medium))
                     }
                 }
@@ -907,11 +1052,15 @@ struct PersonalInterviewDetailColumn: View {
                         company: interview.company,
                         role: interview.role,
                         round: interview.round,
-                        libraryRoot: store.root
+                        libraryRoot: store.root,
+                        projectNames: entry.projectIDs.map { projNames[$0] ?? $0 },
+                        experienceNames: entry.experienceIDs.map { expNames[$0] ?? $0 },
+                        linkedQuestionSummaries: linkedQuestions.map { "\($0.displayID)（\($0.title)）" },
+                        existingDraft: noteDraft
                     )
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(prompt, forType: .string)
-                    noteAINotice = "已复制写回答提示词，可直接粘贴给外部 Agent。"
+                    noteAINotice = "已复制写回答提示词（含涉及项目与关联题号），可直接粘贴给外部 Agent。"
                     noteAIError = nil
                 } label: {
                     Image(systemName: "doc.on.doc").font(.system(size: 11))
@@ -975,10 +1124,10 @@ struct PersonalInterviewDetailColumn: View {
         }
         .padding(12)
         .background(DQStyle.canvas.opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(DQStyle.accent.opacity(0.35)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(DQStyle.line))
     }
 
-    private func generatePersonalNoteWithAI(interview: PersonalInterview, entry: PersonalInterviewItem) {
+    private func generatePersonalNoteWithAI(interview: PersonalInterview, entry: PersonalInterviewItem, existingDraft: String? = nil) {
         noteAINotice = nil
         noteAIError = nil
         let client: InterviewAIClient
@@ -997,7 +1146,8 @@ struct PersonalInterviewDetailColumn: View {
         let experiences = store.experiences
         let experienceDocs = store.experienceDocs.documents
         let resumes = store.resumes
-        let existing = noteDraft
+        let questions = store.questions
+        let existing = existingDraft ?? noteDraft
         Task {
             do {
                 let generated = try await InterviewQuestionAnswerGenerator.generatePersonalAnswer(
@@ -1008,6 +1158,8 @@ struct PersonalInterviewDetailColumn: View {
                     round: interview.round,
                     projectIDs: entry.projectIDs,
                     experienceIDs: entry.experienceIDs,
+                    linkedQuestionIDs: entry.linkedQuestionIDs,
+                    questions: questions,
                     settings: settings,
                     apiKey: apiKey,
                     libraryRoot: root,
@@ -1019,7 +1171,7 @@ struct PersonalInterviewDetailColumn: View {
                 )
                 await MainActor.run {
                     noteDraft = generated
-                    noteAINotice = "已结合你的简历与项目背景生成初稿，可修改后保存。"
+                    noteAINotice = "已结合问题、涉及项目与相关八股生成口述初稿，可修改后保存。"
                     generatingNoteAI = false
                 }
             } catch {

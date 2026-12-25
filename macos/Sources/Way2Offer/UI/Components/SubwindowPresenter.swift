@@ -1,5 +1,3 @@
-import AppKit
-import Combine
 import SwiftUI
 
 struct SubwindowConfiguration {
@@ -20,117 +18,18 @@ extension EnvironmentValues {
     }
 }
 
-/// One nonmodal native window for the current editor or records page.
-/// The controller lives with the workspace and releases its content on close.
-struct SubwindowPresenter: NSViewRepresentable {
+/// Presents workspace dialogs as native borderless sheets attached to the main window.
+struct SubwindowPresenter: ViewModifier {
     @ObservedObject var store: QuotaStore
-    var levelCoordinator: SecondaryWindowLevelCoordinator = .shared
 
-    func makeCoordinator() -> Coordinator { Coordinator(store: store, levelCoordinator: levelCoordinator) }
-    func makeNSView(context: Context) -> NSView { NSView(frame: .zero) }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        // Avoid publishing a dismissal inside SwiftUI's view update pass.
-        let coordinator = context.coordinator
-        DispatchQueue.main.async { [weak coordinator] in coordinator?.presentSelection() }
-    }
-
-    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
-        coordinator.invalidate()
-    }
-
-    @MainActor
-    final class Coordinator: NSObject, NSWindowDelegate {
-        private let store: QuotaStore
-        private let levelCoordinator: SecondaryWindowLevelCoordinator
-        private var window: NSWindow?
-        private var selectionID: String?
-        private var isActive = true
-        private var selectionSubscription: AnyCancellable?
-
-        var currentWindow: NSWindow? { window }
-
-        init(store: QuotaStore, levelCoordinator: SecondaryWindowLevelCoordinator = .shared) {
-            self.store = store
-            self.levelCoordinator = levelCoordinator
-            super.init()
-            selectionSubscription = store.$sheet.sink { [weak self] _ in
-                DispatchQueue.main.async { [weak self] in self?.presentSelection(activate: true) }
-            }
-        }
-
-        func presentSelection(activate: Bool = false) {
-            guard isActive else { return }
-            guard let selection = store.sheet else { close(); return }
-            if selectionID == selection.id, let window {
-                window.title = selection.windowTitle(language: store.language)
-                levelCoordinator.register(window)
-                if activate {
-                    if window.isMiniaturized { window.deminiaturize(nil) }
-                    NSApp?.activate()
-                    window.makeKeyAndOrderFront(nil)
-                    if let topSheet = SecondaryWindowLevelCoordinator.topmostAttachedSheet(of: window) {
-                        topSheet.makeKeyAndOrderFront(nil)
-                    }
-                }
-                return
-            }
-
-            // Clear the delegate before replacement, so the old window's
-            // close event cannot dismiss the newly selected editor.
-            close(clearSelection: false)
-            let configuration = selection.windowConfiguration
-            let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: configuration.idealWidth, height: configuration.idealHeight),
-                styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentMinSize = NSSize(width: configuration.minWidth, height: configuration.minHeight)
-            window.title = selection.windowTitle(language: store.language)
-            window.titlebarAppearsTransparent = true
-            window.isMovableByWindowBackground = true
-            window.tabbingMode = .disallowed
-            window.delegate = self
-            let hostingView = NSHostingView(rootView:
-                SubwindowContent(selection: selection)
-                    .background(WindowTitlebarDoubleClick().frame(width: 0, height: 0))
-                    .environmentObject(store)
-                    .environment(\.dismissSubwindow, { [weak self] in self?.close() }))
-            // The native window owns sizing; form intrinsic heights must not
-            // override its minimum size when fields or validation change.
-            hostingView.sizingOptions = []
-            window.contentView = hostingView
-            self.window = window
-            selectionID = selection.id
-            levelCoordinator.register(window)
-            window.center()
-            NSApp?.activate()
-            window.makeKeyAndOrderFront(nil)
-        }
-
-        func close(clearSelection: Bool = true) {
-            if let window {
-                levelCoordinator.unregister(window)
-                window.delegate = nil
-                window.close()
-            }
-            window = nil
-            selectionID = nil
-            if clearSelection, store.sheet != nil { store.sheet = nil }
-        }
-
-        func windowWillClose(_ notification: Notification) {
-            guard let closed = notification.object as? NSWindow, closed === window else { return }
-            levelCoordinator.unregister(closed)
-            window = nil
-            selectionID = nil
-            store.sheet = nil
-        }
-
-        func invalidate() {
-            isActive = false
-            selectionSubscription = nil
-            close()
+    func body(content: Content) -> some View {
+        content.sheet(item: $store.sheet) { selection in
+            let config = selection.windowConfiguration
+            SubwindowContent(selection: selection)
+                .id(selection.id)
+                .environmentObject(store)
+                .environment(\.dismissSubwindow, { store.sheet = nil })
+                .frame(width: config.idealWidth, height: config.idealHeight)
         }
     }
 }

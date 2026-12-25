@@ -97,6 +97,7 @@ enum InterviewResumes {
 struct InterviewResumeListColumn: View {
     @ObservedObject var store: InterviewStore
     @Binding var selectedID: String?
+    var onOpenInNewTab: ((String) -> Void)? = nil
     var onCollapse: (() -> Void)? = nil
     @State private var picker = false
     @State private var dropTargeted = false
@@ -159,11 +160,6 @@ struct InterviewResumeListColumn: View {
                         .padding(.vertical, 6)
                         .contentShape(Rectangle())
                         .tag(resume.id)
-                        .contextMenu {
-                            Button("重命名…") { renameText = resume.title; renaming = resume }
-                            Divider()
-                            Button("删除简历…", role: .destructive) { deleting = resume }
-                        }
                     }
                     .onMove { source, dest in
                         guard orderedIDs.count > 1 else { return }
@@ -171,6 +167,21 @@ struct InterviewResumeListColumn: View {
                         ids.move(fromOffsets: source, toOffset: dest)
                         guard ids != orderedIDs else { return }
                         store.perform { try store.reorderResumes(ids) }
+                    }
+                }
+                .contextMenu(forSelectionType: String.self) { ids in
+                    if let id = ids.first, let resume = store.resumes.first(where: { $0.id == id }) {
+                        if let onOpenInNewTab {
+                            Button("在新标签页打开") { onOpenInNewTab(resume.id) }
+                            Divider()
+                        }
+                        Button("重命名…") { renameText = resume.title; renaming = resume }
+                        Divider()
+                        Button("删除简历…", role: .destructive) { deleting = resume }
+                    }
+                } primaryAction: { ids in
+                    if let id = ids.first {
+                        onOpenInNewTab?(id)
                     }
                 }
                 .listStyle(.plain)

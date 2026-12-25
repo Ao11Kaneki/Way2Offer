@@ -15,7 +15,7 @@ import {
   personalInterviewTitle,
   personalItemLinkedIds,
   questionDisplayID,
-  questionFollowups,
+  questionRawFollowups,
   type BankQuestion,
   type DuplicateMatch,
   type PersonalInterviewItem,
@@ -110,12 +110,19 @@ function QuestionEditorModal({
   const [leetcodeId, setLeetcodeId] = useState(editingQuestion?.leetcode_id || '')
   const [difficulty, setDifficulty] = useState(editingQuestion?.difficulty || '中等')
   const [slug, setSlug] = useState(editingQuestion?.slug || '')
+  const [memorizationAnswer, setMemorizationAnswer] = useState(editingQuestion?.memorization_answer || '')
   const [answer, setAnswer] = useState(editingQuestion?.answer || defaultAnswer || '')
   const [aliasesText, setAliasesText] = useState((editingQuestion?.aliases ?? []).join('\n'))
   const fupSeqRef = useRef(0)
-  const makeFup = (f?: QuestionFollowup) => ({ uid: `fup-${++fupSeqRef.current}`, q: f?.q ?? '', a: f?.a ?? '' })
+  const makeFup = (f?: QuestionFollowup) => ({
+    uid: `fup-${++fupSeqRef.current}`,
+    q: f?.q ?? '',
+    a: f?.a ?? '',
+    ...(f?.seen_in?.length ? { seen_in: [...f.seen_in] } : {}),
+    ...(f?.personal_seen_in?.length ? { personal_seen_in: [...f.personal_seen_in] } : {}),
+  })
   const [followups, setFollowups] = useState<Array<QuestionFollowup & { uid: string }>>(() => {
-    const existing = editingQuestion ? questionFollowups(editingQuestion).map((f) => makeFup(f)) : []
+    const existing = editingQuestion ? questionRawFollowups(editingQuestion).map((f) => makeFup(f)) : []
     const scoped = initialSection === '项目' || initialSection === '实习/正职'
     if (scoped) {
       const padded = [...existing]
@@ -188,7 +195,12 @@ function QuestionEditorModal({
       setErr('请先新建并选择归属实习/正职经历')
       return
     }
-    const trimmedFollowups = followups.map((f) => ({ q: f.q.trim(), a: f.a.trim() }))
+    const trimmedFollowups = followups.map((f) => {
+      const out: QuestionFollowup = { q: f.q.trim(), a: f.a.trim() }
+      if (f.seen_in?.length) out.seen_in = f.seen_in
+      if (f.personal_seen_in?.length) out.personal_seen_in = f.personal_seen_in
+      return out
+    })
     const cleanFollowups = trimmedFollowups.filter((f) => f.q || f.a)
     if (cleanFollowups.some((f) => !f.q || !f.a)) {
       setErr('每条追问的问题与回答都需要填写完整')
@@ -220,6 +232,11 @@ function QuestionEditorModal({
           }
         : {
             answer,
+            ...(memorizationAnswer.trim()
+              ? { memorization_answer: memorizationAnswer.trim() }
+              : editingQuestion?.memorization_answer
+                ? { memorization_answer: '' }
+                : {}),
             followups: cleanFollowups,
           }),
     }
@@ -445,8 +462,18 @@ function QuestionEditorModal({
         ) : (
           <>
             <div>
+              <FieldLabel>口述速答（可选，约 1 分钟面试口语版）</FieldLabel>
+              <DQTextarea
+                rows={4}
+                value={memorizationAnswer}
+                onChange={(e) => setMemorizationAnswer(e.target.value)}
+                placeholder="约 220–320 字口语当量、第一人称自然口语：1 句总括结论 + 核心机制与关键细节串联 + 1 句自然收口或留追问钩子…"
+              />
+            </div>
+
+            <div>
               <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11.5px] font-medium text-dq-secondary">标准回答</span>
+                <span className="text-[11.5px] font-medium text-dq-secondary">详细解析</span>
                 <div className="flex items-center gap-1.5">
                   <input
                     ref={imgInputRef}

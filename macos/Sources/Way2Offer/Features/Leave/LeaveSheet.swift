@@ -63,13 +63,16 @@ struct LeaveSheet: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    HStack(alignment: .center, spacing: 12) {
+                    HStack(alignment: .center, spacing: 10) {
                         FormHeading(title: headingTitle)
                         Spacer(minLength: 8)
                         DQSegmented(selection: $mode, options: [
                             (.leave, store.text("请假", "Leave")),
                             (.rest, store.text("休息", "Rest"))
                         ])
+                        Button { dismiss() } label: { Image(systemName: "xmark") }
+                            .buttonStyle(DQIconButtonStyle())
+                            .accessibilityLabel(store.text("关闭", "Close"))
                     }
                     if mode == .leave {
                         ForEach(scheduledLeaves) { leave in

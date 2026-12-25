@@ -54,7 +54,13 @@ struct SupplementRecordSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            FormHeading(title: store.text("补记", "Backfill"))
+            HStack(alignment: .center, spacing: 10) {
+                FormHeading(title: store.text("补记", "Backfill"))
+                Spacer()
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(DQIconButtonStyle())
+                    .accessibilityLabel(store.text("关闭", "Close"))
+            }
             HStack {
                 DatePicker(store.text("日期", "Date"), selection: $date,
                            in: ...QuotaStore.yesterday(), displayedComponents: .date).datePickerStyle(.field)

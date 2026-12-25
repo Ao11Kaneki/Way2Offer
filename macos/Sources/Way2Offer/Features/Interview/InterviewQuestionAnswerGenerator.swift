@@ -2,11 +2,18 @@ import Foundation
 
 struct InterviewGeneratedAnswer: Decodable, Sendable {
     var answer: String
+    var memorizationAnswer: String?
     var aliases: [String]?
     var followup1: String?
     var followupAnswer1: String?
     var followup2: String?
     var followupAnswer2: String?
+
+    enum CodingKeys: String, CodingKey {
+        case answer
+        case memorizationAnswer = "memorization_answer"
+        case aliases, followup1, followupAnswer1, followup2, followupAnswer2
+    }
 }
 
 enum InterviewQuestionAnswerGenerator {
@@ -93,13 +100,21 @@ enum InterviewQuestionAnswerGenerator {
             ? "\n- 项目联动：若该八股考点命中已登记项目（\(projects.map { $0.text("name") }.joined(separator: "、"))）的真实源码或文档落点，请在答案末尾按 AGENT.md 追加 2–4 句「**项目实战联动（<项目名>）**」，未命中则不强行添加。"
             : ""
         return """
-        在 Way2Offer 资料库目录「\(rootPath)」内，自动使用内置 way2offer-import Skill 为以下新建题目编写高质量单答案并入库（或输出 Markdown 答案供我粘贴）：
+        在 Way2Offer 资料库目录「\(rootPath)」内，自动使用内置 way2offer-import Skill 为以下新建题目编写高质量双层答案（`memorization_answer` 口述速答 + `answer` 详细解析）并入库（或输出 Markdown 供我粘贴）：
 
-        先读取 .agents/skills/way2offer-import/SKILL.md 与 AGENT.md 的单答案写作规范（开篇一句话说人话直给痛点与核心思路，按题量弹性控篇幅——单点小题 250–450 字、综合大题 600–950 字，拒绝压缩电报体也防啰嗦铺垫；分点限 1–2 句，抽象概念配极简小例子并讲清高频“为什么”，代码符号用反引号，末尾加 1 句「**避坑**」或「**注意**」；项目题附至少两条有源码依据的追问与回答，八股题按需支持无上限追问）。
+        先读取 .agents/skills/way2offer-import/SKILL.md 与 AGENT.md 的双层答案规范：`memorization_answer` 为 220–320 字口语当量的第一人称自然口语短段（约 1 分钟说完、带关键机制细节、忌大纲体）；`answer` 为通俗讲透的详细解析（单点小题 250–450 字、综合大题 600–950 字，末尾加 1 句「**避坑**」或「**注意**」；项目题附至少两条有源码依据的追问与回答，八股题按需支持无上限追问）。
 
         - 题干：\(title.isEmpty ? "（请补充题干）" : title)
         - 分类：\(targetDesc)\(projectLinkageLine)
         """
+    }
+
+    struct PersonalAnswerContext: Sendable {
+        var explicitProjects: [String]
+        var explicitExperiences: [String]
+        var knowledgeContext: String
+        var projectContext: String
+        var resumeContext: String
     }
 
     static func generatePersonalAnswer(
@@ -110,6 +125,8 @@ enum InterviewQuestionAnswerGenerator {
         round: String,
         projectIDs: [String],
         experienceIDs: [String],
+        linkedQuestionIDs: [String] = [],
+        questions: [InterviewQuestion] = [],
         settings: InterviewAISettings,
         apiKey: String,
         libraryRoot: URL?,
@@ -123,10 +140,12 @@ enum InterviewQuestionAnswerGenerator {
         guard !question.isEmpty else {
             throw InterviewError.message("问题内容为空，无法生成参考回答。")
         }
-        let context = loadPersonalBackgroundContext(
+        let ctx = buildPersonalAnswerContext(
             rawQuestion: question,
             projectIDs: projectIDs,
             experienceIDs: experienceIDs,
+            linkedQuestionIDs: linkedQuestionIDs,
+            questions: questions,
             libraryRoot: libraryRoot,
             projects: projects,
             projectDocs: projectDocs,
@@ -135,20 +154,28 @@ enum InterviewQuestionAnswerGenerator {
             resumes: resumes
         )
         let system = """
-        你是面试复盘教练，帮助候选人为「个人真实面经」中尚未入库的问题（如自我介绍、项目动机、行为面、或未收录的技术/业务题）撰写一份可直接对面试官开口回答的第一人称口述版参考回答。
+        你是面试复盘教练，帮助候选人为「个人真实面经」中的面试官原问撰写一份上场可直接开口说的第一人称口述版参考回答。
         严格规则：
-        1. 严格采用「面试现场第一人称口述直答风」：紧扣面试官原问直接开口作答，先 1-2 句亮明核心观点，再用 2-3 个自然连贯的口语短段讲清经过、原因与权衡（一般 200-450 字），上场就能顺畅说出来；严禁写成「一、二、三」模板大纲或生硬的 `- **关键词**：` 文档清单体；
-        2. 涉及个人经历、项目动机、技术栈或指标时，**必须严格忠于提供的 background_context（个人简历、已登记项目与经历）**，绝不编造不存在的公司、数字或架构；若上下文缺失某项事实，用 `[补充：...]` 留出占位方便用户手改；
-        3. 若用户提供了 existing_draft，优先在其基础上润色成更自然的口述表达，保留用户原意；
-        4. 直接输出干净 Markdown 正文（不要输出 JSON、不要包裹外层代码块）。
+        1. **直击原问、逐问落点**：紧扣 `question` 中面试官的每一层问题与追问（包括概念、为什么、对比选型、架构设计、并发边界与坑点），确保每个子问都有正面回应，绝不答非所问或泛泛背书；
+        2. **融合八股原理与涉及项目实战**：
+           - 涉及底层原理、机制对比或易错边界时，充分吸收 `knowledge_context` 中的八股要点，把因果与权衡讲透；
+           - 若 `explicit_projects` / `explicit_experiences` 非空，必须结合 `project_context` 中的真实业务场景、组件/配置/类名、实现链路与量化结果展开实战佐证；若未显式标记项目但 `project_context` 中确有该考点的真实项目落点，可自然顺带 1–2 句“拿我做的 XX 项目来说……”增强工程说服力；
+           - 严禁硬凑未用到的项目，严禁编造上下文中不存在的数字、配置、架构或经历；确缺事实时用 `[补充：...]` 占位；
+        3. **第一人称口述直答风 + 视觉重点锚点 + 弹性篇幅**：开篇 1–2 句直给核心结论，随后用 2–4 个自然连贯的口语短段推进（核心机制/权衡 → 项目落地与兜底），单点题约 250–450 字，多连环追问或「八股 + 项目深挖」综合题可展开至 450–800 字；严禁「一、二、三」模板大纲与生硬的 `- **关键词**：` 文档清单体；**必须像八股答案一样加粗重点词**——每段用 `**加粗**` 精准标出核心结论、关键机制、区分点与量化指标（每题约 4–9 处短词组方便扫读，忌通篇无加粗或整句大段加粗），类名/命令/配置/复杂度用反引号 `` `...` ``（忌 `$...$` LaTeX，中文引号与括号放 `**` 外面，反引号不套 `**`，防 CommonMark 渲染露出裸星号）；
+        4. **智能处理 `existing_draft`**：若已有草稿是本人初稿则保留原意润色补强；若已有草稿是复盘诊断笔记（如含“诊断/亮点/失分点/满分点”），请吸收其中纠偏与满分技术点并彻底改写为可直接对面试官开口说的第一人称完整口述回答，去掉第三人称复盘标签；
+        5. 直接输出干净 Markdown 正文（不要输出 JSON，不要包裹外层代码块）。
         """
         var payloadObj: [String: String] = ["question": question]
         let meta = [company, role, round].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " · ")
         if !meta.isEmpty { payloadObj["interview_context"] = meta }
+        if !ctx.explicitProjects.isEmpty { payloadObj["explicit_projects"] = ctx.explicitProjects.joined(separator: "、") }
+        if !ctx.explicitExperiences.isEmpty { payloadObj["explicit_experiences"] = ctx.explicitExperiences.joined(separator: "、") }
         if !existingDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             payloadObj["existing_draft"] = existingDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        if !context.isEmpty { payloadObj["background_context"] = context }
+        if !ctx.knowledgeContext.isEmpty { payloadObj["knowledge_context"] = ctx.knowledgeContext }
+        if !ctx.projectContext.isEmpty { payloadObj["project_context"] = ctx.projectContext }
+        if !ctx.resumeContext.isEmpty { payloadObj["resume_context"] = ctx.resumeContext }
         let payloadData = try JSONSerialization.data(withJSONObject: payloadObj, options: [.sortedKeys])
         let client = InterviewAIClient(settings: settings, key: apiKey)
         var text = try await client.request(system: system, payload: String(decoding: payloadData, as: UTF8.self))
@@ -167,16 +194,26 @@ enum InterviewQuestionAnswerGenerator {
         company: String,
         role: String,
         round: String,
-        libraryRoot: URL?
+        libraryRoot: URL?,
+        projectNames: [String] = [],
+        experienceNames: [String] = [],
+        linkedQuestionSummaries: [String] = [],
+        existingDraft: String = ""
     ) -> String {
         let rootPath = libraryRoot?.path ?? "~/Library/Application Support/Way2Offer/InterviewLibrary"
         let meta = [company, role, round].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " · ")
-        return """
-        请结合我在 Way2Offer 资料库「\(rootPath)」里已登记的个人简历（`个人简历/`）、项目文档（`项目文档/`）与 `data/bank.json` 中的项目/经历信息，帮我为下面这道真实面试问题写一份第一人称口述直答版参考回答（200-450 字，用 2-3 个自然连贯的口语短段直接回答面试官问题，忌「一、二、三」模板大纲和生硬清单体；严禁编造经历，缺事实处用 `[补充：...]` 标出）：
-
-        - 面试场次：\(meta.isEmpty ? "个人面经" : meta)
-        - 面试官原问：\(rawQuestion)
-        """
+        var lines = [
+            "请结合我在 Way2Offer 资料库「\(rootPath)」里已登记的个人简历（`个人简历/`）、项目/经历文档（`项目文档/`）以及 `data/bank.json` 中对应的项目题与八股题，帮我为下面这道真实面试问题写一份上场可直接开口说的第一人称口述直答版参考回答（单点题 250-450 字、多追问或八股+项目综合题 450-800 字；先直给结论，再用 2-4 个自然连贯的口语短段融合底层八股原理与真实项目落地，忌「一、二、三」模板大纲与生硬清单体；**必须像八股答案一样用 `**加粗**` 精准标出每段的核心结论、关键机制与量化指标**，每题约 4-9 处短词组方便扫读，类名/命令/复杂度用反引号且中文引号括号放 `**` 外防裸星号；严禁编造或硬凑未涉及的项目，缺事实处用 `[补充：...]` 标出）：",
+            "",
+            "- 面试场次：\(meta.isEmpty ? "个人面经" : meta)",
+            "- 面试官原问：\(rawQuestion)"
+        ]
+        if !projectNames.isEmpty { lines.append("- 涉及项目：\(projectNames.joined(separator: "、"))（须结合真实实现、配置与指标佐证）") }
+        if !experienceNames.isEmpty { lines.append("- 涉及经历：\(experienceNames.joined(separator: "、"))") }
+        if !linkedQuestionSummaries.isEmpty { lines.append("- 关联题库卡（可直接在 data/bank.json 核对原理与项目事实）：\(linkedQuestionSummaries.joined(separator: "；"))") }
+        let draft = existingDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !draft.isEmpty { lines.append("- 已有草稿/复盘要点（请吸收纠偏要点并改写为第一人称完整口述回答）：\(draft)") }
+        return lines.joined(separator: "\n")
     }
 }
 
@@ -196,14 +233,13 @@ extension InterviewQuestionAnswerGenerator {
         }
 
         return """
-        你是 Way2Offer 题库内置编写专家，必须严格遵循下方 Way2Offer 内置 Skill（way2offer-import）与 AGENT.md 的「单答案规范」生成通俗好懂、篇幅克制、上场能顺畅讲清的答案：
-        1. 第一段（1-2 句）直接用大白话说清“解决什么痛点 + 核心思路是什么”，去掉套话，适合面试开场定调；
-        2. 主体按题量弹性展开（单点小题 250-450 字；综合大题或底层机制题 600-950 字，命中项目联动可放宽至约 1100 字）：综合大题用 `**一、...**` / `**二、...**` 拆成 2-3 个紧凑小块，并列用 `- **关键词**：说明`，流程用 `1. **阶段名**：说明`，每条分点限 1-2 句；既禁止压成电报体，也防过渡废话；抽象机制配一句大白话或一行极简小例子，主动讲清高频“为什么”，涉及语言、运行时或框架版本特性严格核准边界；关键术语加粗 `**...**`，代码/类/命令用反引号 `` `...` ``（中文引号与括号放 `**` 外，行内代码一般不套 `**`，防 CommonMark 渲染露出裸星号）；
-        3. 结尾用 1 句「**避坑**：...」或「**注意**：...」收口，直指高频误区或生产取舍；
-        4. \(projectExtra)
+        你是 Way2Offer 题库内置编写专家，必须严格遵循下方 Way2Offer 内置 Skill（way2offer-import）与 AGENT.md 的「双层答案规范」生成内容：
+        1. `answer`（详细解析）：第一段（1-2 句）用大白话说清“解决什么痛点 + 核心思路是什么”；主体按题量弹性展开（单点小题 250-450 字；综合大题 600-950 字，命中项目联动可至约 1100 字），综合大题用 `**一、...**` / `**二、...**` 拆成 2-3 个紧凑小块，并列用 `- **关键词**：说明`，流程用 `1. **阶段名**：说明`，每条分点限 1-2 句，抽象机制配极简小例子并讲清高频“为什么”，关键术语加粗 `**...**`，代码/类/命令用反引号 `` `...` ``（中文引号与括号放 `**` 外，行内代码一般不套 `**`，防裸星号）；结尾用 1 句「**避坑**：...」或「**注意**：...」收口；
+        2. `memorization_answer`（口述速答，八股题必填、项目/经历题可选）：基于 `answer` 提炼 220–320 字口语当量（约 55–75 秒说完）的第一人称自然口语短段（2–3 段），固定「1 句总括结论 + 自然串联关键机制/核心参数与因果细节 + 1 句收口或留追问钩子」，严禁“一、二、三”大纲或干瘪电报体；
+        3. \(projectExtra)
 
         只返回严格 JSON（不要附加解释文字）：
-        {"answer":"Markdown单答案","aliases":["常见等价问法1","常见等价问法2"],"followup1":"","followupAnswer1":"","followup2":"","followupAnswer2":""}
+        {"memorization_answer":"220-320字口语当量第一人称口述速答","answer":"Markdown详细解析","aliases":["常见等价问法1","常见等价问法2"],"followup1":"","followupAnswer1":"","followup2":"","followupAnswer2":""}
 
         --- 以下为 Way2Offer 内置 way2offer-import Skill 规范参考 ---
         \(skillExcerpt)
@@ -234,7 +270,7 @@ extension InterviewQuestionAnswerGenerator {
     }
 
     static func extractAgentAnswerRules(from content: String) -> String {
-        let markers = ["## 单答案规范", "## 初次建库"]
+        let markers = ["## 双层答案规范", "## 单答案规范", "## 初次建库"]
         var sections: [String] = []
         for marker in markers {
             guard let start = content.range(of: marker) else { continue }
@@ -287,6 +323,12 @@ extension InterviewQuestionAnswerGenerator {
         return Array(result.prefix(24))
     }
 
+    private static func entityStacks(_ record: InterviewRecord) -> String {
+        let stacks = record.strings("stacks")
+        let fallback = stacks.isEmpty ? record.strings("tech_stack") : stacks
+        return fallback.joined(separator: "、")
+    }
+
     private static func loadProjectContext(
         projectID: String,
         title: String,
@@ -298,7 +340,7 @@ extension InterviewQuestionAnswerGenerator {
         if let project = projects.first(where: { $0.text("id") == projectID }) {
             let name = project.text("name")
             let summary = project.text("summary")
-            let stack = project.strings("tech_stack").joined(separator: "、")
+            let stack = entityStacks(project)
             var meta = ["项目名称：\(name)"]
             if !stack.isEmpty { meta.append("技术栈：\(stack)") }
             if !summary.isEmpty { meta.append("简介：\(summary)") }
@@ -336,7 +378,7 @@ extension InterviewQuestionAnswerGenerator {
             var meta = ["[\(kind)] \(exp.text("name"))"]
             let role = [exp.text("company"), exp.text("team"), exp.text("role"), exp.text("period")].filter { !$0.isEmpty }.joined(separator: " · ")
             if !role.isEmpty { meta.append("背景：\(role)") }
-            let stack = exp.strings("tech_stack").joined(separator: "、")
+            let stack = entityStacks(exp)
             if !stack.isEmpty { meta.append("技术栈：\(stack)") }
             if !exp.text("ownership").isEmpty { meta.append("职责边界：\(exp.text("ownership"))") }
             chunks.append(meta.joined(separator: "\n"))
@@ -370,7 +412,7 @@ extension InterviewQuestionAnswerGenerator {
         for project in projects.prefix(4) {
             let pid = project.text("id")
             let name = project.text("name")
-            let stack = project.strings("tech_stack").joined(separator: "、")
+            let stack = entityStacks(project)
             let summary = project.text("summary")
             var lines = ["项目：\(name)"]
             if !stack.isEmpty { lines.append("技术栈：\(stack)") }
@@ -396,51 +438,175 @@ extension InterviewQuestionAnswerGenerator {
         return String(chunks.joined(separator: "\n\n").prefix(4500))
     }
 
-    private static func loadPersonalBackgroundContext(
+    private static func scoreQuestion(_ q: InterviewQuestion, keywords: [String]) -> Int {
+        guard q.raw.text("status") != "deprecated", !keywords.isEmpty else { return 0 }
+        let titleHay = ([q.title] + q.raw.strings("aliases")).joined(separator: " ")
+        let fuHay = q.followups.map(\.question).joined(separator: " ")
+        var score = 0
+        for kw in keywords {
+            let isAscii = kw.unicodeScalars.allSatisfy { $0.value < 128 }
+            if titleHay.localizedCaseInsensitiveContains(kw) {
+                score += isAscii ? 5 : 3
+            } else if q.topic.localizedCaseInsensitiveContains(kw) {
+                score += isAscii ? 3 : 2
+            } else if fuHay.localizedCaseInsensitiveContains(kw) {
+                score += isAscii ? 3 : 1
+            }
+        }
+        return score
+    }
+
+    private static func formatQuestionSnippet(
+        _ q: InterviewQuestion,
+        keywords: [String],
+        answerLimit: Int = 1100,
+        maxFollowups: Int = 2
+    ) -> String {
+        var lines = ["[\(q.displayID) · \(q.section) · \(q.topic)] \(q.title)"]
+        if q.isAlgorithm {
+            if !q.algorithmMetaLabel.isEmpty { lines.append("算法元信息：\(q.algorithmMetaLabel)") }
+            let notes = q.solutions.prefix(2).compactMap { s -> String? in
+                let note = s.note.trimmingCharacters(in: .whitespacesAndNewlines)
+                return note.isEmpty ? s.name : "\(s.name)：\(String(note.prefix(260)))"
+            }
+            if !notes.isEmpty { lines.append("已有解法思路：\(notes.joined(separator: "；"))") }
+        } else {
+            let ans = q.answer.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !ans.isEmpty { lines.append(String(ans.prefix(answerLimit))) }
+            if !q.followups.isEmpty && maxFollowups > 0 {
+                var rankedFUs: [(score: Int, idx: Int, question: String, answer: String)] = []
+                for (idx, f) in q.followups.enumerated() {
+                    var hits = 0
+                    for kw in keywords {
+                        if f.question.localizedCaseInsensitiveContains(kw) || f.answer.localizedCaseInsensitiveContains(kw) {
+                            hits += 1
+                        }
+                    }
+                    rankedFUs.append((hits, idx, f.question, f.answer))
+                }
+                rankedFUs.sort { a, b in a.score == b.score ? a.idx < b.idx : a.score > b.score }
+                for item in rankedFUs.prefix(maxFollowups) {
+                    let fa = String(item.answer.trimmingCharacters(in: .whitespacesAndNewlines).prefix(260))
+                    lines.append("追问：\(item.question) → \(fa)")
+                }
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func buildPersonalAnswerContext(
         rawQuestion: String,
         projectIDs: [String],
         experienceIDs: [String],
+        linkedQuestionIDs: [String],
+        questions: [InterviewQuestion],
         libraryRoot: URL?,
         projects: [InterviewRecord],
         projectDocs: [InterviewProjectDoc],
         experiences: [InterviewRecord],
         experienceDocs: [InterviewExperienceDoc],
         resumes: [InterviewResume]
-    ) -> String {
-        var sections: [String] = []
-        if let root = libraryRoot {
-            for resume in resumes {
-                guard let url = InterviewResumes.resolvedFileURL(for: resume, libraryRoot: root),
-                      let extracted = ExternalAIInterviewPrompt.extractResumeText(from: url, fileExtension: resume.fileExtension, maxCharacters: 4500) else {
-                    continue
-                }
-                sections.append("【个人简历（\(resume.title)）】\n\(extracted.text)")
-                break
+    ) -> PersonalAnswerContext {
+        let keywords = extractKeywords(from: rawQuestion)
+        let activeQuestions = questions.filter { $0.raw.text("status") != "deprecated" }
+        let byID = Dictionary(activeQuestions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let linkedCards = linkedQuestionIDs.compactMap { byID[$0] }
+        let linkedIDSet = Set(linkedCards.map(\.id))
+
+        let projNameByID = Dictionary(projects.map { ($0.text("id"), $0.text("name")) }, uniquingKeysWith: { first, _ in first })
+        let expNameByID = Dictionary(experiences.map { ($0.text("id"), $0.text("name")) }, uniquingKeysWith: { first, _ in first })
+        let explicitProjects = projectIDs.compactMap { projNameByID[$0] }.filter { !$0.isEmpty }
+        let explicitExperiences = experienceIDs.compactMap { expNameByID[$0] }.filter { !$0.isEmpty }
+
+        // 1. Knowledge base (八股 / 算法) context: explicitly linked + top keyword-matched active 八股 cards.
+        var knowledgeParts: [String] = []
+        let linkedKnowledge = linkedCards.filter { !$0.isScopedEntity }
+        for q in linkedKnowledge.prefix(4) {
+            knowledgeParts.append("【已关联题卡】\n" + formatQuestionSnippet(q, keywords: keywords, answerLimit: 1100, maxFollowups: 2))
+        }
+        let extraKnowledgeLimit = max(0, 5 - linkedKnowledge.count)
+        if extraKnowledgeLimit > 0 && !keywords.isEmpty {
+            let extra = activeQuestions
+                .filter { $0.section == "八股" && !linkedIDSet.contains($0.id) }
+                .map { ($0, scoreQuestion($0, keywords: keywords)) }
+                .filter { $0.1 >= 5 }
+                .sorted { $0.1 > $1.1 }
+                .prefix(min(2, extraKnowledgeLimit))
+            for (q, _) in extra {
+                knowledgeParts.append("【相关八股补充】\n" + formatQuestionSnippet(q, keywords: keywords, answerLimit: 800, maxFollowups: 1))
             }
         }
-        if !projectIDs.isEmpty {
+
+        // 2. Project / experience context: tagged entities + source-verified project cards + panoramic doc snippets.
+        var projectParts: [String] = []
+        if !projectIDs.isEmpty || !experienceIDs.isEmpty {
+            let pidSet = Set(projectIDs)
+            let eidSet = Set(experienceIDs)
+            let linkedScoped = linkedCards.filter { ($0.section == "项目" && pidSet.contains($0.project)) || ($0.section == "实习/正职" && eidSet.contains($0.experience)) }
+            for q in linkedScoped.prefix(4) {
+                projectParts.append("【已关联项目/经历题卡（已核验实现）】\n" + formatQuestionSnippet(q, keywords: keywords, answerLimit: 1100, maxFollowups: 2))
+            }
+            let extraScoped = activeQuestions
+                .filter { !linkedIDSet.contains($0.id) && (($0.section == "项目" && pidSet.contains($0.project)) || ($0.section == "实习/正职" && eidSet.contains($0.experience))) }
+                .map { ($0, scoreQuestion($0, keywords: keywords)) }
+                .filter { $0.1 >= 3 }
+                .sorted { $0.1 > $1.1 }
+                .prefix(2)
+            for (q, _) in extraScoped {
+                projectParts.append("【同项目高相关题卡】\n" + formatQuestionSnippet(q, keywords: keywords, answerLimit: 800, maxFollowups: 1))
+            }
             for pid in projectIDs.prefix(3) {
                 let ctx = loadProjectContext(projectID: pid, title: rawQuestion, libraryRoot: libraryRoot, projects: projects, projectDocs: projectDocs)
-                if !ctx.isEmpty { sections.append(ctx) }
+                if !ctx.isEmpty { projectParts.append(String(ctx.prefix(1800))) }
+            }
+            for eid in experienceIDs.prefix(3) {
+                let ctx = loadExperienceContext(experienceID: eid, title: rawQuestion, libraryRoot: libraryRoot, experiences: experiences, experienceDocs: experienceDocs)
+                if !ctx.isEmpty { projectParts.append(String(ctx.prefix(1800))) }
             }
         } else {
             let overview = loadRegisteredProjectsLinkageContext(title: rawQuestion, topic: "", libraryRoot: libraryRoot, projects: projects, projectDocs: projectDocs)
-            if !overview.isEmpty { sections.append(overview) }
-        }
-        if !experienceIDs.isEmpty {
-            for eid in experienceIDs.prefix(3) {
-                let ctx = loadExperienceContext(experienceID: eid, title: rawQuestion, libraryRoot: libraryRoot, experiences: experiences, experienceDocs: experienceDocs)
-                if !ctx.isEmpty { sections.append(ctx) }
+            if !overview.isEmpty { projectParts.append("【已登记项目概况与命中片段（仅真实相关时自然结合，无关绝不硬凑）】\n" + String(overview.prefix(2600))) }
+            if !keywords.isEmpty {
+                let matchedScoped = activeQuestions
+                    .filter { $0.isScopedEntity && !linkedIDSet.contains($0.id) }
+                    .map { ($0, scoreQuestion($0, keywords: keywords)) }
+                    .filter { $0.1 >= 6 }
+                    .sorted { $0.1 > $1.1 }
+                    .prefix(2)
+                for (q, _) in matchedScoped {
+                    projectParts.append("【可能相关的已登记项目实战落点（仅确有直接关联时顺带佐证）】\n" + formatQuestionSnippet(q, keywords: keywords, answerLimit: 750, maxFollowups: 1))
+                }
             }
-        } else if !experiences.isEmpty {
-            let expSummary = experiences.prefix(3).map { exp -> String in
-                let kind = (InterviewExperienceKind(rawValue: exp.text("kind")) ?? .internship).title
-                let role = [exp.text("company"), exp.text("role"), exp.text("period")].filter { !$0.isEmpty }.joined(separator: " · ")
-                let stack = exp.strings("tech_stack").joined(separator: "、")
-                return "[\(kind)] \(exp.text("name"))" + (role.isEmpty ? "" : "（\(role)）") + (stack.isEmpty ? "" : "｜技术栈：\(stack)")
-            }.joined(separator: "\n")
-            sections.append("【已登记经历】\n\(expSummary)")
+            if !experiences.isEmpty {
+                let expSummary = experiences.prefix(3).map { exp -> String in
+                    let kind = (InterviewExperienceKind(rawValue: exp.text("kind")) ?? .internship).title
+                    let role = [exp.text("company"), exp.text("role"), exp.text("period")].filter { !$0.isEmpty }.joined(separator: " · ")
+                    let stack = entityStacks(exp)
+                    return "[\(kind)] \(exp.text("name"))" + (role.isEmpty ? "" : "（\(role)）") + (stack.isEmpty ? "" : "｜技术栈：\(stack)")
+                }.joined(separator: "\n")
+                projectParts.append("【已登记经历】\n\(expSummary)")
+            }
         }
-        return String(sections.joined(separator: "\n\n").prefix(9000))
+
+        // 3. Resume context (kept compact so it never crowds out knowledge/project facts).
+        var resumeContext = ""
+        if let root = libraryRoot {
+            for resume in resumes {
+                guard let url = InterviewResumes.resolvedFileURL(for: resume, libraryRoot: root),
+                      let extracted = ExternalAIInterviewPrompt.extractResumeText(from: url, fileExtension: resume.fileExtension, maxCharacters: 2200) else {
+                    continue
+                }
+                resumeContext = "【个人简历（\(resume.title)）】\n\(extracted.text)"
+                break
+            }
+        }
+
+        return PersonalAnswerContext(
+            explicitProjects: explicitProjects,
+            explicitExperiences: explicitExperiences,
+            knowledgeContext: String(knowledgeParts.joined(separator: "\n\n").prefix(4800)),
+            projectContext: String(projectParts.joined(separator: "\n\n").prefix(4800)),
+            resumeContext: resumeContext
+        )
     }
 }

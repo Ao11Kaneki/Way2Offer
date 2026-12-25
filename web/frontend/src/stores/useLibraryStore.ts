@@ -17,6 +17,8 @@ export type DetailTab =
   | { kind: 'question'; id: string }
   | { kind: 'projectDoc'; id: string }
   | { kind: 'experienceDoc'; id: string }
+  | { kind: 'personalInterview'; id: string }
+  | { kind: 'resume'; id: string }
 
 export function detailTabKey(tab: DetailTab): string {
   return `${tab.kind}:${tab.id}`
@@ -116,10 +118,14 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
     const qIds = new Set(snap.bank.questions.map((q) => q.id))
     const pDocIds = new Set(snap.projectDocs.map((d) => d.id))
     const eDocIds = new Set(snap.experienceDocs.map((d) => d.id))
+    const piIds = new Set((snap.bank.personal_interviews ?? []).map((p) => p.id))
+    const resumeIds = new Set(snap.resumes.map((r) => r.id))
     const validTabs = state.tabs.filter((t) => {
       if (t.kind === 'question') return qIds.has(t.id)
       if (t.kind === 'projectDoc') return pDocIds.has(t.id)
-      return eDocIds.has(t.id)
+      if (t.kind === 'experienceDoc') return eDocIds.has(t.id)
+      if (t.kind === 'personalInterview') return piIds.has(t.id)
+      return resumeIds.has(t.id)
     })
     let nextActive = state.activeTabKey
     if (nextActive && !validTabs.some((t) => detailTabKey(t) === nextActive)) {
@@ -176,15 +182,25 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
   },
 
   setScope: (scope) => {
+    const state = get()
     if (scope.kind === 'memorization') {
       set({ scope, memorizationOnly: true, defaultScopeApplied: true, focusDetail: false })
-    } else if (
-      scope.kind === 'all' ||
-      scope.kind === 'company' ||
-      scope.kind === 'personalInterviews' ||
-      scope.kind === 'resumes'
-    ) {
+    } else if (scope.kind === 'all') {
       set({ scope, memorizationOnly: false, defaultScopeApplied: true, focusDetail: false })
+    } else if (scope.kind === 'personalInterviews') {
+      set({ scope, defaultScopeApplied: true, focusDetail: false })
+      const active = state.tabs.find((t) => detailTabKey(t) === state.activeTabKey)
+      if (!active || active.kind !== 'personalInterview') {
+        const targetId = state.selectedPersonalInterviewId ?? state.snapshot?.bank.personal_interviews?.[0]?.id
+        if (targetId) get().openTab({ kind: 'personalInterview', id: targetId }, { newTab: true })
+      }
+    } else if (scope.kind === 'resumes') {
+      set({ scope, defaultScopeApplied: true, focusDetail: false })
+      const active = state.tabs.find((t) => detailTabKey(t) === state.activeTabKey)
+      if (!active || active.kind !== 'resume') {
+        const targetId = state.selectedResumeId ?? state.snapshot?.resumes?.[0]?.id
+        if (targetId) get().openTab({ kind: 'resume', id: targetId }, { newTab: true })
+      }
     } else {
       set({ scope, defaultScopeApplied: true, focusDetail: false })
     }
@@ -219,9 +235,13 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
 
   openTab: (tab, options) => {
     const key = detailTabKey(tab)
-    const { tabs, activeTabKey, scope, lastReplaced } = get()
-    const nextScope =
-      scope.kind === 'resumes' || scope.kind === 'personalInterviews' ? ({ kind: 'all' } as LibraryScope) : scope
+    const { tabs, activeTabKey, lastReplaced } = get()
+    const selectionPatch =
+      tab.kind === 'personalInterview'
+        ? { selectedPersonalInterviewId: tab.id }
+        : tab.kind === 'resume'
+          ? { selectedResumeId: tab.id }
+          : {}
 
     if (
       options?.newTab &&
@@ -234,22 +254,22 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
         const restored = [...tabs]
         const insertAt = Math.min(lastReplaced.index, restored.length)
         restored.splice(insertAt, 0, lastReplaced.prevTab)
-        set({ tabs: restored, activeTabKey: key, scope: nextScope, lastReplaced: null })
+        set({ tabs: restored, activeTabKey: key, lastReplaced: null, ...selectionPatch })
         return
       }
     }
 
     if (tabs.some((t) => detailTabKey(t) === key)) {
-      set({ activeTabKey: key, scope: nextScope })
+      set({ activeTabKey: key, ...selectionPatch })
       return
     }
     if (options?.newTab || tabs.length === 0 || !activeTabKey) {
-      set({ tabs: [...tabs, tab], activeTabKey: key, scope: nextScope, lastReplaced: null })
+      set({ tabs: [...tabs, tab], activeTabKey: key, lastReplaced: null, ...selectionPatch })
       return
     }
     const idx = tabs.findIndex((t) => detailTabKey(t) === activeTabKey)
     if (idx < 0) {
-      set({ tabs: [...tabs, tab], activeTabKey: key, scope: nextScope, lastReplaced: null })
+      set({ tabs: [...tabs, tab], activeTabKey: key, lastReplaced: null, ...selectionPatch })
       return
     }
     const prevTab = tabs[idx]
@@ -258,12 +278,21 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
     set({
       tabs: next,
       activeTabKey: key,
-      scope: nextScope,
       lastReplaced: { prevTab, replacedKey: key, index: idx, at: Date.now() },
+      ...selectionPatch,
     })
   },
 
-  selectTab: (activeTabKey) => set({ activeTabKey }),
+  selectTab: (activeTabKey) => {
+    const tab = get().tabs.find((t) => detailTabKey(t) === activeTabKey)
+    if (tab?.kind === 'personalInterview') {
+      set({ activeTabKey, selectedPersonalInterviewId: tab.id })
+    } else if (tab?.kind === 'resume') {
+      set({ activeTabKey, selectedResumeId: tab.id })
+    } else {
+      set({ activeTabKey })
+    }
+  },
 
   closeTab: (key) => {
     const { tabs, activeTabKey } = get()

@@ -118,6 +118,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 store.requestInterviewFromWidget(.memorize)
             case "/review":
                 store.requestInterviewFromWidget(.review)
+            case "/applications":
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                let rawSheet = items.first(where: { $0.name == "sheet" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let sheetID = (rawSheet == nil || rawSheet!.isEmpty || rawSheet == "__all__") ? nil : rawSheet
+                let rawRecord = items.first(where: { $0.name == "record" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let recordID = (rawRecord == nil || rawRecord!.isEmpty) ? nil : rawRecord
+                store.requestInterviewFromWidget(.applications, sheetID: sheetID, recordID: recordID)
             default:
                 store.route = .interview
             }

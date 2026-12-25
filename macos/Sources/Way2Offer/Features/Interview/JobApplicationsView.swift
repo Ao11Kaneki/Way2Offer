@@ -2,17 +2,89 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct JobApplicationsRootView: View {
+    @ObservedObject var interview: InterviewStore
+    @EnvironmentObject private var quota: QuotaStore
+    @State private var jobDescriptionsSheet = false
+    @State private var initialJDManagementID: String? = nil
+    @State private var handledWidgetRequestID: UUID?
+
+    var body: some View {
+        Group {
+            if interview.root == nil {
+                InterviewEmptyState(icon: "tablecells", title: "资料库暂不可用", detail: "请在设置中检查资料目录，或刷新重试。")
+            } else {
+                JobApplicationsView(
+                    store: interview,
+                    openJobDescription: { jdID in
+                        initialJDManagementID = jdID
+                        jobDescriptionsSheet = true
+                    },
+                    openPersonalInterview: { personalID in
+                        interview.pendingPersonalInterviewID = personalID
+                        quota.route = .library
+                    }
+                )
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 16)
+        .padding(.bottom, 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(isPresented: $jobDescriptionsSheet, onDismiss: { initialJDManagementID = nil }) {
+            InterviewJobDescriptionsSheet(
+                store: interview,
+                initialSelectedID: initialJDManagementID,
+                startFreeInterview: { jdID in
+                    interview.pendingFreeInterviewJDID = jdID
+                    quota.route = .interview
+                },
+                startJDMemorization: { jdID in
+                    interview.pendingJDMemorizationID = jdID
+                    quota.route = .interview
+                },
+                openFreeSession: { freeID in
+                    interview.pendingHistoryItemID = "free:" + freeID
+                    quota.route = .interview
+                },
+                openPersonalInterview: { personalID in
+                    interview.pendingPersonalInterviewID = personalID
+                    quota.route = .library
+                }
+            )
+        }
+        .onAppear {
+            interview.perform { try interview.reloadIfBankChanged() }
+            handleWidgetRequest(quota.interviewWidgetRequest)
+        }
+        .onChange(of: quota.interviewWidgetRequest) { _, request in
+            handleWidgetRequest(request)
+        }
+    }
+
+    private func handleWidgetRequest(_ request: InterviewWidgetRequest?) {
+        guard let request, request.action == .applications, handledWidgetRequestID != request.id else { return }
+        handledWidgetRequestID = request.id
+        quota.consumeInterviewWidgetRequest(request.id)
+        interview.notice = nil
+        interview.pendingJobApplicationTarget = PendingJobApplicationTarget(
+            sheetID: request.sheetID,
+            recordID: request.recordID
+        )
+    }
+}
+
 struct JobApplicationsView: View {
     @ObservedObject var store: InterviewStore
-    let startFreeInterview: (String) -> Void
-    let startJDMemorization: (String) -> Void
-    let openFreeSession: (String) -> Void
+    let openJobDescription: (String) -> Void
     let openPersonalInterview: (String) -> Void
 
     @State private var activeSheetID: String? = nil // nil = 全部
     @State private var searchText = ""
-    @State private var filterStatusID: String? = nil
-    @State private var filterChannelID: String? = nil
+    @State private var showFilterPopover = false
+    @State private var columnFilterTarget: String? = nil
+    @State private var editingFilterPillID: String? = nil
+    @State private var hoveringHeaderKey: String? = nil
     @State private var showSummary = true
     @State private var expandedTable = false
 
@@ -59,9 +131,9 @@ struct JobApplicationsView: View {
 
     private var filteredRows: [JobApplicationRecord] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let active = activeFilters
         var list = sheetRows.filter { item in
-            if let st = filterStatusID, board.resolveStatusOption(for: item.status).id != st { return false }
-            if let ch = filterChannelID, (item.channel ?? "") != ch { return false }
+            guard board.matchesAllFilters(active, item: item) else { return false }
             guard !q.isEmpty else { return true }
             let fields = [item.company, item.role, item.department ?? "", item.location ?? "",
                           item.channel ?? "", item.notes ?? "", item.url ?? ""]
@@ -162,7 +234,7 @@ struct JobApplicationsView: View {
         switch key {
         case "company": return 170
         case "role": return 195
-        case "status": return 118
+        case "status": return 128
         case "location": return 156
         case "channel": return 102
         case "appliedDate": return 132
@@ -209,6 +281,77 @@ struct JobApplicationsView: View {
         var next = store.jobBoard
         next.rowDensity = density == .normal ? nil : density.rawValue
         store.saveJobBoard(next)
+    }
+
+    private var activeFilters: [JobBoardFilter] {
+        board.activeFilters(visibleCustomFieldIDs: Set(visibleCustomFields.map(\.id)))
+    }
+
+    private var filterableColumns: [(key: String, title: String)] {
+        (["company", "role"] + orderedColumnKeys).map { key in
+            (key, board.filterColumnMeta(for: key).title)
+        }
+    }
+
+    private func saveFilters(_ nextFilters: [JobBoardFilter]) {
+        var next = store.jobBoard
+        let cleaned = nextFilters.compactMap { $0.sanitized() }
+        next.filters = cleaned.isEmpty ? nil : cleaned
+        store.saveJobBoard(next)
+    }
+
+    private func upsertFilter(_ filter: JobBoardFilter) {
+        guard let clean = filter.sanitized() else { return }
+        var list = board.filters ?? []
+        if let idx = list.firstIndex(where: { $0.id == clean.id }) {
+            list[idx] = clean
+        } else {
+            list.append(clean)
+        }
+        saveFilters(list)
+    }
+
+    private func removeFilter(id: String) {
+        var list = board.filters ?? []
+        list.removeAll { $0.id == id }
+        saveFilters(list)
+    }
+
+    private func removeFilters(forColumn key: String) {
+        var list = board.filters ?? []
+        list.removeAll { $0.column == key }
+        saveFilters(list)
+    }
+
+    private func clearAllFilters() {
+        saveFilters([])
+    }
+
+    private func isSummaryPillActive(column: String, value: String) -> Bool {
+        activeFilters.contains { $0.column == column && $0.filterOp == .in && ($0.values ?? []).contains(value) }
+    }
+
+    private func toggleSummaryPillFilter(column: String, value: String) {
+        var list = board.filters ?? []
+        if let idx = list.firstIndex(where: { $0.column == column && $0.filterOp == .in }) {
+            var vals = list[idx].values ?? []
+            if let vi = vals.firstIndex(of: value) {
+                vals.remove(at: vi)
+                if vals.isEmpty { list.remove(at: idx) } else { list[idx].values = vals }
+            } else {
+                vals.append(value)
+                list[idx].values = vals
+            }
+        } else {
+            list.append(JobBoardFilter(
+                id: "flt-\(UUID().uuidString.prefix(8).lowercased())",
+                column: column,
+                op: JobBoardFilterOp.in.rawValue,
+                values: [value],
+                value: nil
+            ))
+        }
+        saveFilters(list)
     }
 
     private func setSort(_ key: String, ascending: Bool) {
@@ -280,8 +423,8 @@ struct JobApplicationsView: View {
                             showInspector = false
                             inspectorEditing = false
                         },
-                        startFreeInterview: startFreeInterview,
-                        startJDMemorization: startJDMemorization
+                        openJobDescription: openJobDescription,
+                        openPersonalInterview: openPersonalInterview
                     )
                     .frame(width: inspectorWidth)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -369,6 +512,24 @@ struct JobApplicationsView: View {
                 store.notice = "已删除 \(ids.count) 条投递记录"
             }
         }
+        .onAppear { consumePendingNavigationTarget() }
+        .onChange(of: store.pendingJobApplicationTarget) { _, _ in consumePendingNavigationTarget() }
+    }
+
+    private func consumePendingNavigationTarget() {
+        guard let target = store.pendingJobApplicationTarget else { return }
+        store.pendingJobApplicationTarget = nil
+        if let sid = target.sheetID, board.sheets.contains(where: { $0.id == sid }) {
+            activeSheetID = sid
+        } else if target.sheetID == nil {
+            activeSheetID = nil
+        }
+        if let recID = target.recordID, allRecords.contains(where: { $0.id == recID }) {
+            searchText = ""
+            selectedID = recID
+            inspectorEditing = false
+            showInspector = true
+        }
     }
 
     private func deleteSheet(_ target: JobBoardSheet) {
@@ -393,13 +554,11 @@ private extension JobApplicationsView {
                 HStack(spacing: 6) {
                     sheetTabButton(title: "全部", count: allRecords.count, color: DQStyle.accent, selected: activeSheetID == nil) {
                         activeSheetID = nil
-                        filterStatusID = nil
                     }
                     ForEach(board.sheets) { sheet in
                         let count = allRecords.filter { board.resolveSheetID(for: $0) == sheet.id }.count
                         sheetTabButton(title: sheet.name, count: count, color: sheet.palette.dot, selected: activeSheetID == sheet.id) {
                             activeSheetID = sheet.id
-                            filterStatusID = nil
                         }
                         .contextMenu {
                             Button("分表与默认值设置…") { sheetEditorTarget = sheet }
@@ -501,6 +660,11 @@ private extension JobApplicationsView {
                 .menuStyle(.borderlessButton)
                 .fixedSize()
 
+                QuickNoteEntryButton()
+                Button { store.refresh() } label: {
+                    Label("刷新", systemImage: "arrow.clockwise")
+                }.help("刷新资料库").buttonStyle(DQIconButtonStyle())
+
                 Button {
                     selectedID = nil
                     inspectorEditing = true
@@ -561,8 +725,8 @@ private extension JobApplicationsView {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(activeStatuses, id: \.0.id) { opt, count in
-                            let active = filterStatusID == opt.id
-                            Button { filterStatusID = active ? nil : opt.id } label: {
+                            let active = isSummaryPillActive(column: "status", value: opt.id)
+                            Button { toggleSummaryPillFilter(column: "status", value: opt.id) } label: {
                                 HStack(spacing: 4) {
                                     Circle().fill(opt.palette.dot).frame(width: 5.5, height: 5.5)
                                     Text(opt.label).font(.system(size: 11, weight: active ? .semibold : .medium))
@@ -577,8 +741,8 @@ private extension JobApplicationsView {
                         if !activeChannels.isEmpty {
                             Divider().frame(height: 14)
                             ForEach(activeChannels, id: \.0.id) { opt, count in
-                                let active = filterChannelID == opt.id
-                                Button { filterChannelID = active ? nil : opt.id } label: {
+                                let active = isSummaryPillActive(column: "channel", value: opt.id)
+                                Button { toggleSummaryPillFilter(column: "channel", value: opt.id) } label: {
                                     HStack(spacing: 4) {
                                         Text(opt.label).font(.system(size: 11, weight: .medium))
                                         Text("\(count)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
@@ -596,13 +760,10 @@ private extension JobApplicationsView {
             } else {
                 Spacer()
             }
-            if filterStatusID != nil || filterChannelID != nil {
-                Button("清除筛选") {
-                    filterStatusID = nil
-                    filterChannelID = nil
-                }
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(DQStyle.accent)
-                .buttonStyle(.plain)
+            if !activeFilters.isEmpty {
+                Button("清除筛选") { clearAllFilters() }
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(DQStyle.accent)
+                    .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 13).padding(.vertical, 8)
@@ -684,9 +845,10 @@ private extension JobApplicationsView {
                     .padding(.horizontal, 9).padding(.vertical, 5)
                     .background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 7))
                     .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(DQStyle.line.opacity(0.85)))
-                    .frame(maxWidth: 300)
+                    .frame(maxWidth: 260)
 
-                    Spacer()
+                    Spacer(minLength: 6)
+                    activeFilterPillsRow
                     if sortKey != "updated" || sortAscending {
                         Button {
                             setSort("updated", ascending: false)
@@ -737,7 +899,8 @@ private extension JobApplicationsView {
                     }
                     .buttonStyle(.plain)
                     .help(expandedTable ? "恢复顶部栏（显示分表与统计条）" : "放大表格（隐藏顶部栏）")
-                    Text("共 \(filteredRows.count) 条").font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary).monospacedDigit()
+                    Text(filteredRows.count != sheetRows.count ? "\(filteredRows.count) / \(sheetRows.count) 条" : "共 \(filteredRows.count) 条")
+                        .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary).monospacedDigit()
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
@@ -755,13 +918,22 @@ private extension JobApplicationsView {
                                 .foregroundStyle(DQStyle.secondary.opacity(0.65))
                             Text(sheetRows.isEmpty ? "当前分表还没有投递记录" : "没有符合筛选条件的记录")
                                 .font(.system(size: 13.5, weight: .medium)).foregroundStyle(DQStyle.secondary)
-                            Button {
-                                selectedID = nil
-                                inspectorEditing = true
-                                withAnimation(DQStyle.spring) { showInspector = true }
-                            } label: {
-                                Label("新增第一条投递", systemImage: "plus")
-                            }.buttonStyle(DQButtonStyle(prominent: true))
+                            if !sheetRows.isEmpty && (!activeFilters.isEmpty || !searchText.isEmpty) {
+                                Button {
+                                    searchText = ""
+                                    clearAllFilters()
+                                } label: {
+                                    Label("清除筛选条件", systemImage: "xmark.circle")
+                                }.buttonStyle(DQButtonStyle(prominent: true))
+                            } else {
+                                Button {
+                                    selectedID = nil
+                                    inspectorEditing = true
+                                    withAnimation(DQStyle.spring) { showInspector = true }
+                                } label: {
+                                    Label("新增第一条投递", systemImage: "plus")
+                                }.buttonStyle(DQButtonStyle(prominent: true))
+                            }
                         }
                         .frame(minWidth: 960, maxWidth: .infinity, minHeight: 240, maxHeight: .infinity)
                         .background(DQStyle.surface)
@@ -799,12 +971,19 @@ private extension JobApplicationsView {
                                                 let clean = val.trimmingCharacters(in: .whitespacesAndNewlines)
                                                 switch key {
                                                 case "company": if !clean.isEmpty { row.company = clean }
+                                                case "department": row.department = clean.isEmpty ? nil : clean
                                                 case "role": if !clean.isEmpty { row.role = clean }
                                                 case "appliedDate": row.appliedDate = clean.isEmpty ? nil : clean
                                                 case "url": row.url = clean.isEmpty ? nil : clean
                                                 case "notes": row.notes = clean.isEmpty ? nil : clean
                                                 default: break
                                                 }
+                                            }
+                                        },
+                                        onUpdateTimelineDate: { entryID, newDate in
+                                            let boardCopy = store.jobBoard
+                                            store.mutateJobApplicationRecord(id: item.id) { row in
+                                                boardCopy.applyInlineDateEdit(to: &row, targetTimelineEntryID: entryID, newDate: newDate)
                                             }
                                         },
                                         onUpdateCustomField: { fid, val in
@@ -973,10 +1152,106 @@ private extension JobApplicationsView {
         }
     }
 
+    @ViewBuilder
+    var activeFilterPillsRow: some View {
+        let visible = activeFilters.count <= 3 ? activeFilters : Array(activeFilters.prefix(2))
+        let overflowCount = activeFilters.count - visible.count
+        ForEach(visible) { flt in
+            HStack(spacing: 4) {
+                Button {
+                    editingFilterPillID = flt.id
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "line.3.horizontal.decrease").font(.system(size: 9.5, weight: .semibold))
+                        Text(board.filterPillSummary(for: flt))
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("点击修改筛选条件")
+                Button {
+                    if editingFilterPillID == flt.id { editingFilterPillID = nil }
+                    removeFilter(id: flt.id)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9))
+                }
+                .buttonStyle(.plain)
+                .help("移除此筛选")
+            }
+            .fixedSize()
+            .foregroundStyle(DQStyle.accent)
+            .padding(.horizontal, 7.5).padding(.vertical, 3.5)
+            .background(DQStyle.soft, in: Capsule())
+            .popover(
+                isPresented: Binding(
+                    get: { editingFilterPillID == flt.id },
+                    set: { if !$0 && editingFilterPillID == flt.id { editingFilterPillID = nil } }
+                ),
+                arrowEdge: .bottom
+            ) {
+                JobBoardColumnFilterEditor(
+                    board: board,
+                    sheetRows: sheetRows,
+                    initialColumn: flt.column,
+                    existingFilter: flt,
+                    onApply: { next in
+                        upsertFilter(next)
+                        editingFilterPillID = nil
+                    },
+                    onClear: {
+                        editingFilterPillID = nil
+                        removeFilter(id: flt.id)
+                    }
+                )
+                .padding(12)
+                .frame(width: 280)
+            }
+        }
+        if overflowCount > 0 {
+            HStack(spacing: 3) {
+                Button {
+                    showFilterPopover = true
+                } label: {
+                    Text("+\(overflowCount) 项筛选")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.plain)
+                Button { clearAllFilters() } label: {
+                    Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold)).padding(.horizontal, 2)
+                }
+                .buttonStyle(.plain)
+                .help("清空全部筛选")
+            }
+            .foregroundStyle(DQStyle.accent)
+            .padding(.horizontal, 7.5).padding(.vertical, 3.5)
+            .background(DQStyle.soft, in: Capsule())
+            .popover(isPresented: $showFilterPopover, arrowEdge: .bottom) {
+                JobBoardToolbarFilterPopover(
+                    board: board,
+                    sheetRows: sheetRows,
+                    columnOptions: filterableColumns,
+                    activeFilters: activeFilters,
+                    onUpsertFilter: upsertFilter,
+                    onRemoveFilter: removeFilter,
+                    onClearAll: clearAllFilters,
+                    onDismiss: { showFilterPopover = false }
+                )
+            }
+        }
+    }
+
     func customHeaderCell(field: JobBoardField, key: String, canMoveLeft: Bool, canMoveRight: Bool) -> some View {
-        headerCell(field.name, icon: field.fieldKind.icon, colKey: key, sortKey: key)
-        .help("拖拽右边缘可调列宽；右键可排序、移动或编辑字段「\(field.name)」")
+        let hasColFilter = activeFilters.contains { $0.column == key }
+        return headerCell(field.name, icon: field.fieldKind.icon, colKey: key, sortKey: key)
+        .help("点击漏斗可筛选；拖拽右边缘可调列宽；右键可排序、筛选、移动或编辑字段「\(field.name)」")
         .contextMenu {
+            Button { columnFilterTarget = key } label: { Label("按此列筛选…", systemImage: "line.3.horizontal.decrease") }
+            if hasColFilter {
+                Button("清除此列筛选") { removeFilters(forColumn: key) }
+            }
+            Divider()
             Button { setSort(key, ascending: true) } label: { Label("升序排列", systemImage: "arrow.up") }
             Button { setSort(key, ascending: false) } label: { Label("降序排列", systemImage: "arrow.down") }
             if sortKey == key {
@@ -999,6 +1274,10 @@ private extension JobApplicationsView {
                     next.sortKey = nil
                     next.sortAscending = nil
                 }
+                if var flts = next.filters {
+                    flts.removeAll { $0.column == key }
+                    next.filters = flts.isEmpty ? nil : flts
+                }
                 store.saveJobBoard(next)
             } label: { Label("删除此字段", systemImage: "trash") }
         }
@@ -1014,9 +1293,15 @@ private extension JobApplicationsView {
     ) -> some View {
         let defTitle = Self.defaultColumnTitle(for: key)
         let title = board.columnTitle(for: key, fallback: defTitle)
+        let hasColFilter = activeFilters.contains { $0.column == key }
         return headerCell(title, icon: icon, colKey: key, sortKey: key)
-        .help("拖拽右边缘可调列宽；右键可排序、移动或修改列设置")
+        .help("点击漏斗可筛选；拖拽右边缘可调列宽；右键可排序、筛选、移动或修改列设置")
         .contextMenu {
+            Button { columnFilterTarget = key } label: { Label("按此列筛选…", systemImage: "line.3.horizontal.decrease") }
+            if hasColFilter {
+                Button("清除此列筛选") { removeFilters(forColumn: key) }
+            }
+            Divider()
             Button { setSort(key, ascending: true) } label: {
                 Label(key == "appliedDate" ? "按时间从早到晚（升序）" : "升序排列", systemImage: "arrow.up")
             }
@@ -1054,24 +1339,69 @@ private extension JobApplicationsView {
 
     func headerCell(_ title: String, icon: String?, colKey: String, align: Alignment = .leading, sortKey cellSortKey: String?) -> some View {
         let isSorted = cellSortKey != nil && sortKey == cellSortKey
+        let colFilter = activeFilters.first { $0.column == colKey }
+        let isFiltered = colFilter != nil
+        let showFunnel = isFiltered || hoveringHeaderKey == colKey || columnFilterTarget == colKey
         let w = width(for: colKey)
         return HStack(spacing: 4) {
             if let icon {
                 Image(systemName: icon).font(.system(size: 10.5))
-                    .foregroundStyle(isSorted ? DQStyle.accent : DQStyle.secondary.opacity(0.85))
+                    .foregroundStyle((isSorted || isFiltered) ? DQStyle.accent : DQStyle.secondary.opacity(0.85))
             }
             Text(title).font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(isSorted ? DQStyle.accent : DQStyle.secondary).lineLimit(1)
+                .foregroundStyle((isSorted || isFiltered) ? DQStyle.accent : DQStyle.secondary).lineLimit(1)
+            Spacer(minLength: 2)
             if isSorted {
-                Spacer(minLength: 2)
                 Image(systemName: sortAscending ? "arrow.up" : "arrow.down")
                     .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(DQStyle.accent)
+            }
+            if showFunnel {
+                Button {
+                    columnFilterTarget = colKey
+                } label: {
+                    Image(systemName: isFiltered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(isFiltered ? DQStyle.accent : DQStyle.secondary.opacity(0.8))
+                        .padding(2)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(isFiltered ? "编辑「\(title)」筛选条件" : "按「\(title)」筛选")
             }
         }
         .padding(.horizontal, 10)
         .frame(width: w, height: 34, alignment: align)
         .contentShape(Rectangle())
+        .onHover { hovering in
+            hoveringHeaderKey = hovering ? colKey : (hoveringHeaderKey == colKey ? nil : hoveringHeaderKey)
+        }
+        .popover(
+            isPresented: Binding(
+                get: { columnFilterTarget == colKey },
+                set: { if !$0 && columnFilterTarget == colKey { columnFilterTarget = nil } }
+            ),
+            arrowEdge: .bottom
+        ) {
+            JobBoardColumnFilterEditor(
+                board: board,
+                sheetRows: sheetRows,
+                initialColumn: colKey,
+                existingFilter: colFilter,
+                onApply: { next in
+                    upsertFilter(next)
+                    columnFilterTarget = nil
+                },
+                onClear: colFilter.map { target in
+                    {
+                        columnFilterTarget = nil
+                        removeFilter(id: target.id)
+                    }
+                }
+            )
+            .padding(12)
+            .frame(width: 280)
+        }
         .overlay(alignment: .trailing) {
             FeishuColumnResizeHandle(
                 currentWidth: w,
@@ -1122,6 +1452,7 @@ private struct JobApplicationTableRow: View {
     let onUpdateLocation: (String?) -> Void
     let onUpdateChannel: (String?) -> Void
     let onUpdateTextField: (String, String) -> Void
+    let onUpdateTimelineDate: (String?, String) -> Void
     let onUpdateCustomField: (String, String?) -> Void
     let onAddOption: (String, JobBoardOption) -> Void
     let onDuplicate: () -> Void
@@ -1129,6 +1460,7 @@ private struct JobApplicationTableRow: View {
     let onDelete: () -> Void
 
     @State private var hovering = false
+    @State private var hoveringInspectorButton = false
 
     var body: some View {
         let sheet = board.sheet(for: board.resolveSheetID(for: item))
@@ -1147,7 +1479,37 @@ private struct JobApplicationTableRow: View {
                 }
             }
             cell(width: widthFor("company")) {
-                VStack(alignment: .leading, spacing: 2) {
+                if rowDensity != .compact, let dept = item.department, !dept.isEmpty {
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 5) {
+                            if showSheetDot, let sheet {
+                                Circle().fill(sheet.palette.dot).frame(width: 6, height: 6)
+                                    .help("分表：\(sheet.name)")
+                            }
+                            FeishuInlineTextCell(
+                                text: item.company,
+                                placeholder: "未填公司",
+                                fontSize: 12.5,
+                                fontWeight: .semibold,
+                                color: DQStyle.ink,
+                                lineLimit: 1,
+                                fillHeight: false,
+                                onCommit: { onUpdateTextField("company", $0) }
+                            )
+                        }
+                        FeishuInlineTextCell(
+                            text: dept,
+                            placeholder: "部门",
+                            fontSize: 10.5,
+                            fontWeight: .regular,
+                            color: DQStyle.secondary,
+                            lineLimit: 1,
+                            fillHeight: false,
+                            onCommit: { onUpdateTextField("department", $0) }
+                        )
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                } else {
                     HStack(spacing: 5) {
                         if showSheetDot, let sheet {
                             Circle().fill(sheet.palette.dot).frame(width: 6, height: 6)
@@ -1156,37 +1518,45 @@ private struct JobApplicationTableRow: View {
                         FeishuInlineTextCell(
                             text: item.company,
                             placeholder: "未填公司",
-                            font: .system(size: 12.5, weight: .semibold),
+                            fontSize: 12.5,
+                            fontWeight: .semibold,
                             color: DQStyle.ink,
                             lineLimit: 1,
-                            onSingleClick: onSelectRow,
                             onCommit: { onUpdateTextField("company", $0) }
                         )
                     }
-                    if rowDensity != .compact, let dept = item.department, !dept.isEmpty {
-                        Text(dept).font(.system(size: 10.5)).foregroundStyle(DQStyle.secondary).lineLimit(1)
-                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 }
             }
             cell(width: widthFor("role")) {
                 FeishuInlineTextCell(
                     text: item.role,
                     placeholder: "未命名岗位",
-                    font: .system(size: 12.5, weight: .medium),
+                    fontSize: 12.5,
+                    fontWeight: .medium,
                     color: DQStyle.ink,
                     lineLimit: rowDensity.textLineLimit,
-                    onSingleClick: onSelectRow,
                     onCommit: { onUpdateTextField("role", $0) }
                 )
             }
             ForEach(orderedKeys, id: \.self) { key in
                 dynamicCell(for: key)
             }
-            cell(width: 48, align: .center, trailingBorder: false) {
-                Button { onSelectRow() } label: {
-                    Image(systemName: "chevron.right").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(DQStyle.secondary)
-                }.buttonStyle(.plain)
+            Button { onSelectRow() } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle((isSelected || hoveringInspectorButton) ? DQStyle.accent : DQStyle.secondary)
+                    .frame(width: 28, height: 24)
+                    .background(
+                        (isSelected || hoveringInspectorButton) ? DQStyle.accent.opacity(0.14) : .clear,
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+                    .frame(width: 48, height: rowDensity.rowHeight)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .onHover { hoveringInspectorButton = $0 }
+            .help("打开右侧详情栏")
         }
         .frame(height: rowDensity.rowHeight)
         .background(
@@ -1194,7 +1564,6 @@ private struct JobApplicationTableRow: View {
                 : (isSelected ? DQStyle.soft.opacity(0.85) : (hovering ? DQStyle.hover.opacity(0.75) : DQStyle.surface))
         )
         .contentShape(Rectangle())
-        .onTapGesture { onSelectRow() }
         .onHover { hovering = $0 }
         .contextMenu {
             Button("查看 / 编辑详情") { onSelectRow() }
@@ -1228,6 +1597,8 @@ private struct JobApplicationTableRow: View {
                         placeholder: "—",
                         options: field.resolvedOptions,
                         allowClear: true,
+                        triggerOnDoubleClick: true,
+                        fillCell: true,
                         onSelect: { onUpdateCustomField(field.id, $0) },
                         onAddOption: { onAddOption(field.id, $0) }
                     )
@@ -1238,6 +1609,8 @@ private struct JobApplicationTableRow: View {
                         placeholder: "—",
                         options: field.resolvedOptions,
                         maxWidth: max(48, colW - 24),
+                        triggerOnDoubleClick: true,
+                        fillCell: true,
                         onChange: { vals in
                             let formatted = JobBoardSchema.formatMultiValues(vals)
                             onUpdateCustomField(field.id, formatted.isEmpty ? nil : formatted)
@@ -1252,18 +1625,24 @@ private struct JobApplicationTableRow: View {
                         allowClear: true,
                         bordered: false,
                         font: .system(size: 11.5),
+                        triggerOnDoubleClick: true,
+                        fillCell: true,
                         onChange: { onUpdateCustomField(field.id, $0.isEmpty ? nil : $0) }
                     )
-                } else if field.fieldKind == .url && !val.isEmpty {
-                    FeishuLinkPill(rawURL: val)
+                } else if field.fieldKind == .url {
+                    FeishuInlineURLCell(
+                        rawURL: val,
+                        placeholder: "—",
+                        onCommit: { onUpdateCustomField(field.id, $0.isEmpty ? nil : $0) }
+                    )
                 } else {
                     FeishuInlineTextCell(
                         text: val,
                         placeholder: "—",
-                        font: .system(size: 12),
+                        fontSize: 12,
+                        fontWeight: .regular,
                         color: DQStyle.ink,
                         lineLimit: rowDensity.textLineLimit,
-                        onSingleClick: onSelectRow,
                         onCommit: { onUpdateCustomField(field.id, $0.isEmpty ? nil : $0) }
                     )
                 }
@@ -1271,11 +1650,14 @@ private struct JobApplicationTableRow: View {
         } else {
             switch key {
             case "status":
-                let statusOpt = board.resolvedDisplayStatusOption(for: item)
+                let displayStatus = board.resolvedDisplayStatus(for: item)
                 cell(width: colW) {
                     FeishuOptionCellButton(
-                        selectedOption: statusOpt, placeholder: "进度", options: board.statusOptions,
+                        selectedOption: displayStatus.option,
+                        dotColor: displayStatus.dotPalette?.dot,
+                        placeholder: "进度", options: board.statusOptions,
                         allowClear: false, showStagePickerOnCreate: true,
+                        triggerOnDoubleClick: true, fillCell: true,
                         onSelect: { if let id = $0 { onUpdateStatus(id) } },
                         onAddOption: { onAddOption("status", $0) }
                     )
@@ -1288,6 +1670,8 @@ private struct JobApplicationTableRow: View {
                         placeholder: "—",
                         options: board.resolvedLocationOptions,
                         maxWidth: max(48, colW - 24),
+                        triggerOnDoubleClick: true,
+                        fillCell: true,
                         onChange: { vals in
                             let formatted = JobBoardSchema.formatMultiValues(vals)
                             onUpdateLocation(formatted.isEmpty ? nil : formatted)
@@ -1301,6 +1685,7 @@ private struct JobApplicationTableRow: View {
                     FeishuOptionCellButton(
                         selectedOption: channelOpt, placeholder: "—", options: board.channelOptions,
                         allowClear: true,
+                        triggerOnDoubleClick: true, fillCell: true,
                         onSelect: onUpdateChannel,
                         onAddOption: { onAddOption("channel", $0) }
                     )
@@ -1308,50 +1693,29 @@ private struct JobApplicationTableRow: View {
             case "appliedDate":
                 let info = board.resolveTimelineColumnDisplay(for: item)
                 cell(width: colW) {
-                    if info.isUpcoming {
-                        HStack(spacing: 4) {
-                            Circle().fill(JobBoardPalette.orange.dot).frame(width: 5.5, height: 5.5)
-                            Text(info.upcomingLabel.map { "\(info.primaryText) \($0)" } ?? info.primaryText)
-                                .font(.system(size: 11, weight: .semibold)).monospacedDigit()
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(JobBoardPalette.orange.fg)
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(JobBoardPalette.orange.bg, in: Capsule())
-                        .help(info.tooltip.isEmpty ? "待进行的笔面试日程" : info.tooltip)
-                    } else {
-                        Text(info.primaryText.isEmpty ? "—" : info.primaryText)
-                            .font(.system(size: 12)).monospacedDigit()
-                            .foregroundStyle(info.isClosed ? DQStyle.secondary.opacity(0.75) : DQStyle.ink)
-                            .lineLimit(1)
-                            .help(info.tooltip.isEmpty ? "点击打开详情管理时间线" : info.tooltip)
-                    }
+                    FeishuTimelineDateCell(
+                        info: info,
+                        allowClear: info.targetTimelineEntryID == nil,
+                        onCommit: { onUpdateTimelineDate(info.targetTimelineEntryID, $0) }
+                    )
                 }
             case "url":
                 cell(width: colW) {
-                    if let url = item.url, !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        FeishuLinkPill(rawURL: url)
-                    } else {
-                        FeishuInlineTextCell(
-                            text: "",
-                            placeholder: "—",
-                            font: .system(size: 11.5),
-                            color: DQStyle.accent,
-                            lineLimit: 1,
-                            onSingleClick: onSelectRow,
-                            onCommit: { onUpdateTextField("url", $0) }
-                        )
-                    }
+                    FeishuInlineURLCell(
+                        rawURL: item.url ?? "",
+                        placeholder: "—",
+                        onCommit: { onUpdateTextField("url", $0) }
+                    )
                 }
             case "notes":
                 cell(width: colW) {
                     FeishuInlineTextCell(
                         text: item.notes ?? "",
                         placeholder: "—",
-                        font: .system(size: 11.5),
+                        fontSize: 11.5,
+                        fontWeight: .regular,
                         color: DQStyle.secondary,
                         lineLimit: rowDensity.textLineLimit,
-                        onSingleClick: onSelectRow,
                         onCommit: { onUpdateTextField("notes", $0) }
                     )
                 }

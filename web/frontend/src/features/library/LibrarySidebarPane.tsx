@@ -277,7 +277,9 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
                   <SortableItem key={doc.id} id={doc.id} disabled={experienceDocs.length <= 1}>
                     <button
                       type="button"
-                      onClick={() => openTab({ kind: 'experienceDoc', id: doc.id }, { newTab: true })}
+                      onClick={() => openTab({ kind: 'experienceDoc', id: doc.id })}
+                      onDoubleClick={() => openTab({ kind: 'experienceDoc', id: doc.id }, { newTab: true })}
+                      title={`${doc.title}（单击切换 · 双击在新标签页打开）`}
                       className={navBtnClass(activeTabKey === tabKey)}
                     >
                       {editMode && experienceDocs.length > 1 && (
@@ -360,7 +362,9 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
               <SortableItem key={doc.id} id={doc.id} disabled={projectDocs.length <= 1}>
                 <button
                   type="button"
-                  onClick={() => openTab({ kind: 'projectDoc', id: doc.id }, { newTab: true })}
+                  onClick={() => openTab({ kind: 'projectDoc', id: doc.id })}
+                  onDoubleClick={() => openTab({ kind: 'projectDoc', id: doc.id }, { newTab: true })}
+                  title={`${doc.title}（单击切换 · 双击在新标签页打开）`}
                   className={navBtnClass(activeTabKey === tabKey)}
                 >
                   {editMode && projectDocs.length > 1 && (

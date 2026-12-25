@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react'
-import { BookOpen, Briefcase, Code2, FileText, X } from 'lucide-react'
-import { questionDisplayID, type BankQuestion, type ExperienceDoc, type ProjectDoc } from '@/lib/libraryTypes'
+import { BookOpen, Briefcase, Code2, FileText, UserSquare2, X } from 'lucide-react'
+import {
+  personalInterviewTitle,
+  questionDisplayID,
+  type BankQuestion,
+  type ExperienceDoc,
+  type PersonalInterview,
+  type ProjectDoc,
+  type ResumeItem,
+} from '@/lib/libraryTypes'
 import { detailTabKey, type DetailTab } from '@/stores/useLibraryStore'
 
 interface DetailTabBarProps {
@@ -9,6 +17,8 @@ interface DetailTabBarProps {
   questionsById: Map<string, BankQuestion>
   projectDocsById: Map<string, ProjectDoc>
   experienceDocsById: Map<string, ExperienceDoc>
+  personalInterviewsById?: Map<string, PersonalInterview>
+  resumesById?: Map<string, ResumeItem>
   onSelect: (key: string) => void
   onClose: (key: string) => void
   onCloseOthers: (key: string) => void
@@ -23,6 +33,8 @@ export function DetailTabBar({
   questionsById,
   projectDocsById,
   experienceDocsById,
+  personalInterviewsById,
+  resumesById,
   onSelect,
   onClose,
   onCloseOthers,
@@ -61,6 +73,16 @@ export function DetailTabBar({
           title = doc?.title ?? '实习/正职文档'
           tooltip = title
           icon = <Briefcase className="h-[11px] w-[11px] shrink-0" />
+        } else if (tab.kind === 'personalInterview') {
+          const pi = personalInterviewsById?.get(tab.id)
+          title = pi ? personalInterviewTitle(pi) : '个人面经'
+          tooltip = pi?.role ? `${title} · ${pi.role}` : title
+          icon = <UserSquare2 className="h-[11px] w-[11px] shrink-0" />
+        } else if (tab.kind === 'resume') {
+          const r = resumesById?.get(tab.id)
+          title = r?.title ?? '个人简历'
+          tooltip = r ? `${r.title} · ${r.file_extension.toUpperCase()}` : title
+          icon = <FileText className="h-[11px] w-[11px] shrink-0" />
         } else {
           const q = questionsById.get(tab.id)
           if (q) {

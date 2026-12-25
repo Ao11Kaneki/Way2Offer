@@ -15,7 +15,13 @@ struct GoalEditorSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                FormHeading(title: goal == nil ? store.text("新建目标", "New goal") : store.text("编辑目标", "Edit goal"))
+                HStack(alignment: .center, spacing: 10) {
+                    FormHeading(title: goal == nil ? store.text("新建目标", "New goal") : store.text("编辑目标", "Edit goal"))
+                    Spacer()
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .buttonStyle(DQIconButtonStyle())
+                        .accessibilityLabel(store.text("关闭", "Close"))
+                }
                 TextField(store.text("例如：后端 / Agent 开发、考研", "e.g. Backend / Agent development"), text: $title)
                     .dqInput().focused($focused).accessibilityLabel(store.text("目标名称", "Goal name"))
                 HStack {

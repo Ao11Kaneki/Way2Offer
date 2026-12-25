@@ -2,6 +2,18 @@ import SwiftUI
 import AppKit
 import WidgetKit
 
+struct PendingJobApplicationTarget: Equatable, Sendable {
+    let id: UUID
+    let sheetID: String?
+    let recordID: String?
+
+    init(id: UUID = UUID(), sheetID: String?, recordID: String?) {
+        self.id = id
+        self.sheetID = sheetID
+        self.recordID = recordID
+    }
+}
+
 @MainActor
 final class InterviewStore: ObservableObject {
     @Published private(set) var root: URL?
@@ -17,6 +29,7 @@ final class InterviewStore: ObservableObject {
     @Published private(set) var experiences: [InterviewRecord] = []
     @Published private(set) var personalInterviews: [PersonalInterview] = []
     @Published private(set) var cachedSourceCount: Int = 0
+    private(set) var cachedQuestionsByID: [String: InterviewQuestion] = [:]
     private(set) var cachedBankGroups: [InterviewBankGroup] = []
     private(set) var cachedGroupCounts: [String: Int] = [:]
     private(set) var cachedRankedByGroup: [String: [InterviewQuestion]] = [:]
@@ -60,6 +73,9 @@ final class InterviewStore: ObservableObject {
     @Published var selectedMemorizationDay: String?
     @Published var pendingHistoryItemID: String?
     @Published var pendingPersonalInterviewID: String?
+    @Published var pendingJobApplicationTarget: PendingJobApplicationTarget?
+    @Published var pendingFreeInterviewJDID: String?
+    @Published var pendingJDMemorizationID: String?
     @Published var busy = false
     @Published private(set) var syncing = false
     @Published private(set) var syncError: String?
@@ -255,6 +271,7 @@ final class InterviewStore: ObservableObject {
         groupOrder = InterviewBankCatalog.groupOrder(in: bank)
         questionOrder = InterviewBankCatalog.questionOrder(in: bank)
         questions = bank.records("questions").map { InterviewQuestion(raw: $0) }
+        cachedQuestionsByID = Dictionary(questions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         refreshCodeTopCompanyState(root: repo.root)
         hot100Enabled = (bank["hot100_enabled"] == .bool(true)) || questions.contains(where: \.isInHot100)
         projects = bank.records("projects")
@@ -390,7 +407,8 @@ final class InterviewStore: ObservableObject {
             freeSessions: freeSessions,
             memorizationLists: memorizationLists,
             memorizationBankCount: memorizationBankIDs.count,
-            projectDocCount: projectDocs.documents.count + experienceDocs.documents.count
+            projectDocCount: projectDocs.documents.count + experienceDocs.documents.count,
+            jobBoard: jobBoard
         ).write(to: folder)
         WidgetCenter.shared.reloadTimelines(ofKind: "Way2OfferInterview")
     }

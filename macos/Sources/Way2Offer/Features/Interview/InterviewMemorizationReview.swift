@@ -131,7 +131,37 @@ struct InterviewMemorizationReview: View {
                                 .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                         }
                         InterviewAlgorithmNotesSection(question: q, store: nil)
-                    } else if q.hasLegacySections {
+                    } else if q.hasOralAnswer && !q.hasLegacyBoundaries {
+                        Text("口述速答").font(.system(size: 12, weight: .semibold)).foregroundStyle(DQStyle.accent)
+                        InterviewMarkdownView(text: q.memorizationAnswer)
+                        if !q.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            DisclosureGroup("展开详细解析", isExpanded: Binding(get: { expanded.contains(q.id) }, set: {
+                                if $0 { expanded.insert(q.id) } else { expanded.remove(q.id) }
+                            })) {
+                                if expanded.contains(q.id) {
+                                    InterviewMarkdownView(text: q.answer)
+                                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                                }
+                            }.font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                        }
+                        ForEach(Array(q.followups.enumerated()), id: \.offset) { n, f in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text("追问 \(n + 1) · \(f.question)")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(f.personalSeen > 0 ? DQStyle.accent : DQStyle.secondary)
+                                    if !f.frequencyLabel.isEmpty {
+                                        Text(f.frequencyLabel)
+                                            .font(.system(size: 10.5, weight: f.personalSeen > 0 ? .semibold : .medium))
+                                            .foregroundStyle(f.personalSeen > 0 ? DQStyle.accent : DQStyle.secondary)
+                                            .padding(.horizontal, 7).padding(.vertical, 2)
+                                            .background(f.personalSeen > 0 ? DQStyle.soft : DQStyle.track, in: Capsule())
+                                    }
+                                }
+                                InterviewMarkdownView(text: f.answer.isEmpty ? "待补充" : f.answer)
+                            }.padding(.top, 4)
+                        }
+                    } else if q.hasLegacyBoundaries {
                         Text("总结").font(.system(size: 12, weight: .semibold)).foregroundStyle(DQStyle.secondary)
                         Text(InterviewDocuments.styledAnswer(q.memorizationAnswer.isEmpty ? "总结待补充，可展开详细。" : q.memorizationAnswer))
                             .font(.system(size: 14)).lineSpacing(6).fixedSize(horizontal: false, vertical: true)
@@ -148,7 +178,18 @@ struct InterviewMemorizationReview: View {
                         InterviewMarkdownView(text: q.answer.isEmpty ? "答案待补充。" : q.answer)
                         ForEach(Array(q.followups.enumerated()), id: \.offset) { n, f in
                             VStack(alignment: .leading, spacing: 6) {
-                                Text("追问 \(n + 1) · \(f.question)").font(.system(size: 12, weight: .semibold)).foregroundStyle(DQStyle.secondary)
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text("追问 \(n + 1) · \(f.question)")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(f.personalSeen > 0 ? DQStyle.accent : DQStyle.secondary)
+                                    if !f.frequencyLabel.isEmpty {
+                                        Text(f.frequencyLabel)
+                                            .font(.system(size: 10.5, weight: f.personalSeen > 0 ? .semibold : .medium))
+                                            .foregroundStyle(f.personalSeen > 0 ? DQStyle.accent : DQStyle.secondary)
+                                            .padding(.horizontal, 7).padding(.vertical, 2)
+                                            .background(f.personalSeen > 0 ? DQStyle.soft : DQStyle.track, in: Capsule())
+                                    }
+                                }
                                 InterviewMarkdownView(text: f.answer.isEmpty ? "待补充" : f.answer)
                             }.padding(.top, 4)
                         }

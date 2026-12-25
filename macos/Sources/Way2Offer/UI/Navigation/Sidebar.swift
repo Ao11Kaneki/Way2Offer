@@ -22,13 +22,15 @@ struct Sidebar: View {
             SidebarItem(title: store.text("每日任务", "Daily tasks"), icon: "square.grid.2x2", route: .workspace,
                         count: store.baseline().filter { !$0.isDone }.count,
                         shortcutHelp: store.text("每日任务 (⌘2)", "Daily tasks (⌘2)"))
-            SidebarItem(title: store.text("模拟面试", "Interview"), icon: "bubble.left.and.bubble.right", route: .interview,
-                        shortcutHelp: store.text("模拟面试 (⌘3)", "Interview (⌘3)"))
             SidebarItem(title: store.text("知识库", "Library"), icon: "books.vertical", route: .library,
-                        shortcutHelp: store.text("资料库 (⌘4)", "Library (⌘4)"))
+                        shortcutHelp: store.text("知识库 (⌘3)", "Library (⌘3)"))
+            SidebarItem(title: store.text("投递进度", "Applications"), icon: "tablecells", route: .applications,
+                        shortcutHelp: store.text("投递进度 (⌘4)", "Applications (⌘4)"))
+            SidebarItem(title: store.text("模拟面试", "Interview"), icon: "bubble.left.and.bubble.right", route: .interview,
+                        shortcutHelp: store.text("模拟面试 (⌘5)", "Interview (⌘5)"))
             SidebarItem(title: store.text("便签", "Notes"), icon: "note.text", route: .notes,
                         count: noteStore.notes.count,
-                        shortcutHelp: store.text("便签 (⌘5)", "Notes (⌘5)"))
+                        shortcutHelp: store.text("便签 (⌘6)", "Notes (⌘6)"))
             HStack {
                 Text(store.text("待办集合", "COLLECTIONS")).font(.system(size: 11, weight: .semibold)).tracking(0.6)
                     .foregroundStyle(DQStyle.secondary).padding(.leading, 25)

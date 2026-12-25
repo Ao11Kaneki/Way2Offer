@@ -49,14 +49,20 @@ private final class QuickNoteNSWindow: NSWindow {
     }
 }
 
+struct QuickNoteAgentPromptRequest: Identifiable {
+    let id = UUID()
+    let initialScope: QuickNotePromptScope
+    let preselectedNoteIDs: Set<UUID>
+}
+
 /// Manages multiple independent, freely movable native macOS windows for individual sticky notes.
 @MainActor
 final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate {
     @Published private(set) var openNoteIDs: Set<UUID> = []
     @Published private(set) var collapsedNoteIDs: Set<UUID> = []
+    @Published var agentPromptRequest: QuickNoteAgentPromptRequest?
 
     private var windows: [UUID: QuickNoteNSWindow] = [:]
-    private(set) var agentPromptWindow: NSWindow?
     private var expandedSizes: [UUID: NSSize] = [:]
     private var cascadeOffset: CGFloat = 0
     private var lastFocusedNoteID: UUID?
@@ -212,72 +218,19 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
         initialScope: QuickNotePromptScope,
         preselectedNoteIDs: Set<UUID> = []
     ) {
-        let content = QuickNoteAgentPromptSheet(
-            noteStore: noteStore,
-            interview: interview,
+        agentPromptRequest = QuickNoteAgentPromptRequest(
             initialScope: initialScope,
-            preselectedNoteIDs: preselectedNoteIDs,
-            onClose: { [weak self] in self?.closeAgentPromptWindow() }
+            preselectedNoteIDs: preselectedNoteIDs
         )
-        .background(WindowTitlebarDoubleClick().frame(width: 0, height: 0))
-        .environment(\.locale, quota.language.locale)
-        .tint(DQStyle.accent)
-        .foregroundStyle(DQStyle.ink)
-
-        let hosting = NSHostingView(rootView: content)
-        hosting.sizingOptions = []
-
-        let window: NSWindow
-        if let existing = agentPromptWindow {
-            existing.contentView = hosting
-            if existing.isMiniaturized { existing.deminiaturize(nil) }
-            window = existing
-        } else {
-            let initialSize = NSSize(width: 920, height: 660)
-            let origin = centeredOrigin(for: initialSize)
-            let created = NSWindow(
-                contentRect: NSRect(origin: origin, size: initialSize),
-                styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                backing: .buffered,
-                defer: false
-            )
-            created.isReleasedWhenClosed = false
-            created.contentMinSize = NSSize(width: 780, height: 540)
-            created.title = "向外部 Agent 提问"
-            created.titlebarAppearsTransparent = true
-            created.isMovableByWindowBackground = true
-            created.tabbingMode = .disallowed
-            created.delegate = self
-            created.contentView = hosting
-            agentPromptWindow = created
-            window = created
-        }
-
-        levelCoordinator.register(window)
-        NSApp?.activate()
-        window.makeKeyAndOrderFront(nil)
-        DispatchQueue.main.async { [weak self, weak window] in
-            guard let self, let window, self.agentPromptWindow === window, window.isVisible else { return }
-            NSApp?.activate()
-            window.makeKeyAndOrderFront(nil)
-        }
+        (NSApp?.delegate as? AppDelegate)?.showMainWindow()
     }
 
     func closeAgentPromptWindow() {
-        guard let window = agentPromptWindow else { return }
-        agentPromptWindow = nil
-        levelCoordinator.unregister(window)
-        window.delegate = nil
-        window.close()
+        agentPromptRequest = nil
     }
 
     func windowWillClose(_ notification: Notification) {
         guard let closed = notification.object as? NSWindow else { return }
-        if closed === agentPromptWindow {
-            levelCoordinator.unregister(closed)
-            agentPromptWindow = nil
-            return
-        }
         guard let match = windows.first(where: { $0.value === closed })?.key else { return }
         levelCoordinator.unregister(closed)
         closed.makeFirstResponder(nil)
@@ -313,14 +266,6 @@ final class QuickNoteWindowManager: NSObject, ObservableObject, NSWindowDelegate
         cascadeOffset = (cascadeOffset + 28).truncatingRemainder(dividingBy: 140)
         let x = min(max(baseX, visible.minX + 24), visible.maxX - size.width - 24)
         let y = min(max(baseY, visible.minY + 24), visible.maxY - size.height - 24)
-        return NSPoint(x: x, y: y)
-    }
-
-    private func centeredOrigin(for size: NSSize) -> NSPoint {
-        let visible = (NSApp?.keyWindow?.screen ?? NSScreen.main)?.visibleFrame
-            ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-        let x = min(max(visible.midX - size.width / 2, visible.minX + 16), max(visible.minX + 16, visible.maxX - size.width - 16))
-        let y = min(max(visible.midY - size.height / 2, visible.minY + 16), max(visible.minY + 16, visible.maxY - size.height - 16))
         return NSPoint(x: x, y: y)
     }
 }

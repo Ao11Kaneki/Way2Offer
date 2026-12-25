@@ -84,8 +84,23 @@ enum InterviewCodeHighlighter {
         return result
     }
 
+    private final class HighlightedCodeBox: NSObject {
+        let value: AttributedString
+        init(_ value: AttributedString) { self.value = value }
+    }
+
+    private static let attributedCache: NSCache<NSString, HighlightedCodeBox> = {
+        let cache = NSCache<NSString, HighlightedCodeBox>()
+        cache.countLimit = 128
+        return cache
+    }()
+
     static func attributedString(_ code: String) -> AttributedString {
-        (try? AttributedString(highlight(code), including: \.appKit)) ?? AttributedString(code)
+        let key = code as NSString
+        if let hit = attributedCache.object(forKey: key) { return hit.value }
+        let value = (try? AttributedString(highlight(code), including: \.appKit)) ?? AttributedString(code)
+        attributedCache.setObject(HighlightedCodeBox(value), forKey: key)
+        return value
     }
 
     static func applyHighlight(to storage: NSMutableAttributedString, in range: NSRange) {

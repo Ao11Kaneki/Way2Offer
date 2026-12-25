@@ -28,6 +28,7 @@ struct InterviewView: View {
     @State private var preselectedJDID: String? = nil
     @State private var preselectedPreviousSessionID: String? = nil
     @State private var jobDescriptionsSheet = false
+    @State private var initialJDManagementID: String? = nil
     @State private var openExternalAIAfterJDSheet = false
     @State private var openSetupAfterJDSheet = false
     @State private var openJDSheetAfterExternalAI = false
@@ -39,7 +40,7 @@ struct InterviewView: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 DQSegmented(selection: Binding(get: { tab }, set: { tab = $0; interview.notice = nil }),
-                            options: [("practice", "练习"), ("applications", "投递进度"), ("history", "复盘")], animateSelection: false)
+                            options: [("practice", "练习"), ("history", "复盘")], animateSelection: false)
                 Spacer(minLength: 8)
                 QuickNoteEntryButton()
                 if tab == "practice" {
@@ -60,26 +61,6 @@ struct InterviewView: View {
                     InterviewEmptyState(icon: "books.vertical", title: "资料库暂不可用", detail: "请在设置中检查资料目录，或刷新重试。")
                 } else {
                     switch tab {
-                    case "applications":
-                        JobApplicationsView(
-                            store: interview,
-                            startFreeInterview: { jdID in
-                                preselectedJDID = jdID
-                                externalAI = true
-                            },
-                            startJDMemorization: { jdID in
-                                openMemorizationSetup(mode: "jd", jdID: jdID)
-                            },
-                            openFreeSession: { freeID in
-                                interview.pendingHistoryItemID = "free:" + freeID
-                                reviewMode = "records"
-                                tab = "history"
-                            },
-                            openPersonalInterview: { personalID in
-                                interview.pendingPersonalInterviewID = personalID
-                                quota.route = .library
-                            }
-                        )
                     case "history": reviewHub
                     default: practice
                     }
@@ -135,6 +116,7 @@ struct InterviewView: View {
             )
         }
         .sheet(isPresented: $jobDescriptionsSheet, onDismiss: {
+            initialJDManagementID = nil
             if openExternalAIAfterJDSheet {
                 openExternalAIAfterJDSheet = false
                 externalAI = true
@@ -145,6 +127,7 @@ struct InterviewView: View {
         }) {
             InterviewJobDescriptionsSheet(
                 store: interview,
+                initialSelectedID: initialJDManagementID,
                 startFreeInterview: { jdID in
                     preselectedJDID = jdID
                     openExternalAIAfterJDSheet = true
@@ -176,11 +159,35 @@ struct InterviewView: View {
         .onAppear {
             interview.perform { try interview.reloadIfBankChanged() }
             handleWidgetRequest(quota.interviewWidgetRequest)
+            consumePendingInterviewHandoffs()
         }
         .onChange(of: quota.interviewWidgetRequest) { _, request in
             handleWidgetRequest(request)
         }
+        .onChange(of: interview.pendingFreeInterviewJDID) { _, _ in consumePendingInterviewHandoffs() }
+        .onChange(of: interview.pendingJDMemorizationID) { _, _ in consumePendingInterviewHandoffs() }
+        .onChange(of: interview.pendingHistoryItemID) { _, newVal in
+            if newVal != nil {
+                reviewMode = "records"
+                tab = "history"
+            }
+        }
         .onChange(of: interview.showPractice) { _, value in if value { tab = "practice"; interview.showPractice = false } }
+    }
+    private func consumePendingInterviewHandoffs() {
+        if let jdID = interview.pendingFreeInterviewJDID {
+            interview.pendingFreeInterviewJDID = nil
+            tab = "practice"
+            preselectedJDID = jdID
+            externalAI = true
+        } else if let jdID = interview.pendingJDMemorizationID {
+            interview.pendingJDMemorizationID = nil
+            tab = "practice"
+            openMemorizationSetup(mode: "jd", jdID: jdID)
+        } else if interview.pendingHistoryItemID != nil {
+            reviewMode = "records"
+            tab = "history"
+        }
     }
     private func openMemorizationSetup(mode: String = "daily", jdID: String? = nil) {
         setupInitialMode = mode
@@ -263,6 +270,12 @@ struct InterviewView: View {
         case .review:
             reviewMode = "review"
             tab = "history"
+        case .applications:
+            interview.pendingJobApplicationTarget = PendingJobApplicationTarget(
+                sheetID: request.sheetID,
+                recordID: request.recordID
+            )
+            quota.route = .applications
         }
     }
     private var practice: some View {

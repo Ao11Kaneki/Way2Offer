@@ -29,7 +29,15 @@ export const importDefaults = {
   missing: true,
   project: '',
 }
-export const knowledgeDefaults = { generate: false, memo: false, skip: true, role: '', count: 30, focus: '' }
+export type KnowledgePromptMode = 'optimize' | 'oral' | 'new'
+export const knowledgeDefaults = {
+  mode: 'optimize' as KnowledgePromptMode,
+  memo: false,
+  skip: true,
+  role: '',
+  count: 30,
+  focus: '',
+}
 export type Scenario = 'project' | 'experience' | 'knowledge' | 'interview' | 'bulk' | 'refactor'
 
 function describe(s: LibrarySnapshot, experience: boolean, id = '') {
@@ -125,20 +133,24 @@ export function promptFor(
     )
   } else if (scenario === 'knowledge') {
     lines.push(
-      k.generate
+      k.mode === 'new'
         ? '从 0 生成 ' +
             k.count +
             ' 道高频岗位八股，岗位为 ' +
             (k.role || '按技术栈推断或先向我确认') +
-            '。按 topic_catalog 分类，跨库去重，不虚构出现次数。'
-        : '优化已有八股，保留题号与历史，写入 answer_optimized 和 answer_optimized_at。' +
-            (k.memo ? '仅处理 memorization_bank_ids 内八股。' : '范围为全部八股。') +
-            (k.skip
-              ? '跳过 answer_optimized 为 true 或有 answer_optimized_at 的题，单独点名除外。'
-              : '包含已优化题目。'),
-      describe(s, false, b.id),
-      describe(s, true),
-      linkage,
+            '。按 AGENT.md「双层答案规范」同步写齐 answer（详细解析）与 memorization_answer（约 220-320 字口语当量的第一人称口述速答，约 1 分钟说完、带关键机制细节、忌大纲体），按 topic_catalog 分类，跨库去重，不虚构出现次数。'
+        : k.mode === 'oral'
+          ? '为已有八股增量补齐 memorization_answer（约 220-320 字口语当量、约 1 分钟说完的第一人称自然口语速答：1 句总括 + 自然串联核心机制与关键参数/命令细节 + 1 句收口/引追问钩子，忌大纲体与电报体），严格保留原题 answer、answer_optimized、题号与全部历史字段不变。' +
+              (k.memo ? '仅处理 memorization_bank_ids 内八股。' : '范围为全部八股。') +
+              (k.skip ? '跳过已有非空 memorization_answer 的题，单独点名除外。' : '包含已有口述速答的题。')
+          : '按 AGENT.md「双层答案规范」优化已有八股，同步写齐 answer（详细解析）与 memorization_answer（约 220-320 字口语当量的第一人称口述速答，带关键机制细节），移除旧 boundaries，保留题号与历史，写入 answer_optimized 和 answer_optimized_at。' +
+              (k.memo ? '仅处理 memorization_bank_ids 内八股。' : '范围为全部八股。') +
+              (k.skip
+                ? '跳过 answer_optimized 为 true 或有 answer_optimized_at 的题，单独点名除外。'
+                : '包含已优化题目。'),
+      k.mode === 'oral' ? '' : describe(s, false, b.id),
+      k.mode === 'oral' ? '' : describe(s, true),
+      k.mode === 'oral' ? '' : linkage,
       k.focus,
       verify,
     )

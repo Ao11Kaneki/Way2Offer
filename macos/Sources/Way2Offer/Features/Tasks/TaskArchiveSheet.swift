@@ -10,11 +10,12 @@ struct TaskArchiveSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
+            HStack(alignment: .center, spacing: 10) {
                 FormHeading(title: store.text("任务归档", "Task archive"))
                 Spacer()
-                Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 24, height: 24) }
-                    .buttonStyle(.plain).keyboardShortcut(.cancelAction)
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(DQIconButtonStyle())
+                    .keyboardShortcut(.cancelAction)
                     .accessibilityLabel(store.text("关闭", "Close"))
             }
             ScrollView {

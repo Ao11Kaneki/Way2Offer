@@ -55,18 +55,22 @@ struct Way2OfferApp: App {
                     appDelegate.showMainWindow()
                     store.route = .workspace
                 }.keyboardShortcut("2")
-                Button(store.text("模拟面试", "Interview")) {
-                    appDelegate.showMainWindow()
-                    store.route = .interview
-                }.keyboardShortcut("3")
                 Button(store.text("知识库", "Library")) {
                     appDelegate.showMainWindow()
                     store.route = .library
+                }.keyboardShortcut("3")
+                Button(store.text("投递进度", "Applications")) {
+                    appDelegate.showMainWindow()
+                    store.route = .applications
                 }.keyboardShortcut("4")
+                Button(store.text("模拟面试", "Interview")) {
+                    appDelegate.showMainWindow()
+                    store.route = .interview
+                }.keyboardShortcut("5")
                 Button(store.text("便签", "Notes")) {
                     appDelegate.showMainWindow()
                     store.route = .notes
-                }.keyboardShortcut("5")
+                }.keyboardShortcut("6")
             }
             CommandMenu(store.text("练习", "Practice")) {
                 Button(store.text("模拟面试", "Interview")) {

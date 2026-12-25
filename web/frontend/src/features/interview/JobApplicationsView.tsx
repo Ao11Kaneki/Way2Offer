@@ -12,6 +12,7 @@ import {
   Copy,
   Download,
   EyeOff,
+  Filter,
   Flag,
   FolderInput,
   Hash,
@@ -23,6 +24,7 @@ import {
   Palette,
   Pencil,
   Plus,
+  RefreshCw,
   RotateCcw,
   Rows3,
   Search,
@@ -36,24 +38,36 @@ import {
   Type,
   X,
 } from 'lucide-react'
-import { DQButton, DQCard } from '@/components/dq'
+import { DQButton, DQCard, DQIconButton } from '@/components/dq'
+import { QuickNoteEntryButton } from '@/features/notes/QuickNoteEntryButton'
 import { interviewApi } from '@/lib/interviewApi'
 import type {
   JobApplication,
   JobBoard,
   JobBoardField,
   JobBoardFieldKind,
+  JobBoardFilter,
   JobBoardOption,
   JobBoardRowDensity,
   JobBoardSheet,
 } from '@/lib/interviewTypes'
+import { useAppStore } from '@/stores/useAppStore'
 import { useInterviewStore } from '@/stores/useInterviewStore'
+import { useLibraryStore } from '@/stores/useLibraryStore'
 import { JobApplicationInspector } from './JobApplicationInspector'
+import { JobBoardFilterPopover, type JobBoardFilterPopoverState } from './JobBoardFilterPopover'
+import {
+  formatFilterPillSummary,
+  getActiveJobBoardFilters,
+  getFilterColumnMeta,
+  matchesAllJobBoardFilters,
+  sanitizeJobBoardFilter,
+} from './jobBoardFilterUtils'
 import {
   ColumnRenameModal,
   FeishuDateTimePicker,
   FeishuInlineTextCell,
-  FeishuLinkPill,
+  FeishuInlineUrlCell,
   FeishuMultiOptionCell,
   FeishuOptionCell,
   FieldEditorModal,
@@ -61,6 +75,7 @@ import {
   SheetEditorModal,
 } from './JobBoardModals'
 import {
+  applyInlineDateEdit,
   deriveStatusIdFromTimeline,
   exportJobBoardCSV,
   formatMultiValues,
@@ -68,7 +83,7 @@ import {
   normalizeBoard,
   orderedColumnKeys,
   parseMultiValues,
-  resolveDisplayStatusOption,
+  resolveDisplayStatus,
   resolveMultiOptions,
   resolveOption,
   resolveOptionStage,
@@ -114,17 +129,29 @@ const DEFAULT_COL_TITLES: Record<string, string> = {
 
 export function JobApplicationsView() {
   const overview = useInterviewStore((s) => s.overview)
+  const loading = useInterviewStore((s) => s.loading)
+  const loadInterview = useInterviewStore((s) => s.load)
   const run = useInterviewStore((s) => s.run)
   const setModal = useInterviewStore((s) => s.setModal)
+  const libSnapshot = useLibraryStore((s) => s.snapshot)
+  const loadLibrary = useLibraryStore((s) => s.load)
+  const setLibScope = useLibraryStore((s) => s.setScope)
+  const openLibTab = useLibraryStore((s) => s.openTab)
+  const setRoute = useAppStore((s) => s.setRoute)
+
+  useEffect(() => {
+    if (!overview && !loading) void loadInterview()
+    if (!libSnapshot) void loadLibrary()
+  }, [overview, loading, loadInterview, libSnapshot, loadLibrary])
 
   const board = useMemo(() => normalizeBoard(overview?.jobBoard), [overview?.jobBoard])
   const allRecords = board.records ?? []
   const jds = overview?.jobDescriptions ?? []
+  const personalInterviews = libSnapshot?.bank.personal_interviews ?? []
 
   const [activeSheetId, setActiveSheetId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
-  const [filterStatusId, setFilterStatusId] = useState<string | null>(null)
-  const [filterChannelId, setFilterChannelId] = useState<string | null>(null)
+  const [filterPopover, setFilterPopover] = useState<JobBoardFilterPopoverState | null>(null)
   const [showSummary, setShowSummary] = useState(true)
   const [expandedTable, setExpandedTable] = useState(false)
   const rawSortKey = (board.sortKey ?? '').trim()
@@ -190,11 +217,16 @@ export function JobApplicationsView() {
     [allRecords, board, activeSheetId],
   )
 
+  const customCols = useMemo(() => visibleCustomFields(board, activeSheetId), [board, activeSheetId])
+  const activeFilters = useMemo(
+    () => getActiveJobBoardFilters(board, new Set(customCols.map((c) => c.id))),
+    [board, customCols],
+  )
+
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase()
     const list = sheetRows.filter((item) => {
-      if (filterStatusId && resolveStatusOption(board, item.status).id !== filterStatusId) return false
-      if (filterChannelId && (item.channel ?? '') !== filterChannelId) return false
+      if (!matchesAllJobBoardFilters(board, activeFilters, item)) return false
       if (!q) return true
       const hay = [
         item.company,
@@ -277,13 +309,64 @@ export function JobApplicationsView() {
         }
       }
     })
-  }, [sheetRows, board, filterStatusId, filterChannelId, search, sortKey, sortAsc])
+  }, [sheetRows, board, activeFilters, search, sortKey, sortAsc])
 
-  const customCols = useMemo(() => visibleCustomFields(board, activeSheetId), [board, activeSheetId])
   const selectedItem = useMemo(() => allRecords.find((r) => r.id === selectedId) ?? null, [allRecords, selectedId])
 
   const saveBoard = async (next: JobBoard, toast?: string) => {
     await run(() => interviewApi.updateJobBoard(next), toast)
+  }
+
+  const saveFilters = (nextFilters: JobBoardFilter[]) => {
+    const cleaned = nextFilters.map(sanitizeJobBoardFilter).filter((x): x is JobBoardFilter => x !== null)
+    void saveBoard({ ...board, filters: cleaned.length > 0 ? cleaned : undefined })
+  }
+
+  const upsertFilter = (flt: JobBoardFilter) => {
+    const clean = sanitizeJobBoardFilter(flt)
+    if (!clean) return
+    const list = [...(board.filters ?? [])]
+    const idx = list.findIndex((f) => f.id === clean.id)
+    if (idx >= 0) list[idx] = clean
+    else list.push(clean)
+    saveFilters(list)
+  }
+
+  const removeFilter = (id: string) => {
+    saveFilters((board.filters ?? []).filter((f) => f.id !== id))
+  }
+
+  const removeFiltersForColumn = (colKey: string) => {
+    saveFilters((board.filters ?? []).filter((f) => f.column !== colKey))
+  }
+
+  const clearAllFilters = () => saveFilters([])
+
+  const isSummaryPillActive = (column: string, value: string) =>
+    activeFilters.some((f) => f.column === column && f.op === 'in' && (f.values ?? []).includes(value))
+
+  const toggleSummaryPillFilter = (column: string, value: string) => {
+    const list = [...(board.filters ?? [])]
+    const idx = list.findIndex((f) => f.column === column && f.op === 'in')
+    if (idx >= 0) {
+      const vals = [...(list[idx].values ?? [])]
+      const vi = vals.indexOf(value)
+      if (vi >= 0) {
+        vals.splice(vi, 1)
+        if (vals.length === 0) list.splice(idx, 1)
+        else list[idx] = { ...list[idx], values: vals }
+      } else {
+        list[idx] = { ...list[idx], values: [...vals, value] }
+      }
+    } else {
+      list.push({
+        id: `flt-${Date.now().toString(36).slice(-5)}${Math.random().toString(36).slice(2, 5)}`,
+        column,
+        op: 'in',
+        values: [value],
+      })
+    }
+    saveFilters(list)
   }
 
   const setSort = (key: string, asc: boolean) => {
@@ -385,6 +468,14 @@ export function JobApplicationsView() {
     [customCols],
   )
   const orderedKeys = useMemo(() => orderedColumnKeys(board, customCols), [board, customCols])
+  const filterableColumns = useMemo(
+    () =>
+      ['company', 'role', ...orderedKeys].map((key) => ({
+        key,
+        title: getFilterColumnMeta(board, key).title,
+      })),
+    [board, orderedKeys],
+  )
 
   const defaultColWidth = (key: string): number => {
     if (key.startsWith('cf:')) {
@@ -545,10 +636,7 @@ export function JobApplicationsView() {
             count={allRecords.length}
             dotColor="var(--dq-accent)"
             selected={activeSheetId === null}
-            onClick={() => {
-              setActiveSheetId(null)
-              setFilterStatusId(null)
-            }}
+            onClick={() => setActiveSheetId(null)}
           />
           {board.sheets.map((sheet) => {
             const count = allRecords.filter((r) => resolveSheetId(board, r) === sheet.id).length
@@ -560,10 +648,7 @@ export function JobApplicationsView() {
                   count={count}
                   dotColor={meta.dot}
                   selected={activeSheetId === sheet.id}
-                  onClick={() => {
-                    setActiveSheetId(sheet.id)
-                    setFilterStatusId(null)
-                  }}
+                  onClick={() => setActiveSheetId(sheet.id)}
                 />
                 {activeSheetId === sheet.id && board.sheets.length > 1 && (
                   <button
@@ -703,6 +788,17 @@ export function JobApplicationsView() {
               </div>
             )}
           </div>
+          <QuickNoteEntryButton />
+          <DQIconButton
+            disabled={loading}
+            onClick={() => {
+              void loadInterview()
+              void loadLibrary()
+            }}
+            title="刷新"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </DQIconButton>
           <DQButton
             prominent
             icon={<Plus className="h-3.5 w-3.5" />}
@@ -731,12 +827,12 @@ export function JobApplicationsView() {
                 <div className="flex flex-wrap items-center gap-1.5">
                   {activeStatuses.map(({ opt, count }) => {
                     const meta = getColorMeta(opt.color)
-                    const active = filterStatusId === opt.id
+                    const active = isSummaryPillActive('status', opt.id)
                     return (
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() => setFilterStatusId(active ? null : opt.id)}
+                        onClick={() => toggleSummaryPillFilter('status', opt.id)}
                         className={`inline-flex items-center gap-1.5 rounded-[6px] border px-2 py-0.5 text-[11px] transition-colors cursor-pointer ${
                           active
                             ? `${meta.pillClass} ${meta.activeRingClass} font-semibold`
@@ -752,12 +848,12 @@ export function JobApplicationsView() {
                   {activeChannels.length > 0 && <span className="mx-0.5 h-3.5 w-px bg-dq-line" />}
                   {activeChannels.map(({ opt, count }) => {
                     const meta = getColorMeta(opt.color)
-                    const active = filterChannelId === opt.id
+                    const active = isSummaryPillActive('channel', opt.id)
                     return (
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() => setFilterChannelId(active ? null : opt.id)}
+                        onClick={() => toggleSummaryPillFilter('channel', opt.id)}
                         className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
                           meta.pillClass
                         } ${active ? 'ring-2 ring-dq-accent/40' : 'opacity-80 hover:opacity-100'}`}
@@ -771,13 +867,10 @@ export function JobApplicationsView() {
               </>
             )}
           </div>
-          {(filterStatusId || filterChannelId) && (
+          {activeFilters.length > 0 && (
             <button
               type="button"
-              onClick={() => {
-                setFilterStatusId(null)
-                setFilterChannelId(null)
-              }}
+              onClick={clearAllFilters}
               className="text-[11px] font-medium text-dq-accent hover:underline cursor-pointer"
             >
               清除筛选
@@ -902,21 +995,78 @@ export function JobApplicationsView() {
               </>
             ) : (
               <>
-                <div className="flex w-full max-w-[300px] items-center gap-1.5 rounded-[7px] border border-dq-line/85 bg-dq-canvas px-2.5 py-1">
-                  <Search className="h-3.5 w-3.5 shrink-0 text-dq-secondary" />
-                  <input
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="搜索公司、部门、岗位、地点、来源、备注…"
-                    className="min-w-0 flex-1 bg-transparent text-[12px] text-dq-ink outline-none placeholder:text-dq-secondary/70"
-                  />
-                  {search && (
-                    <button type="button" onClick={() => setSearch('')} className="text-dq-secondary hover:text-dq-ink cursor-pointer">
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex w-full max-w-[260px] items-center gap-1.5 rounded-[7px] border border-dq-line/85 bg-dq-canvas px-2.5 py-1">
+                    <Search className="h-3.5 w-3.5 shrink-0 text-dq-secondary" />
+                    <input
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="搜索公司、部门、岗位、地点、来源、备注…"
+                      className="min-w-0 flex-1 bg-transparent text-[12px] text-dq-ink outline-none placeholder:text-dq-secondary/70"
+                    />
+                    {search && (
+                      <button type="button" onClick={() => setSearch('')} className="text-dq-secondary hover:text-dq-ink cursor-pointer">
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(activeFilters.length <= 3 ? activeFilters : activeFilters.slice(0, 2)).map((flt) => (
+                    <span
+                      key={flt.id}
+                      className="inline-flex items-center gap-1 rounded-full bg-dq-soft px-2 py-0.5 text-[11px] font-medium text-dq-accent"
+                    >
+                      <button
+                        type="button"
+                        title="点击修改筛选条件"
+                        onClick={(e) => {
+                          const rect = e.currentTarget.getBoundingClientRect()
+                          setFilterPopover({
+                            mode: 'column',
+                            column: flt.column,
+                            filter: flt,
+                            x: rect.left,
+                            y: rect.bottom + 6,
+                          })
+                        }}
+                        className="inline-flex max-w-[170px] items-center gap-1 hover:opacity-85 cursor-pointer"
+                      >
+                        <Filter className="h-2.5 w-2.5 shrink-0" />
+                        <span className="truncate">{formatFilterPillSummary(board, flt)}</span>
+                      </button>
+                      <button
+                        type="button"
+                        title="移除此筛选"
+                        onClick={() => removeFilter(flt.id)}
+                        className="rounded-full p-0.5 hover:bg-dq-accent/15 cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                  {activeFilters.length > 3 && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-dq-soft px-2 py-0.5 text-[11px] font-medium text-dq-accent">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          const rect = e.currentTarget.getBoundingClientRect()
+                          setFilterPopover({ mode: 'toolbar', x: rect.left, y: rect.bottom + 6 })
+                        }}
+                        className="hover:opacity-85 cursor-pointer"
+                      >
+                        +{activeFilters.length - 2} 项筛选
+                      </button>
+                      <button
+                        type="button"
+                        title="清空全部筛选"
+                        onClick={clearAllFilters}
+                        className="rounded-full p-0.5 hover:bg-dq-accent/15 cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  )}
                   {(sortKey !== 'updated' || sortAsc) && (
                     <button
                       type="button"
@@ -962,7 +1112,11 @@ export function JobApplicationsView() {
                   >
                     {expandedTable ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
                   </button>
-                  <span className="dq-tabular text-[11.5px] text-dq-secondary">共 {filteredRows.length} 条</span>
+                  <span className="dq-tabular text-[11.5px] text-dq-secondary">
+                    {filteredRows.length !== sheetRows.length
+                      ? `${filteredRows.length} / ${sheetRows.length} 条`
+                      : `共 ${filteredRows.length} 条`}
+                  </span>
                 </div>
               </>
             )}
@@ -975,17 +1129,30 @@ export function JobApplicationsView() {
                 <div className="text-[13.5px] font-medium text-dq-secondary">
                   {sheetRows.length === 0 ? '当前分表还没有投递记录' : '没有符合筛选条件的记录'}
                 </div>
-                <DQButton
-                  prominent
-                  icon={<Plus className="h-3.5 w-3.5" />}
-                  onClick={() => {
-                    setSelectedId(null)
-                    setInspectorEditing(true)
-                    setShowInspector(true)
-                  }}
-                >
-                  新增第一条投递
-                </DQButton>
+                {sheetRows.length > 0 && (activeFilters.length > 0 || search.trim()) ? (
+                  <DQButton
+                    prominent
+                    icon={<X className="h-3.5 w-3.5" />}
+                    onClick={() => {
+                      setSearch('')
+                      clearAllFilters()
+                    }}
+                  >
+                    清除筛选条件
+                  </DQButton>
+                ) : (
+                  <DQButton
+                    prominent
+                    icon={<Plus className="h-3.5 w-3.5" />}
+                    onClick={() => {
+                      setSelectedId(null)
+                      setInspectorEditing(true)
+                      setShowInspector(true)
+                    }}
+                  >
+                    新增第一条投递
+                  </DQButton>
+                )}
               </div>
             ) : (
               <table
@@ -1032,24 +1199,26 @@ export function JobApplicationsView() {
                       const defTitle = DEFAULT_COL_TITLES[col.key]
                       const label = board.columnLabels?.[col.key] || defTitle
                       const sorted = sortKey === col.key
+                      const colFlt = activeFilters.find((f) => f.column === col.key)
+                      const isFiltered = Boolean(colFlt)
                       return (
                         <th
                           key={col.key}
                           style={{ width: getColWidth(col.key) }}
-                          title="拖拽右边缘可调列宽；右键可排序、重命名或修改列设置"
+                          title="点击漏斗可筛选；拖拽右边缘可调列宽；右键可排序、筛选或修改列设置"
                           onContextMenu={(e) => {
                             e.preventDefault()
                             setColMenu({
                               x: Math.min(e.clientX, window.innerWidth - 220),
-                              y: Math.min(e.clientY, window.innerHeight - 280),
+                              y: Math.min(e.clientY, window.innerHeight - 310),
                               key: col.key,
                               defaultTitle: defTitle,
                               isCustom: false,
                               canHide: false,
                             })
                           }}
-                          className={`relative border-r border-dq-line/70 px-2.5 py-2 select-none hover:bg-dq-hover/50 transition-colors ${
-                            sorted ? 'text-dq-accent' : ''
+                          className={`group/th relative border-r border-dq-line/70 px-2.5 py-2 select-none hover:bg-dq-hover/50 transition-colors ${
+                            sorted || isFiltered ? 'text-dq-accent' : ''
                           }`}
                         >
                           <span className="flex items-center justify-between gap-1">
@@ -1057,7 +1226,31 @@ export function JobApplicationsView() {
                               {col.icon}
                               <span className="truncate">{label}</span>
                             </span>
-                            {sorted && (sortAsc ? <ArrowUp className="h-3 w-3 shrink-0" /> : <ArrowDown className="h-3 w-3 shrink-0" />)}
+                            <span className="inline-flex shrink-0 items-center gap-0.5">
+                              {sorted && (sortAsc ? <ArrowUp className="h-3 w-3 shrink-0" /> : <ArrowDown className="h-3 w-3 shrink-0" />)}
+                              <button
+                                type="button"
+                                title={isFiltered ? `编辑「${label}」筛选条件` : `按「${label}」筛选`}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  const rect = e.currentTarget.getBoundingClientRect()
+                                  setFilterPopover({
+                                    mode: 'column',
+                                    column: col.key,
+                                    filter: colFlt,
+                                    x: rect.left - 120,
+                                    y: rect.bottom + 6,
+                                  })
+                                }}
+                                className={`rounded p-0.5 transition-opacity cursor-pointer ${
+                                  isFiltered
+                                    ? 'text-dq-accent opacity-100'
+                                    : 'text-dq-secondary opacity-0 hover:text-dq-ink group-hover/th:opacity-100'
+                                }`}
+                              >
+                                <Filter className="h-2.5 w-2.5" />
+                              </button>
+                            </span>
                           </span>
                           <div
                             title="拖拽调节列宽，双击恢复默认"
@@ -1079,6 +1272,8 @@ export function JobApplicationsView() {
                       const defTitle = isCustom ? (cf?.name ?? colKey) : DEFAULT_COL_TITLES[colKey]
                       const label = isCustom ? defTitle : (board.columnLabels?.[colKey] || defTitle)
                       const sorted = sortKey === colKey
+                      const colFlt = activeFilters.find((f) => f.column === colKey)
+                      const isFiltered = Boolean(colFlt)
                       const optGroup: 'status' | 'location' | 'channel' | undefined =
                         colKey === 'status' || colKey === 'location' || colKey === 'channel' ? colKey : undefined
                       const icon = isCustom && cf ? (
@@ -1100,12 +1295,12 @@ export function JobApplicationsView() {
                         <th
                           key={colKey}
                           style={{ width: getColWidth(colKey) }}
-                          title="拖拽右边缘可调列宽；右键可排序、移动或修改列设置"
+                          title="点击漏斗可筛选；拖拽右边缘可调列宽；右键可排序、筛选、移动或修改列设置"
                           onContextMenu={(e) => {
                             e.preventDefault()
                             setColMenu({
                               x: Math.min(e.clientX, window.innerWidth - 220),
-                              y: Math.min(e.clientY, window.innerHeight - 300),
+                              y: Math.min(e.clientY, window.innerHeight - 330),
                               key: colKey,
                               defaultTitle: defTitle,
                               isCustom,
@@ -1116,8 +1311,8 @@ export function JobApplicationsView() {
                               canMoveRight,
                             })
                           }}
-                          className={`relative border-r border-dq-line/70 px-2.5 py-2 select-none hover:bg-dq-hover/50 transition-colors ${
-                            sorted ? 'text-dq-accent' : ''
+                          className={`group/th relative border-r border-dq-line/70 px-2.5 py-2 select-none hover:bg-dq-hover/50 transition-colors ${
+                            sorted || isFiltered ? 'text-dq-accent' : ''
                           }`}
                         >
                           <span className="flex items-center justify-between gap-1">
@@ -1125,7 +1320,31 @@ export function JobApplicationsView() {
                               {icon}
                               <span className="truncate">{label}</span>
                             </span>
-                            {sorted && (sortAsc ? <ArrowUp className="h-3 w-3 shrink-0" /> : <ArrowDown className="h-3 w-3 shrink-0" />)}
+                            <span className="inline-flex shrink-0 items-center gap-0.5">
+                              {sorted && (sortAsc ? <ArrowUp className="h-3 w-3 shrink-0" /> : <ArrowDown className="h-3 w-3 shrink-0" />)}
+                              <button
+                                type="button"
+                                title={isFiltered ? `编辑「${label}」筛选条件` : `按「${label}」筛选`}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  const rect = e.currentTarget.getBoundingClientRect()
+                                  setFilterPopover({
+                                    mode: 'column',
+                                    column: colKey,
+                                    filter: colFlt,
+                                    x: rect.left - 120,
+                                    y: rect.bottom + 6,
+                                  })
+                                }}
+                                className={`rounded p-0.5 transition-opacity cursor-pointer ${
+                                  isFiltered
+                                    ? 'text-dq-accent opacity-100'
+                                    : 'text-dq-secondary opacity-0 hover:text-dq-ink group-hover/th:opacity-100'
+                                }`}
+                              >
+                                <Filter className="h-2.5 w-2.5" />
+                              </button>
+                            </span>
                           </span>
                           <div
                             title="拖拽调节列宽，双击恢复默认"
@@ -1153,7 +1372,7 @@ export function JobApplicationsView() {
                 </thead>
                 <tbody className="divide-y divide-dq-line/60 text-[12px]">
                   {filteredRows.map((item, idx) => {
-                    const statusOpt = resolveDisplayStatusOption(board, item)
+                    const statusDisplay = resolveDisplayStatus(board, item)
                     const channelOpt = resolveOption(board.channelOptions, item.channel)
                     const sheet = board.sheets.find((s) => s.id === resolveSheetId(board, item))
                     const selected = showInspector && selectedId === item.id
@@ -1164,11 +1383,6 @@ export function JobApplicationsView() {
                     return (
                       <tr
                         key={item.id}
-                        onClick={() => {
-                          setSelectedId(item.id)
-                          setInspectorEditing(false)
-                          setShowInspector(true)
-                        }}
                         onContextMenu={(e) => {
                           e.preventDefault()
                           setRowMenu({
@@ -1177,7 +1391,7 @@ export function JobApplicationsView() {
                             item,
                           })
                         }}
-                        className={`group transition-colors cursor-pointer ${
+                        className={`group transition-colors ${
                           checked
                             ? 'bg-dq-soft/65'
                             : selected
@@ -1218,12 +1432,19 @@ export function JobApplicationsView() {
                                 value={item.company}
                                 placeholder="未填公司"
                                 className="font-semibold text-dq-ink"
+                                compactHeight={rowDensity !== 'compact' && Boolean(item.department)}
                                 onCommit={(v) => v && void patchRow(item, { company: v })}
                               />
                             </div>
                           </div>
                           {rowDensity !== 'compact' && item.department && (
-                            <div className="truncate text-[10.5px] text-dq-secondary">{item.department}</div>
+                            <FeishuInlineTextCell
+                              value={item.department}
+                              placeholder="部门"
+                              className="text-[10.5px] text-dq-secondary"
+                              compactHeight
+                              onCommit={(v) => void patchRow(item, { department: v })}
+                            />
                           )}
                         </td>
                         <td className={`border-r border-dq-line/50 px-2.5 ${padY} overflow-hidden`}>
@@ -1248,6 +1469,8 @@ export function JobApplicationsView() {
                                   <FeishuOptionCell
                                     selectedOption={resolveOption(col.options ?? [], val)}
                                     options={col.options ?? []}
+                                    triggerOnDoubleClick
+                                    fillCell
                                     onSelect={(v) => {
                                       const nextMap = { ...(item.customFields ?? {}) }
                                       if (v) nextMap[col.id] = v
@@ -1262,6 +1485,8 @@ export function JobApplicationsView() {
                                     resolvedSelected={resolveMultiOptions(col.options ?? [], val)}
                                     options={col.options ?? []}
                                     maxWidth={Math.max(48, colW - 24)}
+                                    triggerOnDoubleClick
+                                    fillCell
                                     onChange={(vals) => {
                                       const nextMap = { ...(item.customFields ?? {}) }
                                       const formatted = formatMultiValues(vals)
@@ -1276,6 +1501,8 @@ export function JobApplicationsView() {
                                     value={val}
                                     placeholder="—"
                                     bordered={false}
+                                    triggerOnDoubleClick
+                                    fillCell
                                     onChange={(v) => {
                                       const nextMap = { ...(item.customFields ?? {}) }
                                       if (v) nextMap[col.id] = v
@@ -1283,8 +1510,16 @@ export function JobApplicationsView() {
                                       void patchRow(item, { customFields: nextMap })
                                     }}
                                   />
-                                ) : col.kind === 'url' && val ? (
-                                  <FeishuLinkPill rawUrl={val} />
+                                ) : col.kind === 'url' ? (
+                                  <FeishuInlineUrlCell
+                                    value={val}
+                                    onCommit={(v) => {
+                                      const nextMap = { ...(item.customFields ?? {}) }
+                                      if (v) nextMap[col.id] = v
+                                      else delete nextMap[col.id]
+                                      void patchRow(item, { customFields: nextMap })
+                                    }}
+                                  />
                                 ) : (
                                   <FeishuInlineTextCell
                                     value={val}
@@ -1305,10 +1540,13 @@ export function JobApplicationsView() {
                             return (
                               <td key={colKey} className={`border-r border-dq-line/50 px-2.5 ${padY}`}>
                                 <FeishuOptionCell
-                                  selectedOption={statusOpt}
+                                  selectedOption={statusDisplay.option}
+                                  dotColor={statusDisplay.dotColor}
                                   options={board.statusOptions}
                                   allowClear={false}
                                   showStageOnCreate
+                                  triggerOnDoubleClick
+                                  fillCell
                                   onSelect={(v) => v && updateInlineStatus(item, v)}
                                   onAddOption={(opt) => addOptionToGroup('status', opt)}
                                 />
@@ -1323,6 +1561,8 @@ export function JobApplicationsView() {
                                   resolvedSelected={resolveMultiOptions(resolvedLocationOptions(board), item.location)}
                                   options={resolvedLocationOptions(board)}
                                   maxWidth={Math.max(48, colW - 24)}
+                                  triggerOnDoubleClick
+                                  fillCell
                                   onChange={(vals) => void patchRow(item, { location: formatMultiValues(vals) })}
                                   onAddOption={(opt) => addOptionToGroup('location', opt)}
                                 />
@@ -1335,6 +1575,8 @@ export function JobApplicationsView() {
                                 <FeishuOptionCell
                                   selectedOption={channelOpt}
                                   options={board.channelOptions}
+                                  triggerOnDoubleClick
+                                  fillCell
                                   onSelect={(v) => void patchRow(item, { channel: v })}
                                   onAddOption={(opt) => addOptionToGroup('channel', opt)}
                                 />
@@ -1344,42 +1586,49 @@ export function JobApplicationsView() {
                           if (colKey === 'appliedDate') {
                             const info = resolveTimelineColumnDisplay(board, item)
                             return (
-                              <td
-                                key={colKey}
-                                title={info.tooltip || (info.isUpcoming ? '待进行的笔面试日程' : '点击打开详情管理时间线')}
-                                className={`dq-tabular border-r border-dq-line/50 px-2.5 ${padY}`}
-                              >
-                                {info.isUpcoming ? (
-                                  <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#FFEDE0] px-2 py-0.5 text-[11px] font-semibold text-[#C2510A] dark:bg-[#402414] dark:text-[#FF9D5C]">
-                                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#C2510A] dark:bg-[#FF9D5C]" />
-                                    <span className="truncate">
-                                      {info.upcomingLabel ? `${info.primaryText} ${info.upcomingLabel}` : info.primaryText}
-                                    </span>
-                                  </span>
-                                ) : (
-                                  <span
-                                    className={`text-[12px] ${
-                                      info.isClosed ? 'text-dq-secondary/75' : 'text-dq-ink'
-                                    }`}
-                                  >
-                                    {info.primaryText || '—'}
-                                  </span>
-                                )}
+                              <td key={colKey} className={`dq-tabular border-r border-dq-line/50 px-2.5 ${padY}`}>
+                                <FeishuDateTimePicker
+                                  value={info.sortDate}
+                                  placeholder="—"
+                                  defaultIncludeTime={info.sortDate.length > 10}
+                                  allowClear={!info.targetTimelineEntryId}
+                                  bordered={false}
+                                  triggerOnDoubleClick
+                                  fillCell
+                                  tooltip={info.tooltip ? `${info.tooltip}（双击编辑时间）` : '双击编辑时间'}
+                                  renderTrigger={() =>
+                                    info.isUpcoming ? (
+                                      <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#FFEDE0] px-2 py-0.5 text-[11px] font-semibold text-[#C2510A] dark:bg-[#402414] dark:text-[#FF9D5C]">
+                                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#C2510A] dark:bg-[#FF9D5C]" />
+                                        <span className="truncate">
+                                          {info.upcomingLabel ? `${info.primaryText} ${info.upcomingLabel}` : info.primaryText}
+                                        </span>
+                                      </span>
+                                    ) : (
+                                      <span
+                                        className={`rounded-[6px] px-1 py-0.5 text-[12px] hover:bg-dq-hover/75 transition-colors ${
+                                          info.isClosed ? 'text-dq-secondary/75' : 'text-dq-ink'
+                                        }`}
+                                      >
+                                        {info.primaryText || '—'}
+                                      </span>
+                                    )
+                                  }
+                                  onChange={(nextDate) => {
+                                    const patch = applyInlineDateEdit(board, item, info.targetTimelineEntryId, nextDate)
+                                    if (Object.keys(patch).length > 0) void patchRow(item, patch)
+                                  }}
+                                />
                               </td>
                             )
                           }
                           if (colKey === 'url') {
                             return (
                               <td key={colKey} className={`border-r border-dq-line/50 px-2.5 ${padY} overflow-hidden`}>
-                                {item.url?.trim() ? (
-                                  <FeishuLinkPill rawUrl={item.url} />
-                                ) : (
-                                  <FeishuInlineTextCell
-                                    value=""
-                                    className="text-[11.5px] text-dq-accent"
-                                    onCommit={(v) => void patchRow(item, { url: v })}
-                                  />
-                                )}
+                                <FeishuInlineUrlCell
+                                  value={item.url ?? ''}
+                                  onCommit={(v) => void patchRow(item, { url: v })}
+                                />
                               </td>
                             )
                           }
@@ -1394,8 +1643,23 @@ export function JobApplicationsView() {
                             </td>
                           )
                         })}
-                        <td className={`px-1.5 ${padY} text-center text-dq-secondary`}>
-                          <ChevronRight className="mx-auto h-3.5 w-3.5" />
+                        <td className={`px-1.5 ${padY} text-center`}>
+                          <button
+                            type="button"
+                            title="打开右侧详情栏"
+                            onClick={() => {
+                              setSelectedId(item.id)
+                              setInspectorEditing(false)
+                              setShowInspector(true)
+                            }}
+                            className={`inline-flex h-6 w-7 items-center justify-center rounded-[6px] transition-colors cursor-pointer ${
+                              selected
+                                ? 'bg-dq-accent/15 text-dq-accent'
+                                : 'text-dq-secondary hover:bg-dq-accent/15 hover:text-dq-accent'
+                            }`}
+                          >
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </button>
                         </td>
                       </tr>
                     )
@@ -1433,6 +1697,7 @@ export function JobApplicationsView() {
             <JobApplicationInspector
               board={board}
               jds={jds}
+              personalInterviews={personalInterviews}
               item={selectedItem}
               activeSheetId={activeSheetId}
               isEditing={inspectorEditing}
@@ -1472,10 +1737,12 @@ export function JobApplicationsView() {
                 })
               }}
               onAddOption={addOptionToGroup}
-              onStartFreeInterview={(jdId) => setModal({ kind: 'freeSetup', preselectedJdId: jdId })}
-              onStartJDMemorization={(jdId) =>
-                setModal({ kind: 'setup', initialMode: 'memorization', initialSource: 'jd', preselectedJdId: jdId })
-              }
+              onOpenJobDescription={(jdId) => setModal({ kind: 'jds', initialJdId: jdId })}
+              onOpenPersonalInterview={(piId) => {
+                setLibScope({ kind: 'personalInterviews' })
+                openLibTab({ kind: 'personalInterview', id: piId }, { newTab: true })
+                setRoute({ kind: 'library' })
+              }}
             />
             </div>
           </>
@@ -1552,6 +1819,39 @@ export function JobApplicationsView() {
           style={{ left: colMenu.x, top: colMenu.y }}
           className="fixed z-50 w-[210px] rounded-[10px] border border-dq-line bg-dq-surface p-1.5 shadow-xl text-[12px]"
         >
+          <button
+            type="button"
+            onClick={() => {
+              const target = colMenu
+              const existing = activeFilters.find((f) => f.column === target.key)
+              setColMenu(null)
+              setFilterPopover({
+                mode: 'column',
+                column: target.key,
+                filter: existing,
+                x: target.x,
+                y: target.y,
+              })
+            }}
+            className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-dq-ink hover:bg-dq-hover cursor-pointer"
+          >
+            <Filter className="h-3.5 w-3.5 text-dq-secondary" />
+            <span>按此列筛选…</span>
+          </button>
+          {activeFilters.some((f) => f.column === colMenu.key) && (
+            <button
+              type="button"
+              onClick={() => {
+                removeFiltersForColumn(colMenu.key)
+                setColMenu(null)
+              }}
+              className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-dq-secondary hover:bg-dq-hover cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>清除此列筛选</span>
+            </button>
+          )}
+          <div className="my-1 h-px bg-dq-line" />
           <button
             type="button"
             onClick={() => {
@@ -1650,9 +1950,17 @@ export function JobApplicationsView() {
                 type="button"
                 onClick={() => {
                   const target = colMenu.customField!
+                  const delKey = `cf:${target.id}`
                   setColMenu(null)
+                  const nextFilters = (board.filters ?? []).filter((f) => f.column !== delKey)
                   void saveBoard(
-                    { ...board, customFields: board.customFields.filter((f) => f.id !== target.id) },
+                    {
+                      ...board,
+                      customFields: board.customFields.filter((f) => f.id !== target.id),
+                      sortKey: board.sortKey === delKey ? undefined : board.sortKey,
+                      sortAscending: board.sortKey === delKey ? undefined : board.sortAscending,
+                      filters: nextFilters.length > 0 ? nextFilters : undefined,
+                    },
                     `已删除字段「${target.name}」`,
                   )
                 }}
@@ -1800,6 +2108,20 @@ export function JobApplicationsView() {
             <span>删除记录…</span>
           </button>
         </div>
+      )}
+
+      {filterPopover && (
+        <JobBoardFilterPopover
+          state={filterPopover}
+          board={board}
+          sheetRows={sheetRows}
+          columnOptions={filterableColumns}
+          activeFilters={activeFilters}
+          onUpsertFilter={upsertFilter}
+          onRemoveFilter={removeFilter}
+          onClearAll={clearAllFilters}
+          onClose={() => setFilterPopover(null)}
+        />
       )}
     </div>
   )

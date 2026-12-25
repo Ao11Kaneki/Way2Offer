@@ -64,7 +64,7 @@ enum InterviewDocuments {
     }
     nonisolated(unsafe) private static let styledCache: NSCache<NSString, StyledAnswerBox> = {
         let cache = NSCache<NSString, StyledAnswerBox>()
-        cache.countLimit = 128
+        cache.countLimit = 2048
         return cache
     }()
     static func styledAnswer(_ text: String) -> AttributedString {
@@ -162,14 +162,20 @@ enum InterviewDocuments {
             let posSuffix = position.isEmpty ? "" : " · \(position)"
             let head = "### \(prefix)\(q.title)\n\n`\(q.displayID)` · \(q.section) · \(q.topic)\(posSuffix)\n\n" + (notes[q.id].flatMap { $0.isEmpty ? nil : "> \($0)\n\n" } ?? "")
             var body = reviewIDs.contains(q.id) ? "> 复述：一句结论、一个关键名词、一个边界。\n\n" : ""
-            if q.hasLegacySections {
+            if q.hasLegacyBoundaries {
                 body += "**总结**\n\n\(q.memorizationAnswer.isEmpty ? "总结待补充，可先读详细。" : q.memorizationAnswer)\n\n"
                 body += "**详细**\n\n\(q.answer.isEmpty ? "详细待补充。" : q.answer)\n\n"
                 if !q.boundaries.isEmpty { body += "**边界**\n\n" + q.boundaries.map { "- " + $0 }.joined(separator: "\n") + "\n\n" }
+            } else if q.hasOralAnswer {
+                body += "**口述速答**\n\n\(q.memorizationAnswer)\n\n"
+                body += "**详细解析**\n\n\(q.answer.isEmpty ? "详细待补充。" : q.answer)\n\n"
             } else {
                 body += "\(q.answer.isEmpty ? "答案待补充。" : q.answer)\n\n"
             }
-            for (n, followup) in q.followups.enumerated() { body += "**追问 \(n + 1) · \(followup.question)**\n\n\(followup.answer.isEmpty ? "待补充" : followup.answer)\n\n" }
+            for (n, followup) in q.followups.enumerated() {
+                let freq = followup.frequencyLabel.isEmpty ? "" : "（\(followup.frequencyLabel)）"
+                body += "**追问 \(n + 1) · \(followup.question)**\(freq)\n\n\(followup.answer.isEmpty ? "待补充" : followup.answer)\n\n"
+            }
             return head + body
         }.joined(separator: "---\n\n")
     }

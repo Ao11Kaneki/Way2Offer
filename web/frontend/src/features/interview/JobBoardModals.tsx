@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, GripVertical, Link2, Plus, Trash2, X } from 'lucide-react'
 import { DQButton, DQDialog, DQInput, DQSegmented, FieldLabel } from '@/components/dq'
 import type {
@@ -29,6 +29,7 @@ export function FeishuOptionPill({
   label,
   color,
   showDot = false,
+  dotColor,
   showChevron = false,
   compact = false,
   onRemove,
@@ -36,21 +37,23 @@ export function FeishuOptionPill({
   label: string
   color?: string
   showDot?: boolean
+  dotColor?: string
   showChevron?: boolean
   compact?: boolean
   onRemove?: () => void
 }) {
   const meta = getColorMeta(color)
+  const resolvedDot = dotColor ? getColorMeta(dotColor).dot : meta.dot
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full font-medium leading-none whitespace-nowrap ${meta.pillClass} ${
         compact ? 'px-[7.5px] py-[4px] text-[11.5px]' : 'px-[9.5px] py-[4.5px] text-[12px]'
       }`}
     >
-      {showDot && (
-        <span className="h-[5.5px] w-[5.5px] shrink-0 rounded-full" style={{ backgroundColor: meta.dot }} />
+      {(showDot || dotColor) && (
+        <span className="h-[5.5px] w-[5.5px] shrink-0 rounded-full" style={{ backgroundColor: resolvedDot }} />
       )}
-      <span className="truncate max-w-[110px]">{label}</span>
+      <span className="truncate max-w-[126px]">{label}</span>
       {showChevron && <ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-70" />}
       {onRemove && (
         <button
@@ -183,18 +186,24 @@ export function ColorPickerDots({ value, onChange }: { value: string; onChange: 
 
 export function FeishuOptionCell({
   selectedOption,
+  dotColor,
   placeholder = '—',
   options,
   allowClear = true,
   showStageOnCreate = false,
+  triggerOnDoubleClick = false,
+  fillCell = false,
   onSelect,
   onAddOption,
 }: {
   selectedOption: JobBoardOption | null
+  dotColor?: string
   placeholder?: string
   options: JobBoardOption[]
   allowClear?: boolean
   showStageOnCreate?: boolean
+  triggerOnDoubleClick?: boolean
+  fillCell?: boolean
   onSelect: (val: string) => void
   onAddOption?: (opt: JobBoardOption) => void
 }) {
@@ -213,21 +222,42 @@ export function FeishuOptionCell({
     return () => document.removeEventListener('mousedown', onDown)
   }, [open])
 
+  const triggerInner = selectedOption ? (
+    <FeishuOptionPill label={selectedOption.label} color={selectedOption.color} dotColor={dotColor} compact />
+  ) : (
+    <span className="px-1.5 py-0.5 text-[11.5px] text-dq-secondary/60 hover:text-dq-secondary">
+      {placeholder}
+    </span>
+  )
+
   return (
-    <div ref={ref} className="relative inline-block" onClick={(e) => e.stopPropagation()}>
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center cursor-pointer rounded-[7px] px-0.5 py-0.5 hover:bg-dq-hover/75 transition-colors"
-      >
-        {selectedOption ? (
-          <FeishuOptionPill label={selectedOption.label} color={selectedOption.color} compact />
-        ) : (
-          <span className="px-1.5 py-0.5 text-[11.5px] text-dq-secondary/60 hover:text-dq-secondary">
-            {placeholder}
+    <div
+      ref={ref}
+      className={`relative ${fillCell ? 'block w-full' : 'inline-block'}`}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {triggerOnDoubleClick ? (
+        <div
+          title="双击编辑"
+          onDoubleClick={(e) => {
+            e.stopPropagation()
+            setOpen(true)
+          }}
+          className={`flex min-h-[24px] items-center select-none ${fillCell ? 'w-full' : ''}`}
+        >
+          <span className="inline-flex items-center rounded-[7px] px-0.5 py-0.5 hover:bg-dq-hover/75 transition-colors">
+            {triggerInner}
           </span>
-        )}
-      </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="inline-flex items-center cursor-pointer rounded-[7px] px-0.5 py-0.5 hover:bg-dq-hover/75 transition-colors"
+        >
+          {triggerInner}
+        </button>
+      )}
 
       {open && (
         <div className="absolute left-0 top-full z-40 mt-1 w-[264px] rounded-[10px] border border-dq-line bg-dq-surface p-2.5 shadow-xl">
@@ -329,6 +359,8 @@ export function FeishuMultiOptionCell({
   options,
   maxWidth = null,
   bordered = false,
+  triggerOnDoubleClick = false,
+  fillCell = false,
   onChange,
   onAddOption,
 }: {
@@ -338,6 +370,8 @@ export function FeishuMultiOptionCell({
   options: JobBoardOption[]
   maxWidth?: number | null
   bordered?: boolean
+  triggerOnDoubleClick?: boolean
+  fillCell?: boolean
   onChange: (nextValues: string[]) => void
   onAddOption?: (opt: JobBoardOption) => void
 }) {
@@ -373,24 +407,52 @@ export function FeishuMultiOptionCell({
     }
   }
 
+  const triggerInner =
+    resolvedSelected.length > 0 ? (
+      <FeishuMultiOptionPills options={resolvedSelected} maxWidth={maxWidth} />
+    ) : (
+      <span className="px-1 py-0.5 text-[11.5px] text-dq-secondary/60">{placeholder}</span>
+    )
+
+  const titleText = resolvedSelected.length
+    ? `${resolvedSelected.map((o) => o.label).join(' / ')}${triggerOnDoubleClick ? '（双击编辑）' : ''}`
+    : triggerOnDoubleClick
+      ? '双击选择或新增选项'
+      : '点击选择或新增选项'
+
   return (
-    <div ref={ref} className={`relative ${bordered ? 'block w-full' : 'inline-block max-w-full'}`} onClick={(e) => e.stopPropagation()}>
-      <button
-        type="button"
-        title={resolvedSelected.length ? resolvedSelected.map((o) => o.label).join(' / ') : '点击选择或新增选项'}
-        onClick={() => setOpen((v) => !v)}
-        className={`flex items-center text-left cursor-pointer rounded-[8px] transition-colors ${
-          bordered
-            ? 'w-full min-h-[34px] border border-dq-line bg-dq-surface px-2.5 py-1 hover:border-dq-accent/50'
-            : 'max-w-full px-0.5 py-0.5 hover:bg-dq-hover/75'
-        }`}
-      >
-        {resolvedSelected.length > 0 ? (
-          <FeishuMultiOptionPills options={resolvedSelected} maxWidth={maxWidth} />
-        ) : (
-          <span className="px-1 py-0.5 text-[11.5px] text-dq-secondary/60">{placeholder}</span>
-        )}
-      </button>
+    <div
+      ref={ref}
+      className={`relative ${bordered || fillCell ? 'block w-full' : 'inline-block max-w-full'}`}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {triggerOnDoubleClick ? (
+        <div
+          title={titleText}
+          onDoubleClick={(e) => {
+            e.stopPropagation()
+            setOpen(true)
+          }}
+          className={`flex min-h-[24px] items-center select-none ${fillCell ? 'w-full' : 'max-w-full'}`}
+        >
+          <span className="inline-flex max-w-full items-center rounded-[8px] px-0.5 py-0.5 hover:bg-dq-hover/75 transition-colors">
+            {triggerInner}
+          </span>
+        </div>
+      ) : (
+        <button
+          type="button"
+          title={titleText}
+          onClick={() => setOpen((v) => !v)}
+          className={`flex items-center text-left cursor-pointer rounded-[8px] transition-colors ${
+            bordered
+              ? 'w-full min-h-[34px] border border-dq-line bg-dq-surface px-2.5 py-1 hover:border-dq-accent/50'
+              : 'max-w-full px-0.5 py-0.5 hover:bg-dq-hover/75'
+          }`}
+        >
+          {triggerInner}
+        </button>
+      )}
 
       {open && (
         <div className="absolute left-0 top-full z-40 mt-1 w-[278px] rounded-[10px] border border-dq-line bg-dq-surface p-2.5 shadow-xl">
@@ -1111,18 +1173,35 @@ export function FeishuInlineTextCell({
   placeholder = '—',
   className = '',
   clampLines = 1,
+  compactHeight = false,
   onCommit,
 }: {
   value: string
   placeholder?: string
   className?: string
   clampLines?: 1 | 2
+  compactHeight?: boolean
   onCommit: (nextValue: string) => void
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(value)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const committedRef = useRef(false)
+
+  useEffect(() => {
+    if (!editing) return
+    committedRef.current = false
+    const el = inputRef.current
+    if (el) {
+      el.focus()
+      const len = el.value.length
+      el.setSelectionRange(len, len)
+    }
+  }, [editing])
 
   const commit = (save: boolean) => {
+    if (committedRef.current) return
+    committedRef.current = true
     setEditing(false)
     if (!save) return
     const trimmed = draft.trim()
@@ -1132,13 +1211,14 @@ export function FeishuInlineTextCell({
   if (editing) {
     return (
       <input
-        autoFocus
+        ref={inputRef}
         value={draft}
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => commit(true)}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return
           if (e.key === 'Enter') {
             e.preventDefault()
             commit(true)
@@ -1154,17 +1234,136 @@ export function FeishuInlineTextCell({
 
   return (
     <div
-      title="双击直接编辑"
+      title="双击编辑"
       onDoubleClick={(e) => {
         e.stopPropagation()
         setDraft(value)
         setEditing(true)
       }}
-      className={`${clampLines === 2 ? 'line-clamp-2 break-words' : 'truncate'} ${
-        value ? className : 'text-dq-secondary/50'
-      }`}
+      className={`w-full select-none ${compactHeight ? '' : 'flex min-h-[24px] items-center'}`}
     >
-      {value || placeholder}
+      <span
+        className={`block w-full ${clampLines === 2 ? 'line-clamp-2 break-words' : 'truncate'} ${
+          value ? className : 'text-dq-secondary/50'
+        }`}
+      >
+        {value || placeholder}
+      </span>
+    </div>
+  )
+}
+
+export function FeishuInlineUrlCell({
+  value,
+  placeholder = '—',
+  onCommit,
+}: {
+  value: string
+  placeholder?: string
+  onCommit: (nextValue: string) => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(value)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const committedRef = useRef(false)
+  const openTimerRef = useRef<number | null>(null)
+
+  const clearOpenTimer = () => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current)
+      openTimerRef.current = null
+    }
+  }
+
+  useEffect(() => () => clearOpenTimer(), [])
+
+  useEffect(() => {
+    if (!editing) return
+    committedRef.current = false
+    const el = inputRef.current
+    if (el) {
+      el.focus()
+      const len = el.value.length
+      el.setSelectionRange(len, len)
+    }
+  }, [editing])
+
+  const commit = (save: boolean) => {
+    if (committedRef.current) return
+    committedRef.current = true
+    setEditing(false)
+    if (!save) return
+    const trimmed = draft.trim()
+    if (trimmed !== value.trim()) onCommit(trimmed)
+  }
+
+  const startEdit = () => {
+    clearOpenTimer()
+    setDraft(value)
+    setEditing(true)
+  }
+
+  if (editing) {
+    return (
+      <input
+        ref={inputRef}
+        value={draft}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => commit(true)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            commit(true)
+          } else if (e.key === 'Escape') {
+            e.preventDefault()
+            commit(false)
+          }
+        }}
+        className="w-full rounded-[5px] border border-dq-accent bg-dq-surface px-1.5 py-0.5 text-[11.5px] text-dq-ink outline-none"
+      />
+    )
+  }
+
+  const safe = normalizeExternalUrl(value)
+  const clean = value.trim()
+  return (
+    <div
+      title={safe ? `单击打开：${safe}（双击编辑）` : '双击输入链接'}
+      onDoubleClick={(e) => {
+        e.stopPropagation()
+        startEdit()
+      }}
+      className="flex min-h-[24px] w-full items-center select-none overflow-hidden"
+    >
+      {safe ? (
+        <button
+          type="button"
+          title={`单击打开：${safe}（双击编辑）`}
+          onClick={(e) => {
+            e.stopPropagation()
+            clearOpenTimer()
+            openTimerRef.current = window.setTimeout(() => {
+              openTimerRef.current = null
+              window.open(safe, '_blank', 'noopener,noreferrer')
+            }, 220)
+          }}
+          onDoubleClick={(e) => {
+            e.stopPropagation()
+            startEdit()
+          }}
+          className="inline-flex max-w-full items-center gap-1 rounded-[6px] bg-dq-soft px-[7px] py-[3px] text-[11px] font-medium text-dq-accent hover:bg-dq-accent/15 transition-colors cursor-pointer"
+        >
+          <Link2 className="h-3 w-3 shrink-0" />
+          <span className="truncate">{shortUrlHost(clean)}</span>
+        </button>
+      ) : (
+        <span className={`truncate text-[11.5px] ${clean ? 'text-dq-secondary' : 'text-dq-secondary/50'}`}>
+          {clean || placeholder}
+        </span>
+      )}
     </div>
   )
 }
@@ -1185,6 +1384,10 @@ export function FeishuDateTimePicker({
   allowClear = true,
   bordered = true,
   compact = false,
+  triggerOnDoubleClick = false,
+  fillCell = false,
+  tooltip,
+  renderTrigger,
   onChange,
 }: {
   value: string
@@ -1193,6 +1396,10 @@ export function FeishuDateTimePicker({
   allowClear?: boolean
   bordered?: boolean
   compact?: boolean
+  triggerOnDoubleClick?: boolean
+  fillCell?: boolean
+  tooltip?: string
+  renderTrigger?: () => ReactNode
   onChange: (nextValue: string) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -1216,11 +1423,12 @@ export function FeishuDateTimePicker({
     return () => document.removeEventListener('mousedown', onDown)
   }, [open])
 
-  const openPicker = () => {
-    if (open) {
+  const openPicker = (forceOpen = false) => {
+    if (open && !forceOpen) {
       setOpen(false)
       return
     }
+    if (open && forceOpen) return
     const parsed = parseDateTimeParts(value)
     if (parsed) {
       setViewYear(parsed.year)
@@ -1278,23 +1486,55 @@ export function FeishuDateTimePicker({
   const today = new Date()
 
   return (
-    <div ref={ref} className={`relative ${bordered ? 'block w-full' : 'inline-block max-w-full'}`} onClick={(e) => e.stopPropagation()}>
-      <button
-        type="button"
-        onClick={openPicker}
-        className={`dq-tabular flex items-center justify-between gap-1.5 text-left cursor-pointer transition-colors ${
-          bordered
-            ? `w-full rounded-[7px] border bg-dq-canvas ${
-                open ? 'border-dq-accent' : 'border-dq-line hover:border-dq-accent/50'
-              } ${compact ? 'px-2 py-1 text-[11.5px]' : 'px-2.5 py-1.5 text-[12px]'}`
-            : 'rounded-[6px] px-1 py-0.5 text-[11.5px] hover:bg-dq-hover/75'
-        }`}
-      >
-        <span className={`truncate ${clean ? 'text-dq-ink' : 'text-dq-secondary/60'}`}>
-          {clean || placeholder}
-        </span>
-        {bordered && <Calendar className="h-3.5 w-3.5 shrink-0 text-dq-secondary/80" />}
-      </button>
+    <div
+      ref={ref}
+      className={`relative ${bordered || fillCell ? 'block w-full' : 'inline-block max-w-full'}`}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {triggerOnDoubleClick ? (
+        <div
+          title={tooltip || '双击选择日期时间'}
+          onDoubleClick={(e) => {
+            e.stopPropagation()
+            openPicker(true)
+          }}
+          className={`dq-tabular flex min-h-[24px] items-center select-none ${fillCell ? 'w-full' : ''}`}
+        >
+          {renderTrigger ? (
+            renderTrigger()
+          ) : (
+            <span
+              className={`rounded-[6px] px-1 py-0.5 text-[11.5px] hover:bg-dq-hover/75 transition-colors truncate ${
+                clean ? 'text-dq-ink' : 'text-dq-secondary/60'
+              }`}
+            >
+              {clean || placeholder}
+            </span>
+          )}
+        </div>
+      ) : (
+        <button
+          type="button"
+          title={tooltip}
+          onClick={() => openPicker(false)}
+          className={`dq-tabular flex items-center justify-between gap-1.5 text-left cursor-pointer transition-colors ${
+            bordered
+              ? `w-full rounded-[7px] border bg-dq-canvas ${
+                  open ? 'border-dq-accent' : 'border-dq-line hover:border-dq-accent/50'
+                } ${compact ? 'px-2 py-1 text-[11.5px]' : 'px-2.5 py-1.5 text-[12px]'}`
+              : 'rounded-[6px] px-1 py-0.5 text-[11.5px] hover:bg-dq-hover/75'
+          }`}
+        >
+          {renderTrigger ? (
+            renderTrigger()
+          ) : (
+            <span className={`truncate ${clean ? 'text-dq-ink' : 'text-dq-secondary/60'}`}>
+              {clean || placeholder}
+            </span>
+          )}
+          {bordered && <Calendar className="h-3.5 w-3.5 shrink-0 text-dq-secondary/80" />}
+        </button>
+      )}
 
       {open && (
         <div className="absolute left-0 top-full z-40 mt-1 w-[264px] rounded-[10px] border border-dq-line bg-dq-surface p-2.5 shadow-xl">

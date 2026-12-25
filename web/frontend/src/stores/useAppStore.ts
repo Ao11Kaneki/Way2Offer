@@ -6,8 +6,9 @@ export type SettingsSection = 'general' | 'library' | 'interview' | 'sync'
 export type Route =
   | { kind: 'goals' }
   | { kind: 'workspace' }
-  | { kind: 'interview' }
   | { kind: 'library' }
+  | { kind: 'applications' }
+  | { kind: 'interview' }
   | { kind: 'notes' }
   | { kind: 'settings'; section?: SettingsSection }
   | { kind: 'category'; id: string }

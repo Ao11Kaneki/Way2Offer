@@ -168,48 +168,32 @@ struct SecondaryWindowLevelTests {
         #expect(SecondaryWindowLevelCoordinator.topmostAttachedSheet(of: main) === nestedSheet)
     }
 
-    @Test func subwindowPresenterAppliesFloatingLevelLikeQuickNoteWindows() {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("way2offer-subwin-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let center = NotificationCenter()
-        let coordinator = SecondaryWindowLevelCoordinator(
-            notificationCenter: center,
-            isAppActive: { true },
-            allWindows: { [] }
-        )
-        let store = QuotaStore(storageURL: dir.appendingPathComponent("ws.w2odata"), preferences: nil)
-        let presenter = SubwindowPresenter.Coordinator(store: store, levelCoordinator: coordinator)
-        defer { presenter.invalidate() }
-
-        store.sheet = .newGoal
-        presenter.presentSelection(activate: true)
-        let window = presenter.currentWindow
-        #expect(window != nil)
-        #expect(window?.level == .floating)
-
-        center.post(name: NSApplication.didResignActiveNotification, object: nil)
-        #expect(window?.level == .normal)
-
-        center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
-        #expect(window?.level == .floating)
+    @Test func presentedSheetConfigurationsHavePositiveSheetDimensions() {
+        let now = Date()
+        let id = UUID()
+        let cases: [PresentedSheet] = [
+            .learningRecords(id, now), .newGoal, .editGoal(id), .goalRecords(id), .managePhases,
+            .newTask, .editTask(id), .mergeTasks(id, UUID()), .stopTask(id), .taskNote(id),
+            .taskWork(id), .advanceTask(id), .taskArchive, .newCategory, .renameCategory(id),
+            .leave, .leaveOn(now), .supplementRecord(now)
+        ]
+        for sheet in cases {
+            let config = sheet.windowConfiguration
+            #expect(config.idealWidth >= config.minWidth)
+            #expect(config.idealHeight >= config.minHeight)
+            #expect(config.minWidth >= 300)
+            #expect(config.minHeight >= 180)
+        }
     }
 
-    @Test func quickNoteAgentPromptOpensAsMovableFloatingWindow() {
-        _ = NSApplication.shared
+    @Test func quickNoteAgentPromptPresentsAsMainWindowSheetRequest() {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("way2offer-qn-agent-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let center = NotificationCenter()
-        let coordinator = SecondaryWindowLevelCoordinator(
-            notificationCenter: center,
-            isAppActive: { true },
-            allWindows: { [] }
-        )
-        let manager = QuickNoteWindowManager(levelCoordinator: coordinator)
+        let manager = QuickNoteWindowManager()
         let noteStore = QuickNoteStore(storageURL: dir.appendingPathComponent("notes.json"))
         let note = noteStore.createNote(dayKey: "2026-12-20")
-        let interview = InterviewStore(preferences: UserDefaults(suiteName: "QNAgentWin-\(UUID().uuidString)")!)
+        let interview = InterviewStore(preferences: UserDefaults(suiteName: "QNAgentSheet-\(UUID().uuidString)")!)
         let quota = QuotaStore(storageURL: dir.appendingPathComponent("ws.w2odata"), preferences: nil)
         defer { manager.closeAgentPromptWindow() }
 
@@ -221,31 +205,33 @@ struct SecondaryWindowLevelTests {
             preselectedNoteIDs: [note.id]
         )
 
-        let window = manager.agentPromptWindow
-        #expect(window != nil)
-        #expect(window?.sheetParent == nil)
-        #expect(window?.isMovable == true)
-        #expect(window?.isMovableByWindowBackground == true)
-        #expect(window?.styleMask.contains(.titled) == true)
-        #expect(window?.styleMask.contains(.resizable) == true)
-        #expect(window?.level == .floating)
+        let first = manager.agentPromptRequest
+        #expect(first != nil)
+        #expect(first?.preselectedNoteIDs == [note.id])
+        if case .single(let id) = first?.initialScope {
+            #expect(id == note.id)
+        } else {
+            Issue.record("Expected .single scope")
+        }
 
-        // Re-opening reuses the same movable window instead of spawning duplicates.
+        // Re-opening replaces the sheet request with the new scope.
         manager.openAgentPromptWindow(
             noteStore: noteStore,
             interview: interview,
             quota: quota,
             initialScope: .all
         )
-        #expect(manager.agentPromptWindow === window)
-
-        center.post(name: NSApplication.didResignActiveNotification, object: nil)
-        #expect(window?.level == .normal)
-        center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
-        #expect(window?.level == .floating)
+        let second = manager.agentPromptRequest
+        #expect(second != nil)
+        #expect(second?.id != first?.id)
+        if case .all = second?.initialScope {
+            // ok
+        } else {
+            Issue.record("Expected .all scope")
+        }
 
         manager.closeAgentPromptWindow()
-        #expect(manager.agentPromptWindow == nil)
+        #expect(manager.agentPromptRequest == nil)
     }
 
     @Test func questionListContextMenuResolvesRowIdentityMenuActionsAndScreenPoint() async throws {

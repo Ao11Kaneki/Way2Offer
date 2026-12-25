@@ -39,8 +39,8 @@ func canonicalizeBank(m FieldManifest, raw []byte) (map[string]any, error) {
 		if err := normISOKeys(pi, path, "created_at"); err != nil {
 			return err
 		}
-		return canonicalizeList(m, pi, "items", "PersonalInterviewItem", path, func(_ map[string]any, _ string) error {
-			return nil
+		return canonicalizeList(m, pi, "items", "PersonalInterviewItem", path, func(item map[string]any, itemPath string) error {
+			return canonicalizeList(m, item, "linked_followups", "PersonalInterviewFollowupRef", itemPath, nil)
 		})
 	}); err != nil {
 		return nil, err
@@ -90,6 +90,16 @@ func canonicalizeBankQuestion(m FieldManifest, q map[string]any, path string) er
 				b, err := m.ValidateAndFilterObject("BankFollowup", fmt.Sprintf("%s.followups[%d]", path, i), fm)
 				if err != nil {
 					return err
+				}
+				for _, setKey := range []string{"seen_in", "personal_seen_in"} {
+					if v, ok := b[setKey]; ok {
+						sorted := sortStringList(v, false)
+						if arr, ok := sorted.([]any); ok && len(arr) == 0 {
+							delete(b, setKey)
+						} else {
+							b[setKey] = sorted
+						}
+					}
 				}
 				res[i] = b
 			} else {
@@ -197,6 +207,9 @@ func canonicalizeJobBoard(m FieldManifest, raw []byte) (map[string]any, error) {
 	if err := canonicalizeList(m, biz, "customFields", "JobBoardField", "job_board.customFields", func(f map[string]any, p string) error {
 		return canonicalizeList(m, f, "options", "JobBoardOption", p+".options", nil)
 	}); err != nil {
+		return nil, err
+	}
+	if err := canonicalizeList(m, biz, "filters", "JobBoardFilter", "job_board.filters", nil); err != nil {
 		return nil, err
 	}
 	if err := canonicalizeList(m, biz, "records", "JobApplication", "job_board.records", func(rec map[string]any, p string) error {

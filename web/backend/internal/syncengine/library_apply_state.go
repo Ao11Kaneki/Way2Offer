@@ -76,7 +76,7 @@ func applyLibraryDocEntity(docs map[string]any, kind, uid string, merged map[str
 			delete(docs, "data/job_board.json")
 		} else {
 			jb := ensureObj("data/job_board.json")
-			for _, k := range []string{"schemaVersion", "sheets", "statusOptions", "channelOptions", "locationOptions", "jobTypeOptions", "customFields", "columnLabels", "hiddenColumns", "columnWidths", "columnOrder", "rowDensity", "sortKey", "sortAscending", "updatedAt"} {
+			for _, k := range []string{"schemaVersion", "sheets", "statusOptions", "channelOptions", "locationOptions", "jobTypeOptions", "customFields", "columnLabels", "hiddenColumns", "columnWidths", "columnOrder", "rowDensity", "sortKey", "sortAscending", "filters", "updatedAt"} {
 				if v, has := merged[k]; has {
 					if v == nil {
 						delete(jb, k)

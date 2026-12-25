@@ -729,6 +729,35 @@ struct InterviewAnswerEditionTests {
         #expect(md.contains("一句话结论。\n\n- **要点一**：机制说明"))
         #expect(md.contains("**追问 1 · 追问一**\n\n简明回答"))
     }
+    @Test func oralAnswerCardsUseOralAndDetailHeadingsWithoutLegacyBoundary() throws {
+        let dual = InterviewQuestion(raw: [
+            "id": .string("BG-901"), "title": .string("为什么用 B+ 树？"), "section": .string("八股"),
+            "topic": .string("MySQL"),
+            "memorization_answer": .string("核心就是降树高少磁盘 IO，并且叶子链表适合范围查询。"),
+            "answer": .string("详细对比红黑树、B 树与 Hash 索引。"),
+            "followups": .array([.object(["q": .string("什么是回表？"), "a": .string("二级索引查主键再查聚簇索引。")])])
+        ])
+        #expect(dual.hasOralAnswer)
+        #expect(!dual.hasLegacyBoundaries)
+        let md = InterviewDocuments.cards([dual], tag: "")
+        #expect(md.contains("**口述速答**")); #expect(md.contains("**详细解析**"))
+        #expect(!md.contains("**总结**")); #expect(!md.contains("**边界**"))
+        #expect(md.range(of: "**口述速答**")!.lowerBound < md.range(of: "**详细解析**")!.lowerBound)
+
+        var createDraft = InterviewQuestionDraft(section: "八股", topic: "MySQL", title: "测试题", answer: "完整解析")
+        createDraft.summary = "45 秒口述稿"
+        let created = try createDraft.newRecord(projects: [])
+        #expect(created.text("memorization_answer") == "45 秒口述稿")
+
+        var editDraft = InterviewQuestionDraft(dual)
+        editDraft.summary = "   "
+        let cleared = try editDraft.record(from: dual, projects: [])
+        #expect(cleared["memorization_answer"] == nil)
+
+        let decoded = InterviewQuestionAnswerGenerator.decodeResponse(#"{"memorization_answer":"口述版","answer":"详解版"}"#)
+        #expect(decoded.memorizationAnswer == "口述版")
+        #expect(decoded.answer == "详解版")
+    }
     @Test func personalInterviewCountsExportAndDeletionWorkEndToEnd() throws {
         var q = question("BG-001", topic: "Redis", answer: "单答案内容").raw
         q["seen_in"] = .strings(["旧来源-1", "旧来源-2"])

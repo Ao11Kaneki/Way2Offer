@@ -52,6 +52,7 @@ struct InterviewImportGuide: View {
     @State private var interviewExperienceIDs: Set<String> = []
     @State private var previewBeforeCommit = true
     @State private var interviewLinkProjects = true
+    @State private var personalWriteSpokenAnswers = true
 
     @State private var bulkProjectIDs: Set<String> = []
     @State private var bulkExperienceIDs: Set<String> = []
@@ -87,7 +88,8 @@ struct InterviewImportGuide: View {
             projectIDs: orderedInterviewProjectIDs,
             experienceIDs: orderedInterviewExperienceIDs,
             previewBeforeCommit: previewBeforeCommit,
-            linkProjects: hasEntities && interviewLinkProjects
+            linkProjects: hasEntities && interviewLinkProjects,
+            generatePersonalSpokenAnswers: personalWriteSpokenAnswers
         )
     }
 
@@ -169,21 +171,24 @@ struct InterviewImportGuide: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("个人面经独立保留 · 仅关联知识库已有题")
                                 .font(.system(size: 12.5, weight: .semibold))
-                            Text("导入后先提取全部问题，再由你逐题标记关联的项目并核对知识库关联；被关联题自动累计个人面经次数并置顶。")
+                            Text("推荐使用外部 Agent 导入：可同步读取完整题库、项目文档、简历与源码，一步完成提取、关联与逐题口述回答撰写。")
                                 .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                         }
                         Spacer(minLength: 6)
                         if let openPersonalImport {
-                            Button("软件内导入个人面经") {
+                            Button("软件内快速导入") {
                                 dismiss()
                                 openPersonalImport()
                             }
-                            .buttonStyle(DQButtonStyle(prominent: true))
+                            .buttonStyle(DQButtonStyle())
                         }
                     }
+                    Toggle("导入时直接逐题生成第一人称口述参考回答（推荐）", isOn: $personalWriteSpokenAnswers)
+                        .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
                 }
                 .padding(10)
-                .background(DQStyle.soft.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+                .background(DQStyle.surface.opacity(0.75), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(DQStyle.line.opacity(0.8)))
             } else {
                 Divider()
                 HStack(spacing: 18) {

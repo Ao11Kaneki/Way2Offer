@@ -743,6 +743,7 @@ extension InterviewStore {
         if let libraryRoot = root {
             do {
                 try JobBoardSchema.save(normalized, to: libraryRoot)
+                publishWidgetSnapshot()
                 onLibraryMutated?()
             } catch {
                 self.error = "保存表格配置失败：\(error.localizedDescription)"
@@ -793,7 +794,7 @@ extension InterviewStore {
                 let lbl = e.label.trimmingCharacters(in: .whitespacesAndNewlines)
                 let dt = e.date.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !lbl.isEmpty || !dt.isEmpty else { return nil }
-                let out = (e.outcome == "pass" || e.outcome == "fail") ? e.outcome : nil
+                let out = JobApplicationTimelineEntry.normalizedOutcome(e.outcome)
                 let note = (e.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 return JobApplicationTimelineEntry(
                     id: e.id.isEmpty ? "tl-\(UUID().uuidString.prefix(8).lowercased())" : e.id,
@@ -801,7 +802,8 @@ extension InterviewStore {
                     label: lbl,
                     statusId: e.statusId ?? next.inferStatusID(forLabel: lbl, outcome: nil),
                     outcome: out,
-                    note: note.isEmpty ? nil : note
+                    note: note.isEmpty ? nil : note,
+                    personalInterviewId: cleanOpt(e.personalInterviewId)
                 )
             }.sorted { $0.date < $1.date }
         }
@@ -896,13 +898,15 @@ extension InterviewStore {
         label: String,
         statusId: String? = nil,
         outcome: String? = nil,
-        note: String? = nil
+        note: String? = nil,
+        personalInterviewId: String? = nil
     ) {
         let cleanLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanLabel.isEmpty else { return }
         let normalizedDate = JobBoardSchema.normalizeTimelineDate(rawDate)
         let cleanNote = (note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanOutcome = (outcome == "pass" || outcome == "fail") ? outcome : nil
+        let cleanOutcome = JobApplicationTimelineEntry.normalizedOutcome(outcome)
+        let cleanPersonalID = (personalInterviewId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedSID = (statusId ?? "").isEmpty
             ? jobBoard.inferStatusID(forLabel: cleanLabel, outcome: nil)
             : statusId
@@ -915,7 +919,8 @@ extension InterviewStore {
                 label: cleanLabel,
                 statusId: resolvedSID,
                 outcome: cleanOutcome,
-                note: cleanNote.isEmpty ? nil : cleanNote
+                note: cleanNote.isEmpty ? nil : cleanNote,
+                personalInterviewId: cleanPersonalID.isEmpty ? nil : cleanPersonalID
             ))
             tl = boardCopy.autoPassPrecedingTimelineNodes(tl)
             row.timeline = tl
@@ -932,12 +937,14 @@ extension InterviewStore {
         var copy = entry
         copy.date = JobBoardSchema.normalizeTimelineDate(entry.date)
         copy.label = cleanLabel
-        copy.outcome = (entry.outcome == "pass" || entry.outcome == "fail") ? entry.outcome : nil
+        copy.outcome = JobApplicationTimelineEntry.normalizedOutcome(entry.outcome)
         if (copy.statusId ?? "").isEmpty {
             copy.statusId = jobBoard.inferStatusID(forLabel: cleanLabel, outcome: nil)
         }
         let cleanNote = (entry.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         copy.note = cleanNote.isEmpty ? nil : cleanNote
+        let cleanPersonalID = (entry.personalInterviewId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        copy.personalInterviewId = cleanPersonalID.isEmpty ? nil : cleanPersonalID
         let boardCopy = jobBoard
         mutateJobApplicationRecord(id: recordID) { row in
             var tl = row.timeline ?? []

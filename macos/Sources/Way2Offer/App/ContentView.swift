@@ -9,13 +9,14 @@ struct ContentView: View {
     @State private var dayMonitor = DayBoundaryMonitor()
     @State private var toast: DQToast?
     @State private var libraryVisited = false
+    @State private var applicationsVisited = false
     @State private var interviewVisited = false
     @State private var tasksVisited = false
     @State private var notesVisited = false
 
     private var isTasksRoute: Bool {
         switch store.route {
-        case .goals, .settings, .interview, .library, .notes: false
+        case .goals, .settings, .library, .applications, .interview, .notes: false
         default: store.activeGoal != nil
         }
     }
@@ -27,7 +28,7 @@ struct ContentView: View {
             ZStack(alignment: .topLeading) {
                 DQStyle.canvas.ignoresSafeArea()
 
-                if store.route == .goals || (store.activeGoal == nil && !isTasksRoute && store.route != .settings && store.route != .interview && store.route != .library && store.route != .notes) {
+                if store.route == .goals || (store.activeGoal == nil && !isTasksRoute && store.route != .settings && store.route != .library && store.route != .applications && store.route != .interview && store.route != .notes) {
                     goalsPage
                         .background(DQStyle.canvas)
                         .zIndex(1)
@@ -40,6 +41,18 @@ struct ContentView: View {
                 if tasksVisited || isTasksRoute {
                     let visible = isTasksRoute
                     TaskListView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(DQStyle.canvas)
+                        .opacity(visible ? 1 : 0)
+                        .allowsHitTesting(visible)
+                        .accessibilityHidden(!visible)
+                        .environment(\.isPaneVisible, visible)
+                        .zIndex(visible ? 1 : 0)
+                }
+
+                if applicationsVisited || store.route == .applications {
+                    let visible = store.route == .applications
+                    JobApplicationsRootView(interview: interview)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(DQStyle.canvas)
                         .opacity(visible ? 1 : 0)
@@ -90,12 +103,14 @@ struct ContentView: View {
             .animation(nil, value: store.route)
             .onChange(of: store.route) { _, newRoute in
                 if newRoute == .library { libraryVisited = true }
+                if newRoute == .applications { applicationsVisited = true }
                 if newRoute == .interview { interviewVisited = true }
                 if newRoute == .notes { notesVisited = true }
                 if isTasksRoute { tasksVisited = true }
             }
             .onAppear {
                 if store.route == .library { libraryVisited = true }
+                if store.route == .applications { applicationsVisited = true }
                 if store.route == .interview { interviewVisited = true }
                 if store.route == .notes { notesVisited = true }
                 if isTasksRoute { tasksVisited = true }
@@ -123,7 +138,18 @@ struct ContentView: View {
             guard let value, !value.isEmpty else { return }
             toast = DQToast(text: store.text("同步未完成，可重试：\(value)", "Sync incomplete, please retry: \(value)"), kind: .failure)
         }
-        .background(SubwindowPresenter(store: store).frame(width: 0, height: 0))
+        .sheet(item: $noteWindows.agentPromptRequest) { request in
+            QuickNoteAgentPromptSheet(
+                noteStore: noteStore,
+                interview: interview,
+                initialScope: request.initialScope,
+                preselectedNoteIDs: request.preselectedNoteIDs
+            )
+            .environment(\.locale, store.language.locale)
+            .tint(DQStyle.accent)
+            .foregroundStyle(DQStyle.ink)
+        }
+        .modifier(SubwindowPresenter(store: store))
         .background(RouteFocusReset(route: store.route).frame(width: 0, height: 0))
         .modifier(WorkspaceErrorAlert())
         .modifier(DayRefreshModifier(store: store, dayMonitor: dayMonitor))

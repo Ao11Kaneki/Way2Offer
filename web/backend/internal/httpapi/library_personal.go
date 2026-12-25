@@ -249,6 +249,27 @@ func normalizePersonalInterviewItems(bank library.Record, rawItems []library.Rec
 		if id == "" {
 			id = fmt.Sprintf("item-%d", idx+1)
 		}
+		var linkedFollowups []any
+		seenLF := map[string]bool{}
+		for _, lf := range it.Records("linked_followups") {
+			lfQID := strings.TrimSpace(lf.Str("question_id"))
+			lfQ := strings.TrimSpace(lf.Str("q"))
+			if lfQID == "" || lfQ == "" {
+				continue
+			}
+			if _, ok := qByID[lfQID]; !ok {
+				continue
+			}
+			k := lfQID + "\x00" + strings.ToLower(lfQ)
+			if seenLF[k] {
+				continue
+			}
+			seenLF[k] = true
+			if !slices.Contains(links, lfQID) {
+				links = append(links, lfQID)
+			}
+			linkedFollowups = append(linkedFollowups, map[string]any{"question_id": lfQID, "q": lfQ})
+		}
 		firstQID := ""
 		if len(links) > 0 {
 			firstQID = links[0]
@@ -260,6 +281,9 @@ func normalizePersonalInterviewItems(bank library.Record, rawItems []library.Rec
 		}
 		if len(links) > 0 {
 			rec["linked_question_ids"] = toStrAnySlice(links)
+		}
+		if len(linkedFollowups) > 0 {
+			rec["linked_followups"] = linkedFollowups
 		}
 		if len(pids) > 0 {
 			rec["project_ids"] = toStrAnySlice(pids)
@@ -283,6 +307,7 @@ func reconcilePersonalSeenIn(bank library.Record, sourceName string) {
 		return
 	}
 	linkedIDs := map[string]bool{}
+	linkedFups := map[string]map[string]bool{}
 	for _, iv := range bank.Records("personal_interviews") {
 		if strings.TrimSpace(iv.StrFallback("source_name", iv.Str("name"))) != sourceName {
 			continue
@@ -296,6 +321,17 @@ func reconcilePersonalSeenIn(bank library.Record, sourceName string) {
 			if qid := it.Str("question_id"); qid != "" {
 				linkedIDs[qid] = true
 			}
+			for _, lf := range it.Records("linked_followups") {
+				rqid := strings.TrimSpace(lf.Str("question_id"))
+				rq := strings.ToLower(strings.TrimSpace(lf.Str("q")))
+				if rqid != "" && rq != "" {
+					linkedIDs[rqid] = true
+					if linkedFups[rqid] == nil {
+						linkedFups[rqid] = map[string]bool{}
+					}
+					linkedFups[rqid][rq] = true
+				}
+			}
 		}
 	}
 	questions := bank.Records("questions")
@@ -303,9 +339,10 @@ func reconcilePersonalSeenIn(bank library.Record, sourceName string) {
 		if q.Str("section") == "算法" {
 			continue
 		}
+		qid := q.Str("id")
 		pseen := q.Strings("personal_seen_in")
 		hadPersonal := slices.Contains(pseen, sourceName)
-		if linkedIDs[q.Str("id")] {
+		if linkedIDs[qid] {
 			if !hadPersonal {
 				q["personal_seen_in"] = toStrAnySlice(append(pseen, sourceName))
 			}
@@ -322,6 +359,46 @@ func reconcilePersonalSeenIn(bank library.Record, sourceName string) {
 			}
 			nextSeen := slices.DeleteFunc(append([]string{}, q.Strings("seen_in")...), func(x string) bool { return x == sourceName })
 			q["seen_in"] = toStrAnySlice(nextSeen)
+		}
+		if rawFups, ok := q["followups"].([]any); ok && len(rawFups) > 0 {
+			hits := linkedFups[qid]
+			for fi, item := range rawFups {
+				fm, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				rec := library.Record(fm)
+				fq := strings.ToLower(strings.TrimSpace(rec.Str("q")))
+				if fq == "" {
+					continue
+				}
+				fpseen := rec.Strings("personal_seen_in")
+				fhad := slices.Contains(fpseen, sourceName)
+				if hits[fq] {
+					if !fhad {
+						fm["personal_seen_in"] = toStrAnySlice(append(fpseen, sourceName))
+					}
+					fseen := rec.Strings("seen_in")
+					if !slices.Contains(fseen, sourceName) {
+						fm["seen_in"] = toStrAnySlice(append(fseen, sourceName))
+					}
+				} else if fhad {
+					nextFP := slices.DeleteFunc(append([]string{}, fpseen...), func(x string) bool { return x == sourceName })
+					if len(nextFP) == 0 {
+						delete(fm, "personal_seen_in")
+					} else {
+						fm["personal_seen_in"] = toStrAnySlice(nextFP)
+					}
+					nextFS := slices.DeleteFunc(append([]string{}, rec.Strings("seen_in")...), func(x string) bool { return x == sourceName })
+					if len(nextFS) == 0 {
+						delete(fm, "seen_in")
+					} else {
+						fm["seen_in"] = toStrAnySlice(nextFS)
+					}
+				}
+				rawFups[fi] = fm
+			}
+			q["followups"] = rawFups
 		}
 		questions[i] = q
 	}
@@ -549,15 +626,135 @@ func (s *Server) handleRematchPersonalInterview(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
+func entityStackText(rec library.Record) string {
+	stacks := rec.Strings("stacks")
+	if len(stacks) == 0 {
+		stacks = rec.Strings("tech_stack")
+	}
+	return strings.Join(stacks, "、")
+}
+
+func truncateRunes(s string, limit int) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= limit {
+		return string(r)
+	}
+	return string(r[:limit])
+}
+
+func formatQuestionForPersonalPrompt(q library.Record, tokens []string, answerLimit, maxFollowups int) string {
+	id := q.Str("id")
+	sec := q.Str("section")
+	topic := q.Str("topic")
+	if topic == "" {
+		topic = "未分类"
+	}
+	lines := []string{fmt.Sprintf("[%s · %s · %s] %s", id, sec, topic, q.Str("title"))}
+	if sec == "算法" {
+		var notes []string
+		for i, sol := range q.Records("solutions") {
+			if i >= 2 {
+				break
+			}
+			name := strings.TrimSpace(sol.Str("name"))
+			note := truncateRunes(sol.Str("note"), 260)
+			if note != "" {
+				notes = append(notes, name+"："+note)
+			} else if name != "" {
+				notes = append(notes, name)
+			}
+		}
+		if len(notes) > 0 {
+			lines = append(lines, "已有解法思路："+strings.Join(notes, "；"))
+		}
+		return strings.Join(lines, "\n")
+	}
+	if ans := truncateRunes(q.Str("answer"), answerLimit); ans != "" {
+		lines = append(lines, ans)
+	}
+	fus := q.Records("followups")
+	if len(fus) > 0 && maxFollowups > 0 {
+		type fuHit struct {
+			score int
+			idx   int
+			q     string
+			a     string
+		}
+		var ranked []fuHit
+		for i, f := range fus {
+			fq := strings.TrimSpace(f.Str("q"))
+			fa := strings.TrimSpace(f.Str("a"))
+			if fq == "" {
+				continue
+			}
+			lower := strings.ToLower(fq + " " + fa)
+			hits := 0
+			for _, tk := range tokens {
+				if strings.Contains(lower, tk) {
+					hits++
+				}
+			}
+			ranked = append(ranked, fuHit{score: hits, idx: i, q: fq, a: truncateRunes(fa, 260)})
+		}
+		slices.SortFunc(ranked, func(a, b fuHit) int {
+			if a.score != b.score {
+				return b.score - a.score
+			}
+			return a.idx - b.idx
+		})
+		for i := 0; i < len(ranked) && i < maxFollowups; i++ {
+			lines = append(lines, fmt.Sprintf("追问：%s → %s", ranked[i].q, ranked[i].a))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func extractDocSnippetForQuestion(content string, tokens []string, maxParagraphs, charLimit int) string {
+	if len(tokens) == 0 {
+		return truncateRunes(content, charLimit)
+	}
+	type paraHit struct {
+		score int
+		text  string
+	}
+	var hits []paraHit
+	for _, p := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n\n") {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		sc := 0
+		for _, tk := range tokens {
+			if strings.Contains(lower, tk) {
+				sc++
+			}
+		}
+		if sc > 0 {
+			hits = append(hits, paraHit{score: sc, text: trimmed})
+		}
+	}
+	if len(hits) == 0 {
+		return ""
+	}
+	slices.SortFunc(hits, func(a, b paraHit) int { return b.score - a.score })
+	var out []string
+	for i := 0; i < len(hits) && i < maxParagraphs; i++ {
+		out = append(out, hits[i].text)
+	}
+	return truncateRunes(strings.Join(out, "\n\n"), charLimit)
+}
+
 func (s *Server) handleGeneratePersonalAnswer(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		RawQuestion   string   `json:"rawQuestion"`
-		ExistingDraft string   `json:"existingDraft"`
-		Company       string   `json:"company"`
-		Role          string   `json:"role"`
-		Round         string   `json:"round"`
-		ProjectIDs    []string `json:"projectIds"`
-		ExperienceIDs []string `json:"experienceIds"`
+		RawQuestion       string   `json:"rawQuestion"`
+		ExistingDraft     string   `json:"existingDraft"`
+		Company           string   `json:"company"`
+		Role              string   `json:"role"`
+		Round             string   `json:"round"`
+		ProjectIDs        []string `json:"projectIds"`
+		ExperienceIDs     []string `json:"experienceIds"`
+		LinkedQuestionIDs []string `json:"linkedQuestionIds"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
@@ -575,63 +772,264 @@ func (s *Server) handleGeneratePersonalAnswer(w http.ResponseWriter, r *http.Req
 
 	bank, _ := s.store.LoadBank()
 	resumes, _ := s.store.LoadResumes()
-	var sections []string
+	projDocsReg, _ := s.store.LoadProjectDocs()
+	expDocsReg, _ := s.store.LoadExperienceDocs()
+	tokens := personalTokenize(question)
+
+	// Index active questions
+	activeByID := map[string]library.Record{}
+	var activeQs []library.Record
+	for _, q := range bank.Records("questions") {
+		if q.Str("status") == "deprecated" {
+			continue
+		}
+		if id := q.Str("id"); id != "" {
+			activeByID[id] = q
+			activeQs = append(activeQs, q)
+		}
+	}
+	linkedIDSet := map[string]bool{}
+	var linkedCards []library.Record
+	for _, qid := range req.LinkedQuestionIDs {
+		if q, ok := activeByID[qid]; ok && !linkedIDSet[qid] {
+			linkedIDSet[qid] = true
+			linkedCards = append(linkedCards, q)
+		}
+	}
+
+	// 1. Knowledge context (linked 八股/算法 + top keyword-matched 八股)
+	var knowledgeParts []string
+	linkedKnowledgeCount := 0
+	for _, q := range linkedCards {
+		sec := q.Str("section")
+		if sec == "项目" || sec == "实习/正职" {
+			continue
+		}
+		if linkedKnowledgeCount < 4 {
+			knowledgeParts = append(knowledgeParts, "【已关联题卡】\n"+formatQuestionForPersonalPrompt(q, tokens, 1100, 2))
+			linkedKnowledgeCount++
+		}
+	}
+	if extraLimit := 5 - linkedKnowledgeCount; extraLimit > 0 && len(tokens) > 0 {
+		if extraLimit > 2 {
+			extraLimit = 2
+		}
+		type qHit struct {
+			score int
+			q     library.Record
+		}
+		var cands []qHit
+		for _, q := range activeQs {
+			if q.Str("section") != "八股" || linkedIDSet[q.Str("id")] {
+				continue
+			}
+			if sc := personalMatchScore(question, q, tokens); sc >= 25 {
+				cands = append(cands, qHit{score: sc, q: q})
+			}
+		}
+		slices.SortFunc(cands, func(a, b qHit) int { return b.score - a.score })
+		for i := 0; i < len(cands) && i < extraLimit; i++ {
+			knowledgeParts = append(knowledgeParts, "【相关八股补充】\n"+formatQuestionForPersonalPrompt(cands[i].q, tokens, 800, 1))
+		}
+	}
+
+	// 2. Project & experience context (explicitly tagged entities + verified cards + doc snippets)
+	projNames := map[string]string{}
+	for _, proj := range bank.Records("projects") {
+		projNames[proj.Str("id")] = proj.Str("name")
+	}
+	expNames := map[string]string{}
+	for _, exp := range bank.Records("experiences") {
+		expNames[exp.Str("id")] = exp.Str("name")
+	}
+	var explicitProjects, explicitExperiences []string
+	for _, pid := range req.ProjectIDs {
+		if n := strings.TrimSpace(projNames[pid]); n != "" {
+			explicitProjects = append(explicitProjects, n)
+		}
+	}
+	for _, eid := range req.ExperienceIDs {
+		if n := strings.TrimSpace(expNames[eid]); n != "" {
+			explicitExperiences = append(explicitExperiences, n)
+		}
+	}
+
+	var projectParts []string
+	hasExplicit := len(req.ProjectIDs) > 0 || len(req.ExperienceIDs) > 0
+	if hasExplicit {
+		scopedCount := 0
+		for _, q := range linkedCards {
+			sec := q.Str("section")
+			if (sec == "项目" && slices.Contains(req.ProjectIDs, q.Str("project_id"))) ||
+				(sec == "实习/正职" && slices.Contains(req.ExperienceIDs, q.Str("experience_id"))) {
+				if scopedCount < 4 {
+					projectParts = append(projectParts, "【已关联项目/经历题卡（已核验实现）】\n"+formatQuestionForPersonalPrompt(q, tokens, 1100, 2))
+					scopedCount++
+				}
+			}
+		}
+		type qHit struct {
+			score int
+			q     library.Record
+		}
+		var scopedExtra []qHit
+		for _, q := range activeQs {
+			if linkedIDSet[q.Str("id")] {
+				continue
+			}
+			sec := q.Str("section")
+			if (sec == "项目" && slices.Contains(req.ProjectIDs, q.Str("project_id"))) ||
+				(sec == "实习/正职" && slices.Contains(req.ExperienceIDs, q.Str("experience_id"))) {
+				if sc := personalMatchScore(question, q, tokens); sc >= 15 {
+					scopedExtra = append(scopedExtra, qHit{score: sc, q: q})
+				}
+			}
+		}
+		slices.SortFunc(scopedExtra, func(a, b qHit) int { return b.score - a.score })
+		for i := 0; i < len(scopedExtra) && i < 2; i++ {
+			projectParts = append(projectParts, "【同项目高相关题卡】\n"+formatQuestionForPersonalPrompt(scopedExtra[i].q, tokens, 800, 1))
+		}
+		for _, proj := range bank.Records("projects") {
+			pid := proj.Str("id")
+			if !slices.Contains(req.ProjectIDs, pid) {
+				continue
+			}
+			lines := []string{"项目名称：" + proj.Str("name")}
+			if stack := entityStackText(proj); stack != "" {
+				lines = append(lines, "技术栈："+stack)
+			}
+			if summary := strings.TrimSpace(proj.Str("summary")); summary != "" {
+				lines = append(lines, "简介："+summary)
+			}
+			for _, doc := range projDocsReg.Documents {
+				if doc.ProjectID != pid {
+					continue
+				}
+				stored := ""
+				if doc.StoredFile != nil {
+					stored = *doc.StoredFile
+				}
+				if p, err := s.resolveDocFilePath("project", stored, doc.SourcePath, doc.Mode); err == nil {
+					if b, err := os.ReadFile(p); err == nil && len(b) > 0 {
+						if snip := extractDocSnippetForQuestion(string(b), tokens, 4, 1500); snip != "" {
+							lines = append(lines, fmt.Sprintf("【项目文档：%s】\n%s", doc.Title, snip))
+							break
+						}
+					}
+				}
+			}
+			projectParts = append(projectParts, strings.Join(lines, "\n"))
+		}
+		for _, exp := range bank.Records("experiences") {
+			eid := exp.Str("id")
+			if !slices.Contains(req.ExperienceIDs, eid) {
+				continue
+			}
+			lines := []string{"经历名称：" + exp.Str("name")}
+			if meta := strings.TrimSpace(strings.Join([]string{exp.Str("company"), exp.Str("role"), exp.Str("period")}, " · ")); meta != "" {
+				lines = append(lines, "背景："+meta)
+			}
+			if stack := entityStackText(exp); stack != "" {
+				lines = append(lines, "技术栈："+stack)
+			}
+			if own := strings.TrimSpace(exp.Str("ownership")); own != "" {
+				lines = append(lines, "职责："+own)
+			}
+			for _, doc := range expDocsReg.Documents {
+				if doc.ExperienceID != eid {
+					continue
+				}
+				stored := ""
+				if doc.StoredFile != nil {
+					stored = *doc.StoredFile
+				}
+				if p, err := s.resolveDocFilePath("experience", stored, doc.SourcePath, doc.Mode); err == nil {
+					if b, err := os.ReadFile(p); err == nil && len(b) > 0 {
+						if snip := extractDocSnippetForQuestion(string(b), tokens, 4, 1500); snip != "" {
+							lines = append(lines, fmt.Sprintf("【经历文档：%s】\n%s", doc.Title, snip))
+							break
+						}
+					}
+				}
+			}
+			projectParts = append(projectParts, strings.Join(lines, "\n"))
+		}
+	} else {
+		for _, proj := range bank.Records("projects") {
+			pid := proj.Str("id")
+			lines := []string{"项目：" + proj.Str("name")}
+			if stack := entityStackText(proj); stack != "" {
+				lines = append(lines, "技术栈："+stack)
+			}
+			if summary := strings.TrimSpace(proj.Str("summary")); summary != "" {
+				lines = append(lines, "简介："+summary)
+			}
+			for _, doc := range projDocsReg.Documents {
+				if doc.ProjectID != pid {
+					continue
+				}
+				stored := ""
+				if doc.StoredFile != nil {
+					stored = *doc.StoredFile
+				}
+				if p, err := s.resolveDocFilePath("project", stored, doc.SourcePath, doc.Mode); err == nil {
+					if b, err := os.ReadFile(p); err == nil && len(b) > 0 {
+						if snip := extractDocSnippetForQuestion(string(b), tokens, 2, 1000); snip != "" {
+							lines = append(lines, fmt.Sprintf("【命中文档片段（%s）】\n%s", doc.Title, snip))
+							break
+						}
+					}
+				}
+			}
+			projectParts = append(projectParts, strings.Join(lines, "\n"))
+		}
+		if len(tokens) > 0 {
+			type qHit struct {
+				score int
+				q     library.Record
+			}
+			var matched []qHit
+			for _, q := range activeQs {
+				sec := q.Str("section")
+				if (sec != "项目" && sec != "实习/正职") || linkedIDSet[q.Str("id")] {
+					continue
+				}
+				if sc := personalMatchScore(question, q, tokens); sc >= 30 {
+					matched = append(matched, qHit{score: sc, q: q})
+				}
+			}
+			slices.SortFunc(matched, func(a, b qHit) int { return b.score - a.score })
+			for i := 0; i < len(matched) && i < 2; i++ {
+				projectParts = append(projectParts, "【可能相关的已登记项目实战落点（仅确有直接关联时顺带佐证）】\n"+formatQuestionForPersonalPrompt(matched[i].q, tokens, 750, 1))
+			}
+		}
+	}
+
+	// 3. Resume context (compact)
+	var resumeCtx string
 	for _, res := range resumes.Resumes {
 		ext := strings.ToLower(res.FileExtension)
 		if ext == "md" || ext == "markdown" || ext == "txt" {
 			if p, err := storage.SafeJoin(s.store.ResumesDir(), res.StoredFile); err == nil {
 				if b, err := os.ReadFile(p); err == nil && len(b) > 0 {
-					runes := []rune(string(b))
-					if len(runes) > 4500 {
-						runes = runes[:4500]
-					}
-					sections = append(sections, fmt.Sprintf("【个人简历（%s）】\n%s", res.Title, string(runes)))
+					resumeCtx = fmt.Sprintf("【个人简历（%s）】\n%s", res.Title, truncateRunes(string(b), 2200))
 					break
 				}
 			}
 		}
 	}
-	for _, proj := range bank.Records("projects") {
-		pid := proj.Str("id")
-		if len(req.ProjectIDs) > 0 && !slices.Contains(req.ProjectIDs, pid) {
-			continue
-		}
-		var lines []string
-		lines = append(lines, "项目："+proj.Str("name"))
-		if stack := strings.Join(proj.Strings("tech_stack"), "、"); stack != "" {
-			lines = append(lines, "技术栈："+stack)
-		}
-		if summary := strings.TrimSpace(proj.Str("summary")); summary != "" {
-			lines = append(lines, "简介："+summary)
-		}
-		sections = append(sections, strings.Join(lines, "\n"))
-	}
-	for _, exp := range bank.Records("experiences") {
-		eid := exp.Str("id")
-		if len(req.ExperienceIDs) > 0 && !slices.Contains(req.ExperienceIDs, eid) {
-			continue
-		}
-		var lines []string
-		lines = append(lines, "经历："+exp.Str("name"))
-		if meta := strings.TrimSpace(strings.Join([]string{exp.Str("company"), exp.Str("role"), exp.Str("period")}, " ")); meta != "" {
-			lines = append(lines, "背景："+meta)
-		}
-		if stack := strings.Join(exp.Strings("tech_stack"), "、"); stack != "" {
-			lines = append(lines, "技术栈："+stack)
-		}
-		if own := strings.TrimSpace(exp.Str("ownership")); own != "" {
-			lines = append(lines, "职责："+own)
-		}
-		sections = append(sections, strings.Join(lines, "\n"))
-	}
 
 	system := strings.TrimSpace(`
-你是面试复盘教练，帮助候选人为「个人真实面经」中尚未入库的问题（如自我介绍、项目动机、行为面或未收录的技术/业务题）撰写一份可直接对面试官开口回答的第一人称口述版参考回答。
+你是面试复盘教练，帮助候选人为「个人真实面经」中的面试官原问撰写一份上场可直接开口说的第一人称口述版参考回答。
 严格规则：
-1. 严格采用「面试现场第一人称口述直答风」：紧扣面试官原问直接开口作答，先 1-2 句亮明核心观点，再用 2-3 个自然连贯的口语短段讲清经过、原因与权衡（一般 200-450 字），上场就能顺畅说出来；严禁写成「一、二、三」模板大纲或生硬的 - **关键词**： 文档清单体；
-2. 涉及个人经历、项目动机、技术栈或指标时，必须严格忠于提供的 background_context，绝不编造不存在的经历或指标；缺事实处用 [补充：...] 标出；
-3. 若提供了 existing_draft，优先在其基础上润色成更自然的口述表达，保留用户原意；
-4. 直接输出干净 Markdown 正文（不要输出 JSON 或外层代码块）。
+1. 直击原问、逐问落点：紧扣 question 中面试官的每一层问题与追问（概念、为什么、对比选型、架构设计、并发边界与坑点），确保每个子问都有正面回应，绝不答非所问或泛泛背书；
+2. 融合八股原理与涉及项目实战：
+   - 涉及底层原理、机制对比或易错边界时，充分吸收 knowledge_context 中的八股要点，把因果与权衡讲透；
+   - 若 explicit_projects / explicit_experiences 非空，必须结合 project_context 中的真实业务场景、组件/配置/类名、实现链路与量化结果展开实战佐证；若未显式标记项目但 project_context 中确有该考点的真实项目落点，可自然顺带 1–2 句“拿我做的 XX 项目来说……”增强工程说服力；
+   - 严禁硬凑未用到的项目，严禁编造上下文中不存在的数字、配置、架构或经历；确缺事实时用 [补充：...] 占位；
+3. 第一人称口述直答风 + 视觉重点锚点 + 弹性篇幅：开篇 1–2 句直给核心结论，随后用 2–4 个自然连贯的口语短段推进（核心机制/权衡 → 项目落地与兜底），单点题约 250–450 字，多连环追问或「八股 + 项目深挖」综合题可展开至 450–800 字；严禁「一、二、三」模板大纲与生硬的 - **关键词**： 文档清单体；必须像八股答案一样用 **加粗** 精准标出每段的核心结论、关键机制、区分点与量化指标（每题约 4–9 处短词组方便扫读，忌通篇无加粗或整句大段加粗），类名/命令/配置/复杂度用反引号（忌 $...$ LaTeX，中文引号与括号放 ** 外面防裸星号）；
+4. 智能处理 existing_draft：若已有草稿是本人初稿则保留原意润色补强；若已有草稿是复盘诊断笔记（如含“诊断/亮点/失分点/满分点”），请吸收其中纠偏与满分技术点并彻底改写为可直接对面试官开口说的第一人称完整口述回答，去掉第三人称复盘标签；
+5. 直接输出干净 Markdown 正文（不要输出 JSON 或外层代码块）。
 `)
 	payloadObj := map[string]string{"question": question}
 	var metaParts []string
@@ -643,15 +1041,23 @@ func (s *Server) handleGeneratePersonalAnswer(w http.ResponseWriter, r *http.Req
 	if len(metaParts) > 0 {
 		payloadObj["interview_context"] = strings.Join(metaParts, " · ")
 	}
+	if len(explicitProjects) > 0 {
+		payloadObj["explicit_projects"] = strings.Join(explicitProjects, "、")
+	}
+	if len(explicitExperiences) > 0 {
+		payloadObj["explicit_experiences"] = strings.Join(explicitExperiences, "、")
+	}
 	if d := strings.TrimSpace(req.ExistingDraft); d != "" {
 		payloadObj["existing_draft"] = d
 	}
-	if len(sections) > 0 {
-		ctx := []rune(strings.Join(sections, "\n\n"))
-		if len(ctx) > 9000 {
-			ctx = ctx[:9000]
-		}
-		payloadObj["background_context"] = string(ctx)
+	if len(knowledgeParts) > 0 {
+		payloadObj["knowledge_context"] = truncateRunes(strings.Join(knowledgeParts, "\n\n"), 4800)
+	}
+	if len(projectParts) > 0 {
+		payloadObj["project_context"] = truncateRunes(strings.Join(projectParts, "\n\n"), 4800)
+	}
+	if resumeCtx != "" {
+		payloadObj["resume_context"] = resumeCtx
 	}
 	payloadBytes, _ := json.Marshal(payloadObj)
 	reply, err := ai.Request(r.Context(), prof, key, system, string(payloadBytes), 2)

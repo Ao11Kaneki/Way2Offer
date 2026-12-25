@@ -5,15 +5,16 @@ struct FeishuOptionPill: View {
     let label: String
     let palette: JobBoardPalette
     var showDot: Bool = false
+    var dotColor: Color? = nil
     var showChevron: Bool = false
     var compact: Bool = false
     var onRemove: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: compact ? 4 : 5) {
-            if showDot {
+            if showDot || dotColor != nil {
                 Circle()
-                    .fill(palette.dot)
+                    .fill(dotColor ?? palette.dot)
                     .frame(width: compact ? 5.5 : 6, height: compact ? 5.5 : 6)
             }
             Text(label)
@@ -109,10 +110,13 @@ struct FeishuColorPickerRow: View {
 
 struct FeishuOptionCellButton: View {
     let selectedOption: JobBoardOption?
+    var dotColor: Color? = nil
     let placeholder: String
     let options: [JobBoardOption]
     var allowClear: Bool = true
     var showStagePickerOnCreate: Bool = false
+    var triggerOnDoubleClick: Bool = false
+    var fillCell: Bool = false
     let onSelect: (String?) -> Void
     let onAddOption: ((JobBoardOption) -> Void)?
 
@@ -122,25 +126,38 @@ struct FeishuOptionCellButton: View {
     @State private var newColor = "blue"
     @State private var newStage = JobBoardStage.inProgress.rawValue
 
-    var body: some View {
-        Button {
-            open.toggle()
-        } label: {
-            Group {
-                if let opt = selectedOption {
-                    FeishuOptionPill(label: opt.label, palette: opt.palette, compact: true)
-                } else {
-                    Text(placeholder)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(DQStyle.secondary.opacity(hovering ? 0.9 : 0.6))
-                        .padding(.horizontal, 6).padding(.vertical, 3)
-                }
+    private var triggerLabel: some View {
+        Group {
+            if let opt = selectedOption {
+                FeishuOptionPill(label: opt.label, palette: opt.palette, dotColor: dotColor, compact: true)
+            } else {
+                Text(placeholder)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(DQStyle.secondary.opacity(hovering ? 0.9 : 0.6))
+                    .padding(.horizontal, 6).padding(.vertical, 3)
             }
-            .padding(.horizontal, 2).padding(.vertical, 2)
-            .background(hovering ? DQStyle.hover.opacity(0.7) : .clear, in: RoundedRectangle(cornerRadius: 7))
-            .contentShape(RoundedRectangle(cornerRadius: 7))
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 2).padding(.vertical, 2)
+        .background(hovering ? DQStyle.hover.opacity(0.7) : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .frame(maxWidth: fillCell ? .infinity : nil, maxHeight: fillCell ? .infinity : nil, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    var body: some View {
+        Group {
+            if triggerOnDoubleClick {
+                triggerLabel
+                    .onTapGesture(count: 2) { open = true }
+                    .help("双击编辑")
+            } else {
+                Button {
+                    open.toggle()
+                } label: {
+                    triggerLabel
+                }
+                .buttonStyle(.plain)
+            }
+        }
         .onHover { hovering = $0 }
         .popover(isPresented: $open, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
@@ -363,6 +380,8 @@ struct FeishuMultiOptionCellButton: View {
     let options: [JobBoardOption]
     var maxWidth: CGFloat? = nil
     var bordered: Bool = false
+    var triggerOnDoubleClick: Bool = false
+    var fillCell: Bool = false
     let onChange: ([String]) -> Void
     let onAddOption: ((JobBoardOption) -> Void)?
 
@@ -395,35 +414,54 @@ struct FeishuMultiOptionCellButton: View {
         onChange(next)
     }
 
-    var body: some View {
-        Button {
-            open.toggle()
-        } label: {
-            Group {
-                if resolvedSelected.isEmpty {
-                    Text(placeholder)
-                        .font(.system(size: bordered ? 13 : 11.5))
-                        .foregroundStyle(DQStyle.secondary.opacity(hovering ? 0.9 : 0.6))
-                        .padding(.horizontal, bordered ? 10 : 6).padding(.vertical, bordered ? 9.5 : 3)
-                        .frame(maxWidth: bordered ? .infinity : nil, minHeight: bordered ? 36 : nil, alignment: .leading)
-                } else {
-                    FeishuMultiOptionPills(options: resolvedSelected, maxWidth: maxWidth)
-                        .padding(.horizontal, bordered ? 10 : 2).padding(.vertical, bordered ? 6.5 : 2)
-                        .frame(maxWidth: bordered ? .infinity : nil, minHeight: bordered ? 36 : nil, alignment: .leading)
-                }
+    private var triggerLabel: some View {
+        Group {
+            if resolvedSelected.isEmpty {
+                Text(placeholder)
+                    .font(.system(size: bordered ? 13 : 11.5))
+                    .foregroundStyle(DQStyle.secondary.opacity(hovering ? 0.9 : 0.6))
+                    .padding(.horizontal, bordered ? 10 : 6).padding(.vertical, bordered ? 9.5 : 3)
+                    .frame(maxWidth: bordered ? .infinity : nil, minHeight: bordered ? 36 : nil, alignment: .leading)
+            } else {
+                FeishuMultiOptionPills(options: resolvedSelected, maxWidth: maxWidth)
+                    .padding(.horizontal, bordered ? 10 : 2).padding(.vertical, bordered ? 6.5 : 2)
+                    .frame(maxWidth: bordered ? .infinity : nil, minHeight: bordered ? 36 : nil, alignment: .leading)
             }
-            .background(
-                bordered ? DQStyle.surface : (hovering ? DQStyle.hover.opacity(0.7) : .clear),
-                in: RoundedRectangle(cornerRadius: bordered ? 9 : 7)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: bordered ? 9 : 7)
-                    .strokeBorder(bordered ? (open ? DQStyle.accent.opacity(0.6) : DQStyle.line) : .clear, lineWidth: (bordered && open) ? 1.5 : 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: bordered ? 9 : 7))
         }
-        .buttonStyle(.plain)
-        .help(resolvedSelected.isEmpty ? "点击选择或新增选项" : resolvedSelected.map(\.label).joined(separator: " / "))
+        .background(
+            bordered ? DQStyle.surface : (hovering ? DQStyle.hover.opacity(0.7) : .clear),
+            in: RoundedRectangle(cornerRadius: bordered ? 9 : 7)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: bordered ? 9 : 7)
+                .strokeBorder(bordered ? (open ? DQStyle.accent.opacity(0.6) : DQStyle.line) : .clear, lineWidth: (bordered && open) ? 1.5 : 1)
+        )
+        .frame(maxWidth: (bordered || fillCell) ? .infinity : nil, maxHeight: fillCell ? .infinity : nil, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    var body: some View {
+        let helpText: String = {
+            let joined = resolvedSelected.map(\.label).joined(separator: " / ")
+            if triggerOnDoubleClick {
+                return joined.isEmpty ? "双击选择或新增选项" : "\(joined)（双击编辑）"
+            }
+            return joined.isEmpty ? "点击选择或新增选项" : joined
+        }()
+        Group {
+            if triggerOnDoubleClick {
+                triggerLabel
+                    .onTapGesture(count: 2) { open = true }
+            } else {
+                Button {
+                    open.toggle()
+                } label: {
+                    triggerLabel
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .help(helpText)
         .onHover { hovering = $0 }
         .popover(isPresented: $open, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
@@ -615,59 +653,391 @@ struct FeishuPanelResizeDivider: View {
     }
 }
 
-struct FeishuInlineTextCell: View {
-    let text: String
-    var placeholder: String = "—"
-    var font: Font = .system(size: 12)
-    var color: Color = DQStyle.ink
-    var lineLimit: Int = 1
-    var onSingleClick: () -> Void
-    let onCommit: (String) -> Void
+final class InlineEditNSTextField: NSTextField {
+    override var mouseDownCanMoveWindow: Bool { false }
+    var onAttachToWindow: (() -> Void)?
+    var onDetachFromWindow: (() -> Void)?
 
-    @State private var editing = false
-    @State private var draft = ""
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        if editing {
-            TextField("", text: $draft)
-                .textFieldStyle(.plain)
-                .font(font)
-                .foregroundStyle(DQStyle.ink)
-                .padding(.horizontal, 5).padding(.vertical, 2.5)
-                .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 5))
-                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(DQStyle.accent, lineWidth: 1.25))
-                .focused($focused)
-                .onAppear { focused = true }
-                .onSubmit { finish(save: true) }
-                .onExitCommand { finish(save: false) }
-                .onChange(of: focused) { _, isFocused in
-                    if !isFocused && editing { finish(save: true) }
-                }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            onAttachToWindow?()
         } else {
-            Text(text.isEmpty ? placeholder : text)
-                .font(font)
-                .foregroundStyle(text.isEmpty ? DQStyle.secondary.opacity(0.55) : color)
-                .lineLimit(lineLimit)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture(count: 2) {
-                    draft = text
-                    editing = true
-                }
-                .onTapGesture(count: 1) {
-                    onSingleClick()
-                }
-                .help("双击直接编辑")
+            onDetachFromWindow?()
+        }
+    }
+}
+
+private struct FeishuInlineNSTextField: NSViewRepresentable {
+    let initialText: String
+    let fontSize: CGFloat
+    let fontWeight: NSFont.Weight
+    let onCommit: (String) -> Void
+    let onCancel: () -> Void
+    @Environment(\.isPaneVisible) private var isPaneVisible
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onCommit: onCommit, onCancel: onCancel)
+    }
+
+    func makeNSView(context: Context) -> InlineEditNSTextField {
+        let field = InlineEditNSTextField()
+        field.isEditable = true
+        field.isSelectable = true
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.lineBreakMode = .byClipping
+        field.cell?.isScrollable = true
+        field.cell?.wraps = false
+        field.font = NSFont.systemFont(ofSize: fontSize, weight: fontWeight)
+        field.textColor = DQStyle.inkNSColor
+        field.stringValue = initialText
+        field.delegate = context.coordinator
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.setContentHuggingPriority(.defaultHigh, for: .vertical)
+
+        let coordinator = context.coordinator
+        coordinator.field = field
+        field.onAttachToWindow = { [weak coordinator] in coordinator?.focusAndInstallMonitor() }
+        field.onDetachFromWindow = { [weak coordinator] in coordinator?.cleanupMonitor() }
+        AppKitVisibility.sync(field, isVisible: isPaneVisible)
+        return field
+    }
+
+    func updateNSView(_ field: InlineEditNSTextField, context: Context) {
+        context.coordinator.onCommit = onCommit
+        context.coordinator.onCancel = onCancel
+        AppKitVisibility.sync(field, isVisible: isPaneVisible)
+        if !isPaneVisible {
+            context.coordinator.commitIfActive()
         }
     }
 
-    private func finish(save: Bool) {
-        guard editing else { return }
-        editing = false
-        if save {
-            let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed != text { onCommit(trimmed) }
+    static func dismantleNSView(_ nsView: InlineEditNSTextField, coordinator: Coordinator) {
+        coordinator.cleanupMonitor()
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: InlineEditNSTextField, context: Context) -> CGSize? {
+        let h = max(nsView.intrinsicContentSize.height, fontSize + 5)
+        return CGSize(width: proposal.width ?? nsView.intrinsicContentSize.width, height: h)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var onCommit: (String) -> Void
+        var onCancel: () -> Void
+        weak var field: InlineEditNSTextField?
+        private var didFocus = false
+        private var finished = false
+        private var mouseMonitor: Any?
+
+        init(onCommit: @escaping (String) -> Void, onCancel: @escaping () -> Void) {
+            self.onCommit = onCommit
+            self.onCancel = onCancel
+        }
+
+        func focusAndInstallMonitor() {
+            guard !didFocus, !finished else { return }
+            didFocus = true
+            // Defer one runloop tick so the triggering double-click mouseUp finishes before focusing.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.finished, let field = self.field, let window = field.window else { return }
+                field.layoutSubtreeIfNeeded()
+                window.makeFirstResponder(field)
+                if let editor = field.currentEditor() as? NSTextView {
+                    let len = (field.stringValue as NSString).length
+                    editor.selectedRange = NSRange(location: len, length: 0)
+                }
+                self.installOutsideClickMonitor()
+            }
+        }
+
+        private func installOutsideClickMonitor() {
+            guard mouseMonitor == nil else { return }
+            mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+                MainActor.assumeIsolated {
+                    guard let self, !self.finished, let field = self.field, let window = field.window else { return }
+                    // Ignore clicks in auxiliary windows (e.g. macOS IME candidate panels).
+                    guard event.window === window else { return }
+                    let pt = field.convert(event.locationInWindow, from: nil)
+                    if !field.bounds.insetBy(dx: -6, dy: -4).contains(pt) {
+                        self.commit()
+                    }
+                }
+                return event
+            }
+        }
+
+        func cleanupMonitor() {
+            if let monitor = mouseMonitor {
+                NSEvent.removeMonitor(monitor)
+                mouseMonitor = nil
+            }
+        }
+
+        func commitIfActive() {
+            commit()
+        }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            commit()
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                if textView.hasMarkedText() { return false }
+                commit()
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                if textView.hasMarkedText() { return false }
+                cancel()
+                return true
+            }
+            if commandSelector == #selector(NSResponder.insertTab(_:)) ||
+                commandSelector == #selector(NSResponder.insertBacktab(_:)) {
+                commit()
+                return true
+            }
+            return false
+        }
+
+        private func commit() {
+            guard !finished else { return }
+            finished = true
+            cleanupMonitor()
+            if let field, let window = field.window, window.firstResponder === field.currentEditor() {
+                window.makeFirstResponder(nil)
+            }
+            onCommit(field?.stringValue ?? "")
+        }
+
+        private func cancel() {
+            guard !finished else { return }
+            finished = true
+            cleanupMonitor()
+            if let field, let window = field.window, window.firstResponder === field.currentEditor() {
+                window.makeFirstResponder(nil)
+            }
+            onCancel()
+        }
+    }
+}
+
+private extension Font.Weight {
+    var nsWeight: NSFont.Weight {
+        switch self {
+        case .semibold: return .semibold
+        case .medium: return .medium
+        case .bold: return .bold
+        case .light: return .light
+        default: return .regular
+        }
+    }
+}
+
+struct FeishuInlineTextCell: View {
+    let text: String
+    var placeholder: String = "—"
+    var fontSize: CGFloat = 12
+    var fontWeight: Font.Weight = .regular
+    var color: Color = DQStyle.ink
+    var lineLimit: Int = 1
+    var fillHeight: Bool = true
+    let onCommit: (String) -> Void
+
+    @State private var editing = false
+
+    var body: some View {
+        if editing {
+            FeishuInlineNSTextField(
+                initialText: text,
+                fontSize: fontSize,
+                fontWeight: fontWeight.nsWeight,
+                onCommit: { raw in
+                    editing = false
+                    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed != text { onCommit(trimmed) }
+                },
+                onCancel: {
+                    editing = false
+                }
+            )
+            .padding(.horizontal, 5).padding(.vertical, 2.5)
+            .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(DQStyle.accent, lineWidth: 1.25))
+        } else {
+            Text(text.isEmpty ? placeholder : text)
+                .font(.system(size: fontSize, weight: fontWeight))
+                .foregroundStyle(text.isEmpty ? DQStyle.secondary.opacity(0.55) : color)
+                .lineLimit(lineLimit)
+                .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    editing = true
+                }
+                .help("双击编辑")
+        }
+    }
+}
+
+struct FeishuInlineURLCell: View {
+    let rawURL: String
+    var placeholder: String = "—"
+    let onCommit: (String) -> Void
+
+    @State private var editing = false
+    @State private var hoveringPill = false
+    @State private var pendingOpenTask: Task<Void, Never>? = nil
+
+    private var clean: String { rawURL.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    enum PillClickAction: Equatable {
+        case open
+        case edit
+    }
+
+    nonisolated static func pillClickAction(forClickCount clickCount: Int) -> PillClickAction {
+        clickCount >= 2 ? .edit : .open
+    }
+
+    private func beginEditing() {
+        pendingOpenTask?.cancel()
+        pendingOpenTask = nil
+        editing = true
+    }
+
+    private func scheduleOpen(_ url: URL) {
+        pendingOpenTask?.cancel()
+        // Brief delay lets a double-click cancel browser launch and enter inline editing cleanly.
+        pendingOpenTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(240))
+            guard !Task.isCancelled else { return }
+            pendingOpenTask = nil
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    var body: some View {
+        if editing {
+            FeishuInlineNSTextField(
+                initialText: rawURL,
+                fontSize: 11.5,
+                fontWeight: .regular,
+                onCommit: { raw in
+                    editing = false
+                    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed != clean { onCommit(trimmed) }
+                },
+                onCancel: {
+                    editing = false
+                }
+            )
+            .padding(.horizontal, 5).padding(.vertical, 2.5)
+            .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(DQStyle.accent, lineWidth: 1.25))
+        } else {
+            ZStack(alignment: .leading) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { beginEditing() }
+
+                if let url = JobBoardSchema.normalizedURL(clean) {
+                    Button {
+                        let clickCount = NSApp.currentEvent?.type == .leftMouseUp
+                            ? (NSApp.currentEvent?.clickCount ?? 1)
+                            : 1
+                        switch Self.pillClickAction(forClickCount: clickCount) {
+                        case .edit:
+                            beginEditing()
+                        case .open:
+                            scheduleOpen(url)
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "link")
+                                .font(.system(size: 10, weight: .medium))
+                            Text(JobBoardSchema.shortURLTitle(clean))
+                                .font(.system(size: 11, weight: .medium))
+                                .underline(hoveringPill)
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(DQStyle.accent)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(
+                            (hoveringPill ? DQStyle.accent.opacity(0.16) : DQStyle.soft),
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hoveringPill = $0 }
+                    .help("单击打开：\(url.absoluteString)（双击编辑）")
+                } else {
+                    Text(clean.isEmpty ? placeholder : clean)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(clean.isEmpty ? DQStyle.secondary.opacity(0.55) : DQStyle.secondary)
+                        .lineLimit(1)
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .onDisappear {
+                pendingOpenTask?.cancel()
+                pendingOpenTask = nil
+            }
+            .help(clean.isEmpty ? "双击输入链接" : "单击打开链接，双击编辑")
+        }
+    }
+}
+
+struct FeishuTimelineDateCell: View {
+    let info: JobBoardSchema.TimelineColumnDisplay
+    let allowClear: Bool
+    let onCommit: (String) -> Void
+
+    @State private var open = false
+    @State private var hovering = false
+
+    var body: some View {
+        Group {
+            if info.isUpcoming {
+                HStack(spacing: 4) {
+                    Circle().fill(JobBoardPalette.orange.dot).frame(width: 5.5, height: 5.5)
+                    Text(info.upcomingLabel.map { "\(info.primaryText) \($0)" } ?? info.primaryText)
+                        .font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                        .lineLimit(1)
+                }
+                .foregroundStyle(JobBoardPalette.orange.fg)
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(JobBoardPalette.orange.bg, in: Capsule())
+            } else {
+                Text(info.primaryText.isEmpty ? "—" : info.primaryText)
+                    .font(.system(size: 12)).monospacedDigit()
+                    .foregroundStyle(info.isClosed ? DQStyle.secondary.opacity(0.75) : DQStyle.ink)
+                    .lineLimit(1)
+                    .padding(.horizontal, 4).padding(.vertical, 2)
+                    .background(hovering ? DQStyle.hover.opacity(0.75) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture(count: 2) { open = true }
+        .help(info.tooltip.isEmpty ? "双击编辑时间" : "\(info.tooltip)（双击编辑时间）")
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            FeishuCalendarPopoverView(
+                initialValue: info.sortDate,
+                defaultIncludeTime: info.sortDate.count > 10,
+                allowClear: allowClear,
+                onCommit: { next in
+                    if next != info.sortDate { onCommit(next) }
+                },
+                onClose: { open = false }
+            )
         }
     }
 }
@@ -681,6 +1051,8 @@ struct FeishuDateTimePickerButton: View {
     var compact: Bool = false
     var font: Font = .system(size: 12)
     var textColor: Color = DQStyle.ink
+    var triggerOnDoubleClick: Bool = false
+    var fillCell: Bool = false
     let onChange: (String) -> Void
 
     @State private var open = false
@@ -688,44 +1060,57 @@ struct FeishuDateTimePickerButton: View {
 
     private var cleanValue: String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    var body: some View {
-        Button {
-            open.toggle()
-        } label: {
-            HStack(spacing: 5) {
-                Text(cleanValue.isEmpty ? placeholder : cleanValue)
-                    .font(font)
-                    .monospacedDigit()
-                    .foregroundStyle(cleanValue.isEmpty ? DQStyle.secondary.opacity(0.65) : textColor)
-                    .lineLimit(1)
-                if bordered {
-                    Spacer(minLength: 2)
-                    if allowClear && !cleanValue.isEmpty && hovering {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(DQStyle.secondary.opacity(0.75))
-                            .onTapGesture { onChange("") }
-                    } else {
-                        Image(systemName: "calendar")
-                            .font(.system(size: compact ? 10.5 : 11.5))
-                            .foregroundStyle(DQStyle.secondary.opacity(0.8))
-                    }
+    private var triggerLabel: some View {
+        HStack(spacing: 5) {
+            Text(cleanValue.isEmpty ? placeholder : cleanValue)
+                .font(font)
+                .monospacedDigit()
+                .foregroundStyle(cleanValue.isEmpty ? DQStyle.secondary.opacity(0.65) : textColor)
+                .lineLimit(1)
+            if bordered {
+                Spacer(minLength: 2)
+                if allowClear && !cleanValue.isEmpty && hovering {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(DQStyle.secondary.opacity(0.75))
+                        .onTapGesture { onChange("") }
+                } else {
+                    Image(systemName: "calendar")
+                        .font(.system(size: compact ? 10.5 : 11.5))
+                        .foregroundStyle(DQStyle.secondary.opacity(0.8))
                 }
             }
-            .padding(.horizontal, bordered ? (compact ? 8 : 10) : 4)
-            .padding(.vertical, bordered ? (compact ? 5.5 : 9) : 2)
-            .frame(maxWidth: bordered ? .infinity : nil, minHeight: (bordered && !compact) ? 36 : nil, alignment: .leading)
-            .background(
-                bordered ? DQStyle.surface : (hovering ? DQStyle.hover.opacity(0.75) : .clear),
-                in: RoundedRectangle(cornerRadius: bordered ? (compact ? 7 : 9) : 6)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: bordered ? (compact ? 7 : 9) : 6)
-                    .strokeBorder(bordered ? (open ? DQStyle.accent.opacity(0.6) : DQStyle.line) : .clear, lineWidth: (bordered && open) ? 1.5 : 1)
-            )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, bordered ? (compact ? 8 : 10) : 4)
+        .padding(.vertical, bordered ? (compact ? 5.5 : 9) : 2)
+        .frame(maxWidth: bordered ? .infinity : nil, minHeight: (bordered && !compact) ? 36 : nil, alignment: .leading)
+        .background(
+            bordered ? DQStyle.surface : (hovering ? DQStyle.hover.opacity(0.75) : .clear),
+            in: RoundedRectangle(cornerRadius: bordered ? (compact ? 7 : 9) : 6)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: bordered ? (compact ? 7 : 9) : 6)
+                .strokeBorder(bordered ? (open ? DQStyle.accent.opacity(0.6) : DQStyle.line) : .clear, lineWidth: (bordered && open) ? 1.5 : 1)
+        )
+        .frame(maxWidth: (bordered || fillCell) ? .infinity : nil, maxHeight: fillCell ? .infinity : nil, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    var body: some View {
+        Group {
+            if triggerOnDoubleClick {
+                triggerLabel
+                    .onTapGesture(count: 2) { open = true }
+                    .help("双击选择日期时间")
+            } else {
+                Button {
+                    open.toggle()
+                } label: {
+                    triggerLabel
+                }
+                .buttonStyle(.plain)
+            }
+        }
         .onHover { hovering = $0 }
         .popover(isPresented: $open, arrowEdge: .bottom) {
             FeishuCalendarPopoverView(

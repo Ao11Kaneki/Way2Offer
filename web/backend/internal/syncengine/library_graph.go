@@ -100,7 +100,7 @@ func extractLibraryDocEntities(docs map[string]any, resolveQuestionUID func(loca
 	}
 	if jb, ok := docs["data/job_board.json"].(map[string]any); ok {
 		meta := map[string]any{}
-		for _, k := range []string{"schemaVersion", "sheets", "statusOptions", "channelOptions", "locationOptions", "jobTypeOptions", "customFields", "columnLabels", "hiddenColumns", "columnWidths", "columnOrder", "rowDensity", "sortKey", "sortAscending", "updatedAt"} {
+		for _, k := range []string{"schemaVersion", "sheets", "statusOptions", "channelOptions", "locationOptions", "jobTypeOptions", "customFields", "columnLabels", "hiddenColumns", "columnWidths", "columnOrder", "rowDensity", "sortKey", "sortAscending", "filters", "updatedAt"} {
 			if v, has := jb[k]; has {
 				meta[k] = v
 			}

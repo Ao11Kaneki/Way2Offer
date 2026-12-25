@@ -107,3 +107,23 @@ func TestObsidianExportZIPAndSafeSync(t *testing.T) {
 		t.Fatalf("expected personal file overwrite guard, got %v", err)
 	}
 }
+
+func TestRenderQuestionMarkdownOralAndDetail(t *testing.T) {
+	q := library.Record{
+		"id":                  "BG-901",
+		"title":               "为什么用 B+ 树？",
+		"section":             "八股",
+		"topic":               "MySQL",
+		"memorization_answer": "核心就是降树高少磁盘 IO，叶子链表适合范围查询。",
+		"answer":              "详细对比红黑树、B 树与 Hash 索引。",
+	}
+	md := renderQuestionMarkdown(q, "数据库与事务")
+	oralIdx := strings.Index(md, "**口述速答**")
+	detailIdx := strings.Index(md, "**详细解析**")
+	if oralIdx < 0 || detailIdx < 0 || oralIdx >= detailIdx {
+		t.Fatalf("expected 口述速答 before 详细解析, got:\n%s", md)
+	}
+	if !strings.Contains(md, "核心就是降树高少磁盘 IO") || !strings.Contains(md, "详细对比红黑树") {
+		t.Fatalf("missing oral or detail content:\n%s", md)
+	}
+}

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TaskAccumulatedWorkSheet: View {
     @EnvironmentObject private var store: QuotaStore
+    @Environment(\.dismissSubwindow) private var dismiss
     let task: LearningTask
     var initialFocus: TaskWorkFocus = .overview
     @State private var editingUnitID: String?
@@ -31,7 +32,14 @@ struct TaskAccumulatedWorkSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            FormHeading(title: store.text("累积工作量", "Accumulated work"))
+            HStack(alignment: .center, spacing: 10) {
+                FormHeading(title: store.text("累积工作量", "Accumulated work"))
+                Spacer()
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(DQIconButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel(store.text("关闭", "Close"))
+            }
             Text(task.title).font(.system(size: 14, weight: .medium)).lineLimit(2)
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {

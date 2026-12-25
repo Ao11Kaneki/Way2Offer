@@ -199,15 +199,27 @@ func (s *Server) handleImportBundle(w http.ResponseWriter, r *http.Request) {
 						if ans := strings.TrimSpace(rawQ.Str("answer")); ans != "" {
 							qs[qi]["answer"] = ans
 						}
+						srcName := strings.TrimSpace(req.Source.Str("name"))
+						appendFuSeen := func(fm map[string]any) {
+							if srcName == "" {
+								return
+							}
+							cur := library.Record(fm).Strings("seen_in")
+							if !slices.Contains(cur, srcName) {
+								fm["seen_in"] = toStrAnySlice(append(cur, srcName))
+							}
+						}
 						if rawFups, ok := rawQ["followups"].([]any); ok && len(rawFups) > 0 {
 							if merge, _ := rawQ["merge_followups"].(bool); merge {
 								existing, _ := qs[qi]["followups"].([]any)
 								merged := append([]any{}, existing...)
-								seen := map[string]bool{}
-								for _, item := range merged {
+								byKey := map[string]int{}
+								for ei, item := range merged {
 									if fm, ok := item.(map[string]any); ok {
 										if qText, ok := fm["q"].(string); ok {
-											seen[strings.ToLower(strings.TrimSpace(qText))] = true
+											if k := strings.ToLower(strings.TrimSpace(qText)); k != "" {
+												byKey[k] = ei
+											}
 										}
 									}
 								}
@@ -215,12 +227,19 @@ func (s *Server) handleImportBundle(w http.ResponseWriter, r *http.Request) {
 									if fm, ok := item.(map[string]any); ok {
 										if qText, ok := fm["q"].(string); ok {
 											key := strings.ToLower(strings.TrimSpace(qText))
-											if key != "" && seen[key] {
+											if prevIdx, exists := byKey[key]; key != "" && exists {
+												if prevMap, ok := merged[prevIdx].(map[string]any); ok {
+													appendFuSeen(prevMap)
+												}
 												continue
 											}
+											cpFM := library.Record(fm).Clone()
+											appendFuSeen(cpFM)
 											if key != "" {
-												seen[key] = true
+												byKey[key] = len(merged)
 											}
+											merged = append(merged, map[string]any(cpFM))
+											continue
 										}
 									}
 									merged = append(merged, item)
@@ -232,6 +251,22 @@ func (s *Server) handleImportBundle(w http.ResponseWriter, r *http.Request) {
 						} else if fups := rawQ.Strings("follow_ups"); len(fups) > 0 {
 							qs[qi]["follow_ups"] = toStrAnySlice(fups)
 						}
+						if hits := rawQ.Strings("hit_followups"); len(hits) > 0 && srcName != "" {
+							if existing, ok := qs[qi]["followups"].([]any); ok {
+								hitSet := map[string]bool{}
+								for _, h := range hits {
+									hitSet[strings.ToLower(strings.TrimSpace(h))] = true
+								}
+								for _, item := range existing {
+									if fm, ok := item.(map[string]any); ok {
+										if qText, ok := fm["q"].(string); ok && hitSet[strings.ToLower(strings.TrimSpace(qText))] {
+											appendFuSeen(fm)
+										}
+									}
+								}
+								qs[qi]["followups"] = existing
+							}
+						}
 						qs[qi]["updated_at"] = nowISO
 						updatedIDs = append(updatedIDs, prev.MatchedID)
 						break
@@ -241,6 +276,7 @@ func (s *Server) handleImportBundle(w http.ResponseWriter, r *http.Request) {
 			}
 			cp := rawQ.Clone()
 			delete(cp, "merge_followups")
+			delete(cp, "hit_followups")
 			sec := strings.TrimSpace(cp.StrFallback("section", "八股"))
 			cp["section"] = sec
 			cp["topic"] = strings.TrimSpace(cp.StrFallback("topic", "综合"))

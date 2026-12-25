@@ -6,7 +6,9 @@ import { Sidebar } from '@/components/layout/Sidebar'
 import { GoalAndCategoryModals } from '@/features/goals/GoalModals'
 import { GoalsView } from '@/features/goals/GoalsView'
 import { LearningRecordsModal } from '@/features/history/LearningRecordsModal'
+import { InterviewModals } from '@/features/interview/InterviewModals'
 import { InterviewView } from '@/features/interview/InterviewView'
+import { JobApplicationsView } from '@/features/interview/JobApplicationsView'
 import { LeaveModal } from '@/features/leave/LeaveModal'
 import { LibraryView } from '@/features/library/LibraryView'
 import { QuickNoteAgentPromptModal } from '@/features/notes/QuickNoteAgentPromptModal'
@@ -91,7 +93,7 @@ export function App() {
     return () => mq.removeEventListener('change', onChange)
   }, [syncSystemDark])
 
-  // Global keyboard shortcuts matching macOS Way2Offer (⌘/Ctrl + 1..5, ⌘/Ctrl + ,, ⇧⌘/Ctrl + N)
+  // Global keyboard shortcuts matching macOS Way2Offer (⌘/Ctrl + 1..6, ⌘/Ctrl + ,, ⇧⌘/Ctrl + N)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return
@@ -104,9 +106,10 @@ export function App() {
       const map: Record<string, () => void> = {
         '1': () => setRoute({ kind: 'goals' }),
         '2': () => setRoute({ kind: 'workspace' }),
-        '3': () => setRoute({ kind: 'interview' }),
-        '4': () => setRoute({ kind: 'library' }),
-        '5': () => setRoute({ kind: 'notes' }),
+        '3': () => setRoute({ kind: 'library' }),
+        '4': () => setRoute({ kind: 'applications' }),
+        '5': () => setRoute({ kind: 'interview' }),
+        '6': () => setRoute({ kind: 'notes' }),
         ',': () => setRoute({ kind: 'settings' }),
       }
       const action = map[e.key]
@@ -189,6 +192,14 @@ export function App() {
             </KeepAlivePane>
           )}
 
+          {(visited.applications || route.kind === 'applications') && (
+            <KeepAlivePane visible={route.kind === 'applications'}>
+              <div className="h-full px-[22px] pt-[16px] pb-[18px]">
+                <JobApplicationsView />
+              </div>
+            </KeepAlivePane>
+          )}
+
           {(visited.interview || route.kind === 'interview') && (
             <KeepAlivePane visible={route.kind === 'interview'}>
               <InterviewView />
@@ -214,6 +225,7 @@ export function App() {
       <TaskActionModals />
       <LeaveModal />
       <LearningRecordsModal />
+      <InterviewModals />
       <QuickNoteAgentPromptModal />
       <QuickNoteFloatingHost />
       <DQToastHost />

@@ -52,12 +52,13 @@ type JobBoardField struct {
 
 // JobApplicationTimelineEntry tracks a single dated milestone on an application (e.g. 03-11 初筛, 03-13 一面).
 type JobApplicationTimelineEntry struct {
-	ID       string `json:"id"`
-	Date     string `json:"date"`
-	Label    string `json:"label"`
-	StatusID string `json:"statusId,omitempty"`
-	Outcome  string `json:"outcome,omitempty"` // "" | "pass" | "fail"
-	Note     string `json:"note,omitempty"`
+	ID                  string `json:"id"`
+	Date                string `json:"date"`
+	Label               string `json:"label"`
+	StatusID            string `json:"statusId,omitempty"`
+	Outcome             string `json:"outcome,omitempty"` // "" | "pending" | "pass" | "fail" | "declined"
+	Note                string `json:"note,omitempty"`
+	PersonalInterviewID string `json:"personalInterviewId,omitempty"`
 }
 
 // JobApplication is an independent application tracker row stored inside data/job_board.json.
@@ -81,6 +82,15 @@ type JobApplication struct {
 	UpdatedAt         string                        `json:"updatedAt"`
 }
 
+// JobBoardFilter defines a persisted column filter rule on the application board.
+type JobBoardFilter struct {
+	ID     string   `json:"id"`
+	Column string   `json:"column"`
+	Op     string   `json:"op"` // in | not_in | contains | not_contains | equals | gte | lte | is_empty | is_not_empty
+	Values []string `json:"values,omitempty"`
+	Value  string   `json:"value,omitempty"`
+}
+
 // JobBoard mirrors macOS data/job_board.json (camelCase).
 type JobBoard struct {
 	SchemaVersion  int               `json:"schemaVersion"`
@@ -98,6 +108,7 @@ type JobBoard struct {
 	RowDensity      string            `json:"rowDensity,omitempty"` // compact | normal | tall
 	SortKey         string            `json:"sortKey,omitempty"`
 	SortAscending   *bool             `json:"sortAscending,omitempty"`
+	Filters         []JobBoardFilter  `json:"filters,omitempty"`
 	UpdatedAt       string            `json:"updatedAt,omitempty"`
 }
 

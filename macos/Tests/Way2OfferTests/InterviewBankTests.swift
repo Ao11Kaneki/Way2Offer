@@ -867,4 +867,28 @@ struct InterviewBankTests {
         #expect(!fm.fileExists(atPath: staleDir.path))
         #expect(try String(contentsOf: personalNote, encoding: .utf8) == "个人手写笔记")
     }
+
+    @Test func followupFrequencySortingPersonalFirstAndLosslessEditorPreservation() throws {
+        var raw = BankFixture.question("R1", section: "八股", project: "", topic: "Redis").raw
+        raw["followups"] = .array([
+            .object(["q": .string("零次追问"), "a": .string("答零")]),
+            .object(["q": .string("高频追问"), "a": .string("答高"), "seen_in": .strings(["S1", "S2", "S3"])]),
+            .object(["q": .string("个人追问"), "a": .string("答个"), "seen_in": .strings(["S4"]), "personal_seen_in": .strings(["S4"])]),
+            .object(["q": .string("中频追问"), "a": .string("答中"), "seen_in": .strings(["S5", "S6"])])
+        ])
+        let q = InterviewQuestion(raw: raw)
+        #expect(q.followups.map(\.question) == ["个人追问", "高频追问", "中频追问", "零次追问"])
+        #expect(q.followups[0].frequencyLabel == "面经 1 次（含个人 1 次）")
+        #expect(q.followups[1].frequencyLabel == "面经 3 次")
+        #expect(q.followups[3].frequencyLabel == "")
+
+        var draft = InterviewQuestionDraft(q)
+        #expect(draft.followups.map(\.question) == ["零次追问", "高频追问", "个人追问", "中频追问"])
+        draft.followups[1].answer = "更新后的答高"
+        let updated = try draft.record(from: q, projects: [], catalog: InterviewBankCatalog.topics)
+        let savedQ = InterviewQuestion(raw: updated)
+        #expect(savedQ.rawFollowups[1].answer == "更新后的答高")
+        #expect(savedQ.rawFollowups[1].seenIn == ["S1", "S2", "S3"])
+        #expect(savedQ.rawFollowups[2].personalSeenIn == ["S4"])
+    }
 }

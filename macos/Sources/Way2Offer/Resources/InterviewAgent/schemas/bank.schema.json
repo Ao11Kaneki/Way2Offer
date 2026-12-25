@@ -155,7 +155,9 @@
                   "required": ["q", "a"],
                   "properties": {
                     "q": { "type": "string", "minLength": 1 },
-                    "a": { "type": "string", "minLength": 1 }
+                    "a": { "type": "string", "minLength": 1 },
+                    "seen_in": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+                    "personal_seen_in": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
                   }
                 }
               ]
@@ -199,6 +201,17 @@
                 "raw_question": { "type": "string" },
                 "question_id": { "type": "string" },
                 "linked_question_ids": { "type": "array", "items": { "type": "string" } },
+                "linked_followups": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["question_id", "q"],
+                    "properties": {
+                      "question_id": { "type": "string", "minLength": 1 },
+                      "q": { "type": "string", "minLength": 1 }
+                    }
+                  }
+                },
                 "project_ids": { "type": "array", "items": { "type": "string" } },
                 "experience_ids": { "type": "array", "items": { "type": "string" } },
                 "note": { "type": "string" }

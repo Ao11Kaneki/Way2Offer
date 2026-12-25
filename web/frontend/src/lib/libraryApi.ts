@@ -168,6 +168,7 @@ export const libraryApi = {
     round?: string
     projectIds?: string[]
     experienceIds?: string[]
+    linkedQuestionIds?: string[]
   }) => req<{ answer: string }>('/api/library/personal-interviews/generate-answer', 'POST', payload),
   createPersonalInterview: (payload: {
     company: string

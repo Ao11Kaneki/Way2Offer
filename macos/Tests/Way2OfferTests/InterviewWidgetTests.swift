@@ -87,6 +87,115 @@ struct InterviewWidgetSnapshotTests {
         #expect(decoded.freeSessionsCount == 0)
         #expect(decoded.memorizationDays == 0)
         #expect(decoded.latestKind == nil)
+        #expect(decoded.sheets.isEmpty)
+        #expect(decoded.scheduleItems.isEmpty)
+    }
+
+    @Test func schedulePrioritizesUpcomingThenAwaitingResultAndFiltersBySheet() throws {
+        var board = JobBoardSchema.defaultBoard
+        board.statusOptions.insert(JobBoardOption(id: "st-screen", label: "初筛", color: "blue", stage: "in_progress"), at: 2)
+        board.records = [
+            // Daily sheet: today 14:00 upcoming interview
+            JobApplicationRecord(
+                id: "r-today", sheetId: "sheet-daily", company: "字节跳动", role: "多模态后端",
+                status: "interview_1",
+                timeline: [JobApplicationTimelineEntry(id: "t1", date: "2026-12-24 14:00", label: "一面", statusId: "interview_1")],
+                createdAt: "2026-12-20T10:00:00+08:00", updatedAt: "2026-12-24T10:00:00+08:00"
+            ),
+            // Daily sheet: yesterday completed interview awaiting result
+            JobApplicationRecord(
+                id: "r-await-daily", sheetId: "sheet-daily", company: "小红书", role: "全栈实习",
+                status: "interview_1",
+                timeline: [JobApplicationTimelineEntry(id: "t2", date: "2026-12-23", label: "一面", statusId: "interview_1")],
+                createdAt: "2026-12-18T10:00:00+08:00", updatedAt: "2026-12-23T18:00:00+08:00"
+            ),
+            // Daily sheet: today non-test screening (counted in funnel, excluded from interview schedule)
+            JobApplicationRecord(
+                id: "r-screen", sheetId: "sheet-daily", company: "腾讯", role: "后台开发",
+                status: "st-screen",
+                timeline: [JobApplicationTimelineEntry(id: "t3", date: "2026-12-24", label: "初筛", statusId: "st-screen")],
+                createdAt: "2026-12-24T09:00:00+08:00", updatedAt: "2026-12-24T09:00:00+08:00"
+            ),
+            // Daily sheet: rejected after 一面 (still counts in cumulative interviewCount, excluded from schedule)
+            JobApplicationRecord(
+                id: "r-rejected-iv", sheetId: "sheet-daily", company: "快手", role: "后端实习",
+                status: "rejected",
+                timeline: [
+                    JobApplicationTimelineEntry(id: "t4b", date: "2026-12-19", label: "一面", statusId: "interview_1", outcome: "fail")
+                ],
+                createdAt: "2026-12-12T10:00:00+08:00", updatedAt: "2026-12-19T18:00:00+08:00"
+            ),
+            // Daily sheet: offer (counted in funnel, excluded from schedule)
+            JobApplicationRecord(
+                id: "r-offer", sheetId: "sheet-daily", company: "阿里", role: "Java实习",
+                status: "offer",
+                timeline: [JobApplicationTimelineEntry(id: "t4", date: "2026-12-22", label: "Offer", statusId: "offer")],
+                createdAt: "2026-12-10T10:00:00+08:00", updatedAt: "2026-12-22T10:00:00+08:00"
+            ),
+            // Summer sheet: tomorrow upcoming written test
+            JobApplicationRecord(
+                id: "r-summer-test", sheetId: "sheet-summer", company: "美团", role: "后端研发",
+                status: "written_test",
+                timeline: [JobApplicationTimelineEntry(id: "t5", date: "2026-12-25 19:00", label: "笔试测评", statusId: "written_test")],
+                createdAt: "2026-12-21T10:00:00+08:00", updatedAt: "2026-12-24T09:00:00+08:00"
+            ),
+            // Summer sheet: older awaiting-result interview
+            JobApplicationRecord(
+                id: "r-summer-await", sheetId: "sheet-summer", company: "京东", role: "研发",
+                status: "interview_2",
+                timeline: [JobApplicationTimelineEntry(id: "t6", date: "2026-12-21", label: "二面", statusId: "interview_2")],
+                createdAt: "2026-12-15T10:00:00+08:00", updatedAt: "2026-12-21T15:00:00+08:00"
+            )
+        ]
+
+        let now = try #require(InterviewClock.parse("2026-12-24T13:30:00+08:00"))
+        let snapshot = InterviewWidgetSnapshotFactory.make(
+            sessions: [], questions: [], dueReviews: 0, jobBoard: board, now: now
+        )
+        #expect(snapshot.sheets.map(\.id) == ["sheet-summer", "sheet-daily", "sheet-autumn"])
+
+        // All sheets: upcoming sorted asc (today -> tomorrow), then awaiting sorted desc (12-23 -> 12-21)
+        let all = snapshot.resolvedSchedule(sheetID: nil, at: now, calendar: InterviewClock.calendar)
+        #expect(all.todayUpcomingCount == 1)
+        #expect(all.upcoming.map(\.recordID) == ["r-today", "r-summer-test"])
+        #expect(all.awaitingResult.map(\.recordID) == ["r-await-daily", "r-summer-await"])
+        #expect(all.orderedItems.map(\.recordID) == ["r-today", "r-summer-test", "r-await-daily", "r-summer-await"])
+        // All 3 medium slots filled by interviews -> fallback screening yields completely
+        #expect(all.displayRows(limit: 3).map(\.item.recordID) == ["r-today", "r-summer-test", "r-await-daily"])
+        #expect(all.displayRows(limit: 3).allSatisfy { $0.status != .inProgress })
+        #expect(all.stats.totalCount == 7)
+        #expect(all.stats.inProgressCount == 2)
+        // Cumulative interviews include r-today, r-await-daily, r-rejected-iv (一面挂), and r-summer-await
+        #expect(all.stats.interviewCount == 4)
+        #expect(all.stats.offerCount == 1)
+
+        // Daily sheet only: only 2 interviews -> 3rd slot auto-fills with in-progress screening (r-screen)
+        let daily = snapshot.resolvedSchedule(sheetID: "sheet-daily", at: now, calendar: InterviewClock.calendar)
+        #expect(daily.sheet?.name == "日常实习")
+        #expect(daily.orderedItems.map(\.recordID) == ["r-today", "r-await-daily"])
+        #expect(daily.inProgressFallback.map(\.recordID) == ["r-screen"])
+        #expect(daily.displayRows(limit: 3).map(\.item.recordID) == ["r-today", "r-await-daily", "r-screen"])
+        #expect(daily.displayRows(limit: 3).map(\.status) == [.upcoming, .awaitingResult, .inProgress])
+        #expect(daily.stats.totalCount == 5)
+        #expect(daily.stats.inProgressCount == 1)
+        #expect(daily.stats.interviewCount == 3)
+        #expect(daily.stats.offerCount == 1)
+
+        // Summer sheet only
+        let summer = snapshot.resolvedSchedule(sheetID: "sheet-summer", at: now, calendar: InterviewClock.calendar)
+        #expect(summer.sheet?.name == "暑期实习")
+        #expect(summer.orderedItems.map(\.recordID) == ["r-summer-test", "r-summer-await"])
+        #expect(summer.stats.totalCount == 2)
+        #expect(summer.stats.inProgressCount == 1)
+        #expect(summer.stats.interviewCount == 1)
+        #expect(summer.stats.offerCount == 0)
+
+        // Time rollover: after 14:00 passes, r-today flips automatically from upcoming -> awaitingResult (top of awaiting!)
+        let afterInterview = try #require(InterviewClock.parse("2026-12-24T14:05:00+08:00"))
+        let rolled = snapshot.resolvedSchedule(sheetID: "sheet-daily", at: afterInterview, calendar: InterviewClock.calendar)
+        #expect(rolled.todayUpcomingCount == 0)
+        #expect(rolled.upcoming.isEmpty)
+        #expect(rolled.awaitingResult.map(\.recordID) == ["r-today", "r-await-daily"])
     }
 
 }

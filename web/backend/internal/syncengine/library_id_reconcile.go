@@ -95,6 +95,17 @@ func reconcileBankQuestionIDs(
 							}
 						}
 						rewriteStringSliceField(im, "linked_question_ids", rw)
+						if frefs, ok := im["linked_followups"].([]any); ok {
+							for _, fr := range frefs {
+								if fm, ok := fr.(map[string]any); ok {
+									if qid, ok := fm["question_id"].(string); ok {
+										if mapped, hit := rw[qid]; hit {
+											fm["question_id"] = mapped
+										}
+									}
+								}
+							}
+						}
 					}
 				}
 			}

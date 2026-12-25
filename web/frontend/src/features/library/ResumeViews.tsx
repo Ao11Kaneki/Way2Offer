@@ -18,7 +18,7 @@ import { DQButton, DQDialog, DQIconButton, DQInput } from '@/components/dq'
 import { SortableItem, SortableList } from '@/components/dq/SortableList'
 import { libraryApi } from '@/lib/libraryApi'
 import type { ResumeItem } from '@/lib/libraryTypes'
-import { useLibraryStore } from '@/stores/useLibraryStore'
+import { detailTabKey, useLibraryStore } from '@/stores/useLibraryStore'
 import { MarkdownRenderer } from './MarkdownRenderer'
 
 const TEXT_EXTS = new Set(['md', 'markdown', 'txt'])
@@ -26,8 +26,8 @@ const IMG_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp'])
 
 export function ResumeListColumn({ onCollapse }: { onCollapse: () => void }) {
   const snapshot = useLibraryStore((s) => s.snapshot)
-  const selectedId = useLibraryStore((s) => s.selectedResumeId)
-  const setSelectedId = useLibraryStore((s) => s.setSelectedResumeId)
+  const activeTabKey = useLibraryStore((s) => s.activeTabKey)
+  const openTab = useLibraryStore((s) => s.openTab)
   const run = useLibraryStore((s) => s.run)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -41,7 +41,7 @@ export function ResumeListColumn({ onCollapse }: { onCollapse: () => void }) {
   const uploadFiles = async (files: FileList | File[]) => {
     for (const file of Array.from(files)) {
       const snap = await run(() => libraryApi.uploadResume(file), `已导入简历「${file.name}」`)
-      if (snap?.createdResumeId) setSelectedId(snap.createdResumeId)
+      if (snap?.createdResumeId) openTab({ kind: 'resume', id: snap.createdResumeId }, { newTab: true })
     }
   }
 
@@ -112,14 +112,16 @@ export function ResumeListColumn({ onCollapse }: { onCollapse: () => void }) {
             onReorder={(nextIDs) => void run(() => libraryApi.reorderResumes(nextIDs))}
           >
             {resumes.map((r, idx) => {
-              const selected = r.id === selectedId
+              const selected = activeTabKey === detailTabKey({ kind: 'resume', id: r.id })
               const ext = r.file_extension.toLowerCase()
               const fmt = ext.toUpperCase()
               const dateStr = (r.added_at || '').slice(0, 10)
               return (
                 <SortableItem key={r.id} id={r.id}>
                   <div
-                    onClick={() => setSelectedId(r.id)}
+                    onClick={() => openTab({ kind: 'resume', id: r.id })}
+                    onDoubleClick={() => openTab({ kind: 'resume', id: r.id }, { newTab: true })}
+                    title="单击切换 · 双击在新标签页打开"
                     className={[
                       'group flex items-start gap-2 rounded-[8px] px-2.5 py-2 transition-colors cursor-pointer select-none',
                       selected ? 'bg-dq-accent-fill text-white' : 'text-dq-ink hover:bg-dq-hover',
@@ -248,13 +250,20 @@ export function ResumeListColumn({ onCollapse }: { onCollapse: () => void }) {
   )
 }
 
-export function ResumeDetailColumn({ onCollapse }: { onCollapse: () => void }) {
+export function ResumeDetailColumn({
+  resumeId,
+  onCollapse,
+}: {
+  resumeId?: string
+  onCollapse: () => void
+}) {
   const snapshot = useLibraryStore((s) => s.snapshot)
   const selectedId = useLibraryStore((s) => s.selectedResumeId)
   const focusDetail = useLibraryStore((s) => s.focusDetail)
   const setFocusDetail = useLibraryStore((s) => s.setFocusDetail)
 
-  const resume = snapshot?.resumes.find((r) => r.id === selectedId) ?? null
+  const targetId = resumeId ?? selectedId
+  const resume = snapshot?.resumes.find((r) => r.id === targetId) ?? null
   const [textContent, setTextContent] = useState('')
   const ext = resume?.file_extension.toLowerCase() ?? ''
   const fileUrl = resume ? `/api/library/resumes/${encodeURIComponent(resume.id)}/file` : ''

@@ -9,6 +9,8 @@ export interface AlgorithmSolution {
 export interface QuestionFollowup {
   q: string
   a: string
+  seen_in?: string[]
+  personal_seen_in?: string[]
 }
 
 export interface BankQuestion {
@@ -73,6 +75,7 @@ export interface PersonalInterviewItem {
   raw_question: string
   question_id?: string
   linked_question_ids?: string[]
+  linked_followups?: Array<{ question_id: string; q: string }>
   project_ids?: string[]
   experience_ids?: string[]
   note?: string
@@ -275,10 +278,46 @@ export function questionLeetCodeSlug(q: BankQuestion): string {
   return m?.[1] ?? ''
 }
 
-export function questionFollowups(q: BankQuestion): QuestionFollowup[] {
+export function followupSeenCount(f: QuestionFollowup): number {
+  return new Set((f.seen_in ?? []).filter(Boolean)).size
+}
+
+export function followupPersonalSeenCount(f: QuestionFollowup): number {
+  return new Set((f.personal_seen_in ?? []).filter(Boolean)).size
+}
+
+export function followupFrequencyLabel(f: QuestionFollowup): string {
+  const seen = followupSeenCount(f)
+  const pSeen = followupPersonalSeenCount(f)
+  if (pSeen > 0 && seen > 0) return `面经 ${seen} 次（含个人 ${pSeen} 次）`
+  if (pSeen > 0) return `个人面经 ${pSeen} 次`
+  if (seen > 0) return `面经 ${seen} 次`
+  return ''
+}
+
+export function questionRawFollowups(q: BankQuestion): QuestionFollowup[] {
   return (q.followups ?? [])
-    .map((f) => (typeof f === 'string' ? { q: f, a: '' } : { q: f.q ?? '', a: f.a ?? '' }))
+    .map((f) => {
+      if (typeof f === 'string') return { q: f, a: '' }
+      const item: QuestionFollowup = { q: f.q ?? '', a: f.a ?? '' }
+      if (f.seen_in && f.seen_in.length > 0) item.seen_in = [...f.seen_in]
+      if (f.personal_seen_in && f.personal_seen_in.length > 0) item.personal_seen_in = [...f.personal_seen_in]
+      return item
+    })
     .filter((f) => f.q.trim().length > 0)
+}
+
+export function questionFollowups(q: BankQuestion): QuestionFollowup[] {
+  return questionRawFollowups(q)
+    .map((f, idx) => ({ f, idx }))
+    .sort((a, b) => {
+      const pDiff = followupPersonalSeenCount(b.f) - followupPersonalSeenCount(a.f)
+      if (pDiff !== 0) return pDiff
+      const sDiff = followupSeenCount(b.f) - followupSeenCount(a.f)
+      if (sDiff !== 0) return sDiff
+      return a.idx - b.idx
+    })
+    .map((entry) => entry.f)
 }
 
 export function topicFamilyFor(topic: string, catalog: Record<string, string[]>): string {

@@ -11,6 +11,7 @@ import {
   Plus,
   SlidersHorizontal,
   Sun,
+  Table2,
   Trash2,
 } from 'lucide-react'
 import { BrandIcon, DQIconButton, DQ_SPRING, ProgressBar } from '@/components/dq'
@@ -58,23 +59,29 @@ export function Sidebar() {
           shortcutHelp={t('每日任务 (⌘2)', 'Daily tasks (⌘2)')}
         />
         <SidebarItem
-          title={t('模拟面试', 'Interview')}
-          icon={<MessagesSquare className="h-[17px] w-[17px] stroke-[1.7]" />}
-          route={{ kind: 'interview' }}
-          shortcutHelp={t('模拟面试 (⌘3)', 'Interview (⌘3)')}
-        />
-        <SidebarItem
           title={t('知识库', 'Library')}
           icon={<BooksIcon className="h-[17px] w-[17px] stroke-[1.7]" />}
           route={{ kind: 'library' }}
-          shortcutHelp={t('知识库 (⌘4)', 'Library (⌘4)')}
+          shortcutHelp={t('知识库 (⌘3)', 'Library (⌘3)')}
+        />
+        <SidebarItem
+          title={t('投递进度', 'Applications')}
+          icon={<Table2 className="h-[17px] w-[17px] stroke-[1.7]" />}
+          route={{ kind: 'applications' }}
+          shortcutHelp={t('投递进度 (⌘4)', 'Applications (⌘4)')}
+        />
+        <SidebarItem
+          title={t('模拟面试', 'Interview')}
+          icon={<MessagesSquare className="h-[17px] w-[17px] stroke-[1.7]" />}
+          route={{ kind: 'interview' }}
+          shortcutHelp={t('模拟面试 (⌘5)', 'Interview (⌘5)')}
         />
         <SidebarItem
           title={t('便签', 'Notes')}
           icon={<NoteIcon className="h-[17px] w-[17px] stroke-[1.7]" />}
           route={{ kind: 'notes' }}
           count={notesCount}
-          shortcutHelp={t('便签 (⌘5)', 'Notes (⌘5)')}
+          shortcutHelp={t('便签 (⌘6)', 'Notes (⌘6)')}
         />
       </nav>
 

@@ -45,7 +45,7 @@ export function InterviewModals() {
           onClose={() => setModal(null)}
         />
       )}
-      {modal.kind === 'jds' && <JobDescriptionsModal onClose={() => setModal(null)} />}
+      {modal.kind === 'jds' && <JobDescriptionsModal initialJdId={modal.initialJdId} onClose={() => setModal(null)} />}
       {modal.kind === 'freeSetup' && (
         <FreeAndExternalSetupModal
           preselectedJdId={modal.preselectedJdId}
@@ -58,7 +58,7 @@ export function InterviewModals() {
   )
 }
 
-function JobDescriptionsModal({ onClose }: { onClose: () => void }) {
+function JobDescriptionsModal({ initialJdId, onClose }: { initialJdId?: string; onClose: () => void }) {
   const overview = useInterviewStore((s) => s.overview)
   const run = useInterviewStore((s) => s.run)
   const setModal = useInterviewStore((s) => s.setModal)
@@ -74,7 +74,13 @@ function JobDescriptionsModal({ onClose }: { onClose: () => void }) {
   const personalInterviews = libSnapshot?.bank.personal_interviews ?? []
 
   const [query, setQuery] = useState('')
-  const [selectedId, setSelectedId] = useState<string | null>(jds[0]?.id ?? null)
+  const [selectedId, setSelectedId] = useState<string | null>(initialJdId ?? jds[0]?.id ?? null)
+
+  useEffect(() => {
+    if (initialJdId && jds.some((j) => j.id === initialJdId)) {
+      setSelectedId(initialJdId)
+    }
+  }, [initialJdId, jds])
   const [editing, setEditing] = useState<'new' | 'edit' | null>(null)
   const [company, setCompany] = useState('')
   const [role, setRole] = useState('')

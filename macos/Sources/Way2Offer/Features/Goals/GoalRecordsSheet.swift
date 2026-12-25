@@ -2,6 +2,7 @@ import SwiftUI
 
 struct GoalRecordsSheet: View {
     @EnvironmentObject private var store: QuotaStore
+    @Environment(\.dismissSubwindow) private var dismiss
     let goalID: UUID
     @State private var note = ""
     @State private var pendingDelete: GoalRecord?
@@ -10,12 +11,16 @@ struct GoalRecordsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top) {
+            HStack(alignment: .center, spacing: 10) {
                 FormHeading(title: goal?.title ?? store.text("目标日志", "Goal journal"))
                 Spacer(minLength: 12)
                 Text(store.text("已学习 \(workspace?.studiedDayCount ?? 0) 天", "\(workspace?.studiedDayCount ?? 0) study days"))
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.accent)
-                    .padding(8).background(DQStyle.soft, in: Capsule())
+                    .padding(.horizontal, 9).padding(.vertical, 4).background(DQStyle.soft, in: Capsule())
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(DQIconButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel(store.text("关闭", "Close"))
             }
             Button { store.showLearningRecords(goalID: goalID, date: goal?.completedAt ?? Date()) } label: {
                 Label(store.text("学习记录", "Learning records"), systemImage: "calendar")

@@ -173,7 +173,7 @@ final class InterviewProjectDocRendererTests: XCTestCase {
         XCTAssertTrue(keywords.contains("分布式锁"))
 
         let skillText = InterviewQuestionAnswerGenerator.loadBuiltInSkill(libraryRoot: nil)
-        XCTAssertTrue(skillText.contains("单答案规范"))
+        XCTAssertTrue(skillText.contains("双层答案规范"))
         XCTAssertTrue(skillText.contains("项目实战联动"))
 
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("AnswerGenTest-\(UUID().uuidString)")
@@ -193,5 +193,90 @@ final class InterviewProjectDocRendererTests: XCTestCase {
             projectDocs: [InterviewProjectDoc(id: "d1", projectID: "of", title: "OrderFlow全景", mode: .copied, storedFile: "orderflow.md")]
         )
         XCTAssertTrue(context.contains("热点库存原子预扣"))
+    }
+
+    func testPersonalAnswerContextFusesLinkedKnowledgeTaggedProjectsAndStacks() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("PersonalAnsCtx-\(UUID().uuidString)")
+        let docsDir = root.appendingPathComponent("项目文档")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: docsDir, withIntermediateDirectories: true)
+        try "简介段。\n\nQuotaHub 通过本地 Outbox 表与 Kafka UTC 桶聚合实现用量统计，并用 event_id 唯一键防重复消费。".write(
+            to: docsDir.appendingPathComponent("quotahub.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let bgCard = InterviewQuestion(raw: [
+            "id": .string("BG-103"),
+            "section": .string("八股"),
+            "topic": .string("消息队列"),
+            "title": .string("消息事件全链路可靠性怎么保证？"),
+            "answer": .string("生产端确认 + Broker 刷盘 + 消费端幂等与重试死信队列。"),
+            "followups": .array([.object([
+                "q": .string("重复消费怎么幂等？"),
+                "a": .string("使用全局唯一 event_id 落库唯一索引兜底。")
+            ])])
+        ])
+        let projCard = InterviewQuestion(raw: [
+            "id": .string("QH-018"),
+            "section": .string("项目"),
+            "project_id": .string("qh"),
+            "topic": .string("异步事件"),
+            "title": .string("QuotaHub 为何同时用 RocketMQ 和 Kafka？"),
+            "answer": .string("settle 事务同库写 Outbox 投递 Kafka 批聚合，体验额度单经 RocketMQ 削峰。")
+        ])
+        let extraBg = InterviewQuestion(raw: [
+            "id": .string("BG-264"),
+            "section": .string("八股"),
+            "topic": .string("消息队列"),
+            "title": .string("Kafka 和 RocketMQ 有什么区别？"),
+            "answer": .string("RocketMQ 偏业务延迟与死信队列，Kafka 偏高吞吐批处理。")
+        ])
+        let deprecatedBg = InterviewQuestion(raw: [
+            "id": .string("BG-999"),
+            "section": .string("八股"),
+            "status": .string("deprecated"),
+            "topic": .string("消息队列"),
+            "title": .string("Kafka 废弃题"),
+            "answer": .string("不应该出现在上下文里")
+        ])
+
+        let ctx = InterviewQuestionAnswerGenerator.buildPersonalAnswerContext(
+            rawQuestion: "项目里 Kafka 和 RocketMQ 怎么用？重复消费如何保证幂等？",
+            projectIDs: ["qh"],
+            experienceIDs: [],
+            linkedQuestionIDs: ["BG-103", "QH-018", "BG-999"],
+            questions: [bgCard, projCard, extraBg, deprecatedBg],
+            libraryRoot: root,
+            projects: [[
+                "id": .string("qh"),
+                "name": .string("QuotaHub"),
+                "stacks": .strings(["Java 21", "Kafka", "RocketMQ"])
+            ]],
+            projectDocs: [InterviewProjectDoc(id: "d1", projectID: "qh", title: "QuotaHub全景", mode: .copied, storedFile: "quotahub.md")],
+            experiences: [],
+            experienceDocs: [],
+            resumes: []
+        )
+
+        XCTAssertEqual(ctx.explicitProjects, ["QuotaHub"])
+        XCTAssertTrue(ctx.knowledgeContext.contains("BG-103"))
+        XCTAssertTrue(ctx.knowledgeContext.contains("BG-264"))
+        XCTAssertFalse(ctx.knowledgeContext.contains("BG-999"))
+        XCTAssertTrue(ctx.projectContext.contains("QH-018"))
+        XCTAssertTrue(ctx.projectContext.contains("Java 21、Kafka、RocketMQ"))
+        XCTAssertTrue(ctx.projectContext.contains("UTC 桶聚合"))
+
+        let extPrompt = InterviewQuestionAnswerGenerator.externalPersonalAnswerPrompt(
+            rawQuestion: "项目里 Kafka 和 RocketMQ 怎么用？",
+            company: "字节跳动",
+            role: "后端实习生",
+            round: "一面",
+            libraryRoot: root,
+            projectNames: ["QuotaHub"],
+            linkedQuestionSummaries: ["QH-018（QuotaHub 为何同时用 RocketMQ 和 Kafka？）", "BG-103（消息事件全链路可靠性）"]
+        )
+        XCTAssertTrue(extPrompt.contains("QuotaHub"))
+        XCTAssertTrue(extPrompt.contains("QH-018"))
     }
 }

@@ -7,6 +7,8 @@ enum InterviewDetailTab: Hashable, Identifiable {
     case question(String)
     case projectDoc(String)
     case experienceDoc(String)
+    case personalInterview(String)
+    case resume(String)
 
     var id: Self { self }
     var dragIdentifier: String {
@@ -14,6 +16,8 @@ enum InterviewDetailTab: Hashable, Identifiable {
         case .question(let id): "q:\(id)"
         case .projectDoc(let id): "d:\(id)"
         case .experienceDoc(let id): "e:\(id)"
+        case .personalInterview(let id): "pi:\(id)"
+        case .resume(let id): "r:\(id)"
         }
     }
 }
@@ -25,6 +29,8 @@ struct InterviewDetailTabBar: View {
     let questionsByID: [String: InterviewQuestion]
     let docsByID: [String: InterviewProjectDoc]
     var experienceDocsByID: [String: InterviewExperienceDoc] = [:]
+    var personalInterviewsByID: [String: PersonalInterview] = [:]
+    var resumesByID: [String: InterviewResume] = [:]
     var onSelect: (InterviewDetailTab) -> Void
     var onClose: (InterviewDetailTab) -> Void
     var onCloseOthers: (InterviewDetailTab) -> Void
@@ -164,6 +170,17 @@ struct InterviewDetailTabBar: View {
         case .experienceDoc(let id):
             let title = experienceDocsByID[id]?.title ?? "实习/正职文档"
             return ("briefcase", title, title)
+        case .personalInterview(let id):
+            guard let pi = personalInterviewsByID[id] else {
+                return ("person.text.rectangle", "个人面经", "个人面经")
+            }
+            let tip = pi.role.isEmpty ? pi.displayTitle : "\(pi.displayTitle) · \(pi.role)"
+            return ("person.text.rectangle", pi.displayTitle, tip)
+        case .resume(let id):
+            guard let resume = resumesByID[id] else {
+                return ("doc.text", "个人简历", "个人简历")
+            }
+            return (resume.iconName, resume.title, "\(resume.title) · \(resume.formatLabel)")
         case .question(let id):
             guard let q = questionsByID[id] else {
                 return ("text.book.closed", "题目", "题目")

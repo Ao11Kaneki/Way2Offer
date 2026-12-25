@@ -173,8 +173,17 @@ def validate(bank):
         for field in ("key_points", "boundaries", "aliases", "related_ids", "seen_in", "archived_seen_in", "personal_seen_in", "linked_project_ids", "linked_experience_ids"):
             if field in q and (not isinstance(q[field], list) or any(not isinstance(v, str) for v in q[field])):
                 raise ValueError(q["id"] + "：" + field + " 必须是字符串数组")
-        if "followups" in q and (not isinstance(q["followups"], list) or any(not isinstance(v, str) and not (isinstance(v, dict) and isinstance(v.get("q"), str) and v["q"] and isinstance(v.get("a"), str) and v["a"]) for v in q["followups"])):
-            raise ValueError(q["id"] + "：followups 格式错误")
+        if "followups" in q:
+            if not isinstance(q["followups"], list):
+                raise ValueError(q["id"] + "：followups 格式错误")
+            for v in q["followups"]:
+                if isinstance(v, str):
+                    continue
+                if not (isinstance(v, dict) and isinstance(v.get("q"), str) and v["q"] and isinstance(v.get("a"), str) and v["a"]):
+                    raise ValueError(q["id"] + "：followups 格式错误")
+                for f_seen in ("seen_in", "personal_seen_in"):
+                    if f_seen in v and (not isinstance(v[f_seen], list) or any(not isinstance(s, str) for s in v[f_seen])):
+                        raise ValueError(q["id"] + "：followups." + f_seen + " 必须是字符串数组")
     if "memorization_bank_ids" in bank:
         selected = bank["memorization_bank_ids"]
         if not isinstance(selected, list) or any(not isinstance(i, str) or i not in ids for i in selected) or len(set(selected)) != len(selected):
@@ -414,7 +423,14 @@ def complete(question, require_summary=False, catalog=None):
         followups = []
     if not isinstance(followups, list):
         raise ValueError("followups 必须是追问数组")
-    valid_followup = lambda f: isinstance(f, dict) and all(isinstance(f.get(k), str) and f[k].strip() for k in ("q", "a"))
+    valid_followup = lambda f: (
+        isinstance(f, dict)
+        and all(isinstance(f.get(k), str) and f[k].strip() for k in ("q", "a"))
+        and all(
+            f_seen not in f or (isinstance(f[f_seen], list) and all(isinstance(s, str) for s in f[f_seen]))
+            for f_seen in ("seen_in", "personal_seen_in")
+        )
+    )
     if question.get("section") in ("项目", "实习/正职"):
         if len(followups) < 2 or any(not valid_followup(f) for f in followups):
             raise ValueError("项目与实习/正职题至少需要两条 q/a 追问")
@@ -987,11 +1003,37 @@ def normalize_scope_ids(raw, flag_name):
     return result
 
 
+def _append_followup_source(fu, source_name, is_personal=False):
+    if not isinstance(fu, dict) or not source_name:
+        return
+    fu["seen_in"] = list(dict.fromkeys([*(fu.get("seen_in") or []), source_name]))
+    if is_personal:
+        fu["personal_seen_in"] = list(dict.fromkeys([*(fu.get("personal_seen_in") or []), source_name]))
+
+
+def _find_followup_index(followups, ref):
+    if isinstance(ref, int) and not isinstance(ref, bool):
+        return ref if 0 <= ref < len(followups) else None
+    if not isinstance(ref, str) or not ref.strip():
+        return None
+    target_norm = normalize_question_text(ref)
+    for idx, fu in enumerate(followups):
+        fq = _followup_q_text(fu)
+        if fq and normalize_question_text(fq) == target_norm:
+            return idx
+    for idx, fu in enumerate(followups):
+        fq = _followup_q_text(fu)
+        if fq and _question_text_similar(ref, fq)[0]:
+            return idx
+    return None
+
+
 def reconcile_personal_seen_in(bank, source_name, linked_ids, previous_linked_ids=None):
     source_name = str(source_name or "").strip()
     if not source_name:
         return
     still_linked_by_others = set()
+    active_followup_refs = {}
     for iv in bank.get("personal_interviews", []):
         if not isinstance(iv, dict) or iv.get("source_name") != source_name:
             continue
@@ -1004,6 +1046,13 @@ def reconcile_personal_seen_in(bank, source_name, linked_ids, previous_linked_id
             qid = entry.get("question_id")
             if isinstance(qid, str) and qid:
                 still_linked_by_others.add(qid)
+            for ref in entry.get("linked_followups") or []:
+                if isinstance(ref, dict):
+                    rqid = str(ref.get("question_id") or "").strip()
+                    rq = str(ref.get("q") or "").strip()
+                    if rqid and rq:
+                        still_linked_by_others.add(rqid)
+                        active_followup_refs.setdefault(rqid, []).append(rq)
     active_ids = set(linked_ids) | still_linked_by_others
     for q in bank.get("questions", []):
         if q.get("section") == "算法":
@@ -1023,6 +1072,31 @@ def reconcile_personal_seen_in(bank, source_name, linked_ids, previous_linked_id
             else:
                 q.pop("personal_seen_in", None)
             q["seen_in"] = [s for s in (q.get("seen_in") or []) if s != source_name]
+        fups = q.get("followups")
+        if isinstance(fups, list) and fups:
+            hit_indexes = set()
+            for ref_q in active_followup_refs.get(qid, []):
+                fidx = _find_followup_index(fups, ref_q)
+                if fidx is not None:
+                    hit_indexes.add(fidx)
+            for idx, fu in enumerate(fups):
+                if not isinstance(fu, dict):
+                    continue
+                fp_seen = list(fu.get("personal_seen_in") or [])
+                f_had = source_name in fp_seen
+                if idx in hit_indexes:
+                    _append_followup_source(fu, source_name, is_personal=True)
+                elif f_had:
+                    next_fp = [s for s in fp_seen if s != source_name]
+                    if next_fp:
+                        fu["personal_seen_in"] = next_fp
+                    else:
+                        fu.pop("personal_seen_in", None)
+                    next_fs = [s for s in (fu.get("seen_in") or []) if s != source_name]
+                    if next_fs:
+                        fu["seen_in"] = next_fs
+                    else:
+                        fu.pop("seen_in", None)
 
 
 def import_personal_packet(
@@ -1120,6 +1194,32 @@ def import_personal_packet(
         for eid in item_eids:
             if eid not in all_item_experiences:
                 all_item_experiences.append(eid)
+        linked_followups = []
+        raw_lf = entry.get("linked_followups")
+        if raw_lf is not None:
+            if not isinstance(raw_lf, list):
+                raise ValueError(f"items[{idx}].linked_followups 必须是数组")
+            for lf in raw_lf:
+                if isinstance(lf, str) and len(linked) == 1:
+                    lf_qid, lf_q = linked[0], lf.strip()
+                elif isinstance(lf, dict):
+                    lf_qid = str(lf.get("question_id") or (linked[0] if len(linked) == 1 else "")).strip()
+                    lf_q = str(lf.get("q") or "").strip()
+                else:
+                    raise ValueError(f"items[{idx}].linked_followups 条目必须包含 question_id 与 q")
+                if not lf_qid or lf_qid not in lookup or not lf_q:
+                    raise ValueError(f"items[{idx}].linked_followups 引用了无效题号或空追问：{lf}")
+                fidx = _find_followup_index(lookup[lf_qid].get("followups") or [], lf_q)
+                if fidx is None:
+                    raise ValueError(f"items[{idx}].linked_followups 未在 {lf_qid} 中找到追问：{lf_q}")
+                canonical_q = _followup_q_text(lookup[lf_qid]["followups"][fidx])
+                if lf_qid not in linked:
+                    linked.append(lf_qid)
+                if lf_qid not in all_linked_ids:
+                    all_linked_ids.append(lf_qid)
+                ref_obj = {"question_id": lf_qid, "q": canonical_q}
+                if ref_obj not in linked_followups:
+                    linked_followups.append(ref_obj)
         item_out = {
             "id": str(entry.get("id") or f"item-{idx + 1}").strip() or f"item-{idx + 1}",
             "raw_question": rq,
@@ -1127,6 +1227,8 @@ def import_personal_packet(
         }
         if linked:
             item_out["linked_question_ids"] = linked
+        if linked_followups:
+            item_out["linked_followups"] = linked_followups
         if item_pids:
             item_out["project_ids"] = item_pids
         if item_eids:
@@ -1339,6 +1441,7 @@ def import_packet(path, dry_run, preview_token=None, project_interview=None, per
         if not algorithm and any(field in item for field in algorithm_fields):
             raise ValueError("题单与解法字段仅用于算法题")
         full_change = not matches or any(field in item for field in (algorithm_fields if algorithm else ("answer", "key_points", "boundaries", "followups", "answer_status")))
+        should_count_seen = (not algorithm) and (is_personal or target.get("section") not in ("项目", "实习/正职") or cfg.get("count_project_seen_in", False))
         if matches:
             q = matches[0]
             updated = copy.deepcopy(q)
@@ -1346,17 +1449,36 @@ def import_packet(path, dry_run, preview_token=None, project_interview=None, per
             for field in (*answer_fields, *algorithm_fields, "topic", "priority"):
                 if field in item:
                     if field == "followups" and item.get("merge_followups") is True:
-                        existing = q.get("followups") if isinstance(q.get("followups"), list) else []
+                        existing = updated.get("followups") if isinstance(updated.get("followups"), list) else []
                         merged = list(existing)
                         for fu in item["followups"]:
                             fq = _followup_q_text(fu)
-                            if fq and (_question_text_similar(fq, updated.get("title", ""))[0] or any(_question_text_similar(fq, _followup_q_text(prev))[0] for prev in merged)):
+                            if fq and _question_text_similar(fq, updated.get("title", ""))[0]:
                                 continue
-                            if fu not in merged:
-                                merged.append(fu)
+                            dup_idx = next((idx for idx, prev in enumerate(merged) if fq and _question_text_similar(fq, _followup_q_text(prev))[0]), None)
+                            if dup_idx is not None:
+                                if should_count_seen and isinstance(merged[dup_idx], dict):
+                                    _append_followup_source(merged[dup_idx], name, is_personal=is_personal)
+                                continue
+                            new_fu = copy.deepcopy(fu)
+                            if should_count_seen and isinstance(new_fu, dict):
+                                _append_followup_source(new_fu, name, is_personal=is_personal)
+                            merged.append(new_fu)
                         updated["followups"] = merged
                     else:
                         updated[field] = item[field]
+            if "hit_followups" in item:
+                hits = item["hit_followups"]
+                if not isinstance(hits, list):
+                    raise ValueError(q["id"] + "：hit_followups 必须是追问标题或索引数组")
+                fups = updated.get("followups") if isinstance(updated.get("followups"), list) else []
+                for ref in hits:
+                    fidx = _find_followup_index(fups, ref)
+                    if fidx is None:
+                        raise ValueError(f"{q['id']}：hit_followups 未匹配到已有追问：{ref}")
+                    if should_count_seen and isinstance(fups[fidx], dict):
+                        _append_followup_source(fups[fidx], name, is_personal=is_personal)
+                updated["followups"] = fups
             if updated.get("topic") != q.get("topic"):
                 topic_changes.append(q["id"])
             if "answer" in item and item["answer"] != q["answer"] and "memorization_answer" not in item:
@@ -1384,7 +1506,7 @@ def import_packet(path, dry_run, preview_token=None, project_interview=None, per
             q.clear(); q.update(updated)
         else:
             q = copy.deepcopy(item)
-            for field in ("review", "seen_in", "archived_seen_in", "frequency_reset_at", "merge_followups"):
+            for field in ("review", "seen_in", "archived_seen_in", "frequency_reset_at", "merge_followups", "hit_followups"):
                 q.pop(field, None)
             if not allow_similar:
                 dup_q = find_duplicate_question(q.get("title", ""), _question_scope(q), bank)

@@ -67,12 +67,25 @@ func renderQuestionMarkdown(q library.Record, groupName string) string {
 	}
 	sb.WriteString("---\n\n")
 	sb.WriteString(fmt.Sprintf("# %s · %s\n\n", disp, q.Str("title")))
-	if ans := strings.TrimSpace(q.Str("answer")); ans != "" {
+	mem := strings.TrimSpace(q.Str("memorization_answer"))
+	ans := strings.TrimSpace(q.Str("answer"))
+	if mem != "" && ans != "" {
+		sb.WriteString("**口述速答**\n\n" + mem + "\n\n**详细解析**\n\n" + ans + "\n\n")
+	} else if mem != "" {
+		sb.WriteString(mem + "\n\n")
+	} else if ans != "" {
 		sb.WriteString(ans + "\n\n")
 	}
 	if rawFups, ok := q["followups"].([]any); ok && len(rawFups) > 0 {
-		idx := 0
-		for _, item := range rawFups {
+		type parsedFu struct {
+			q        string
+			a        string
+			seen     int
+			personal int
+			origIdx  int
+		}
+		var parsed []parsedFu
+		for i, item := range rawFups {
 			switch v := item.(type) {
 			case map[string]any:
 				fq := strings.TrimSpace(fmt.Sprint(v["q"]))
@@ -80,17 +93,44 @@ func renderQuestionMarkdown(q library.Record, groupName string) string {
 				if fq == "" || fq == "<nil>" {
 					continue
 				}
-				idx++
 				if fa == "" || fa == "<nil>" {
 					fa = "待补充"
 				}
-				sb.WriteString(fmt.Sprintf("**追问 %d · %s**\n\n%s\n\n", idx, fq, fa))
+				rec := library.Record(v)
+				seenSet := map[string]bool{}
+				for _, s := range rec.Strings("seen_in") {
+					seenSet[s] = true
+				}
+				pSet := map[string]bool{}
+				for _, s := range rec.Strings("personal_seen_in") {
+					pSet[s] = true
+				}
+				parsed = append(parsed, parsedFu{q: fq, a: fa, seen: len(seenSet), personal: len(pSet), origIdx: i})
 			case string:
 				if s := strings.TrimSpace(v); s != "" {
-					idx++
-					sb.WriteString(fmt.Sprintf("**追问 %d · %s**\n\n待补充\n\n", idx, s))
+					parsed = append(parsed, parsedFu{q: s, a: "待补充", origIdx: i})
 				}
 			}
+		}
+		sort.SliceStable(parsed, func(i, j int) bool {
+			if parsed[i].personal != parsed[j].personal {
+				return parsed[i].personal > parsed[j].personal
+			}
+			if parsed[i].seen != parsed[j].seen {
+				return parsed[i].seen > parsed[j].seen
+			}
+			return parsed[i].origIdx < parsed[j].origIdx
+		})
+		for idx, fu := range parsed {
+			freq := ""
+			if fu.personal > 0 && fu.seen > 0 {
+				freq = fmt.Sprintf("（面经 %d 次，含个人 %d 次）", fu.seen, fu.personal)
+			} else if fu.personal > 0 {
+				freq = fmt.Sprintf("（个人面经 %d 次）", fu.personal)
+			} else if fu.seen > 0 {
+				freq = fmt.Sprintf("（面经 %d 次）", fu.seen)
+			}
+			sb.WriteString(fmt.Sprintf("**追问 %d · %s**%s\n\n%s\n\n", idx+1, fu.q, freq, fu.a))
 		}
 	} else if fups := q.Strings("follow_ups"); len(fups) > 0 {
 		sb.WriteString("## 常见追问\n\n")
@@ -247,8 +287,16 @@ func exportMemorizations(mems []library.Record, out map[string][]byte) {
 		sb.WriteString("---\nway2offer: true\ntype: memorization-list\n---\n\n")
 		sb.WriteString(fmt.Sprintf("# %s · %s 背诵清单（%d 题）\n\n", day, role, len(qs)))
 		for i, q := range qs {
+			mem := strings.TrimSpace(q.Str("memorization_answer"))
+			ans := strings.TrimSpace(q.Str("answer"))
+			body := ans
+			if mem != "" && ans != "" {
+				body = "**口述速答**\n\n" + mem + "\n\n**详细解析**\n\n" + ans
+			} else if mem != "" {
+				body = mem
+			}
 			sb.WriteString(fmt.Sprintf("## %02d. %s %s\n\n%s\n\n",
-				i+1, q.StrFallback("display_id", q.Str("id")), q.Str("title"), strings.TrimSpace(q.Str("answer"))))
+				i+1, q.StrFallback("display_id", q.Str("id")), q.Str("title"), body))
 		}
 		name := sanitizeSegment(fmt.Sprintf("%s-%s 背诵", day, id[max(0, len(id)-6):]))
 		out[ListsDir+"/"+name+".md"] = []byte(sb.String())

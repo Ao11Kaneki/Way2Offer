@@ -642,7 +642,12 @@ enum InterviewLibrary {
             if let followups = q["followups"] {
                 guard case .array(let entries) = followups, entries.allSatisfy({ v in
                     if case .string = v { return true }
-                    return !v.object.text("q").isEmpty && !v.object.text("a").isEmpty
+                    let obj = v.object
+                    guard !obj.text("q").isEmpty && !obj.text("a").isEmpty else { return false }
+                    for key in ["seen_in", "personal_seen_in"] where obj[key] != nil {
+                        guard case .array(let arr) = obj[key], arr.allSatisfy({ if case .string = $0 { true } else { false } }) else { return false }
+                    }
+                    return true
                 }) else { throw InterviewError.message("\(id) 的 followups 应为问题与答案对象数组。") }
             }
         }

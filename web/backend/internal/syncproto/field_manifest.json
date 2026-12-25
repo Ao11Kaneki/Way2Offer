@@ -345,7 +345,9 @@
     },
     "BankFollowup": {
       "q": "business",
-      "a": "business"
+      "a": "business",
+      "seen_in": "business",
+      "personal_seen_in": "business"
     },
     "PersonalInterview": {
       "id": "business",
@@ -373,9 +375,14 @@
       "raw_question": "business",
       "question_id": "business",
       "linked_question_ids": "business",
+      "linked_followups": "business",
       "project_ids": "business",
       "experience_ids": "business",
       "note": "business"
+    },
+    "PersonalInterviewFollowupRef": {
+      "question_id": "business",
+      "q": "business"
     },
     "ProjectDocsRegistry": {
       "schema_version": "business",
@@ -454,6 +461,7 @@
       "rowDensity": "business",
       "sortKey": "business",
       "sortAscending": "business",
+      "filters": "business",
       "updatedAt": "business"
     },
     "JobApplication": {
@@ -481,7 +489,8 @@
       "label": "business",
       "statusId": "business",
       "outcome": "business",
-      "note": "business"
+      "note": "business",
+      "personalInterviewId": "business"
     },
     "JobBoardSheet": {
       "id": "business",
@@ -503,6 +512,13 @@
       "sheetId": "business",
       "defaultValue": "business",
       "options": "business"
+    },
+    "JobBoardFilter": {
+      "id": "business",
+      "column": "business",
+      "op": "business",
+      "values": "business",
+      "value": "business"
     },
     "Plan": {
       "id": "business",

@@ -139,12 +139,13 @@ struct QuickNoteAgentPromptSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 10) {
-                Text("向外部 Agent 提问")
-                    .font(.system(size: 17, weight: .semibold))
+                FormHeading(title: "向外部 Agent 提问")
                 Spacer()
                 if onClose == nil {
                     Button { close() } label: { Image(systemName: "xmark") }
                         .buttonStyle(DQIconButtonStyle())
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityLabel("关闭")
                 }
             }
 

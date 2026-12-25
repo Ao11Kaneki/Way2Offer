@@ -198,12 +198,31 @@ struct JobApplicationTimelineEntry: Codable, Equatable, Identifiable, Sendable {
     var date: String
     var label: String
     var statusId: String? = nil
-    var outcome: String? = nil // nil | "pass" | "fail"
+    var outcome: String? = nil // nil | "pending" | "pass" | "fail" | "declined"
     var note: String? = nil
+    var personalInterviewId: String? = nil
 
+    var isPending: Bool { outcome == "pending" }
     var isPass: Bool { outcome == "pass" }
     var isFail: Bool { outcome == "fail" }
-    var outcomeTitle: String? { isPass ? "通过" : (isFail ? "挂" : nil) }
+    var isDeclined: Bool { outcome == "declined" }
+    var outcomeTitle: String? {
+        switch outcome {
+        case "pending": "待结果"
+        case "pass": "通过"
+        case "fail": "挂"
+        case "declined": "已拒绝"
+        default: nil
+        }
+    }
+
+    static func normalizedOutcome(_ raw: String?) -> String? {
+        let clean = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        switch clean {
+        case "pending", "pass", "fail", "declined": return clean
+        default: return nil
+        }
+    }
 }
 
 struct JobApplicationRecord: Codable, Equatable, Identifiable, Sendable {
@@ -283,6 +302,7 @@ struct JobBoardSchema: Codable, Equatable, Sendable {
     var rowDensity: String? = nil
     var sortKey: String? = nil
     var sortAscending: Bool? = nil
+    var filters: [JobBoardFilter]? = nil
     var updatedAt: String? = nil
 
     var resolvedRowDensity: JobBoardRowDensity { JobBoardRowDensity.resolve(rowDensity) }
@@ -512,15 +532,89 @@ extension JobBoardSchema {
         return statusOptions.first ?? JobBoardOption(id: "planned", label: "待投递", color: "gray", stage: "planned")
     }
 
-    func resolvedDisplayStatusOption(for item: JobApplicationRecord) -> JobBoardOption {
+    struct ResolvedDisplayStatus {
+        let option: JobBoardOption
+        let dotPalette: JobBoardPalette?
+    }
+
+    func isWrittenTestEntry(_ entry: JobApplicationTimelineEntry, option: JobBoardOption? = nil) -> Bool {
+        let opt = option ?? statusOption(for: entry)
+        if opt?.id == "written_test" { return true }
+        return entry.label.contains("笔试") || entry.label.contains("测评") || entry.label.contains("机试")
+    }
+
+    /// Unified Style-B single-capsule presentation for any timeline node (used across table, inspector timeline, and widget).
+    func resolvedTimelineEntryBadge(
+        _ entry: JobApplicationTimelineEntry,
+        now: Date = Date()
+    ) -> (label: String, palette: JobBoardPalette, dotPalette: JobBoardPalette?) {
+        let lbl = entry.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = lbl.isEmpty ? (statusOption(for: entry)?.label ?? "进度") : lbl
+        if entry.isDeclined {
+            let text = base.contains("拒绝") ? base : "\(base)·已拒绝"
+            return (text, .gray, nil)
+        }
+        if entry.isFail {
+            let text = base.hasSuffix("挂") ? base : "\(base)挂"
+            return (text, .red, nil)
+        }
+        let pal = paletteForTimelineEntry(entry)
+        if entry.isPass {
+            let text = base.hasSuffix("通过") ? base : "\(base)通过"
+            return (text, pal, .green)
+        }
+        if isTimelineEntryAwaitingResult(entry, now: now) {
+            let text = base.contains("待结果") ? base : "\(base)·待结果"
+            return (text, pal, .amber)
+        }
+        return (base, pal, nil)
+    }
+
+    func isTimelineEntryAwaitingResult(
+        _ entry: JobApplicationTimelineEntry,
+        stage: JobBoardStage? = nil,
+        now: Date = Date()
+    ) -> Bool {
+        if entry.isPending { return true }
+        guard entry.outcome == nil else { return false }
+        let opt = statusOption(for: entry)
+        let resolvedStage = stage ?? opt?.resolvedStage
+        guard resolvedStage == .interview || (resolvedStage == .inProgress && isWrittenTestEntry(entry, option: opt)) else {
+            return false
+        }
+        let d = entry.date.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !d.isEmpty else { return false }
+        let cal = Calendar.current
+        let c = cal.dateComponents([.year, .month, .day, .hour, .minute], from: now)
+        let today = String(format: "%04d-%02d-%02d", c.year ?? 2026, c.month ?? 1, c.day ?? 1)
+        let nowFull = String(format: "%@ %02d:%02d", today, c.hour ?? 0, c.minute ?? 0)
+        return d.count > 10 ? d < nowFull : d < today
+    }
+
+    func resolvedDisplayStatusOption(for item: JobApplicationRecord, now: Date = Date()) -> JobBoardOption {
+        resolvedDisplayStatus(for: item, now: now).option
+    }
+
+    func resolvedDisplayStatus(for item: JobApplicationRecord, now: Date = Date()) -> ResolvedDisplayStatus {
         let base = resolveStatusOption(for: item.status)
         let tl = item.sortedTimeline
         if base.resolvedStage == .closed {
+            if let declined = tl.last(where: { $0.isDeclined }) {
+                let lbl = declined.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                let display = lbl.isEmpty ? "已拒绝" : (lbl.contains("拒绝") ? lbl : "\(lbl)·已拒绝")
+                return ResolvedDisplayStatus(
+                    option: JobBoardOption(id: base.id, label: display, color: JobBoardPalette.gray.rawValue, stage: base.stage),
+                    dotPalette: nil
+                )
+            }
             if let failed = tl.last(where: { $0.isFail }) {
                 let lbl = failed.label.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !lbl.isEmpty && lbl != base.label {
                     let display = lbl.hasSuffix("挂") ? lbl : "\(lbl)挂"
-                    return JobBoardOption(id: base.id, label: display, color: base.color, stage: base.stage)
+                    return ResolvedDisplayStatus(
+                        option: JobBoardOption(id: base.id, label: display, color: base.color, stage: base.stage),
+                        dotPalette: nil
+                    )
                 }
             }
             // If ended via a separate dated closed node (e.g. 11号评估 -> 21号已结束), derive "<prevStage>挂"
@@ -535,10 +629,22 @@ extension JobBoardSchema {
                 let lbl = prev.label.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !lbl.isEmpty && lbl != base.label {
                     let display = lbl.hasSuffix("挂") ? lbl : "\(lbl)挂"
-                    return JobBoardOption(id: base.id, label: display, color: base.color, stage: base.stage)
+                    return ResolvedDisplayStatus(
+                        option: JobBoardOption(id: base.id, label: display, color: base.color, stage: base.stage),
+                        dotPalette: nil
+                    )
                 }
             }
-        } else if base.resolvedStage != .offer {
+        } else if base.resolvedStage == .offer {
+            if let last = tl.last, last.isPending {
+                let lbl = last.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = lbl.isEmpty ? "\(base.label)·待结果" : (lbl.contains("待结果") ? lbl : "\(lbl)·待结果")
+                return ResolvedDisplayStatus(
+                    option: JobBoardOption(id: base.id, label: text, color: base.color, stage: base.stage),
+                    dotPalette: .amber
+                )
+            }
+        } else {
             if let last = tl.last {
                 let lbl = last.label.trimmingCharacters(in: .whitespacesAndNewlines)
                 let lastOpt = statusOption(for: last)
@@ -551,19 +657,42 @@ extension JobBoardSchema {
                     if targetStage != .closed && targetStage != .offer && (isUnmapped || targetStage != .planned) {
                         if last.isPass {
                             let display = lbl.hasSuffix("通过") ? lbl : "\(lbl)通过"
-                            return JobBoardOption(id: target.id, label: display, color: target.color, stage: target.stage)
+                            return ResolvedDisplayStatus(
+                                option: JobBoardOption(id: target.id, label: display, color: target.color, stage: target.stage),
+                                dotPalette: .green
+                            )
+                        }
+                        if isTimelineEntryAwaitingResult(last, stage: targetStage, now: now) {
+                            let display = lbl.contains("待结果") ? lbl : "\(lbl)·待结果"
+                            return ResolvedDisplayStatus(
+                                option: JobBoardOption(id: target.id, label: display, color: target.color, stage: target.stage),
+                                dotPalette: .amber
+                            )
                         }
                         if lbl != target.label {
-                            return JobBoardOption(id: target.id, label: lbl, color: target.color, stage: target.stage)
+                            return ResolvedDisplayStatus(
+                                option: JobBoardOption(id: target.id, label: lbl, color: target.color, stage: target.stage),
+                                dotPalette: nil
+                            )
                         }
                         if target.id != base.id {
-                            return target
+                            return ResolvedDisplayStatus(option: target, dotPalette: nil)
                         }
                     }
                 }
+            } else if base.resolvedStage == .interview,
+                      let nextRaw = item.nextInterviewDate?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !nextRaw.isEmpty {
+                let synthetic = JobApplicationTimelineEntry(id: "next", date: Self.normalizeTimelineDate(nextRaw), label: base.label, statusId: base.id)
+                if isTimelineEntryAwaitingResult(synthetic, stage: .interview, now: now) {
+                    return ResolvedDisplayStatus(
+                        option: JobBoardOption(id: base.id, label: "\(base.label)·待结果", color: base.color, stage: base.stage),
+                        dotPalette: .amber
+                    )
+                }
             }
         }
-        return base
+        return ResolvedDisplayStatus(option: base, dotPalette: nil)
     }
 
     func statusOption(for entry: JobApplicationTimelineEntry) -> JobBoardOption? {
@@ -588,7 +717,7 @@ extension JobBoardSchema {
         if let last = sorted.last, let opt = statusOption(for: last), opt.resolvedStage == .closed {
             return opt.id
         }
-        if sorted.contains(where: { $0.isFail }) {
+        if sorted.contains(where: { $0.isFail || $0.isDeclined }) {
             return statusOptions.first { $0.resolvedStage == .closed }?.id ?? "rejected"
         }
         for entry in sorted.reversed() {
@@ -606,6 +735,30 @@ extension JobBoardSchema {
         let isClosed: Bool
         let sortDate: String
         let tooltip: String
+        let targetTimelineEntryID: String?
+    }
+
+    /// Apply an inline date/time edit from the table's "时间" column to the displayed timeline node or fallback appliedDate.
+    func applyInlineDateEdit(
+        to row: inout JobApplicationRecord,
+        targetTimelineEntryID: String?,
+        newDate: String
+    ) {
+        let trimmed = newDate.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let entryID = targetTimelineEntryID,
+           var tl = row.timeline,
+           let idx = tl.firstIndex(where: { $0.id == entryID }) {
+            guard !trimmed.isEmpty else { return }
+            tl[idx].date = Self.normalizeTimelineDate(trimmed)
+            tl.sort { $0.date < $1.date }
+            row.timeline = tl
+            row.status = deriveStatusID(from: tl, fallback: row.status ?? "applied")
+            if let appliedNode = tl.first(where: { $0.statusId == "applied" || $0.label.contains("投递") }) ?? tl.first {
+                row.appliedDate = String(appliedNode.date.prefix(10))
+            }
+            return
+        }
+        row.appliedDate = trimmed.isEmpty ? nil : Self.normalizeTimelineDate(trimmed)
     }
 
     /// Automatically mark earlier unsettled nodes as "pass" once a subsequent non-closed, non-planned node exists.
@@ -616,11 +769,11 @@ extension JobBoardSchema {
         for idx in stride(from: tl.count - 1, through: 0, by: -1) {
             let stage = statusOption(for: tl[idx])?.resolvedStage
             if hasActiveSuccessor,
-               tl[idx].outcome == nil,
+               (tl[idx].outcome == nil || tl[idx].isPending),
                stage != .closed && stage != .offer && stage != .planned {
                 tl[idx].outcome = "pass"
             }
-            if stage != .closed && stage != .planned {
+            if stage != .closed && stage != .planned && !tl[idx].isDeclined {
                 hasActiveSuccessor = true
             }
         }
@@ -711,7 +864,8 @@ extension JobBoardSchema {
                     isUpcoming: true,
                     isClosed: false,
                     sortDate: upcoming.date,
-                    tooltip: tooltip
+                    tooltip: tooltip,
+                    targetTimelineEntryID: upcoming.id
                 )
             }
         }
@@ -722,7 +876,8 @@ extension JobBoardSchema {
                 isUpcoming: false,
                 isClosed: isClosed,
                 sortDate: last.date,
-                tooltip: tooltip
+                tooltip: tooltip,
+                targetTimelineEntryID: last.id
             )
         }
         let fallback = (item.appliedDate ?? "").isEmpty ? String(item.createdAt.prefix(10)) : item.appliedDate!
@@ -732,12 +887,13 @@ extension JobBoardSchema {
             isUpcoming: false,
             isClosed: isClosed,
             sortDate: fallback,
-            tooltip: tooltip
+            tooltip: tooltip,
+            targetTimelineEntryID: nil
         )
     }
 
     func inferStatusID(forLabel label: String, outcome: String? = nil) -> String? {
-        if outcome == "fail" {
+        if outcome == "fail" || outcome == "declined" {
             return statusOptions.first { $0.resolvedStage == .closed }?.id ?? "rejected"
         }
         let clean = label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -758,10 +914,14 @@ extension JobBoardSchema {
         if let bestSub { return bestSub.id }
         if lower.contains("offer") || lower.contains("oc") { return statusOptions.first { $0.resolvedStage == .offer }?.id ?? "offer" }
         if lower.contains("hr") { return statusOptions.first { $0.id == "hr" }?.id }
-        if lower.contains("三面") { return statusOptions.first { $0.id == "interview_3" }?.id }
-        if lower.contains("二面") { return statusOptions.first { $0.id == "interview_2" }?.id }
-        if lower.contains("一面") { return statusOptions.first { $0.id == "interview_1" }?.id }
-        if lower.contains("笔试") || lower.contains("测评") { return statusOptions.first { $0.id == "written_test" }?.id }
+        if lower.contains("三面") || lower.contains("终面") { return statusOptions.first { $0.id == "interview_3" }?.id ?? statusOptions.first { $0.resolvedStage == .interview }?.id }
+        if lower.contains("二面") || lower.contains("复试") { return statusOptions.first { $0.id == "interview_2" }?.id ?? statusOptions.first { $0.resolvedStage == .interview }?.id }
+        if lower.contains("一面") || lower.contains("面试") || lower.contains("技术面") || lower.contains("主管面")
+            || lower.contains("总监面") || lower.contains("交叉面") || lower.contains("群面") || lower.contains("加面")
+            || lower.contains("专业面") || lower.contains("综合面") || lower.contains("业务面") || lower.contains("四面") {
+            return statusOptions.first { $0.id == "interview_1" }?.id ?? statusOptions.first { $0.resolvedStage == .interview }?.id
+        }
+        if lower.contains("笔试") || lower.contains("测评") || lower.contains("机试") { return statusOptions.first { $0.id == "written_test" }?.id }
         if lower.contains("投递") || lower.contains("初筛") { return statusOptions.first { $0.id == "applied" }?.id }
         return nil
     }
@@ -1039,6 +1199,7 @@ extension JobBoardSchema {
     }
 
     func paletteForTimelineEntry(_ entry: JobApplicationTimelineEntry) -> JobBoardPalette {
+        if entry.isDeclined { return .gray }
         if entry.isFail { return .red }
         if let sid = entry.statusId, !sid.isEmpty,
            let opt = statusOptions.first(where: { $0.id == sid }) {

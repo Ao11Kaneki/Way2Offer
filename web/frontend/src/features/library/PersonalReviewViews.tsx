@@ -28,6 +28,8 @@ import {
 } from '@/lib/markdownImagePaste'
 import {
   eligiblePreviousPersonalInterviews,
+  followupFrequencyLabel,
+  followupPersonalSeenCount,
   personalInterviewChain,
   personalInterviewDate,
   personalInterviewTitle,
@@ -40,7 +42,7 @@ import {
 } from '@/lib/libraryTypes'
 import { jdDisplayTitle } from '@/lib/interviewTypes'
 import { useInterviewStore } from '@/stores/useInterviewStore'
-import { useLibraryStore } from '@/stores/useLibraryStore'
+import { detailTabKey, useLibraryStore } from '@/stores/useLibraryStore'
 import { AlgorithmNotesSection } from './AlgorithmNotesSection'
 import { MarkdownRenderer } from './MarkdownRenderer'
 import { PersonalQuestionLinkDialog } from './PersonalQuestionLinkDialog'
@@ -58,8 +60,8 @@ function resultBadgeStyle(result?: string) {
 export function PersonalInterviewListColumn({ onCollapse }: { onCollapse: () => void }) {
   const snapshot = useLibraryStore((s) => s.snapshot)
   const search = useLibraryStore((s) => s.search)
-  const selectedId = useLibraryStore((s) => s.selectedPersonalInterviewId)
-  const setSelectedId = useLibraryStore((s) => s.setSelectedPersonalInterviewId)
+  const activeTabKey = useLibraryStore((s) => s.activeTabKey)
+  const openTab = useLibraryStore((s) => s.openTab)
   const setModal = useLibraryStore((s) => s.setModal)
 
   const list = useMemo(() => {
@@ -127,15 +129,17 @@ export function PersonalInterviewListColumn({ onCollapse }: { onCollapse: () => 
           </div>
         ) : (
           list.map((pi) => {
-            const selected = pi.id === selectedId
+            const selected = activeTabKey === detailTabKey({ kind: 'personalInterview', id: pi.id })
             const rs = resultBadgeStyle(pi.result)
             const sub = [pi.role, personalInterviewDate(pi)].filter(Boolean).join(' · ')
             return (
               <div
                 key={pi.id}
-                onClick={() => setSelectedId(pi.id)}
+                onClick={() => openTab({ kind: 'personalInterview', id: pi.id })}
+                onDoubleClick={() => openTab({ kind: 'personalInterview', id: pi.id }, { newTab: true })}
+                title="单击切换 · 双击在新标签页打开"
                 className={[
-                  'rounded-[8px] border px-2.5 py-2 transition-colors cursor-pointer',
+                  'rounded-[8px] border px-2.5 py-2 transition-colors cursor-pointer select-none',
                   selected
                     ? 'border-dq-accent bg-dq-accent-fill text-white'
                     : 'border-dq-line bg-dq-surface text-dq-ink hover:bg-dq-hover',
@@ -192,15 +196,20 @@ export function PersonalInterviewListColumn({ onCollapse }: { onCollapse: () => 
   )
 }
 
-export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () => void }) {
+export function PersonalInterviewDetailColumn({
+  interviewId,
+  onCollapse,
+}: {
+  interviewId?: string
+  onCollapse: () => void
+}) {
   const snapshot = useLibraryStore((s) => s.snapshot)
   const selectedId = useLibraryStore((s) => s.selectedPersonalInterviewId)
   const focusDetail = useLibraryStore((s) => s.focusDetail)
   const setFocusDetail = useLibraryStore((s) => s.setFocusDetail)
   const openTab = useLibraryStore((s) => s.openTab)
-  const setScope = useLibraryStore((s) => s.setScope)
+  const closeTab = useLibraryStore((s) => s.closeTab)
   const setModal = useLibraryStore((s) => s.setModal)
-  const setSelectedPersonalInterviewId = useLibraryStore((s) => s.setSelectedPersonalInterviewId)
   const run = useLibraryStore((s) => s.run)
   const interviewOverview = useInterviewStore((s) => s.overview)
   const interviewLoading = useInterviewStore((s) => s.loading)
@@ -215,11 +224,13 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
   const jobDescriptions = interviewOverview?.jobDescriptions ?? []
 
   const allPersonalInterviews = snapshot?.bank.personal_interviews ?? []
+  const targetId = interviewId ?? selectedId
   const pi: PersonalInterview | null =
-    allPersonalInterviews.find((p) => p.id === selectedId) ?? null
+    allPersonalInterviews.find((p) => p.id === targetId) ?? null
 
   const [editing, setEditing] = useState(false)
   const [editingItems, setEditingItems] = useState(false)
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false)
   const [draftItems, setDraftItems] = useState<PersonalInterviewItem[]>([])
   const [linkingIdx, setLinkingIdx] = useState<number | null>(null)
   const [openMenuIdx, setOpenMenuIdx] = useState<number | null>(null)
@@ -238,11 +249,12 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
   const [previousInterviewId, setPreviousInterviewId] = useState('')
   const [notes, setNotes] = useState('')
   const [rawOpen, setRawOpen] = useState(false)
-  const [collapsedItems, setCollapsedItems] = useState<Record<string, boolean>>({})
+  const [expandedLinked, setExpandedLinked] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
     setEditing(false)
     setEditingItems(false)
+    setHeaderMenuOpen(false)
     setDraftItems([])
     setLinkingIdx(null)
     setOpenMenuIdx(null)
@@ -252,7 +264,7 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
     setNoteNotice(null)
     setNoteErr(null)
     setRawOpen(false)
-    setCollapsedItems({})
+    setExpandedLinked({})
     if (!pi) return
     setCompany(pi.company ?? '')
     setRole(pi.role ?? '')
@@ -356,64 +368,120 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
 
   return (
     <div className="flex h-full flex-col bg-dq-canvas">
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dq-line px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {nonAlgoIds.length > 0 && (
-            <DQButton
-              prominent={allBatchMemo}
-              icon={<Bookmark className={`h-3.5 w-3.5 ${allBatchMemo ? 'fill-current' : ''}`} />}
-              onClick={() =>
-                void run(
-                  () => libraryApi.toggleMemorization(nonAlgoIds, !allBatchMemo),
-                  allBatchMemo ? '已移出本场背诵题目' : '已整场加入背诵库',
-                )
-              }
-            >
-              {allBatchMemo ? '整场已在背诵库' : '整场加入背诵库'}
-            </DQButton>
-          )}
-          <DQButton
-            icon={<Pencil className="h-3.5 w-3.5" />}
-            onClick={() => {
-              if (!editing) {
-                setJdId(linkedJD?.id ?? '')
-                setPreviousInterviewId(linkedPrev?.id ?? '')
-              }
-              setEditing((v) => !v)
-            }}
-          >
-            {editing ? '取消编辑' : '编辑复盘'}
-          </DQButton>
-          <DQIconButton
-            onClick={() => void run(() => libraryApi.deletePersonalInterview(pi.id), '已删除个人面经')}
-            title="删除面经（保留关联题库卡片）"
-          >
-            <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
-          </DQIconButton>
-        </div>
-
-        <div className="flex items-center gap-1">
-          <DQIconButton
-            active={focusDetail}
-            onClick={() => setFocusDetail(!focusDetail)}
-            title={focusDetail ? '退出专注' : '全宽阅读'}
-          >
-            {focusDetail ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-          </DQIconButton>
-          {!focusDetail && (
-            <DQIconButton onClick={onCollapse} title="折叠详情栏">
-              <CollapseIcon className="size-3" />
-            </DQIconButton>
-          )}
-        </div>
-      </div>
-
       {/* Scrollable Body */}
       <div key={pi.id} className="min-h-0 flex-1 overflow-y-auto p-6">
         <div className="mx-auto max-w-[820px] space-y-5">
-          <div className="space-y-2">
-            <h1 className="text-[20px] font-semibold text-dq-ink">{personalInterviewTitle(pi)}</h1>
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <h1 className="text-[20px] font-semibold text-dq-ink">{personalInterviewTitle(pi)}</h1>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <DQIconButton
+                  active={focusDetail}
+                  onClick={() => setFocusDetail(!focusDetail)}
+                  title={focusDetail ? '退出专注' : '全宽阅读'}
+                >
+                  {focusDetail ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                </DQIconButton>
+                {!focusDetail && (
+                  <DQIconButton onClick={onCollapse} title="折叠详情栏">
+                    <CollapseIcon className="size-3" />
+                  </DQIconButton>
+                )}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setHeaderMenuOpen((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-[7px] border border-dq-line bg-dq-surface px-2.5 py-1 text-[12px] font-medium text-dq-ink hover:bg-dq-hover cursor-pointer"
+                    title="更多操作：整场背诵库、标记项目与关联、编辑复盘、删除"
+                  >
+                    <MoreHorizontal className="h-3.5 w-3.5" />
+                    <span>操作</span>
+                  </button>
+                  {headerMenuOpen && (
+                    <>
+                      <div className="fixed inset-0 z-30" onClick={() => setHeaderMenuOpen(false)} />
+                      <div className="absolute right-0 top-full z-40 mt-1 w-48 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] shadow-xl">
+                        {nonAlgoIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHeaderMenuOpen(false)
+                              void run(
+                                () => libraryApi.toggleMemorization(nonAlgoIds, !allBatchMemo),
+                                allBatchMemo ? '已移出本场背诵题目' : '已整场加入背诵库',
+                              )
+                            }}
+                            className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-dq-ink hover:bg-dq-hover cursor-pointer"
+                          >
+                            <Bookmark className={`h-3.5 w-3.5 text-dq-secondary ${allBatchMemo ? 'fill-current' : ''}`} />
+                            <span>{allBatchMemo ? '整场移出背诵库' : '整场加入背诵库'}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHeaderMenuOpen(false)
+                            if (editingItems) {
+                              setEditingItems(false)
+                              setDraftItems([])
+                            } else {
+                              setDraftItems((pi.items ?? []).map((it) => ({ ...it })))
+                              setEditingItems(true)
+                            }
+                          }}
+                          className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-dq-ink hover:bg-dq-hover cursor-pointer"
+                        >
+                          <Tag className="h-3.5 w-3.5 text-dq-secondary" />
+                          <span>{editingItems ? '退出标记项目与关联' : '标记项目与关联'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHeaderMenuOpen(false)
+                            if (!editing) {
+                              setJdId(linkedJD?.id ?? '')
+                              setPreviousInterviewId(linkedPrev?.id ?? '')
+                            }
+                            setEditing((v) => !v)
+                          }}
+                          className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-dq-ink hover:bg-dq-hover cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5 text-dq-secondary" />
+                          <span>{editing ? '取消编辑场次' : '编辑场次与复盘'}</span>
+                        </button>
+                        {series.length <= 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHeaderMenuOpen(false)
+                              setModal({ kind: 'newPersonalInterview', previousInterviewId: pi.id })
+                            }}
+                            className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-dq-ink hover:bg-dq-hover cursor-pointer"
+                          >
+                            <Plus className="h-3.5 w-3.5 text-dq-secondary" />
+                            <span>续录下一轮</span>
+                          </button>
+                        )}
+                        <div className="my-1 h-px bg-dq-line" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHeaderMenuOpen(false)
+                            const delId = pi.id
+                            closeTab(`personalInterview:${delId}`)
+                            void run(() => libraryApi.deletePersonalInterview(delId), '已删除个人面经')
+                          }}
+                          className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-dq-danger hover:bg-dq-hover cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>删除本场个人面经</span>
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
             <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
               {pi.company && <span className="rounded-full bg-dq-canvas px-2.5 py-0.5 text-dq-secondary">{pi.company}</span>}
               {pi.role && <span className="rounded-full bg-dq-canvas px-2.5 py-0.5 text-dq-secondary">{pi.role}</span>}
@@ -518,7 +586,7 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
                       <button
                         type="button"
                         onClick={() => {
-                          if (!active) setSelectedPersonalInterviewId(node.id)
+                          if (!active) openTab({ kind: 'personalInterview', id: node.id }, { newTab: true })
                         }}
                         title={
                           personalInterviewDate(node)
@@ -609,8 +677,8 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
               </div>
             </div>
           ) : pi.notes?.trim() ? (
-            <div className="rounded-[10px] border border-dq-accent/20 bg-[color-mix(in_srgb,var(--dq-soft)_65%,transparent)] p-3.5 space-y-1">
-              <div className="text-[11.5px] font-semibold text-dq-accent">整体复盘笔记</div>
+            <div className="rounded-[10px] border border-dq-line bg-dq-surface/65 p-3.5 space-y-1">
+              <div className="text-[11.5px] font-semibold text-dq-secondary">整体复盘笔记</div>
               <p className="text-[13px] leading-relaxed text-dq-ink whitespace-pre-wrap">{pi.notes}</p>
             </div>
           ) : null}
@@ -635,41 +703,29 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
           {/* Numbered Questions Review */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-[14px] font-semibold text-dq-ink">本场题目复盘</h2>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {editingItems ? (
-                  <>
-                    <DQButton
-                      disabled={rematching}
-                      icon={<RefreshCw className="h-3.5 w-3.5" />}
-                      onClick={() => void handleRematch()}
-                    >
-                      按已标项目重新匹配
-                    </DQButton>
-                    <DQButton
-                      onClick={() => {
-                        setEditingItems(false)
-                        setDraftItems([])
-                      }}
-                    >
-                      取消
-                    </DQButton>
-                    <DQButton prominent onClick={() => void saveItems(draftItems, 'confirmed')}>
-                      保存标记与关联
-                    </DQButton>
-                  </>
-                ) : (
+              <h2 className="text-[13.5px] font-semibold text-dq-secondary">本场题目（{activeItems.length}）</h2>
+              {editingItems && (
+                <div className="flex flex-wrap items-center gap-1.5">
                   <DQButton
-                    icon={<Tag className="h-3.5 w-3.5" />}
+                    disabled={rematching}
+                    icon={<RefreshCw className="h-3.5 w-3.5" />}
+                    onClick={() => void handleRematch()}
+                  >
+                    按已标项目重新匹配
+                  </DQButton>
+                  <DQButton
                     onClick={() => {
-                      setDraftItems((pi.items ?? []).map((it) => ({ ...it })))
-                      setEditingItems(true)
+                      setEditingItems(false)
+                      setDraftItems([])
                     }}
                   >
-                    标记项目与关联
+                    取消
                   </DQButton>
-                )}
-              </div>
+                  <DQButton prominent onClick={() => void saveItems(draftItems, 'confirmed')}>
+                    保存标记与关联
+                  </DQButton>
+                </div>
+              )}
             </div>
             {activeItems.length === 0 ? (
               <p className="text-[12.5px] text-dq-secondary">本场暂无题目记录。</p>
@@ -689,12 +745,14 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
                         </div>
                       </div>
                       <div className="relative shrink-0">
-                        <DQIconButton
-                          title="更多操作"
+                        <button
+                          type="button"
+                          title="本题操作"
                           onClick={() => setOpenMenuIdx((cur) => (cur === idx ? null : idx))}
+                          className="inline-flex h-[24px] w-[28px] items-center justify-center rounded-[6px] border border-dq-line bg-dq-canvas text-dq-ink hover:bg-dq-hover cursor-pointer"
                         >
                           <MoreHorizontal className="h-3.5 w-3.5" />
-                        </DQIconButton>
+                        </button>
                         {openMenuIdx === idx && (
                           <>
                             <div
@@ -722,6 +780,40 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
                               >
                                 <Pencil className="h-3 w-3 text-dq-secondary" />
                                 <span>{editingNoteIdx === idx ? '收起编辑' : item.note?.trim() ? '编辑回答' : '写回答'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={generatingNoteAI || !item.raw_question.trim()}
+                                onClick={() => {
+                                  setOpenMenuIdx(null)
+                                  setEditingNoteIdx(idx)
+                                  const existing = item.note ?? ''
+                                  setNoteDraft(existing)
+                                  setGeneratingNoteAI(true)
+                                  setNoteNotice(null)
+                                  setNoteErr(null)
+                                  void libraryApi
+                                    .generatePersonalAnswer({
+                                      rawQuestion: item.raw_question,
+                                      existingDraft: existing,
+                                      company: pi.company,
+                                      role: pi.role,
+                                      round: pi.round,
+                                      projectIds: item.project_ids,
+                                      experienceIds: item.experience_ids,
+                                      linkedQuestionIds: personalItemLinkedIds(item),
+                                    })
+                                    .then((res) => {
+                                      setNoteDraft(res.answer)
+                                      setNoteNotice('已结合问题、涉及项目与相关八股生成口述初稿，可修改后保存。')
+                                    })
+                                    .catch((e: Error) => setNoteErr(e.message || 'AI 生成失败'))
+                                    .finally(() => setGeneratingNoteAI(false))
+                                }}
+                                className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-dq-ink hover:bg-dq-hover cursor-pointer disabled:opacity-50"
+                              >
+                                <Sparkles className="h-3 w-3 text-dq-secondary" />
+                                <span>AI 帮写口述回答</span>
                               </button>
                               <button
                                 type="button"
@@ -874,7 +966,7 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
                     )}
 
                     {editingNoteIdx === idx ? (
-                      <div className="space-y-2 rounded-[9px] border border-dq-accent/35 bg-dq-canvas p-3">
+                      <div className="space-y-2 rounded-[9px] border border-dq-line bg-dq-canvas p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[12px] font-medium text-dq-secondary">
                             个人回答 / 复盘笔记
@@ -896,16 +988,17 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
                                   round: pi.round,
                                   projectIds: item.project_ids,
                                   experienceIds: item.experience_ids,
+                                  linkedQuestionIds: personalItemLinkedIds(item),
                                 })
                                 .then((res) => {
                                   setNoteDraft(res.answer)
-                                  setNoteNotice('已结合你的简历与项目背景生成初稿，可修改后保存。')
+                                  setNoteNotice('已结合问题、涉及项目与相关八股生成口述初稿，可修改后保存。')
                                 })
                                 .catch((e: Error) => setNoteErr(e.message || 'AI 生成失败'))
                                 .finally(() => setGeneratingNoteAI(false))
                             }}
                           >
-                            {generatingNoteAI ? '正在生成…' : 'AI 帮写参考回答'}
+                            {generatingNoteAI ? '正在生成…' : 'AI 帮写口述回答'}
                           </DQButton>
                         </div>
                         {noteNotice && <div className="text-[11.5px] text-dq-accent">{noteNotice}</div>}
@@ -995,94 +1088,117 @@ export function PersonalInterviewDetailColumn({ onCollapse }: { onCollapse: () =
                       </div>
                     ) : (
                       item.note?.trim() && (
-                        <div className="space-y-1.5 rounded-[9px] border border-dq-accent/25 bg-[color-mix(in_srgb,var(--dq-soft)_50%,transparent)] p-3">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setCollapsedItems((c) => ({ ...c, [`note:${idx}`]: !c[`note:${idx}`] }))
-                            }
-                            className="flex items-center gap-1 text-[12px] font-medium text-dq-accent hover:opacity-80 cursor-pointer"
-                          >
-                            {collapsedItems[`note:${idx}`] ? (
-                              <ChevronRight className="h-3.5 w-3.5" />
-                            ) : (
-                              <ChevronDown className="h-3.5 w-3.5" />
-                            )}
-                            <span>{collapsedItems[`note:${idx}`] ? '展开个人回答 / 复盘笔记' : '收起个人回答 / 复盘笔记'}</span>
-                          </button>
-                          {!collapsedItems[`note:${idx}`] && (
-                            <MarkdownRenderer markdown={item.note} compact />
-                          )}
+                        <div className="border-t border-dq-line/70 pt-3">
+                          <MarkdownRenderer markdown={item.note} />
                         </div>
                       )
                     )}
 
-                    {linkedQs.map((q) => {
-                      const cKey = `${idx}:${q.id}`
-                      const collapsed = Boolean(collapsedItems[cKey])
-                      const inMemo = memoSet.has(q.id)
-                      return (
-                        <div
-                          key={q.id}
-                          className="space-y-2 rounded-[8px] border border-dq-line bg-dq-canvas/75 p-3"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="min-w-0 text-[12px]">
-                              <span className="font-mono font-medium text-dq-accent">{questionDisplayID(q)}</span>{' '}
-                              <span className="text-dq-secondary">
-                                · {q.section} · {q.topic || '未分类'}
-                              </span>
-                              <div className="font-medium text-dq-ink">{q.title}</div>
-                            </div>
-                            <div className="flex items-center gap-1">
-                              {q.section !== '算法' && (
-                                <DQIconButton
-                                  active={inMemo}
-                                  onClick={() => void run(() => libraryApi.toggleMemorization([q.id], !inMemo))}
-                                >
-                                  <Bookmark className={`h-3 w-3 ${inMemo ? 'fill-current' : ''}`} />
-                                  <span>{inMemo ? '已背诵' : '背诵'}</span>
-                                </DQIconButton>
-                              )}
-                              <DQIconButton
-                                onClick={() => {
-                                  setScope({ kind: 'all' })
-                                  openTab({ kind: 'question', id: q.id }, { newTab: true })
-                                }}
+                    {linkedQs.length > 0 && (
+                      <div className="space-y-2 border-t border-dq-line/55 pt-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-medium text-dq-secondary">关联题库</span>
+                          {linkedQs.map((q) => {
+                            const cKey = `${idx}:${q.id}`
+                            const expanded = Boolean(expandedLinked[cKey])
+                            const did = questionDisplayID(q)
+                            const shortTitle = q.title.length > 20 ? q.title.slice(0, 20) + '…' : q.title
+                            return (
+                              <span
+                                key={q.id}
+                                className="inline-flex items-center rounded-full border border-dq-accent/25 bg-dq-soft/75 text-[11.5px]"
                               >
-                                <ExternalLink className="h-3 w-3" />
-                                <span>定位题库</span>
-                              </DQIconButton>
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => setCollapsedItems((m) => ({ ...m, [cKey]: !m[cKey] }))}
-                            className="inline-flex items-center gap-1 text-[11.5px] font-medium text-dq-accent cursor-pointer"
-                          >
-                            {collapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                            <span>{collapsed ? '展开参考答案' : '收起参考答案'}</span>
-                          </button>
-                          {!collapsed &&
-                            (q.section === '算法' ? (
-                              <AlgorithmNotesSection question={q} readOnly />
-                            ) : (
-                              <div className="space-y-3">
-                                {q.answer && <MarkdownRenderer markdown={q.answer} compact />}
-                                {questionFollowups(q).map((f, fi) => (
-                                  <div key={fi} className="rounded-[8px] bg-dq-surface p-2.5 text-[12.5px]">
-                                    <div className="font-semibold text-dq-accent">
-                                      追问 {fi + 1} · {f.q}
-                                    </div>
-                                    {f.a && <p className="mt-1 text-dq-ink whitespace-pre-wrap">{f.a}</p>}
-                                  </div>
-                                ))}
-                              </div>
-                            ))}
+                                <button
+                                  type="button"
+                                  title={`${did} · ${q.section} · ${q.topic}\n${q.title}`}
+                                  onClick={() => openTab({ kind: 'question', id: q.id }, { newTab: true })}
+                                  className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-0.5 hover:text-dq-accent cursor-pointer"
+                                >
+                                  <span className="font-mono text-[11px] font-semibold text-dq-accent">{did}</span>
+                                  <span className="font-medium text-dq-ink/90">{shortTitle}</span>
+                                  <ExternalLink className="h-2.5 w-2.5 text-dq-accent/80" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title={expanded ? '收起就地预览' : '就地展开标准答案'}
+                                  onClick={() => setExpandedLinked((m) => ({ ...m, [cKey]: !m[cKey] }))}
+                                  className="border-l border-dq-accent/20 px-1.5 py-0.5 text-dq-secondary hover:text-dq-accent cursor-pointer"
+                                >
+                                  {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                                </button>
+                              </span>
+                            )
+                          })}
                         </div>
-                      )
-                    })}
+
+                        {linkedQs
+                          .filter((q) => Boolean(expandedLinked[`${idx}:${q.id}`]))
+                          .map((q) => {
+                            const cKey = `${idx}:${q.id}`
+                            const inMemo = memoSet.has(q.id)
+                            return (
+                              <div
+                                key={q.id}
+                                className="space-y-2 rounded-[8px] border border-dq-line bg-dq-canvas/85 p-3"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                                  <div className="min-w-0">
+                                    <span className="font-mono font-semibold text-dq-accent">{questionDisplayID(q)}</span>{' '}
+                                    <span className="text-dq-secondary">· {q.section} · {q.topic || '未分类'}</span>
+                                    <span className="ml-1.5 font-medium text-dq-ink">{q.title}</span>
+                                  </div>
+                                  <div className="flex items-center gap-1">
+                                    {q.section !== '算法' && (
+                                      <DQIconButton
+                                        active={inMemo}
+                                        onClick={() => void run(() => libraryApi.toggleMemorization([q.id], !inMemo))}
+                                      >
+                                        <Bookmark className={`h-3 w-3 ${inMemo ? 'fill-current' : ''}`} />
+                                        <span>{inMemo ? '已背诵' : '背诵'}</span>
+                                      </DQIconButton>
+                                    )}
+                                    <DQIconButton onClick={() => setExpandedLinked((m) => ({ ...m, [cKey]: false }))}>
+                                      <span>收起</span>
+                                    </DQIconButton>
+                                  </div>
+                                </div>
+                                {q.section === '算法' ? (
+                                  <AlgorithmNotesSection question={q} readOnly />
+                                ) : (
+                                  <div className="space-y-3">
+                                    {q.answer && <MarkdownRenderer markdown={q.answer} compact />}
+                                    {questionFollowups(q).map((f, fi) => {
+                                      const freqLabel = followupFrequencyLabel(f)
+                                      const isPersonal = followupPersonalSeenCount(f) > 0
+                                      return (
+                                        <div key={fi} className="rounded-[8px] bg-dq-surface p-2.5 text-[12.5px]">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <div className="font-semibold text-dq-secondary">
+                                              追问 {fi + 1} · {f.q}
+                                            </div>
+                                            {freqLabel && (
+                                              <span
+                                                className={
+                                                  isPersonal
+                                                    ? 'dq-tabular rounded-full bg-dq-soft px-2 py-[1px] text-[10.5px] font-semibold text-dq-accent'
+                                                    : 'dq-tabular rounded-full bg-dq-canvas px-2 py-[1px] text-[10.5px] font-medium text-dq-secondary'
+                                                }
+                                              >
+                                                {freqLabel}
+                                              </span>
+                                            )}
+                                          </div>
+                                          {f.a && <p className="mt-1 text-dq-ink whitespace-pre-wrap">{f.a}</p>}
+                                        </div>
+                                      )
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            )
+                          })}
+                      </div>
+                    )}
                   </DQCard>
                 )
               })

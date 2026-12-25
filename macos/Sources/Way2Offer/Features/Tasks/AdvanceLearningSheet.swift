@@ -20,7 +20,13 @@ struct AdvanceLearningSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            FormHeading(title: store.text("延顺到明天", "Advance to tomorrow"))
+            HStack(alignment: .center, spacing: 10) {
+                FormHeading(title: store.text("延顺到明天", "Advance to tomorrow"))
+                Spacer()
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(DQIconButtonStyle())
+                    .accessibilityLabel(store.text("关闭", "Close"))
+            }
             Text((currentTask ?? task).title).font(.system(size: 14, weight: .medium)).lineLimit(2)
             HStack {
                 Text(store.text("可延顺 \(available) \(unit)", "Available: \(available) \(unit)"))

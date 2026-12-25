@@ -14,7 +14,13 @@ struct GoalPhasesSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            FormHeading(title: store.text("目标状态管理", "Goal phases"))
+            HStack(alignment: .center, spacing: 10) {
+                FormHeading(title: store.text("目标状态管理", "Goal phases"))
+                Spacer()
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(DQIconButtonStyle())
+                    .accessibilityLabel(store.text("关闭", "Close"))
+            }
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {

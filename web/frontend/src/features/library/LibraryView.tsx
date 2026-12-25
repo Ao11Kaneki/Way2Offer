@@ -133,6 +133,14 @@ export function LibraryView() {
     () => new Map((snapshot?.experienceDocs ?? []).map((d) => [d.id, d])),
     [snapshot?.experienceDocs],
   )
+  const personalInterviewsById = useMemo(
+    () => new Map((snapshot?.bank.personal_interviews ?? []).map((p) => [p.id, p])),
+    [snapshot?.bank.personal_interviews],
+  )
+  const resumesById = useMemo(
+    () => new Map((snapshot?.resumes ?? []).map((r) => [r.id, r])),
+    [snapshot?.resumes],
+  )
 
   if (!snapshot) {
     return (
@@ -167,67 +175,76 @@ export function LibraryView() {
       />
     )
 
-  const rightPane =
-    scope.kind === 'resumes' ? (
-      <ResumeDetailColumn onCollapse={() => setRightCollapsed(true)} />
-    ) : scope.kind === 'personalInterviews' ? (
-      <PersonalInterviewDetailColumn onCollapse={() => setRightCollapsed(true)} />
-    ) : (
-      <div className="flex h-full flex-col bg-dq-canvas">
-        <DetailTabBar
-          tabs={tabs}
-          activeTabKey={activeTabKey}
-          questionsById={questionsById}
-          projectDocsById={projectDocsById}
-          experienceDocsById={experienceDocsById}
-          onSelect={selectTab}
-          onClose={closeTab}
-          onCloseOthers={closeOtherTabs}
-          onCloseRight={closeRightTabs}
-          onCloseAll={closeAllTabs}
-          onMove={moveTab}
-        />
-        <div className="min-h-0 flex-1 overflow-hidden">
-          {activeTab?.kind === 'projectDoc' ? (
-            <PanoramicDocPane
-              key={`project-${activeTab.id}`}
-              kind="project"
-              docId={activeTab.id}
-              onCollapse={() => setRightCollapsed(true)}
-            />
-          ) : activeTab?.kind === 'experienceDoc' ? (
-            <PanoramicDocPane
-              key={`experience-${activeTab.id}`}
-              kind="experience"
-              docId={activeTab.id}
-              onCollapse={() => setRightCollapsed(true)}
-            />
-          ) : activeQuestion ? (
-            <QuestionDetailPane
-              key={activeQuestion.id}
-              question={activeQuestion}
-              position={activeQuestionPos}
-              companySources={
-                scope.kind === 'company' && scopedData.companyResult
-                  ? (() => {
-                      const m = scopedData.companyResult.matches.find((x) => x.question.id === activeQuestion.id)
-                      return m
-                        ? { name: scopedData.companyResult.resolution.displayName, sources: m.matchedSources }
-                        : null
-                    })()
-                  : null
-              }
-              onCollapse={() => setRightCollapsed(true)}
-            />
-          ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-2 text-[13px] text-dq-secondary">
-              <BookText className="h-8 w-8" />
-              <span className="text-[16px] font-semibold text-dq-ink">选择一道题或文档</span>
-            </div>
-          )}
-        </div>
+  const rightPane = (
+    <div className="flex h-full flex-col bg-dq-canvas">
+      <DetailTabBar
+        tabs={tabs}
+        activeTabKey={activeTabKey}
+        questionsById={questionsById}
+        projectDocsById={projectDocsById}
+        experienceDocsById={experienceDocsById}
+        personalInterviewsById={personalInterviewsById}
+        resumesById={resumesById}
+        onSelect={selectTab}
+        onClose={closeTab}
+        onCloseOthers={closeOtherTabs}
+        onCloseRight={closeRightTabs}
+        onCloseAll={closeAllTabs}
+        onMove={moveTab}
+      />
+      <div className="min-h-0 flex-1 overflow-hidden">
+        {activeTab?.kind === 'projectDoc' ? (
+          <PanoramicDocPane
+            key={`project-${activeTab.id}`}
+            kind="project"
+            docId={activeTab.id}
+            onCollapse={() => setRightCollapsed(true)}
+          />
+        ) : activeTab?.kind === 'experienceDoc' ? (
+          <PanoramicDocPane
+            key={`experience-${activeTab.id}`}
+            kind="experience"
+            docId={activeTab.id}
+            onCollapse={() => setRightCollapsed(true)}
+          />
+        ) : activeTab?.kind === 'personalInterview' ? (
+          <PersonalInterviewDetailColumn
+            key={`pi-${activeTab.id}`}
+            interviewId={activeTab.id}
+            onCollapse={() => setRightCollapsed(true)}
+          />
+        ) : activeTab?.kind === 'resume' ? (
+          <ResumeDetailColumn
+            key={`resume-${activeTab.id}`}
+            resumeId={activeTab.id}
+            onCollapse={() => setRightCollapsed(true)}
+          />
+        ) : activeQuestion ? (
+          <QuestionDetailPane
+            key={activeQuestion.id}
+            question={activeQuestion}
+            position={activeQuestionPos}
+            companySources={
+              scope.kind === 'company' && scopedData.companyResult
+                ? (() => {
+                    const m = scopedData.companyResult.matches.find((x) => x.question.id === activeQuestion.id)
+                    return m
+                      ? { name: scopedData.companyResult.resolution.displayName, sources: m.matchedSources }
+                      : null
+                  })()
+                : null
+            }
+            onCollapse={() => setRightCollapsed(true)}
+          />
+        ) : (
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-[13px] text-dq-secondary">
+            <BookText className="h-8 w-8" />
+            <span className="text-[16px] font-semibold text-dq-ink">选择一道题、文档、个人面经或简历</span>
+          </div>
+        )}
       </div>
-    )
+    </div>
+  )
 
   const middleTitle =
     scope.kind === 'resumes' ? '简历' : scope.kind === 'personalInterviews' ? '面经' : '列表'

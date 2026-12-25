@@ -9,7 +9,13 @@ struct StopLearningSheet: View {
     var body: some View {
         ScrollView {
         VStack(alignment: .leading, spacing: 16) {
-            FormHeading(title: store.text("结束重复待办", "Stop recurring task"))
+            HStack(alignment: .center, spacing: 10) {
+                FormHeading(title: store.text("结束重复待办", "Stop recurring task"))
+                Spacer()
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(DQIconButtonStyle())
+                    .accessibilityLabel(store.text("关闭", "Close"))
+            }
             Text(task.title).font(.system(size: 14, weight: .medium)).lineLimit(2)
             ChoiceButton(title: store.text("已学完", "Finished learning"), icon: "checkmark.seal",
                          selected: selection == .finished) { selection = .finished }

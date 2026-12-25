@@ -17,6 +17,16 @@ struct InterviewQuestionDraft {
         var id = UUID()
         var question: String = ""
         var answer: String = ""
+        var seenIn: [String] = []
+        var personalSeenIn: [String] = []
+        var seen: Int { Set(seenIn).count }
+        var personalSeen: Int { Set(personalSeenIn).count }
+        var frequencyLabel: String {
+            InterviewFollowup(question: question, answer: answer, seenIn: seenIn, personalSeenIn: personalSeenIn).frequencyLabel
+        }
+        func rawValue(trimmedQuestion: String, trimmedAnswer: String) -> InterviewValue {
+            InterviewFollowup(question: trimmedQuestion, answer: trimmedAnswer, seenIn: seenIn, personalSeenIn: personalSeenIn).rawValue
+        }
     }
     var followups: [FollowupDraft]
     var answerStatus: String = ""
@@ -44,7 +54,7 @@ struct InterviewQuestionDraft {
         algorithmSet = q.algorithmSet
         answer = q.raw.text("answer"); summary = q.memorizationAnswer
         points = q.points.joined(separator: "\n"); boundaries = q.boundaries.joined(separator: "\n"); aliases = q.raw.strings("aliases").joined(separator: "\n")
-        var loaded = q.followups.map { FollowupDraft(question: $0.question, answer: $0.answer) }
+        var loaded = q.rawFollowups.map { FollowupDraft(question: $0.question, answer: $0.answer, seenIn: $0.seenIn, personalSeenIn: $0.personalSeenIn) }
         if q.isScopedEntity {
             while loaded.count < 2 { loaded.append(FollowupDraft()) }
         }
@@ -108,19 +118,22 @@ struct InterviewQuestionDraft {
         if section == "实习/正职" {
             raw["experience_id"] = .string(experience)
         }
+        if !summary.importTrimmed.isEmpty {
+            raw["memorization_answer"] = .string(summary.importTrimmed)
+        }
         let isScoped = section == "项目" || section == "实习/正职"
-        let trimmedFollowups = followups.map { ($0.question.importTrimmed, $0.answer.importTrimmed) }
-        let nonEmptyFollowups = trimmedFollowups.filter { !$0.0.isEmpty || !$0.1.isEmpty }
-        if nonEmptyFollowups.contains(where: { $0.0.isEmpty || $0.1.isEmpty }) {
+        let trimmedFollowups = followups.map { ($0, $0.question.importTrimmed, $0.answer.importTrimmed) }
+        let nonEmptyFollowups = trimmedFollowups.filter { !$0.1.isEmpty || !$0.2.isEmpty }
+        if nonEmptyFollowups.contains(where: { $0.1.isEmpty || $0.2.isEmpty }) {
             throw InterviewError.message("每条追问的问题与回答都需要填写完整。")
         }
         if isScoped {
             guard nonEmptyFollowups.count >= 2 else {
                 throw InterviewError.message("\(section)题需要至少两条完整的追问与回答（可点 AI 自动生成）。")
             }
-            raw["followups"] = .array(nonEmptyFollowups.map { .object(["q": .string($0.0), "a": .string($0.1)]) })
+            raw["followups"] = .array(nonEmptyFollowups.map { $0.0.rawValue(trimmedQuestion: $0.1, trimmedAnswer: $0.2) })
         } else if !nonEmptyFollowups.isEmpty {
-            raw["followups"] = .array(nonEmptyFollowups.map { .object(["q": .string($0.0), "a": .string($0.1)]) })
+            raw["followups"] = .array(nonEmptyFollowups.map { $0.0.rawValue(trimmedQuestion: $0.1, trimmedAnswer: $0.2) })
         }
         return raw
     }
@@ -157,16 +170,16 @@ struct InterviewQuestionDraft {
         if contentChanged || q.isAlgorithm {
             guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw InterviewError.message("修改内容时，答案不能为空。") }
         }
-        let originalPairs = q.followups.map { ($0.question, $0.answer) }
-        let currentPairs = followups.map { ($0.question.importTrimmed, $0.answer.importTrimmed) }
-        let nonEmptyPairs = currentPairs.filter { !$0.0.isEmpty || !$0.1.isEmpty }
-        let followupsChanged = originalPairs.count != nonEmptyPairs.count || zip(originalPairs, nonEmptyPairs).contains { $0.0 != $1.0 || $0.1 != $1.1 }
+        let originalPairs = q.rawFollowups.map { ($0.question, $0.answer) }
+        let currentItems = followups.map { ($0, $0.question.importTrimmed, $0.answer.importTrimmed) }
+        let nonEmptyItems = currentItems.filter { !$0.1.isEmpty || !$0.2.isEmpty }
+        let followupsChanged = originalPairs.count != nonEmptyItems.count || zip(originalPairs, nonEmptyItems).contains { $0.0 != $1.1 || $0.1 != $1.2 }
         let isScoped = section == "项目" || section == "实习/正职"
-        if nonEmptyPairs.contains(where: { $0.0.isEmpty || $0.1.isEmpty }) {
+        if nonEmptyItems.contains(where: { $0.1.isEmpty || $0.2.isEmpty }) {
             throw InterviewError.message("每条追问的问题与回答都需要填写完整。")
         }
         if isScoped, contentChanged || followupsChanged || !q.isScopedEntity {
-            guard nonEmptyPairs.count >= 2 else {
+            guard nonEmptyItems.count >= 2 else {
                 throw InterviewError.message("\(section)题需要至少两条完整的问题与回答。")
             }
         }
@@ -177,7 +190,13 @@ struct InterviewQuestionDraft {
         }
         if title != q.title { raw["title"] = .string(title) }
         if answer != q.raw.text("answer") { raw["answer"] = .string(answer) }
-        if summary != q.memorizationAnswer { raw["memorization_answer"] = .string(summary) }
+        if summary.importTrimmed != q.memorizationAnswer {
+            if summary.importTrimmed.isEmpty {
+                raw.removeValue(forKey: "memorization_answer")
+            } else {
+                raw["memorization_answer"] = .string(summary.importTrimmed)
+            }
+        }
         if lines(points) != q.points { raw["key_points"] = .strings(lines(points)) }
         if lines(boundaries) != q.boundaries { raw["boundaries"] = .strings(lines(boundaries)) }
         if lines(aliases) != q.raw.strings("aliases") { var seen = Set<String>(); raw["aliases"] = .strings(lines(aliases).filter { seen.insert($0).inserted }) }
@@ -191,7 +210,7 @@ struct InterviewQuestionDraft {
             }
         }
         if followupsChanged || (isScoped && !q.isScopedEntity) {
-            raw["followups"] = .array(nonEmptyPairs.map { .object(["q": .string($0.0), "a": .string($0.1)]) })
+            raw["followups"] = .array(nonEmptyItems.map { $0.0.rawValue(trimmedQuestion: $0.1, trimmedAnswer: $0.2) })
         }
         return raw
     }
@@ -433,9 +452,10 @@ struct InterviewQuestionEditor: View {
                         field("题单") { TextField("例如：LeetCode Hot 100", text: $draft.algorithmSet) }
                     } else { field("主题") { TextField("核心考点或项目章节", text: $draft.topic) } }
                     if draft.section != "算法" {
+                        textArea("口述速答（可选，约 1 分钟面试口语版）", text: $draft.summary, height: 95)
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 8) {
-                                Text("答案").font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.secondary)
+                                Text("详细解析").font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.secondary)
                                 Spacer()
                                 Button {
                                     pickingImage = true
@@ -517,10 +537,9 @@ struct InterviewQuestionEditor: View {
                                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line))
                             }
                         }
-                        if let question, question.hasLegacySections || !question.points.isEmpty {
+                        if let question, question.hasLegacyBoundaries || !question.points.isEmpty {
                             DisclosureGroup("旧版字段") {
                                 VStack(alignment: .leading, spacing: 12) {
-                                    textArea("总结 · 背诵版", text: $draft.summary, height: 90, supportsImages: true)
                                     textArea("关键要点", text: $draft.points, height: 70)
                                     textArea("边界", text: $draft.boundaries, height: 70)
                                 }.padding(.top, 8)
@@ -564,6 +583,13 @@ struct InterviewQuestionEditor: View {
                                                 .help("拖动标题栏调整追问顺序")
                                         }
                                         Text("追问 \(idx + 1)").font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.secondary)
+                                        if !item.frequencyLabel.isEmpty {
+                                            Text(item.frequencyLabel)
+                                                .font(.system(size: 10.5, weight: item.personalSeen > 0 ? .semibold : .medium))
+                                                .foregroundStyle(item.personalSeen > 0 ? DQStyle.accent : DQStyle.secondary)
+                                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                                .background(item.personalSeen > 0 ? DQStyle.soft : DQStyle.track, in: Capsule())
+                                        }
                                         Spacer()
                                         if !isScoped || draft.followups.count > 2 {
                                             Button("移除") { draft.followups.remove(at: idx) }
@@ -725,6 +751,9 @@ struct InterviewQuestionEditor: View {
                 )
                 await MainActor.run {
                     draft.answer = generated.answer
+                    if let oral = generated.memorizationAnswer?.trimmingCharacters(in: .whitespacesAndNewlines), !oral.isEmpty {
+                        draft.summary = oral
+                    }
                     draft.answerStatus = "AI按内置Skill生成"
                     if draft.aliases.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                        let aliases = generated.aliases, !aliases.isEmpty {

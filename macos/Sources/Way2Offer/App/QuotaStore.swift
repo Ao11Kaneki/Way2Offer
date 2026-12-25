@@ -6,14 +6,19 @@ enum InterviewWidgetAction: String, Equatable, Sendable {
     case free
     case memorize
     case review
+    case applications
 }
 
 struct InterviewWidgetRequest: Identifiable, Equatable, Sendable {
     let id: UUID
     let action: InterviewWidgetAction
-    init(id: UUID = UUID(), action: InterviewWidgetAction) {
+    let sheetID: String?
+    let recordID: String?
+    init(id: UUID = UUID(), action: InterviewWidgetAction, sheetID: String? = nil, recordID: String? = nil) {
         self.id = id
         self.action = action
+        self.sheetID = sheetID
+        self.recordID = recordID
     }
 }
 
@@ -109,10 +114,10 @@ final class QuotaStore: ObservableObject {
     func requestInterviewStartFromWidget() {
         requestInterviewFromWidget(.continueOrBank)
     }
-    func requestInterviewFromWidget(_ action: InterviewWidgetAction) {
-        route = .interview
+    func requestInterviewFromWidget(_ action: InterviewWidgetAction, sheetID: String? = nil, recordID: String? = nil) {
+        route = action == .applications ? .applications : .interview
         sheet = nil
-        interviewWidgetRequest = InterviewWidgetRequest(action: action)
+        interviewWidgetRequest = InterviewWidgetRequest(action: action, sheetID: sheetID, recordID: recordID)
     }
     func consumeInterviewWidgetRequest(_ id: UUID) {
         guard interviewWidgetRequest?.id == id else { return }

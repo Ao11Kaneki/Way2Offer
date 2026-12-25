@@ -10,7 +10,13 @@ struct CategorySheet: View {
     var body: some View {
         ScrollView {
         VStack(alignment: .leading, spacing: 16) {
-            FormHeading(title: categoryID == nil ? store.text("新建集合", "New collection") : store.text("重命名集合", "Rename collection"))
+            HStack(alignment: .center, spacing: 10) {
+                FormHeading(title: categoryID == nil ? store.text("新建集合", "New collection") : store.text("重命名集合", "Rename collection"))
+                Spacer()
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(DQIconButtonStyle())
+                    .accessibilityLabel(store.text("关闭", "Close"))
+            }
             TextField(store.text("集合名称", "Collection name"), text: $name).focused($focused).dqInput()
                 .onChange(of: name) { _, _ in invalid = false }
             if invalid { FieldError(message: store.text("名称为空或已存在。", "The name is empty or already exists.")) }

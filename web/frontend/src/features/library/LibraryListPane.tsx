@@ -1227,7 +1227,7 @@ export function computeScopedQuestions(
     )
     title = '背诵题库'
   } else if (scope.kind === 'company') {
-    companyResult = queryCompanyQuestions(companyQuery, base, bank.personal_interviews ?? [])
+    companyResult = queryCompanyQuestions(companyQuery, bank.questions, bank.personal_interviews ?? [])
     if (companyResult) {
       const buckets = new Map(groups.map((g) => [g.id, [] as BankQuestion[]]))
       for (const m of companyResult.matches) {

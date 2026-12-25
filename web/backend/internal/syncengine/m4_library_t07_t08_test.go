@@ -339,3 +339,39 @@ func TestM4CompanySeenInAndPersonalInterviewsConcurrentMerge(t *testing.T) {
 		}
 	}
 }
+
+func TestM4_FollowupFrequencyConcurrentMerge(t *testing.T) {
+	rem := syncengine.NewMemoryRemote()
+	a := newPeerWithRemote(t, rem, "devA", "zh", testGoal1, 3)
+	b := newPeerWithRemote(t, rem, "devB", "zh", testGoal1, 3)
+
+	baseBank := `{"schema_version":1,"questions":[{"id":"BG-001","section":"八股","topic":"Redis","title":"缓存穿透","seen_in":["2026-03-01 字节一面"],"followups":[{"q":"空值缓存TTL怎么设？","a":"1-5分钟短TTL","seen_in":["2026-03-01 字节一面"]}]}]}`
+	writeLibFile(t, a.eng.LibraryDir(), "data/bank.json", []byte(baseBank))
+	if _, ok, err := a.eng.CommitLibraryScan(false); err != nil || !ok {
+		t.Fatalf("A seed commit failed: %v", err)
+	}
+	syncAll(t, a, b)
+
+	writeLibFile(t, a.eng.LibraryDir(), "data/bank.json", []byte(`{"schema_version":1,"questions":[{"id":"BG-001","section":"八股","topic":"Redis","title":"缓存穿透","seen_in":["2026-03-01 字节一面","2026-04-01 美团一面"],"followups":[{"q":"空值缓存TTL怎么设？","a":"1-5分钟短TTL","seen_in":["2026-03-01 字节一面","2026-04-01 美团一面"]},{"q":"布隆过滤器如何删除？","a":"用布谷鸟或重建","seen_in":["2026-04-01 美团一面"]}]}]}`))
+	writeLibFile(t, b.eng.LibraryDir(), "data/bank.json", []byte(`{"schema_version":1,"questions":[{"id":"BG-001","section":"八股","topic":"Redis","title":"缓存穿透","seen_in":["2026-03-01 字节一面","2026-04-02 个人一面"],"personal_seen_in":["2026-04-02 个人一面"],"followups":[{"q":"空值缓存TTL怎么设？","a":"1-5分钟短TTL","seen_in":["2026-03-01 字节一面","2026-04-02 个人一面"],"personal_seen_in":["2026-04-02 个人一面"]}]}]}`))
+	if _, ok, err := a.eng.CommitLibraryScan(false); err != nil || !ok {
+		t.Fatalf("A update failed: %v", err)
+	}
+	if _, ok, err := b.eng.CommitLibraryScan(false); err != nil || !ok {
+		t.Fatalf("B update failed: %v", err)
+	}
+	syncAll(t, a, b)
+
+	for name, dir := range map[string]string{"A": a.eng.LibraryDir(), "B": b.eng.LibraryDir()} {
+		bank := readBankDoc(t, dir)
+		q := bank["questions"].([]any)[0].(map[string]any)
+		fups := q["followups"].([]any)
+		if len(fups) != 2 {
+			t.Fatalf("peer %s expected 2 followups, got %d: %+v", name, len(fups), fups)
+		}
+		f0 := fups[0].(map[string]any)
+		if len(f0["seen_in"].([]any)) != 3 || len(f0["personal_seen_in"].([]any)) != 1 {
+			t.Fatalf("peer %s followup[0] frequency merge lost sources: %+v", name, f0)
+		}
+	}
+}

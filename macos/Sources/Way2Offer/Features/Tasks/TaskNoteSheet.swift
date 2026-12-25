@@ -13,7 +13,13 @@ struct TaskNoteSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            FormHeading(title: store.text("学习备注", "Learning note"))
+            HStack(alignment: .center, spacing: 10) {
+                FormHeading(title: store.text("学习备注", "Learning note"))
+                Spacer()
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(DQIconButtonStyle())
+                    .accessibilityLabel(store.text("关闭", "Close"))
+            }
             Text(task.title).font(.system(size: 14, weight: .medium)).lineLimit(2)
             Text(day.formatted(.dateTime.year().month().day().locale(store.language.locale)))
                 .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)

@@ -3,6 +3,7 @@ package syncengine
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"way2offer-web/internal/syncproto"
 )
@@ -13,6 +14,8 @@ func tryMergeInterviewField(entityKind, field string, base any, writes, maxW []f
 		(entityKind == "bank_question" && (field == "personal_seen_in" || field == "seen_in")) ||
 		((entityKind == "interview_plan" || entityKind == "interview_memorization") && field == "reviews"):
 		return mergeStringORSet(base, writes, maxW), true, false
+	case entityKind == "bank_question" && field == "followups":
+		return mergeBankFollowups(base, writes, maxW), true, false
 	case entityKind == "interview_memorization" && field == "questions":
 		return mergeQuestionsByID(base, writes, maxW), true, false
 	case entityKind == "interview_session" && field == "status":
@@ -136,6 +139,102 @@ func mergeStringORSet(base any, writes, maxW []fieldWrite) []any {
 	res := make([]any, len(kept))
 	for i, s := range kept {
 		res[i] = s
+	}
+	return res
+}
+
+func followupKey(item any) (string, map[string]any) {
+	switch v := item.(type) {
+	case string:
+		q := strings.TrimSpace(v)
+		if q == "" {
+			return "", nil
+		}
+		return strings.ToLower(q), map[string]any{"q": q, "a": ""}
+	case map[string]any:
+		q := strings.TrimSpace(strVal(v["q"]))
+		if q == "" {
+			return "", nil
+		}
+		cp := make(map[string]any, len(v))
+		for k, val := range v {
+			cp[k] = val
+		}
+		return strings.ToLower(q), cp
+	}
+	return "", nil
+}
+
+func extractFollowupMap(v any) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	arr, ok := v.([]any)
+	if !ok {
+		return out
+	}
+	for _, item := range arr {
+		k, fm := followupKey(item)
+		if k != "" && fm != nil {
+			out[k] = fm
+		}
+	}
+	return out
+}
+
+func extractFollowupSetField(v any, key, field string) any {
+	if fm, ok := extractFollowupMap(v)[key]; ok {
+		return fm[field]
+	}
+	return nil
+}
+
+func mergeBankFollowups(base any, writes, maxW []fieldWrite) []any {
+	if len(maxW) == 0 {
+		return nil
+	}
+	if len(maxW) == 1 {
+		if arr, ok := maxW[0].Value.([]any); ok {
+			return arr
+		}
+		return nil
+	}
+	order := []string{}
+	byKey := map[string]map[string]any{}
+	for _, w := range maxW {
+		arr, ok := w.Value.([]any)
+		if !ok {
+			continue
+		}
+		for _, item := range arr {
+			k, fm := followupKey(item)
+			if k == "" || fm == nil {
+				continue
+			}
+			if _, exists := byKey[k]; !exists {
+				order = append(order, k)
+				byKey[k] = fm
+			}
+		}
+	}
+	res := make([]any, 0, len(order))
+	for _, k := range order {
+		merged := byKey[k]
+		for _, setField := range []string{"seen_in", "personal_seen_in"} {
+			subWrites := make([]fieldWrite, len(writes))
+			for i, w := range writes {
+				subWrites[i] = fieldWrite{opOrigin: w.opOrigin, Value: extractFollowupSetField(w.Value, k, setField)}
+			}
+			subMax := make([]fieldWrite, len(maxW))
+			for i, w := range maxW {
+				subMax[i] = fieldWrite{opOrigin: w.opOrigin, Value: extractFollowupSetField(w.Value, k, setField)}
+			}
+			mergedSet := mergeStringORSet(extractFollowupSetField(base, k, setField), subWrites, subMax)
+			if len(mergedSet) > 0 {
+				merged[setField] = mergedSet
+			} else {
+				delete(merged, setField)
+			}
+		}
+		res = append(res, merged)
 	}
 	return res
 }

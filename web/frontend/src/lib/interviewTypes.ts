@@ -68,13 +68,16 @@ export interface JobBoardField {
   options?: JobBoardOption[]
 }
 
+export type TimelineOutcome = '' | 'pending' | 'pass' | 'fail' | 'declined'
+
 export interface JobApplicationTimelineEntry {
   id: string
   date: string
   label: string
   statusId?: string
-  outcome?: 'pass' | 'fail' | ''
+  outcome?: TimelineOutcome
   note?: string
+  personalInterviewId?: string
 }
 
 export interface JobApplication {
@@ -99,6 +102,25 @@ export interface JobApplication {
 
 export type JobBoardRowDensity = 'compact' | 'normal' | 'tall'
 
+export type JobBoardFilterOp =
+  | 'in'
+  | 'not_in'
+  | 'contains'
+  | 'not_contains'
+  | 'equals'
+  | 'gte'
+  | 'lte'
+  | 'is_empty'
+  | 'is_not_empty'
+
+export interface JobBoardFilter {
+  id: string
+  column: string
+  op: JobBoardFilterOp
+  values?: string[]
+  value?: string
+}
+
 export interface JobBoard {
   schemaVersion: number
   sheets: JobBoardSheet[]
@@ -115,6 +137,7 @@ export interface JobBoard {
   rowDensity?: JobBoardRowDensity
   sortKey?: string
   sortAscending?: boolean
+  filters?: JobBoardFilter[]
   updatedAt?: string
 }
 

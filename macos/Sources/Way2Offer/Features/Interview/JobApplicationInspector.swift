@@ -10,8 +10,8 @@ struct JobApplicationInspector: View {
     let onSaved: (JobApplicationRecord) -> Void
     let onDelete: (JobApplicationRecord) -> Void
     let onClose: () -> Void
-    let startFreeInterview: (String) -> Void
-    let startJDMemorization: (String) -> Void
+    let openJobDescription: (String) -> Void
+    let openPersonalInterview: (String) -> Void
 
     @State private var draftSheetId = ""
     @State private var draftCompany = ""
@@ -31,6 +31,7 @@ struct JobApplicationInspector: View {
     @State private var tlLabel = ""
     @State private var tlStatusID = ""
     @State private var tlOutcome = ""
+    @State private var tlPersonalInterviewID = ""
     @State private var localError: String?
 
     private var visibleCustomFields: [JobBoardField] {
@@ -81,6 +82,7 @@ struct JobApplicationInspector: View {
             tlLabel = ""
             tlStatusID = ""
             tlOutcome = ""
+            tlPersonalInterviewID = ""
         } else {
             let sheet = board.sheet(for: activeSheetID) ?? board.sheets.first
             draftSheetId = sheet?.id ?? ""
@@ -107,13 +109,14 @@ struct JobApplicationInspector: View {
             tlLabel = ""
             tlStatusID = ""
             tlOutcome = ""
+            tlPersonalInterviewID = ""
         }
     }
 }
 
 private extension JobApplicationInspector {
     func viewerBody(_ rec: JobApplicationRecord) -> some View {
-        let statusOpt = board.resolvedDisplayStatusOption(for: rec)
+        let displayStatus = board.resolvedDisplayStatus(for: rec)
         let channelOpt = board.resolveChannelOption(for: rec.channel)
         let sheet = board.sheet(for: board.resolveSheetID(for: rec))
         let customCols = board.visibleCustomFields(for: sheet?.id)
@@ -151,7 +154,9 @@ private extension JobApplicationInspector {
                     VStack(alignment: .leading, spacing: 8) {
                         propRow("进度状态") {
                             FeishuOptionCellButton(
-                                selectedOption: statusOpt, placeholder: "选择进度", options: board.statusOptions,
+                                selectedOption: displayStatus.option,
+                                dotColor: displayStatus.dotPalette?.dot,
+                                placeholder: "选择进度", options: board.statusOptions,
                                 allowClear: false, showStagePickerOnCreate: true,
                                 onSelect: { if let id = $0 { store.updateJobApplicationRecordStatus(id: rec.id, statusID: id) } },
                                 onAddOption: { opt in
@@ -214,7 +219,12 @@ private extension JobApplicationInspector {
                     }
                     .padding(12).dqCard(radius: 10)
 
-                    JobApplicationTimelineCard(store: store, board: board, record: rec)
+                    JobApplicationTimelineCard(
+                        store: store,
+                        board: board,
+                        record: rec,
+                        openPersonalInterview: openPersonalInterview
+                    )
 
                     if let notes = rec.notes, !notes.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
@@ -226,22 +236,9 @@ private extension JobApplicationInspector {
                     }
 
                     if let linked {
-                        VStack(alignment: .leading, spacing: 8) {
-                            FieldLabel(title: "已关联岗位 JD")
-                            Text(linked.displayTitle).font(.system(size: 12.5, weight: .medium))
-                            HStack(spacing: 8) {
-                                Button { startFreeInterview(linked.id) } label: {
-                                    Label("自由 AI 面试", systemImage: "play.fill")
-                                }.buttonStyle(DQButtonStyle(prominent: true))
-                                if linked.hasJDContent {
-                                    Button { startJDMemorization(linked.id) } label: {
-                                        Label("JD 背诵", systemImage: "text.book.closed")
-                                    }.buttonStyle(DQButtonStyle())
-                                }
-                            }
+                        LinkedJDCompactCard(title: linked.displayTitle) {
+                            openJobDescription(linked.id)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12).dqCard(radius: 10)
                     }
                 }
                 .padding(14)
@@ -435,13 +432,14 @@ private extension JobApplicationInspector {
         let pendingLbl = tlLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         if !pendingLbl.isEmpty {
             let sid = tlStatusID.isEmpty ? board.inferStatusID(forLabel: pendingLbl, outcome: nil) : tlStatusID
-            let out: String? = (tlOutcome == "pass" || tlOutcome == "fail") ? tlOutcome : nil
+            let out = JobApplicationTimelineEntry.normalizedOutcome(tlOutcome)
             workingTL.append(JobApplicationTimelineEntry(
                 id: "tl-\(UUID().uuidString.prefix(8).lowercased())",
                 date: JobBoardSchema.normalizeTimelineDate(tlDate),
                 label: pendingLbl,
                 statusId: sid,
-                outcome: out
+                outcome: out,
+                personalInterviewId: tlPersonalInterviewID.isEmpty ? nil : tlPersonalInterviewID
             ))
         }
         let sortedTL = pendingLbl.isEmpty
@@ -486,7 +484,7 @@ private extension JobApplicationInspector {
 
     var draftTimelineEditorSection: some View {
         let selectedOpt = board.statusOptions.first { $0.id == tlStatusID || $0.label == tlLabel }
-        let showOutcome = selectedOpt.map { $0.resolvedStage != .closed && $0.resolvedStage != .planned && $0.resolvedStage != .offer } ?? true
+        let showOutcome = selectedOpt.map { $0.resolvedStage != .closed && $0.resolvedStage != .planned } ?? true
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("进度与时间线").font(.system(size: 11, weight: .medium)).foregroundStyle(DQStyle.secondary)
@@ -498,22 +496,42 @@ private extension JobApplicationInspector {
             if !draftTimeline.isEmpty {
                 VStack(spacing: 4) {
                     ForEach(draftTimeline) { entry in
-                        let pal = board.paletteForTimelineEntry(entry)
+                        let badge = board.resolvedTimelineEntryBadge(entry)
                         let entryStage = board.statusOption(for: entry)?.resolvedStage
-                        let allowOutcome = entryStage != .closed && entryStage != .planned && entryStage != .offer
+                        let allowOutcome = entryStage != .closed && entryStage != .planned
                         HStack(spacing: 6) {
                             Text(JobBoardSchema.shortTimelineDate(entry.date))
                                 .font(.system(size: 11, weight: .semibold)).monospacedDigit()
                                 .foregroundStyle(DQStyle.secondary)
-                            FeishuOptionPill(label: entry.label, palette: pal, showDot: false, compact: true)
                             if allowOutcome {
                                 Button {
                                     cycleDraftTimelineOutcome(entry.id)
                                 } label: {
-                                    TimelineOutcomeChip(outcome: entry.outcome)
+                                    FeishuOptionPill(
+                                        label: badge.label,
+                                        palette: badge.palette,
+                                        dotColor: badge.dotPalette?.dot,
+                                        compact: true
+                                    )
                                 }
                                 .buttonStyle(.plain)
-                                .help("点击切换结果：进行中 / 通过 / 挂")
+                                .help("点击切换结果：进行中 / 待结果 / 通过 / 挂 / 已拒绝")
+                            } else {
+                                FeishuOptionPill(
+                                    label: badge.label,
+                                    palette: badge.palette,
+                                    dotColor: badge.dotPalette?.dot,
+                                    compact: true
+                                )
+                            }
+                            if let pid = entry.personalInterviewId,
+                               let pi = store.personalInterviews.first(where: { $0.id == pid }) {
+                                Text("面经")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(DQStyle.accent)
+                                    .padding(.horizontal, 5.5).padding(.vertical, 2)
+                                    .background(DQStyle.soft, in: Capsule())
+                                    .help("已关联：\(pi.displayTitle)")
                             }
                             Spacer(minLength: 2)
                             Button {
@@ -533,7 +551,7 @@ private extension JobApplicationInspector {
                         Button {
                             tlLabel = opt.label
                             tlStatusID = opt.id
-                            if opt.resolvedStage == .closed || opt.resolvedStage == .planned || opt.resolvedStage == .offer {
+                            if opt.resolvedStage == .closed || opt.resolvedStage == .planned {
                                 tlOutcome = ""
                             }
                         } label: {
@@ -569,6 +587,16 @@ private extension JobApplicationInspector {
                     }
                     .dqInput()
             }
+            if !store.personalInterviews.isEmpty {
+                TimelinePersonalInterviewPickerRow(
+                    selection: $tlPersonalInterviewID,
+                    candidates: sortedPersonalInterviewCandidates(
+                        store.personalInterviews,
+                        company: draftCompany,
+                        jdID: draftJDID
+                    )
+                )
+            }
             HStack(spacing: 6) {
                 if showOutcome {
                     TimelineOutcomePicker(selection: $tlOutcome)
@@ -586,7 +614,7 @@ private extension JobApplicationInspector {
     func appendDraftTimelineEntry() {
         let lbl = tlLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !lbl.isEmpty else { return }
-        let out: String? = (tlOutcome == "pass" || tlOutcome == "fail") ? tlOutcome : nil
+        let out = JobApplicationTimelineEntry.normalizedOutcome(tlOutcome)
         let date = JobBoardSchema.normalizeTimelineDate(tlDate)
         let sid = tlStatusID.isEmpty ? board.inferStatusID(forLabel: lbl, outcome: nil) : tlStatusID
         let entry = JobApplicationTimelineEntry(
@@ -594,36 +622,24 @@ private extension JobApplicationInspector {
             date: date,
             label: lbl,
             statusId: sid,
-            outcome: out
+            outcome: out,
+            personalInterviewId: tlPersonalInterviewID.isEmpty ? nil : tlPersonalInterviewID
         )
         draftTimeline.append(entry)
         draftTimeline = board.autoPassPrecedingTimelineNodes(draftTimeline)
         tlLabel = ""
         tlStatusID = ""
         tlOutcome = ""
+        tlPersonalInterviewID = ""
     }
 
     func cycleDraftTimelineOutcome(_ id: String) {
         guard let idx = draftTimeline.firstIndex(where: { $0.id == id }) else { return }
+        let order = ["", "pending", "pass", "fail", "declined"]
         let cur = draftTimeline[idx].outcome ?? ""
-        let next = cur == "" ? "pass" : (cur == "pass" ? "fail" : "")
+        let nextIdx = ((order.firstIndex(of: cur) ?? 0) + 1) % order.count
+        let next = order[nextIdx]
         draftTimeline[idx].outcome = next.isEmpty ? nil : next
-    }
-}
-
-private struct TimelineOutcomeChip: View {
-    let outcome: String?
-
-    var body: some View {
-        let isPass = outcome == "pass"
-        let isFail = outcome == "fail"
-        let title = isPass ? "通过" : (isFail ? "挂" : "进行中")
-        let pal: JobBoardPalette = isPass ? .green : (isFail ? .red : .gray)
-        Text(title)
-            .font(.system(size: 10.5, weight: .semibold))
-            .foregroundStyle(pal.fg)
-            .padding(.horizontal, 6.5).padding(.vertical, 2.5)
-            .background(pal.bg, in: Capsule())
     }
 }
 
@@ -632,12 +648,14 @@ private struct TimelineOutcomePicker: View {
 
     private let items: [(String, String, JobBoardPalette)] = [
         ("", "进行中", .gray),
+        ("pending", "待结果", .amber),
         ("pass", "通过", .green),
-        ("fail", "挂", .red)
+        ("fail", "挂", .red),
+        ("declined", "已拒绝", .gray)
     ]
 
     var body: some View {
-        HStack(spacing: 4) {
+        FeishuWrapLayout(spacing: 4, lineSpacing: 4) {
             ForEach(items, id: \.0) { value, label, pal in
                 let active = selection == value
                 Button { selection = value } label: {
@@ -654,16 +672,123 @@ private struct TimelineOutcomePicker: View {
     }
 }
 
+private func sortedPersonalInterviewCandidates(
+    _ interviews: [PersonalInterview],
+    company: String,
+    jdID: String?
+) -> [PersonalInterview] {
+    let cleanJD = (jdID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanCompany = company.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    func rank(_ pi: PersonalInterview) -> Int {
+        if !cleanJD.isEmpty, pi.jdID == cleanJD { return 0 }
+        let pc = pi.company.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !cleanCompany.isEmpty, !pc.isEmpty,
+           pc == cleanCompany || pc.contains(cleanCompany) || cleanCompany.contains(pc) {
+            return 1
+        }
+        return 2
+    }
+    return interviews.enumerated().sorted { a, b in
+        let ra = rank(a.element)
+        let rb = rank(b.element)
+        if ra != rb { return ra < rb }
+        return a.offset < b.offset
+    }.map(\.element)
+}
+
+private func personalInterviewPickerTitle(_ pi: PersonalInterview) -> String {
+    var parts: [String] = []
+    if !pi.date.isEmpty { parts.append(JobBoardSchema.shortTimelineDate(pi.date)) }
+    if !pi.company.isEmpty { parts.append(pi.company) }
+    if !pi.round.isEmpty { parts.append(pi.round) }
+    if parts.isEmpty { parts.append(pi.displayTitle) }
+    return "\(parts.joined(separator: " · "))（\(pi.items.count) 题）"
+}
+
+private func personalInterviewChipTitle(_ pi: PersonalInterview, recordCompany: String) -> String {
+    let rc = recordCompany.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let pc = pi.company.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let sameCompany = !rc.isEmpty && !pc.isEmpty && (pc == rc || pc.contains(rc) || rc.contains(pc))
+    let base: String
+    if sameCompany && !pi.round.isEmpty {
+        base = pi.round
+    } else {
+        base = pi.displayTitle
+    }
+    return "面经 · \(base)（\(pi.items.count) 题）"
+}
+
+private struct LinkedJDCompactCard: View {
+    let title: String
+    let onOpen: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: onOpen) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    Text("已关联岗位 JD")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(DQStyle.secondary)
+                    Spacer(minLength: 4)
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(hovering ? DQStyle.accent : DQStyle.secondary.opacity(0.8))
+                }
+                Text(title)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(hovering ? DQStyle.accent : DQStyle.ink)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .dqCard(radius: 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("点击查看岗位 JD")
+    }
+}
+
+private struct TimelinePersonalInterviewPickerRow: View {
+    @Binding var selection: String
+    let candidates: [PersonalInterview]
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "doc.text")
+                .font(.system(size: 10.5))
+                .foregroundStyle(DQStyle.secondary)
+            Text("关联面经")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(DQStyle.secondary)
+            Picker("关联面经", selection: $selection) {
+                Text("不关联").tag("")
+                ForEach(candidates) { pi in
+                    Text(personalInterviewPickerTitle(pi)).tag(pi.id)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 private struct JobApplicationTimelineCard: View {
     @ObservedObject var store: InterviewStore
     let board: JobBoardSchema
     let record: JobApplicationRecord
+    let openPersonalInterview: (String) -> Void
 
     @State private var newDate = InterviewClock.day()
     @State private var newLabel = ""
     @State private var newStatusID = ""
     @State private var newOutcome = ""
     @State private var newNote = ""
+    @State private var newPersonalInterviewID = ""
     @State private var showAddForm = false
     @State private var editingEntryID: String? = nil
     @State private var editDate = ""
@@ -671,6 +796,16 @@ private struct JobApplicationTimelineCard: View {
     @State private var editStatusID = ""
     @State private var editOutcome = ""
     @State private var editNote = ""
+    @State private var editPersonalInterviewID = ""
+
+    private var personalInterviewCandidates: [PersonalInterview] {
+        sortedPersonalInterviewCandidates(store.personalInterviews, company: record.company, jdID: record.jdId)
+    }
+
+    private func linkedPersonalInterview(for entry: JobApplicationTimelineEntry) -> PersonalInterview? {
+        guard let pid = entry.personalInterviewId, !pid.isEmpty else { return nil }
+        return store.personalInterviews.first { $0.id == pid }
+    }
 
     var body: some View {
         let entries = record.sortedTimeline
@@ -715,6 +850,12 @@ private struct JobApplicationTimelineCard: View {
                                     TextField("阶段名称", text: $editLabel).dqInput()
                                 }
                                 TextField("备注", text: $editNote).dqInput()
+                                if !personalInterviewCandidates.isEmpty {
+                                    TimelinePersonalInterviewPickerRow(
+                                        selection: $editPersonalInterviewID,
+                                        candidates: personalInterviewCandidates
+                                    )
+                                }
                                 HStack(spacing: 6) {
                                     TimelineOutcomePicker(selection: $editOutcome)
                                     Spacer()
@@ -728,6 +869,7 @@ private struct JobApplicationTimelineCard: View {
                                         updated.label = editLabel
                                         updated.outcome = editOutcome.isEmpty ? nil : editOutcome
                                         updated.note = editNote
+                                        updated.personalInterviewId = editPersonalInterviewID.isEmpty ? nil : editPersonalInterviewID
                                         store.updateJobApplicationTimelineEntry(recordID: record.id, entry: updated)
                                         editingEntryID = nil
                                     }
@@ -750,26 +892,91 @@ private struct JobApplicationTimelineCard: View {
 
                                 VStack(alignment: .leading, spacing: 3) {
                                     HStack(spacing: 6) {
+                                        let badge = board.resolvedTimelineEntryBadge(entry)
                                         Text(JobBoardSchema.shortTimelineDate(entry.date))
                                             .font(.system(size: 11.5, weight: .semibold)).monospacedDigit()
                                             .foregroundStyle(DQStyle.secondary)
-                                        FeishuOptionPill(label: entry.label, palette: pal, showDot: false, compact: true)
-                                        if entry.isPass || entry.isFail {
-                                            TimelineOutcomeChip(outcome: entry.outcome)
-                                        }
+                                        FeishuOptionPill(
+                                            label: badge.label,
+                                            palette: badge.palette,
+                                            dotColor: badge.dotPalette?.dot,
+                                            compact: true
+                                        )
                                         Spacer(minLength: 2)
+                                        Menu {
+                                            if personalInterviewCandidates.isEmpty {
+                                                Text("暂无可关联的个人面经")
+                                            } else {
+                                                Button {
+                                                    var updated = entry
+                                                    updated.personalInterviewId = nil
+                                                    store.updateJobApplicationTimelineEntry(recordID: record.id, entry: updated)
+                                                } label: {
+                                                    if (entry.personalInterviewId ?? "").isEmpty {
+                                                        Label("不关联面经", systemImage: "checkmark")
+                                                    } else {
+                                                        Text("不关联面经")
+                                                    }
+                                                }
+                                                Divider()
+                                                ForEach(personalInterviewCandidates) { pi in
+                                                    Button {
+                                                        var updated = entry
+                                                        updated.personalInterviewId = pi.id
+                                                        store.updateJobApplicationTimelineEntry(recordID: record.id, entry: updated)
+                                                    } label: {
+                                                        if entry.personalInterviewId == pi.id {
+                                                            Label(personalInterviewPickerTitle(pi), systemImage: "checkmark")
+                                                        } else {
+                                                            Text(personalInterviewPickerTitle(pi))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        } label: {
+                                            Image(systemName: "doc.text")
+                                                .font(.system(size: 10))
+                                                .foregroundStyle(linkedPersonalInterview(for: entry) != nil ? DQStyle.accent : DQStyle.secondary)
+                                                .frame(width: 20, height: 20)
+                                        }
+                                        .menuStyle(.borderlessButton)
+                                        .menuIndicator(.hidden)
+                                        .fixedSize()
+                                        .help("关联个人面经")
                                         Button {
                                             editingEntryID = entry.id
                                             editDate = entry.date
                                             editLabel = entry.label
                                             editOutcome = entry.outcome ?? ""
                                             editNote = entry.note ?? ""
+                                            editPersonalInterviewID = entry.personalInterviewId ?? ""
                                         } label: { Image(systemName: "pencil").font(.system(size: 10)) }
                                         .buttonStyle(DQIconButtonStyle()).help("编辑节点")
                                         Button {
                                             store.deleteJobApplicationTimelineEntry(recordID: record.id, entryID: entry.id)
                                         } label: { Image(systemName: "trash").font(.system(size: 10)) }
                                         .buttonStyle(DQIconButtonStyle()).help("删除节点")
+                                    }
+                                    if let linkedPI = linkedPersonalInterview(for: entry) {
+                                        Button {
+                                            openPersonalInterview(linkedPI.id)
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                Image(systemName: "doc.text")
+                                                    .font(.system(size: 9.5, weight: .medium))
+                                                Text(personalInterviewChipTitle(linkedPI, recordCompany: record.company))
+                                                    .font(.system(size: 11, weight: .medium))
+                                                    .lineLimit(1)
+                                                Image(systemName: "arrow.up.right")
+                                                    .font(.system(size: 8.5, weight: .semibold))
+                                                    .opacity(0.75)
+                                            }
+                                            .foregroundStyle(DQStyle.accent)
+                                            .padding(.horizontal, 7.5).padding(.vertical, 3)
+                                            .background(DQStyle.soft, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("点击查看个人面经：\(linkedPI.displayTitle)")
                                     }
                                     if let note = entry.note, !note.isEmpty {
                                         Text(note).font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary).lineSpacing(3)
@@ -784,7 +991,7 @@ private struct JobApplicationTimelineCard: View {
 
             if showAddForm {
                 let selectedAddOpt = board.statusOptions.first { $0.id == newStatusID || $0.label == newLabel }
-                let showAddOutcome = selectedAddOpt.map { $0.resolvedStage != .closed && $0.resolvedStage != .planned && $0.resolvedStage != .offer } ?? true
+                let showAddOutcome = selectedAddOpt.map { $0.resolvedStage != .closed && $0.resolvedStage != .planned } ?? true
                 VStack(alignment: .leading, spacing: 7) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 5) {
@@ -793,7 +1000,7 @@ private struct JobApplicationTimelineCard: View {
                                 Button {
                                     newLabel = opt.label
                                     newStatusID = opt.id
-                                    if opt.resolvedStage == .closed || opt.resolvedStage == .planned || opt.resolvedStage == .offer {
+                                    if opt.resolvedStage == .closed || opt.resolvedStage == .planned {
                                         newOutcome = ""
                                     }
                                 } label: {
@@ -832,6 +1039,12 @@ private struct JobApplicationTimelineCard: View {
                     HStack(spacing: 6) {
                         TextField("备注", text: $newNote).dqInput()
                     }
+                    if !personalInterviewCandidates.isEmpty {
+                        TimelinePersonalInterviewPickerRow(
+                            selection: $newPersonalInterviewID,
+                            candidates: personalInterviewCandidates
+                        )
+                    }
                     HStack(spacing: 6) {
                         if showAddOutcome {
                             TimelineOutcomePicker(selection: $newOutcome)
@@ -844,12 +1057,14 @@ private struct JobApplicationTimelineCard: View {
                                 label: newLabel,
                                 statusId: newStatusID.isEmpty ? nil : newStatusID,
                                 outcome: newOutcome.isEmpty ? nil : newOutcome,
-                                note: newNote
+                                note: newNote,
+                                personalInterviewId: newPersonalInterviewID.isEmpty ? nil : newPersonalInterviewID
                             )
                             newLabel = ""
                             newStatusID = ""
                             newOutcome = ""
                             newNote = ""
+                            newPersonalInterviewID = ""
                         }
                         .buttonStyle(DQButtonStyle(prominent: true))
                         .disabled(newLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

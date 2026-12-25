@@ -10,7 +10,7 @@ export type InterviewModal =
       initialSource?: 'daily' | 'jd' | 'ai'
       preselectedJdId?: string
     }
-  | { kind: 'jds' }
+  | { kind: 'jds'; initialJdId?: string }
   | { kind: 'freeSetup'; preselectedJdId?: string; previousSessionId?: string }
   | { kind: 'importReceipt' }
   | null
@@ -21,7 +21,7 @@ interface InterviewStoreState {
   loading: boolean
   busyLabel: string | null
 
-  mainTab: 'practice' | 'applications' | 'history'
+  mainTab: 'practice' | 'history'
   reviewSubTab: 'records' | 'review'
   selectedHistoryKey: string | null // "bank:<id>" | "free:<id>" | "mem:<id>"
   activeBankSessionId: string | null
@@ -33,7 +33,7 @@ interface InterviewStoreState {
   applyOverview: (ov: InterviewOverview) => void
   run: (op: () => Promise<InterviewOverview>, toast?: string, busyText?: string) => Promise<InterviewOverview | null>
 
-  setMainTab: (tab: 'practice' | 'applications' | 'history') => void
+  setMainTab: (tab: 'practice' | 'history') => void
   setReviewSubTab: (sub: 'records' | 'review') => void
   openHistoryItem: (key: string) => void
   setActiveBankSessionId: (id: string | null) => void
@@ -96,17 +96,23 @@ export const useInterviewStore = create<InterviewStoreState>((set) => ({
 
   setMainTab: (mainTab) => set({ mainTab }),
   setReviewSubTab: (reviewSubTab) => set({ reviewSubTab }),
-  openHistoryItem: (key) =>
+  openHistoryItem: (key) => {
     set({
       mainTab: 'history',
       reviewSubTab: 'records',
       selectedHistoryKey: key,
       activeBankSessionId: null,
       activeFreeSessionId: null,
-    }),
-  setActiveBankSessionId: (activeBankSessionId) =>
-    set({ activeBankSessionId, activeFreeSessionId: null, mainTab: 'practice' }),
-  setActiveFreeSessionId: (activeFreeSessionId) =>
-    set({ activeFreeSessionId, activeBankSessionId: null, mainTab: 'practice' }),
+    })
+    useAppStore.getState().setRoute({ kind: 'interview' })
+  },
+  setActiveBankSessionId: (activeBankSessionId) => {
+    set({ activeBankSessionId, activeFreeSessionId: null, mainTab: 'practice' })
+    if (activeBankSessionId) useAppStore.getState().setRoute({ kind: 'interview' })
+  },
+  setActiveFreeSessionId: (activeFreeSessionId) => {
+    set({ activeFreeSessionId, activeBankSessionId: null, mainTab: 'practice' })
+    if (activeFreeSessionId) useAppStore.getState().setRoute({ kind: 'interview' })
+  },
   setModal: (modal) => set({ modal }),
 }))

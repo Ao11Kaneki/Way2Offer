@@ -42,7 +42,7 @@ struct SyncM0LibraryFieldAuditTests {
         let opt = JobBoardOption(id: "applied", label: "已投递", color: "blue", stage: "applied")
         let sheet = JobBoardSheet(id: "sheet-summer", name: "暑期实习", color: "blue", defaultJobType: "summer_intern", defaults: ["status": "applied"])
         let field = JobBoardField(id: "cf-1", name: "优先级", kind: "select", sheetId: "sheet-summer", defaultValue: "高", options: [opt])
-        let tl = JobApplicationTimelineEntry(id: "tl-1", date: "2026-12-11", label: "初筛", statusId: "applied", outcome: "pass", note: "简历通过")
+        let tl = JobApplicationTimelineEntry(id: "tl-1", date: "2026-12-11", label: "初筛", statusId: "applied", outcome: "pass", note: "简历通过", personalInterviewId: "pi-1")
         let rec = JobApplicationRecord(
             id: "app-1", sheetId: "sheet-summer", company: "小米", department: "手机部",
             role: "后端开发实习生", location: "北京", status: "interview_1",
@@ -51,10 +51,12 @@ struct SyncM0LibraryFieldAuditTests {
             jdId: "jd1", customFields: ["cf-1": "高"], timeline: [tl],
             createdAt: "2026-12-14T00:00:00Z", updatedAt: "2026-12-14T00:00:00Z"
         )
-        let board = JobBoardSchema(schemaVersion: 1, sheets: [sheet], statusOptions: [opt], channelOptions: [opt], locationOptions: [opt], jobTypeOptions: [opt], customFields: [field], records: [rec], columnLabels: ["location": "Base"], hiddenColumns: ["notes"], columnWidths: ["company": 200], columnOrder: ["status", "location"], rowDensity: "tall", sortKey: "appliedDate", sortAscending: false, updatedAt: "2026-12-14T00:00:00Z")
+        let flt = JobBoardFilter(id: "flt-1", column: "status", op: "in", values: ["interview_1"], value: nil)
+        let board = JobBoardSchema(schemaVersion: 1, sheets: [sheet], statusOptions: [opt], channelOptions: [opt], locationOptions: [opt], jobTypeOptions: [opt], customFields: [field], records: [rec], columnLabels: ["location": "Base"], hiddenColumns: ["notes"], columnWidths: ["company": 200], columnOrder: ["status", "location"], rowDensity: "tall", sortKey: "appliedDate", sortAscending: false, filters: [flt], updatedAt: "2026-12-14T00:00:00Z")
         try assertClassified(opt, entity: "JobBoardOption", rules: rules)
         try assertClassified(sheet, entity: "JobBoardSheet", rules: rules)
         try assertClassified(field, entity: "JobBoardField", rules: rules)
+        try assertClassified(flt, entity: "JobBoardFilter", rules: rules)
         try assertClassified(tl, entity: "JobApplicationTimelineEntry", rules: rules)
         try assertClassified(rec, entity: "JobApplication", rules: rules)
         try assertClassified(board, entity: "JobBoard", rules: rules)
@@ -87,6 +89,18 @@ struct SyncM0LibraryFieldAuditTests {
         let piAllowed = try #require(rules["PersonalInterview"], "Missing entity PersonalInterview")
         for key in ["id", "source_name", "company", "role", "round", "date", "result", "jd_id", "previous_interview_id", "project_ids", "experience_ids", "project_review_status", "notes", "raw_text", "created_at", "items"] {
             #expect(piAllowed[key] != nil, "Unclassified PersonalInterview.\(key) — add to field_manifest.json")
+        }
+        let fupAllowed = try #require(rules["BankFollowup"], "Missing entity BankFollowup")
+        for key in ["q", "a", "seen_in", "personal_seen_in"] {
+            #expect(fupAllowed[key] != nil, "Unclassified BankFollowup.\(key) — add to field_manifest.json")
+        }
+        let piItemAllowed = try #require(rules["PersonalInterviewItem"], "Missing entity PersonalInterviewItem")
+        for key in ["id", "raw_question", "question_id", "linked_question_ids", "linked_followups", "project_ids", "experience_ids", "note"] {
+            #expect(piItemAllowed[key] != nil, "Unclassified PersonalInterviewItem.\(key) — add to field_manifest.json")
+        }
+        let fupRefAllowed = try #require(rules["PersonalInterviewFollowupRef"], "Missing entity PersonalInterviewFollowupRef")
+        for key in ["question_id", "q"] {
+            #expect(fupRefAllowed[key] != nil, "Unclassified PersonalInterviewFollowupRef.\(key) — add to field_manifest.json")
         }
     }
 }

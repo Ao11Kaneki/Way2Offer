@@ -144,7 +144,9 @@ struct InterviewQuestion: Identifiable, Sendable {
     var memorizationAnswer: String { raw.text("memorization_answer").trimmingCharacters(in: .whitespacesAndNewlines) }
     var points: [String] { raw.strings("key_points") }
     var boundaries: [String] { raw.strings("boundaries") }
-    var hasLegacySections: Bool { !memorizationAnswer.isEmpty || !boundaries.isEmpty }
+    var hasOralAnswer: Bool { !memorizationAnswer.isEmpty }
+    var hasLegacyBoundaries: Bool { !boundaries.isEmpty }
+    var hasLegacySections: Bool { hasOralAnswer || hasLegacyBoundaries }
     var seen: Int { isAlgorithm ? 0 : Set(raw.strings("seen_in")).count }
     var personalSeenSources: [String] { isAlgorithm ? [] : raw.strings("personal_seen_in") }
     var personalSeen: Int { isAlgorithm ? 0 : Set(personalSeenSources).count }
@@ -172,12 +174,48 @@ struct InterviewQuestion: Identifiable, Sendable {
     var prepared: Bool {
         !isDeprecated && (isAlgorithm ? !solutions.isEmpty : !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
-    var followups: [(question: String, answer: String)] {
+    var rawFollowups: [InterviewFollowup] {
         guard !isAlgorithm else { return [] }
         return (raw["followups"]?.list ?? []).compactMap { value in
             let q = value.text.isEmpty ? value.object.text("q") : value.text
-            return q.isEmpty ? nil : (q, value.object.text("a"))
+            guard !q.isEmpty else { return nil }
+            let obj = value.object
+            return InterviewFollowup(
+                question: q,
+                answer: obj.text("a"),
+                seenIn: obj.strings("seen_in"),
+                personalSeenIn: obj.strings("personal_seen_in")
+            )
         }
+    }
+    var followups: [InterviewFollowup] {
+        rawFollowups.enumerated().sorted { a, b in
+            if a.element.personalSeen != b.element.personalSeen { return a.element.personalSeen > b.element.personalSeen }
+            if a.element.seen != b.element.seen { return a.element.seen > b.element.seen }
+            return a.offset < b.offset
+        }.map(\.element)
+    }
+}
+
+struct InterviewFollowup: Equatable, Hashable, Sendable {
+    var question: String
+    var answer: String
+    var seenIn: [String] = []
+    var personalSeenIn: [String] = []
+
+    var seen: Int { Set(seenIn).count }
+    var personalSeen: Int { Set(personalSeenIn).count }
+    var frequencyLabel: String {
+        if personalSeen > 0 && seen > 0 { return "面经 \(seen) 次（含个人 \(personalSeen) 次）" }
+        if personalSeen > 0 { return "个人面经 \(personalSeen) 次" }
+        if seen > 0 { return "面经 \(seen) 次" }
+        return ""
+    }
+    var rawValue: InterviewValue {
+        var obj: InterviewRecord = ["q": .string(question), "a": .string(answer)]
+        if !seenIn.isEmpty { obj["seen_in"] = .strings(seenIn) }
+        if !personalSeenIn.isEmpty { obj["personal_seen_in"] = .strings(personalSeenIn) }
+        return .object(obj)
     }
 }
 
@@ -368,11 +406,18 @@ enum InterviewClock {
     }
 }
 
+struct PersonalInterviewFollowupRef: Equatable, Hashable, Sendable {
+    var questionID: String
+    var q: String
+    var record: InterviewRecord { ["question_id": .string(questionID), "q": .string(q)] }
+}
+
 struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
     var id: String
     var rawQuestion: String
     var questionID: String
     var linkedQuestionIDs: [String]
+    var linkedFollowups: [PersonalInterviewFollowupRef]
     var projectIDs: [String]
     var experienceIDs: [String]
     var note: String
@@ -382,6 +427,7 @@ struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
         rawQuestion: String,
         questionID: String = "",
         linkedQuestionIDs: [String]? = nil,
+        linkedFollowups: [PersonalInterviewFollowupRef] = [],
         projectIDs: [String] = [],
         experienceIDs: [String] = [],
         note: String = ""
@@ -393,7 +439,17 @@ struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
         if !single.isEmpty && !links.contains(single) { links.insert(single, at: 0) }
         var dedupLinks: [String] = []
         for qid in links where !dedupLinks.contains(qid) { dedupLinks.append(qid) }
+        var dedupFollowups: [PersonalInterviewFollowupRef] = []
+        for ref in linkedFollowups {
+            let rqid = ref.questionID.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rq = ref.q.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rqid.isEmpty, !rq.isEmpty else { continue }
+            let clean = PersonalInterviewFollowupRef(questionID: rqid, q: rq)
+            if !dedupFollowups.contains(clean) { dedupFollowups.append(clean) }
+            if !dedupLinks.contains(rqid) { dedupLinks.append(rqid) }
+        }
         self.linkedQuestionIDs = dedupLinks
+        self.linkedFollowups = dedupFollowups
         self.questionID = dedupLinks.first ?? ""
         self.projectIDs = Array(NSOrderedSet(array: projectIDs.filter { !$0.isEmpty })) as? [String] ?? projectIDs
         self.experienceIDs = Array(NSOrderedSet(array: experienceIDs.filter { !$0.isEmpty })) as? [String] ?? experienceIDs
@@ -405,6 +461,11 @@ struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
         let rq = raw.text("raw_question")
         let qid = raw.text("question_id")
         let links = raw.strings("linked_question_ids")
+        let fups = raw.records("linked_followups").compactMap { r -> PersonalInterviewFollowupRef? in
+            let rqid = r.text("question_id").trimmingCharacters(in: .whitespacesAndNewlines)
+            let rqText = r.text("q").trimmingCharacters(in: .whitespacesAndNewlines)
+            return (!rqid.isEmpty && !rqText.isEmpty) ? PersonalInterviewFollowupRef(questionID: rqid, q: rqText) : nil
+        }
         let pids = raw.strings("project_ids")
         let eids = raw.strings("experience_ids")
         let noteText = raw.text("note")
@@ -413,6 +474,7 @@ struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
             rawQuestion: rq,
             questionID: qid,
             linkedQuestionIDs: links.isEmpty ? nil : links,
+            linkedFollowups: fups,
             projectIDs: pids,
             experienceIDs: eids,
             note: noteText
@@ -426,6 +488,7 @@ struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
             "question_id": .string(linkedQuestionIDs.first ?? "")
         ]
         if !linkedQuestionIDs.isEmpty { out["linked_question_ids"] = .strings(linkedQuestionIDs) }
+        if !linkedFollowups.isEmpty { out["linked_followups"] = .array(linkedFollowups.map { .object($0.record) }) }
         if !projectIDs.isEmpty { out["project_ids"] = .strings(projectIDs) }
         if !experienceIDs.isEmpty { out["experience_ids"] = .strings(experienceIDs) }
         if !note.isEmpty { out["note"] = .string(note) }

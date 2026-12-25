@@ -228,6 +228,7 @@ export function normalizeBoard(raw?: JobBoard): JobBoard {
     rowDensity: raw.rowDensity,
     sortKey: raw.sortKey,
     sortAscending: raw.sortAscending,
+    filters: raw.filters,
     updatedAt: raw.updatedAt,
   }
   // Reconcile records whose latest timeline node previously failed to infer a statusId.
@@ -297,7 +298,7 @@ export function deriveStatusIdFromTimeline(
   const last = sorted[sorted.length - 1]
   const lastOpt = resolveEntryStatusOption(board, last)
   if (lastOpt && resolveOptionStage(lastOpt) === 'closed') return lastOpt.id
-  if (sorted.some((e) => e.outcome === 'fail')) {
+  if (sorted.some((e) => e.outcome === 'fail' || e.outcome === 'declined')) {
     return board.statusOptions.find((o) => resolveOptionStage(o) === 'closed')?.id ?? 'rejected'
   }
   for (let i = sorted.length - 1; i >= 0; i--) {
@@ -307,16 +308,82 @@ export function deriveStatusIdFromTimeline(
   return fallback
 }
 
-export function resolveDisplayStatusOption(board: JobBoard, item: JobApplication): JobBoardOption {
+export function isWrittenTestEntry(
+  board: JobBoard,
+  entry: { statusId?: string; label: string },
+  opt?: JobBoardOption,
+): boolean {
+  const resolved = opt ?? resolveEntryStatusOption(board, entry)
+  if (resolved?.id === 'written_test') return true
+  return entry.label.includes('笔试') || entry.label.includes('测评') || entry.label.includes('机试')
+}
+
+export function isTimelineEntryAwaitingResult(
+  board: JobBoard,
+  entry: { date: string; label: string; statusId?: string; outcome?: string },
+  stageOverride?: JobBoardStage,
+  now = new Date(),
+): boolean {
+  if (entry.outcome === 'pending') return true
+  if (entry.outcome) return false
+  const opt = resolveEntryStatusOption(board, entry)
+  const stage = stageOverride ?? (opt ? resolveOptionStage(opt) : undefined)
+  if (stage !== 'interview' && !(stage === 'in_progress' && isWrittenTestEntry(board, entry, opt))) {
+    return false
+  }
+  const d = entry.date.trim()
+  if (!d) return false
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  const today = `${y}-${m}-${day}`
+  const nowFull = `${today} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+  return d.length > 10 ? d < nowFull : d < today
+}
+
+export function resolveTimelineEntryBadge(
+  board: JobBoard,
+  entry: { date: string; label: string; statusId?: string; outcome?: string },
+  now = new Date(),
+): { label: string; color: string; dotColor?: string } {
+  const lbl = entry.label.trim()
+  const base = lbl || resolveEntryStatusOption(board, entry)?.label || '进度'
+  if (entry.outcome === 'declined') {
+    return { label: base.includes('拒绝') ? base : `${base}·已拒绝`, color: 'gray' }
+  }
+  if (entry.outcome === 'fail') {
+    return { label: base.endsWith('挂') ? base : `${base}挂`, color: 'red' }
+  }
+  const color = resolveTimelineColor(board, entry)
+  if (entry.outcome === 'pass') {
+    return { label: base.endsWith('通过') ? base : `${base}通过`, color, dotColor: 'green' }
+  }
+  if (isTimelineEntryAwaitingResult(board, entry, undefined, now)) {
+    return { label: base.includes('待结果') ? base : `${base}·待结果`, color, dotColor: 'amber' }
+  }
+  return { label: base, color }
+}
+
+export function resolveDisplayStatus(
+  board: JobBoard,
+  item: JobApplication,
+  now = new Date(),
+): { option: JobBoardOption; dotColor?: string } {
   const base = resolveStatusOption(board, item.status)
   const stage = resolveOptionStage(base)
   const tl = [...(item.timeline ?? [])].sort((a, b) => a.date.localeCompare(b.date))
   if (stage === 'closed') {
+    const declined = [...tl].reverse().find((e) => e.outcome === 'declined')
+    if (declined) {
+      const lbl = declined.label.trim()
+      const display = !lbl ? '已拒绝' : lbl.includes('拒绝') ? lbl : `${lbl}·已拒绝`
+      return { option: { ...base, label: display, color: 'gray' } }
+    }
     const failed = [...tl].reverse().find((e) => e.outcome === 'fail')
     if (failed) {
       const lbl = failed.label.trim()
       if (lbl && lbl !== base.label) {
-        return { ...base, label: lbl.endsWith('挂') ? lbl : `${lbl}挂` }
+        return { option: { ...base, label: lbl.endsWith('挂') ? lbl : `${lbl}挂` } }
       }
     }
     if (base.id === 'rejected') {
@@ -331,11 +398,18 @@ export function resolveDisplayStatusOption(board: JobBoard, item: JobApplication
       if (prev) {
         const lbl = prev.label.trim()
         if (lbl && lbl !== base.label) {
-          return { ...base, label: lbl.endsWith('挂') ? lbl : `${lbl}挂` }
+          return { option: { ...base, label: lbl.endsWith('挂') ? lbl : `${lbl}挂` } }
         }
       }
     }
-  } else if (stage !== 'offer') {
+  } else if (stage === 'offer') {
+    const last = tl[tl.length - 1]
+    if (last?.outcome === 'pending') {
+      const lbl = last.label.trim()
+      const text = !lbl ? `${base.label}·待结果` : lbl.includes('待结果') ? lbl : `${lbl}·待结果`
+      return { option: { ...base, label: text }, dotColor: 'amber' }
+    }
+  } else {
     const last = tl[tl.length - 1]
     if (last) {
       const lbl = last.label.trim()
@@ -348,19 +422,38 @@ export function resolveDisplayStatusOption(board: JobBoard, item: JobApplication
         const targetStage = resolveOptionStage(target)
         if (targetStage !== 'closed' && targetStage !== 'offer' && (isUnmapped || targetStage !== 'planned')) {
           if (last.outcome === 'pass') {
-            return { ...target, label: lbl.endsWith('通过') ? lbl : `${lbl}通过` }
+            return { option: { ...target, label: lbl.endsWith('通过') ? lbl : `${lbl}通过` }, dotColor: 'green' }
+          }
+          if (isTimelineEntryAwaitingResult(board, last, targetStage, now)) {
+            return {
+              option: { ...target, label: lbl.includes('待结果') ? lbl : `${lbl}·待结果` },
+              dotColor: 'amber',
+            }
           }
           if (lbl !== target.label) {
-            return { ...target, label: lbl }
+            return { option: { ...target, label: lbl } }
           }
           if (target.id !== base.id) {
-            return target
+            return { option: target }
           }
         }
       }
+    } else if (stage === 'interview' && item.nextInterviewDate?.trim()) {
+      const synthetic = {
+        date: normalizeTimelineDate(item.nextInterviewDate),
+        label: base.label,
+        statusId: base.id,
+      }
+      if (isTimelineEntryAwaitingResult(board, synthetic, 'interview', now)) {
+        return { option: { ...base, label: `${base.label}·待结果` }, dotColor: 'amber' }
+      }
     }
   }
-  return base
+  return { option: base }
+}
+
+export function resolveDisplayStatusOption(board: JobBoard, item: JobApplication): JobBoardOption {
+  return resolveDisplayStatus(board, item).option
 }
 
 export function autoPassPrecedingTimelineNodes(
@@ -373,10 +466,16 @@ export function autoPassPrecedingTimelineNodes(
   for (let i = tl.length - 1; i >= 0; i--) {
     const opt = resolveEntryStatusOption(board, tl[i])
     const stage = opt ? resolveOptionStage(opt) : undefined
-    if (hasActiveSuccessor && !tl[i].outcome && stage !== 'closed' && stage !== 'offer' && stage !== 'planned') {
+    if (
+      hasActiveSuccessor &&
+      (!tl[i].outcome || tl[i].outcome === 'pending') &&
+      stage !== 'closed' &&
+      stage !== 'offer' &&
+      stage !== 'planned'
+    ) {
       tl[i] = { ...tl[i], outcome: 'pass' }
     }
-    if (stage !== 'closed' && stage !== 'planned') {
+    if (stage !== 'closed' && stage !== 'planned' && tl[i].outcome !== 'declined') {
       hasActiveSuccessor = true
     }
   }
@@ -434,6 +533,7 @@ export function resolveTimelineColumnDisplay(board: JobBoard, item: JobApplicati
   isClosed: boolean
   sortDate: string
   tooltip: string
+  targetTimelineEntryId?: string
 } {
   const now = new Date()
   const today = todayDateKey()
@@ -441,7 +541,16 @@ export function resolveTimelineColumnDisplay(board: JobBoard, item: JobApplicati
   const tl = [...(item.timeline ?? [])].sort((a, b) => a.date.localeCompare(b.date))
   const tooltip = tl
     .map((e) => {
-      const s = e.outcome === 'pass' ? '(通过)' : e.outcome === 'fail' ? '(挂)' : ''
+      const s =
+        e.outcome === 'pending'
+          ? '(待结果)'
+          : e.outcome === 'pass'
+            ? '(通过)'
+            : e.outcome === 'fail'
+              ? '(挂)'
+              : e.outcome === 'declined'
+                ? '(已拒绝)'
+                : ''
       return `${shortTimelineDate(e.date, today)} ${e.label}${s}`
     })
     .join(' → ')
@@ -473,6 +582,7 @@ export function resolveTimelineColumnDisplay(board: JobBoard, item: JobApplicati
         isClosed: false,
         sortDate: upcoming.date,
         tooltip,
+        targetTimelineEntryId: upcoming.id,
       }
     }
   }
@@ -484,6 +594,7 @@ export function resolveTimelineColumnDisplay(board: JobBoard, item: JobApplicati
       isClosed,
       sortDate: last.date,
       tooltip,
+      targetTimelineEntryId: last.id,
     }
   }
   const fallback = item.appliedDate || item.createdAt.slice(0, 10)
@@ -493,7 +604,33 @@ export function resolveTimelineColumnDisplay(board: JobBoard, item: JobApplicati
     isClosed,
     sortDate: fallback,
     tooltip,
+    targetTimelineEntryId: undefined,
   }
+}
+
+export function applyInlineDateEdit(
+  board: JobBoard,
+  item: JobApplication,
+  targetTimelineEntryId: string | undefined,
+  newDate: string,
+): Partial<JobApplication> {
+  const trimmed = newDate.trim()
+  if (targetTimelineEntryId && item.timeline?.some((e) => e.id === targetTimelineEntryId)) {
+    if (!trimmed) return {}
+    const normalized = normalizeTimelineDate(trimmed)
+    const nextTimeline = item.timeline
+      .map((e) => (e.id === targetTimelineEntryId ? { ...e, date: normalized } : e))
+      .sort((a, b) => a.date.localeCompare(b.date))
+    const derivedStatus = deriveStatusIdFromTimeline(board, nextTimeline, item.status ?? 'applied')
+    const appliedNode =
+      nextTimeline.find((e) => e.statusId === 'applied' || e.label.includes('投递')) ?? nextTimeline[0]
+    return {
+      timeline: nextTimeline,
+      status: derivedStatus,
+      appliedDate: appliedNode?.date ? appliedNode.date.slice(0, 10) : item.appliedDate,
+    }
+  }
+  return { appliedDate: trimmed ? normalizeTimelineDate(trimmed) : '' }
 }
 
 export function inferStatusIdFromTimeline(
@@ -501,7 +638,7 @@ export function inferStatusIdFromTimeline(
   label: string,
   outcome?: string,
 ): string | undefined {
-  if (outcome === 'fail') {
+  if (outcome === 'fail' || outcome === 'declined') {
     return board.statusOptions.find((o) => resolveOptionStage(o) === 'closed')?.id ?? 'rejected'
   }
   const clean = label.trim()
@@ -523,10 +660,31 @@ export function inferStatusIdFromTimeline(
     return board.statusOptions.find((o) => resolveOptionStage(o) === 'offer')?.id ?? 'offer'
   }
   if (lower.includes('hr')) return board.statusOptions.find((o) => o.id === 'hr')?.id
-  if (lower.includes('三面')) return board.statusOptions.find((o) => o.id === 'interview_3')?.id
-  if (lower.includes('二面')) return board.statusOptions.find((o) => o.id === 'interview_2')?.id
-  if (lower.includes('一面')) return board.statusOptions.find((o) => o.id === 'interview_1')?.id
-  if (lower.includes('笔试') || lower.includes('测评')) return board.statusOptions.find((o) => o.id === 'written_test')?.id
+  if (lower.includes('三面') || lower.includes('终面')) {
+    return (
+      board.statusOptions.find((o) => o.id === 'interview_3')?.id ??
+      board.statusOptions.find((o) => resolveOptionStage(o) === 'interview')?.id
+    )
+  }
+  if (lower.includes('二面') || lower.includes('复试')) {
+    return (
+      board.statusOptions.find((o) => o.id === 'interview_2')?.id ??
+      board.statusOptions.find((o) => resolveOptionStage(o) === 'interview')?.id
+    )
+  }
+  if (
+    ['一面', '面试', '技术面', '主管面', '总监面', '交叉面', '群面', '加面', '专业面', '综合面', '业务面', '四面'].some((k) =>
+      lower.includes(k),
+    )
+  ) {
+    return (
+      board.statusOptions.find((o) => o.id === 'interview_1')?.id ??
+      board.statusOptions.find((o) => resolveOptionStage(o) === 'interview')?.id
+    )
+  }
+  if (lower.includes('笔试') || lower.includes('测评') || lower.includes('机试')) {
+    return board.statusOptions.find((o) => o.id === 'written_test')?.id
+  }
   if (lower.includes('投递') || lower.includes('初筛')) return board.statusOptions.find((o) => o.id === 'applied')?.id
   return undefined
 }
@@ -710,6 +868,7 @@ export function resolveTimelineColor(
   board: JobBoard,
   entry: { statusId?: string; label: string; outcome?: string },
 ): string {
+  if (entry.outcome === 'declined') return 'gray'
   if (entry.outcome === 'fail') return 'red'
   if (entry.statusId) {
     const hit = board.statusOptions.find((o) => o.id === entry.statusId)

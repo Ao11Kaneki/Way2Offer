@@ -1,7 +1,7 @@
 import Foundation
 
 enum TaskWorkFocus: String, Hashable { case overview, allocate, mergeUnits }
-enum Route: Hashable { case goals, workspace, category(UUID), interview, library, notes, settings }
+enum Route: Hashable { case goals, workspace, category(UUID), library, applications, interview, notes, settings }
 enum PresentedSheet: Identifiable {
     case learningRecords(UUID?, Date, Date? = nil)
     case newGoal, editGoal(UUID), goalRecords(UUID), managePhases
@@ -31,27 +31,6 @@ enum PresentedSheet: Identifiable {
 }
 
 extension PresentedSheet {
-    func windowTitle(language: AppLanguage) -> String {
-        switch self {
-        case .learningRecords: language.text("学习记录", "Learning records")
-        case .newGoal: language.text("新建目标", "New goal")
-        case .editGoal: language.text("编辑目标", "Edit goal")
-        case .goalRecords: language.text("目标日志", "Goal journal")
-        case .managePhases: language.text("目标状态", "Goal phases")
-        case .newTask: language.text("新建待办", "New task")
-        case .editTask: language.text("编辑待办", "Edit task")
-        case .mergeTasks: language.text("合并待办", "Merge tasks")
-        case .stopTask: language.text("结束重复待办", "Stop recurring task")
-        case .taskNote: language.text("学习备注", "Learning note")
-        case .taskWork: language.text("累积工作量", "Accumulated work")
-        case .advanceTask: language.text("延顺到明天", "Advance to tomorrow")
-        case .taskArchive: language.text("任务归档", "Task archive")
-        case .newCategory: language.text("新建集合", "New collection")
-        case .renameCategory: language.text("重命名集合", "Rename collection")
-        case .leave, .leaveOn: language.text("请假 / 休息", "Leave / Rest")
-        case .supplementRecord: language.text("补记", "Backfill")
-        }
-    }
     var windowConfiguration: SubwindowConfiguration {
         switch self {
         case .learningRecords, .supplementRecord:

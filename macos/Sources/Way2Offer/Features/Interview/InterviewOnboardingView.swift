@@ -389,6 +389,7 @@ struct InterviewAgentWorkspaceSheet: View {
     private var knowledgeBankSection: some View {
         let memKnowledgeCount = store.memorizationBank.filter { $0.section == "八股" }.count
         let optimizedKnowledgeCount = store.questions.filter { $0.section == "八股" && $0.isAnswerOptimized }.count
+        let oralKnowledgeCount = store.questions.filter { $0.section == "八股" && $0.hasOralAnswer }.count
         let prompt = store.externalKnowledgeBankPrompt(
             mode: knowledgeMode,
             role: knowledgeRole,
@@ -417,12 +418,22 @@ struct InterviewAgentWorkspaceSheet: View {
                 fill: true
             )
 
-            if knowledgeMode == .optimizeAndLinkProjects {
+            if knowledgeMode == .optimizeAndLinkProjects || knowledgeMode == .addOralAnswers {
                 HStack(spacing: 16) {
-                    Toggle("仅优化背诵题库中的八股（\(memKnowledgeCount) 题）", isOn: $knowledgeMemorizationOnly)
-                        .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
-                    Toggle("跳过已优化题目（已标 \(optimizedKnowledgeCount) 题）", isOn: $knowledgeSkipOptimized)
-                        .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
+                    Toggle(
+                        knowledgeMode == .addOralAnswers
+                            ? "仅处理背诵题库中的八股（\(memKnowledgeCount) 题）"
+                            : "仅优化背诵题库中的八股（\(memKnowledgeCount) 题）",
+                        isOn: $knowledgeMemorizationOnly
+                    )
+                    .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
+                    Toggle(
+                        knowledgeMode == .addOralAnswers
+                            ? "跳过已有口述速答（已有 \(oralKnowledgeCount) 题）"
+                            : "跳过已优化题目（已标 \(optimizedKnowledgeCount) 题）",
+                        isOn: $knowledgeSkipOptimized
+                    )
+                    .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
                     Spacer()
                 }
             } else {
@@ -439,7 +450,9 @@ struct InterviewAgentWorkspaceSheet: View {
             TextField(
                 knowledgeMode == .optimizeAndLinkProjects
                     ? "补充联动重点，或单独点名需重写的题号（如：BG-012 仍需补充细节；重点联动线程池、Kafka）"
-                    : "例如：线程池参数配置、Kafka 分区与防堆积、Redis 缓存",
+                    : knowledgeMode == .addOralAnswers
+                        ? "补充口述风格偏好，或单独点名需重写的题号（如：BG-133、BG-021）"
+                        : "例如：线程池参数配置、Kafka 分区与防堆积、Redis 缓存",
                 text: $knowledgeFocus
             )
             .dqInput()

@@ -196,12 +196,17 @@ extension InterviewStore {
         let cleanSource = sourceName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanSource.isEmpty else { return }
         var linkedIDs = Set<String>()
+        var linkedFollowupsByQID: [String: Set<String>] = [:]
         for iv in bank.records("personal_interviews") {
             let pi = PersonalInterview(raw: iv)
             guard pi.sourceName == cleanSource else { continue }
             for entry in pi.items {
                 for qid in entry.linkedQuestionIDs where !qid.isEmpty {
                     linkedIDs.insert(qid)
+                }
+                for fref in entry.linkedFollowups where !fref.questionID.isEmpty && !fref.q.isEmpty {
+                    linkedIDs.insert(fref.questionID)
+                    linkedFollowupsByQID[fref.questionID, default: []].insert(fref.q.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
                 }
             }
         }
@@ -225,6 +230,43 @@ extension InterviewStore {
                 else { records[i]["personal_seen_in"] = .strings(nextP) }
                 let nextSeen = records[i].strings("seen_in").filter { $0 != cleanSource }
                 records[i]["seen_in"] = .strings(nextSeen)
+            }
+            if let fList = records[i]["followups"]?.list, !fList.isEmpty {
+                let hitQs = linkedFollowupsByQID[q.id] ?? []
+                var mutatedFollowups = false
+                let nextFollowups: [InterviewValue] = fList.map { val in
+                    var obj = val.object
+                    let fq = val.text.isEmpty ? obj.text("q") : val.text
+                    guard !fq.isEmpty else { return val }
+                    let normQ = fq.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    let fpSeen = obj.strings("personal_seen_in")
+                    let fHad = fpSeen.contains(cleanSource)
+                    if hitQs.contains(normQ) {
+                        if !fHad {
+                            obj["personal_seen_in"] = .strings(fpSeen + [cleanSource])
+                            mutatedFollowups = true
+                        }
+                        let fSeen = obj.strings("seen_in")
+                        if !fSeen.contains(cleanSource) {
+                            obj["seen_in"] = .strings(fSeen + [cleanSource])
+                            mutatedFollowups = true
+                        }
+                        return .object(obj)
+                    } else if fHad {
+                        mutatedFollowups = true
+                        let nextFP = fpSeen.filter { $0 != cleanSource }
+                        if nextFP.isEmpty { obj.removeValue(forKey: "personal_seen_in") }
+                        else { obj["personal_seen_in"] = .strings(nextFP) }
+                        let nextFS = obj.strings("seen_in").filter { $0 != cleanSource }
+                        if nextFS.isEmpty { obj.removeValue(forKey: "seen_in") }
+                        else { obj["seen_in"] = .strings(nextFS) }
+                        return .object(obj)
+                    }
+                    return val
+                }
+                if mutatedFollowups {
+                    records[i]["followups"] = .array(nextFollowups)
+                }
             }
         }
         bank["questions"] = .array(records.map(InterviewValue.object))
@@ -1482,7 +1524,8 @@ extension InterviewStore {
         projectIDs: [String] = [],
         experienceIDs: [String] = [],
         previewBeforeCommit: Bool = true,
-        linkProjects: Bool = true
+        linkProjects: Bool = true,
+        generatePersonalSpokenAnswers: Bool = true
     ) -> String? {
         guard var base = externalImportPrompt else { return nil }
         var extras: [String] = []
@@ -1490,9 +1533,14 @@ extension InterviewStore {
             var lines: [String] = [
                 "本次面经为「我的真实面经（个人面经）」，请严格按以下独立逻辑执行：",
                 "1. **问题全部单独保留，只关联知识库已有题（严禁新建或改写题库题）**：先从面经原文中逐条提取面试官问过的全部问题，全部保留在个人面经 `items[]` 中；知识库中暂无对应题的问题也照常保留（`linked_question_ids: []`），绝不新建题库卡、绝不改写旧题答案。",
-                "2. **提取题目后，必须先让我逐题标记项目关联**：把提取出的编号题单和下方已登记项目/经历列表发给我，等我明确标记「哪些题关联了哪些项目/经历」后，再对标记了项目/经历的题检索对应项目的题库题并写入该题的 `project_ids` / `experience_ids` 和 `linked_question_ids`。",
-                "3. **仅累计被关联题的个人面经次数（最高优先级）**：使用个人面经 v2 导入包格式（`source.is_personal: true`、`company`、`role`、`round`、`interview_date`、`project_review_status: \"confirmed\"` 与 `items[]`），依次运行 `python3 tools/library.py import <包路径> --personal --dry-run` -> `--personal --preview-token <令牌>` -> `validate` -> `finalize`。"
+                "2. **提取题目后，必须先让我逐题标记项目关联**：把提取出的编号题单和下方已登记项目/经历列表发给我，等我明确标记「哪些题关联了哪些项目/经历」后，再对标记了项目/经历的题检索对应项目的题库题并写入该题的 `project_ids` / `experience_ids` 和 `linked_question_ids`。"
             ]
+            if generatePersonalSpokenAnswers {
+                lines.append("3. **导入时直接逐题写好第一人称口述参考回答（写入 `items[].note`）**：结合本场原问及追问、已关联的八股题卡与追问、已标记项目的题卡/全景文档（必要时核对 `source_root` 源码）和 `个人简历/`，为每道题撰写上场可直接开口说的第一人称自然口语短段回答（单点题 250–450 字、多追问/项目+八股综合题 450–800 字，忌僵硬「一、二、三」模板大纲与清单体；**必须像八股答案一样用 `**加粗**` 精准标出每段核心结论、关键机制与量化指标**，每题约 4–9 处短词组方便扫读，类名/命令/复杂度用反引号，中文引号与括号放 `**` 外防裸星号；若原文含现场失分复盘，直接将纠偏后的正确说法写成口述稿，需要记住的坑放末尾 1 句 `**复盘提醒**：...`；算法手撕题 `note` 写解题思路 + 边界/并发追问口述；严禁编造或硬凑未涉及项目）。")
+                lines.append("4. **仅累计被关联题的个人面经次数（最高优先级）**：使用个人面经 v2 导入包格式（`source.is_personal: true`、`company`、`role`、`round`、`interview_date`、`project_review_status: \"confirmed\"` 与 `items[]`），依次运行 `python3 tools/library.py import <包路径> --personal --dry-run` -> `--personal --preview-token <令牌>` -> `validate` -> `finalize`。")
+            } else {
+                lines.append("3. **仅累计被关联题的个人面经次数（最高优先级）**：使用个人面经 v2 导入包格式（`source.is_personal: true`、`company`、`role`、`round`、`interview_date`、`project_review_status: \"confirmed\"` 与 `items[]`），依次运行 `python3 tools/library.py import <包路径> --personal --dry-run` -> `--personal --preview-token <令牌>` -> `validate` -> `finalize`。")
+            }
             if !projects.isEmpty {
                 let list = projects.map { "「\($0.text("name"))」（id: \($0.text("id"))）" }.joined(separator: "、")
                 lines.append("当前已登记项目：\(list)")
@@ -1518,6 +1566,39 @@ extension InterviewStore {
             base.insert(contentsOf: extras.joined(separator: "\n\n") + "\n\n", at: range.lowerBound)
         }
         return base
+    }
+
+    func externalPersonalBatchAnswerPrompt(for interview: PersonalInterview) -> String? {
+        guard let root else { return nil }
+        let projNames = Dictionary(projects.map { ($0.text("id"), $0.text("name")) }, uniquingKeysWith: { first, _ in first })
+        let expNames = Dictionary(experiences.map { ($0.text("id"), $0.text("name")) }, uniquingKeysWith: { first, _ in first })
+        let qMap = cachedQuestionsByID
+        var lines: [String] = [
+            "请在 Way2Offer 资料库目录「\(root.path)」内，为已入库的个人真实面经「\(interview.sourceName.isEmpty ? interview.displayTitle : interview.sourceName)」（id: `\(interview.id)`）逐题编写/升级第一人称口述参考回答，写入每题的 `items[].note` 并保留原有 `raw_text`、逐题 `project_ids` / `experience_ids` 与 `linked_question_ids`。",
+            "",
+            "写作与入库要求：",
+            "1. 先读取 `.agents/skills/way2offer-import/SKILL.md`、`个人简历/`、`项目文档/` 以及 `data/bank.json` 中下方关联的八股与项目题卡（必要时核对 `source_root` 源码），严禁编造数字、组件或硬凑未涉及项目；",
+            "2. 每道题严格采用「面试现场第一人称口述直答风」：先 1–2 句直给核心结论，再用 2–4 个自然连贯的口语短段逐个接住面试官原问与追问，深度融合八股原理与涉及项目真实实战（单点题 250–450 字，多追问或八股+项目综合题 450–800 字；忌「一、二、三」大纲与 `- **关键词**：` 清单体）；**必须像八股答案一样强化视觉重点**——每段用 `**加粗**` 精准标出核心结论、关键机制、区分点与量化指标（每题约 4–9 处短词组方便扫读，忌通篇无加粗或整句大段加粗），类名/命令/复杂度用反引号（忌 `$...$` LaTeX，中文引号与括号放 `**` 外防裸星号）；若原有 `note` 含现场失分诊断，请直接融成正确口述说法并在末尾用 1 句 `**复盘提醒**：...` 标注；算法手撕题 `note` 写解题思路 + 边界/并发追问口述；",
+            "3. 写完后使用个人面经 v2 导入包原地覆盖重导（严禁新建或改写题库题）：依次执行 `python3 tools/library.py import <包路径> --personal --dry-run` -> `--personal --preview-token <令牌>` -> `validate` -> `finalize`。",
+            "",
+            "本场题目与关联清单（共 \(interview.items.count) 题）："
+        ]
+        for (idx, it) in interview.items.enumerated() {
+            var meta: [String] = []
+            if !it.projectIDs.isEmpty {
+                meta.append("项目：\(it.projectIDs.map { projNames[$0] ?? $0 }.joined(separator: "、"))")
+            }
+            if !it.experienceIDs.isEmpty {
+                meta.append("经历：\(it.experienceIDs.map { expNames[$0] ?? $0 }.joined(separator: "、"))")
+            }
+            if !it.linkedQuestionIDs.isEmpty {
+                let ids = it.linkedQuestionIDs.map { qMap[$0]?.displayID ?? $0 }.joined(separator: ", ")
+                meta.append("关联题：\(ids)")
+            }
+            let suffix = meta.isEmpty ? "" : "（\(meta.joined(separator: "｜"))）"
+            lines.append("\(idx + 1). \(it.rawQuestion)\(suffix)")
+        }
+        return lines.joined(separator: "\n")
     }
 
     func externalBulkBankImportPrompt(
@@ -1658,7 +1739,7 @@ extension InterviewStore {
             执行步骤与防错铁律：
             1. **先盘点项目真实技术落点**：只读上述项目的 `source_root` 源码、已登记项目文档及已有项目题，整理一份「项目技术栈与真实落点清单」（例如线程池参数配置、Kafka 分区与防消息堆积、Redis 缓存/分布式锁、状态机/幂等、RAG/Agent 调度等具体落点与真实代码符号）。
             2. **按单答案规范润色、精准联动并打标**：逐批审阅范围内的目标八股题（每批建议 15–25 题）：
-               - 严格按 `AGENT.md`「单答案规范」写透讲通：开篇一句话说人话、按题量弹性控篇幅（单点小题 250–450 字、综合大题 600–950 字、含项目联动可至约 1100 字，既禁电报体也防长段铺垫）、覆盖题干与 `aliases` 全部子问、每条分点限 1–2 句、抽象机制配极简小例子并讲清高频“为什么”、严格遵守 CommonMark 防裸星号铁律、末尾 1 句 `**避坑**`/`**注意**` 收口（若存在旧 `memorization_answer`/`boundaries` 一并合并清空）。
+               - 严格按 `AGENT.md`「双层答案规范」同步写齐 `answer`（详细解析）与 `memorization_answer`（口述速答）：`answer` 保持通俗讲透、篇幅克制（单点小题 250–450 字、综合大题 600–950 字、含项目联动可至约 1100 字）、覆盖题干与 `aliases` 全部子问、分点限 1–2 句、抽象机制配极简小例子并讲清高频“为什么”、末尾 1 句 `**避坑**`/`**注意**` 收口（移除旧 `boundaries`）；同时基于 `answer` 提炼 220–320 字口语当量（约 55–75 秒说完）的第一人称自然口语短段写入 `memorization_answer`（1 句总括 + 自然串联关键机制/核心参数与因果细节 + 1 句收口/留追问钩子，忌“一、二、三”大纲体），均严格遵守 CommonMark 防裸星号铁律。
                - **仅当**某已登记项目在真实源码/文档中确实落地了该八股考点时，在末尾追加 2–4 句 `**项目实战联动（<项目名>）**：...`（讲清业务场景、关键配置/选型参数与兜底方式，可顺带标注对应项目题号）。
                - **严禁硬凑与编造**：项目未用到的技术点坚决不加联动段；所有参数、类名与配置必须有源码/文档依据。
                - **写入优化状态标记**：每完成一道题的优化（无论是否命中项目联动），均在该题写入 `"answer_optimized": true` 与 `"answer_optimized_at": "<今天日期 YYYY-MM-DD>"`，以便后续全局优化自动跳过。
@@ -1666,6 +1747,35 @@ extension InterviewStore {
             3. **备份、原子写入与校验**：写库前在 `data/backups/` 备份 `data/bank.json`，采用临时文件原子替换，完成后运行 `python3 tools/library.py validate` 确认零报错。
 
             完成后汇总：本次实际优化题数、自动跳过的已优化题数、新增项目实战联动的题号与对应项目清单，并提示我回 Way2Offer 点「刷新」。
+            """
+        case .addOralAnswers:
+            let scopeLine = memorizationOnly
+                ? "**仅处理已加入背诵题库（`data/bank.json` 的 `memorization_bank_ids`）的八股题**；未加入背诵题库的题目保持不动。"
+                : "覆盖全部八股题库（`section == \"八股\"`）。"
+            let skipLine = skipOptimized
+                ? "**默认跳过已有非空 `memorization_answer` 的题目**，仅增量补齐缺失口述速答的题；但若我在上方「额外侧重点 / 指定重写题号」中单独点名了某题，则强制重写该题的 `memorization_answer`。"
+                : "本次不跳过已有口述速答，对范围内全部八股重新打磨 `memorization_answer`。"
+            return """
+            请在 Way2Offer 资料库目录「\(root.path)」内，为我现有的八股题库增量补齐「口述速答（`memorization_answer`）」，用于面试现场约 1 分钟开口直答。
+
+            执行前先完整读取库内规范：
+            - 双层答案规范（重点看 `memorization_answer` 口述速答要求）：\(root.appendingPathComponent("AGENT.md").path)
+            - 资料格式与字段要求：\(root.appendingPathComponent("资料格式.md").path)
+            - 现有题库：\(root.appendingPathComponent("data/bank.json").path)
+
+            本次范围与过滤规则：
+            - 范围：\(scopeLine)
+            - 去重跳过：\(skipLine)\(focusLine)
+
+            执行步骤与防错铁律：
+            1. **只补口述层、不动现有详解**：按每批 15–25 题审阅目标八股题的 `title`、`aliases` 与现有 `answer`，只提炼并写入 `memorization_answer` 字段；**严格保留原题 `answer`、`answer_optimized`、`seen_in`、`topic`、`followups`、`memorization_bank_ids` 及全部其他字段原样不变**。
+            2. **口述速答写作标准**：
+               - 控制在 **220–320 字口语当量**（约 55–75 秒说完，短题适当收紧），**第一人称自然口语短段（2–3 段）**，拿到即可直接张嘴讲给面试官听；
+               - 固定节奏：1 句大白话总括结论 → 自然串联最提分的底层机制、关键参数/命令/数据结构与因果细节（严禁“一、二、三”模板大纲、条列百科或干瘪电报体）→ 1 句自然收口（含避坑、原答案已验证的项目落点或引追问钩子）；
+               - 事实严格以该题现有 `answer` 为准，绝不编造新指标或未涉及的项目经历；代码/命令/类名用反引号 `` `...` ``，核心得分词适度 `**加粗**`（遵守 CommonMark 防裸星号铁律）。
+            3. **备份、原子写入与校验**：写库前在 `data/backups/` 备份 `data/bank.json`，采用临时文件原子替换（不写 `.export-pending.json`），每批完成后运行 `python3 tools/library.py validate` 确认零报错。
+
+            完成后汇总：本次补齐/重写口述速答的题数、自动跳过的题数，并展示 2–3 道代表性口述样例，提示我回 Way2Offer 点「刷新」。
             """
         case .bootstrapFromScratch:
             return """
@@ -1685,8 +1795,8 @@ extension InterviewStore {
             执行步骤与防错铁律：
             1. **确认分类与项目落点**：先盘点已登记项目的源码/文档提炼真实技术落点清单；同时检查 `data/bank.json` 的 `topic_catalog`（无该字段时参考 `topics.json`）。若目标岗位方向不在默认目录中，**注意 `topic_catalog` 一旦存在将完全取代 `topics.json`**，须先复制保留现有题库依赖的大类再追加新方向，然后再建题。
             2. **先出大纲再分批写入**：围绕「岗位高频主线 + 项目真实用到的中间件/并发/框架底层」规划约 \(safeCount) 道题（与现有题库语义去重），按每批 15–20 题分批写入 `data/bank.json`（先备份到 `data/backups/`，不写 `.export-pending.json`），每批结束后运行 `python3 tools/library.py validate`。
-            3. **单答案 + 项目实战联动 + 优化标记**：
-               - 通用部分严格按 `AGENT.md`「单答案规范」编写（开篇说人话、按题量弹性控篇幅、抽象机制配极简小例子并讲清高频“为什么”、分点限 1–2 句、严格防裸星号、末尾 1 句避坑/注意）。
+            3. **双层答案（口述速答 + 详细解析）+ 项目实战联动 + 优化标记**：
+               - 通用部分严格按 `AGENT.md`「双层答案规范」同步编写 `answer`（详细解析）与 `memorization_answer`（220–320 字口语当量的第一人称口述速答，约 1 分钟说完、带关键机制细节、忌大纲体）。
                - 命中已登记项目真实落点的题目，在末尾自然追加 2–4 句 `**项目实战联动（<项目名>）**：...`（写清场景、真实配置/选型与兜底，绝不硬凑或编造）。
                - 所有初次生成的八股题 `section` 为 `"八股"`、`project_id` 为 `null`、`seen_in` 固定为 `[]`（绝不伪造面经次数），并写入 `"answer_optimized": true` 与 `"answer_optimized_at": "<今天日期 YYYY-MM-DD>"`。
 
@@ -1936,6 +2046,7 @@ struct InterviewBootstrapOptions: Equatable, Sendable {
 
 enum InterviewKnowledgeBankMode: String, CaseIterable, Identifiable, Sendable {
     case optimizeAndLinkProjects
+    case addOralAnswers
     case bootstrapFromScratch
 
     var id: Self { self }
@@ -1943,6 +2054,7 @@ enum InterviewKnowledgeBankMode: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .optimizeAndLinkProjects: "优化已有八股 · 联动项目"
+        case .addOralAnswers: "补齐口述速答"
         case .bootstrapFromScratch: "从 0 生成岗位八股"
         }
     }
@@ -1950,7 +2062,9 @@ enum InterviewKnowledgeBankMode: String, CaseIterable, Identifiable, Sendable {
     var hint: String {
         switch self {
         case .optimizeAndLinkProjects:
-            "按规范润色现有八股，并对命中技术点补充项目实战联动。"
+            "按规范润色现有八股并同步补齐口述速答与项目实战联动。"
+        case .addOralAnswers:
+            "保留现有详细解析，增量补齐约 1 分钟说完的第一人称面试口述速答。"
         case .bootstrapFromScratch:
             "按目标岗位与已登记项目从 0 生成高频八股题库。"
         }
