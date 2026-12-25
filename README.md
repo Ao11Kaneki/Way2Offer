@@ -12,6 +12,7 @@
   <a href="#练一次项目面试">练一次项目面试</a> ·
   <a href="#建立个人题库">建立个人题库</a> ·
   <a href="#数据与同步">数据与同步</a> ·
+  <a href="CHANGELOG.md">更新日志</a> ·
   <a href="docs/模拟面试使用说明.md">使用手册</a>
 </p>
 
@@ -19,7 +20,7 @@ Way2Offer 是面向开发者的个人面试准备工具，集 **每日按量打�
 
 [下载 macOS 原生应用](https://github.com/Ao11Kaneki/Way2Offer/releases/latest) · [自部署 Web 端](#docker-compose) · [了解多端加密同步](#数据与同步)
 
-![Web 端模拟面试首页，展示知识库面试、自由 AI 面试、直接背诵和练习进度](docs/images/interview.png)
+![Web 端模拟面试首页，展示独立投递进度侧栏、知识库面试、自由 AI 面试、直接背诵与练习进度](docs/images/interview.png)
 
 ## 功能亮点
 
@@ -32,8 +33,8 @@ Way2Offer 是面向开发者的个人面试准备工具，集 **每日按量打�
     </td>
     <td width="50%" valign="top">
       <strong>私人知识库</strong>
-      <p>用 AI 从源码生成图解文档和项目题，与八股、面经一起复习。</p>
-      <a href="docs/images/library.png"><img src="docs/images/library.png" width="100%" alt="知识库中的项目题、八股分类和参考答案"></a>
+      <p>用 AI 从源码生成图解文档和项目题，与八股口述速答、面经一起多标签复习。</p>
+      <a href="docs/images/library.png"><img src="docs/images/library.png" width="100%" alt="知识库中的项目题、多标签页、星标标记、口述速答与详细解析"></a>
     </td>
   </tr>
   <tr>
@@ -56,30 +57,30 @@ Way2Offer 是面向开发者的个人面试准备工具，集 **每日按量打�
   <tr>
     <td width="50%" valign="top">
       <strong>投递进度多维表格与时间线</strong>
-      <p>仿飞书多分表、彩色标签胶囊、自定义字段、待面日程高亮与右侧进度时间线，支持按需关联 JD 发起定向演练。</p>
-      <a href="docs/images/job-board.png"><img src="docs/images/job-board.png" width="100%" alt="投递进度多维表格与右侧进度时间线、已关联 JD 卡片"></a>
+      <p>独立一级导航的仿飞书多分表，支持全格双击直编、多列组合筛选、一键放大、统一状态胶囊与右侧进度时间线；节点可关联个人面经与岗位 JD，并联动 macOS「面试日程」桌面小组件。</p>
+      <a href="docs/images/job-board.png"><img src="docs/images/job-board.png" width="100%" alt="独立投递进度多维表格、多列筛选胶囊、统一状态胶囊与关联个人面经的时间线"></a>
     </td>
     <td width="50%" valign="top">
-      <strong>公司题单与图文题库</strong>
-      <p>支持 38 个公司家族自动归集与按频次排序；单题置顶、全场景拖拽排序，答案与文档支持 ⌘V 粘贴插图及代码块高亮。</p>
-      <a href="docs/images/company-bank.png"><img src="docs/images/company-bank.png" width="100%" alt="腾讯公司题单归集、单题置顶、嵌入架构图与 Lua 代码高亮"></a>
+      <strong>公司题单与双层图文题库</strong>
+      <p>支持 38 个公司家族自动归集、八股「口述速答 + 详细解析」双层模式与追问独立频次排序；提供单题置顶、星标标记、全模块多标签页浏览、⌘V 粘贴插图及代码块高亮。</p>
+      <a href="docs/images/company-bank.png"><img src="docs/images/company-bank.png" width="100%" alt="腾讯公司题单归集、单题置顶与星标、Mermaid 流程图、Lua 代码高亮与追问频次"></a>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <strong>多轮连续模拟面试</strong>
-      <p>支持一面 → 二面 → 三面跨轮续面，自动注入上轮面评交接单并联动目标公司题单高频考点。</p>
+      <strong>多轮模拟面试与 AI 专项出卷</strong>
+      <p>支持一面 → 二面 → 三面跨轮续面与目标公司高频考点联动；配套「AI 专项出卷 / 自由联动出题」与第一人称口述直答复盘，支持直接导入外部 AI 试卷或面评文件。</p>
       <a href="docs/images/multi-round.png"><img src="docs/images/multi-round.png" width="100%" alt="深色模式下的技术二面配置，衔接上一轮面评并联动目标公司高频考点"></a>
     </td>
     <td width="50%" valign="top">
-      <strong>个人面经多轮串联</strong>
-      <p>真实面经支持关联岗位 JD 与一面 → 二面 → 三面流程可视化串联，一键续录下一轮并回溯对应题卡。</p>
-      <a href="docs/images/personal-chain.png"><img src="docs/images/personal-chain.png" width="100%" alt="个人面经 3 轮面试流程串联步骤条、关联 JD 与题目复盘记录"></a>
+      <strong>个人面经多轮串联与口述复盘</strong>
+      <p>真实面经支持关联岗位 JD、多轮流程串联与一键续录，导入即结合项目、简历与八股生成带加粗锚点的第一人称口述参考回答；关联题卡可新标签直达并反哺追问频次排序。</p>
+      <a href="docs/images/personal-chain.png"><img src="docs/images/personal-chain.png" width="100%" alt="个人面经 3 轮面试流程串联、关联 JD、带加粗锚点的口述参考回答与题卡跳转"></a>
     </td>
   </tr>
 </table>
 
-> 命令行导入工具同步支持完整脱敏原文留存、场次与题目/追问双层内容防重、`export-interviews [--shareable]` 按公司无损导出（含对外分享版）及 `compact-storage` 存储瘦身。
+> 命令行导入工具同步支持完整脱敏原文留存、场次与题目/追问双层防重、双层口述速答与追问独立频次累计、`export-interviews [--shareable]` 按公司无损导出（含对外分享版）及 `compact-storage` 存储瘦身。
 
 ## 快速开始
 
@@ -87,7 +88,7 @@ Way2Offer 是面向开发者的个人面试准备工具，集 **每日按量打�
 | --- | --- | --- |
 | 在自己的电脑上试用 | [Web 本地启动](#本地启动) | macOS、Windows 或 Linux，浏览器支持时可安装为桌面应用 |
 | 在 NAS 或服务器上长期运行 | [Docker Compose](#docker-compose) | 一个 Web 服务和持久化数据目录 |
-| 在 Mac 桌面查看任务和月历 | [macOS 原生应用](#macos-原生应用) | macOS 14+、SwiftUI 和 WidgetKit 小组件 |
+| 在 Mac 桌面查看任务、月历和面试日程 | [macOS 原生应用](#macos-原生应用) | macOS 14+、SwiftUI 和 WidgetKit 小组件 |
 
 先下载并解压仓库，或运行以下命令。下文的启动命令均从仓库根目录执行。
 
@@ -141,12 +142,12 @@ docker compose -f web/docker-compose.yml up -d --build
 
 ### 2. 根据目标岗位调整面试
 
-| 今天想练什么 | 从「模拟面试」进入 | 练习方式 |
+| 今天想练什么 | 对应入口 | 练习方式 |
 | --- | --- | --- |
-| 检查刚才那道题能否独立讲清 | 知识库面试 | 从背诵题库抽题，答完查看评分与复盘 |
-| 准备一场或多轮技术面试 | 自由 AI 面试 | 选择简历、岗位描述（JD）与目标公司高频题单，支持一面 → 二面 → 三面连续模拟 |
-| 通勤前快速过一遍薄弱题 | 直接背诵 | 按每日配比或岗位 JD 生成背诵清单 |
-| 统一跟踪各公司投递与面试日程 | 投递进度 | 用仿飞书多维表格与时间线记录阶段进展、待面高亮，并按需关联 JD 发起定向演练 |
+| 检查刚才那道题能否独立讲清 | 模拟面试 → 知识库面试 | 从背诵题库抽题，答完查看评分与第一人称口述改进建议 |
+| 准备一场或多轮技术面试 | 模拟面试 → 自由 AI 面试 | 选择简历、岗位描述（JD）与目标公司高频题单，支持一面 → 二面 → 三面连续模拟 |
+| 通勤前快速过一遍薄弱题 | 模拟面试 → 直接背诵 | 支持每日出卷与 AI 专项出卷（题库精选 / AI 自由联动出题），默认展示口述速答并可展开详解 |
+| 统一跟踪各公司投递与面试日程 | 投递进度（独立一级入口） | 用仿飞书多维表格与时间线记录进展、多列组合筛选、全格双击直编，并按节点关联个人面经与岗位 JD |
 
 自由面试可以在软件内配置模型，也可以复制提示词到外部 AI，完成后导入回执。右侧预览会随设置变化，发送前可以检查将要交给模型的内容。
 
@@ -166,7 +167,7 @@ docker compose -f web/docker-compose.yml up -d --build
 | --- | --- | --- |
 | 项目源码 | `way2offer-project-bootstrap` | 全景学习文档、带源码依据的项目题和追问，支持后续增量更新 |
 | 实习或工作材料 | `way2offer-experience-bootstrap` | 经历复盘文档和围绕个人职责、决策与结果的题目 |
-| 面经文字、截图或文件 | `way2offer-import` | 检索已有题目、去重、核对原文与追问后入库 |
+| 面经文字、截图或文件 | `way2offer-import` | 检索去重、双层口述速答与追问频次累计，个人面经导入即写口述参考回答 |
 
 <details>
 <summary>资料库在哪里？已有面经导入包怎么用？</summary>
