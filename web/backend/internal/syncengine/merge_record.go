@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
+	"time"
 
 	"way2offer-web/internal/syncproto"
 )
@@ -228,7 +231,10 @@ func (l *recordLedger) evaluate(repoID, entityKind, uid string, epoch int64) (me
 			variants[fmt.Sprintf("%s:%s", w.DeviceID, w.OpID)] = w.Value
 		}
 		if disagree {
-			if ivMerged, handled, stillConf := tryMergeInterviewField(entityKind, k, l.Base[k], writes, maxW); handled {
+			if metaMerged, handled := tryMergeMetadataField(k, maxW); handled {
+				merged[k] = metaMerged
+				disagree = false
+			} else if ivMerged, handled, stillConf := tryMergeInterviewField(entityKind, k, l.Base[k], writes, maxW); handled {
 				merged[k] = ivMerged
 				disagree = stillConf
 			} else if (k == "content" || k == "note") && len(maxW) == 2 {
@@ -317,4 +323,96 @@ func (l *recordLedger) evaluate(repoID, entityKind, uid string, epoch int64) (me
 		}
 	}
 	return merged, deleted, tomb, conflicts
+}
+
+func isAutoMergeMetadataField(field string) bool {
+	switch field {
+	case "_order",
+		"updatedAt", "updated_at", "answer_updated_at", "answer_optimized_at", "last_synced_at", "imported_at",
+		"createdAt", "created_at", "added_at":
+		return true
+	default:
+		return false
+	}
+}
+
+func tryMergeMetadataField(field string, maxW []fieldWrite) (any, bool) {
+	if len(maxW) == 0 || !isAutoMergeMetadataField(field) {
+		return nil, false
+	}
+	if field == "_order" {
+		return maxW[0].Value, true
+	}
+	wantEarliest := field == "createdAt" || field == "created_at" || field == "added_at"
+	bestIdx := -1
+	var bestKey int64
+	var bestStr string
+	bestIsNum := false
+	for i, w := range maxW {
+		num, str, ok, isNum := timestampSortKey(w.Value)
+		if !ok {
+			continue
+		}
+		if bestIdx < 0 {
+			bestIdx, bestKey, bestStr, bestIsNum = i, num, str, isNum
+			continue
+		}
+		var better bool
+		if isNum && bestIsNum {
+			if wantEarliest {
+				better = num < bestKey
+			} else {
+				better = num > bestKey
+			}
+		} else if !isNum && !bestIsNum {
+			if wantEarliest {
+				better = str < bestStr
+			} else {
+				better = str > bestStr
+			}
+		} else {
+			// Prefer comparable parsed timestamp over raw string when mixed.
+			better = isNum && !bestIsNum
+		}
+		if better {
+			bestIdx, bestKey, bestStr, bestIsNum = i, num, str, isNum
+		}
+	}
+	if bestIdx >= 0 {
+		return maxW[bestIdx].Value, true
+	}
+	return maxW[0].Value, true
+}
+
+func timestampSortKey(v any) (epochMs int64, rawStr string, ok bool, isNum bool) {
+	switch t := v.(type) {
+	case float64:
+		return int64(t), "", true, true
+	case int64:
+		return t, "", true, true
+	case int:
+		return int64(t), "", true, true
+	case json.Number:
+		if n, err := t.Int64(); err == nil {
+			return n, "", true, true
+		}
+		if f, err := t.Float64(); err == nil {
+			return int64(f), "", true, true
+		}
+	case string:
+		s := strings.TrimSpace(t)
+		if s == "" {
+			return 0, "", false, false
+		}
+		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return n, "", true, true
+		}
+		for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02"} {
+			if parsed, err := time.Parse(layout, s); err == nil {
+				return parsed.UTC().UnixMilli(), s, true, true
+			}
+		}
+		return 0, s, true, false
+	}
+	return 0, "", false, false
 }

@@ -394,7 +394,7 @@ func (m *Manager) recordError(err error) {
 		m.lastErrCode = "RATE_LIMITED"
 		d := RetryAfterDuration(err)
 		if d <= 0 {
-			d = time.Duration(1<<min(m.consecutiveErrs, 5)) * 5 * time.Second
+			d = time.Duration(1<<min(m.consecutiveErrs, 5)) * 15 * time.Second
 		}
 		if d > 10*time.Minute {
 			d = 10 * time.Minute
@@ -464,6 +464,7 @@ func (m *Manager) Disconnect() (int, error) {
 	_ = os.Remove(m.stateDBPath() + "-wal")
 	_ = os.Remove(m.stateDBPath() + "-shm")
 	_ = os.RemoveAll(filepath.Join(m.stateDir, "object-cache"))
+	_ = os.RemoveAll(filepath.Join(m.stateDir, "pack-cache"))
 	if m.secrets != nil {
 		_ = m.secrets.Delete(secretKeyPassphrase)
 		_ = m.secrets.Delete(secretKeyPassword)

@@ -82,7 +82,28 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		maxBatch:      cfg.MaxBatchTx,
 		pendingRemote: map[string]map[uint64]Transaction{},
 	}
+	e.autoClearMetadataConflicts()
 	return e, nil
+}
+
+func (e *Engine) autoClearMetadataConflicts() {
+	rows, err := e.store.ListConflicts(e.repoID, true)
+	if err != nil || len(rows) == 0 {
+		return
+	}
+	for _, c := range rows {
+		if !strings.HasPrefix(c.ConflictID, "record:") {
+			continue
+		}
+		_, _, field := parseRecordConflictID(c.ConflictID, c.UID)
+		if !isAutoMergeMetadataField(field) {
+			continue
+		}
+		_, _ = e.store.db.Exec(
+			`UPDATE conflicts SET resolution = '{"autoMerged":true}' WHERE repo_id = ? AND conflict_id = ? AND resolution = ''`,
+			e.repoID, c.ConflictID,
+		)
+	}
 }
 
 func (e *Engine) Close() error { return e.store.Close() }

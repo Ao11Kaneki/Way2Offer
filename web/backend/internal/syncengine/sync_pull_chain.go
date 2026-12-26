@@ -5,10 +5,48 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 
 	"way2offer-web/internal/syncproto"
 )
+
+func (e *Engine) packCachePeerDir(peerDev string) string {
+	return filepath.Join(filepath.Dir(e.store.dbPath), "pack-cache", filepath.Base(peerDev))
+}
+
+func (e *Engine) packCachePath(peerDev, expectedHash string) string {
+	return filepath.Join(e.packCachePeerDir(peerDev), expectedHash+".pack")
+}
+
+func (e *Engine) readCachedPack(peerDev, expectedHash string) ([]byte, bool) {
+	if expectedHash == "" {
+		return nil, false
+	}
+	raw, err := os.ReadFile(e.packCachePath(peerDev, expectedHash))
+	if err != nil {
+		return nil, false
+	}
+	if syncproto.SHA256Hex(raw) != expectedHash {
+		_ = os.Remove(e.packCachePath(peerDev, expectedHash))
+		return nil, false
+	}
+	return raw, true
+}
+
+func (e *Engine) writeCachedPack(peerDev, expectedHash string, raw []byte) {
+	if expectedHash == "" || len(raw) == 0 {
+		return
+	}
+	p := e.packCachePath(peerDev, expectedHash)
+	if err := writeStagingFile(p+".tmp", raw); err != nil {
+		return
+	}
+	if err := os.Rename(p+".tmp", p); err != nil {
+		_ = os.Remove(p + ".tmp")
+	}
+}
 
 func (e *Engine) fetchPackChain(ctx context.Context, peerDev string, head Head, appliedSeq uint64) ([]Transaction, bool, error) {
 	var packs []Pack
@@ -21,15 +59,20 @@ func (e *Engine) fetchPackChain(ctx context.Context, peerDev string, head Head, 
 			return nil, false, fmt.Errorf("%w: cycle in pack chain at %s", ErrCorruptedPack, curPath)
 		}
 		visited[curPath] = true
-		raw, _, err := e.remote.Get(ctx, curPath)
-		if errors.Is(err, ErrNotFound) {
-			return nil, true, nil // delayed pack arrival; retry next round
-		}
-		if err != nil {
-			return nil, false, fmt.Errorf("fetch pack %s: %w", curPath, err)
-		}
-		if syncproto.SHA256Hex(raw) != expectedHash {
-			return nil, false, fmt.Errorf("%w: pack hash mismatch for %s", ErrCorruptedPack, curPath)
+		raw, cached := e.readCachedPack(peerDev, expectedHash)
+		if !cached {
+			var err error
+			raw, _, err = e.remote.Get(ctx, curPath)
+			if errors.Is(err, ErrNotFound) {
+				return nil, true, nil // delayed pack arrival; retry next round
+			}
+			if err != nil {
+				return nil, false, fmt.Errorf("fetch pack %s: %w", curPath, err)
+			}
+			if syncproto.SHA256Hex(raw) != expectedHash {
+				return nil, false, fmt.Errorf("%w: pack hash mismatch for %s", ErrCorruptedPack, curPath)
+			}
+			e.writeCachedPack(peerDev, expectedHash, raw)
 		}
 		var pk Pack
 		if err := json.Unmarshal(raw, &pk); err != nil {
@@ -137,6 +180,7 @@ func (e *Engine) drainReadyRemoteTxs(latestHeadMeta map[string]PeerState) (pulle
 			delete(buf, nextSeq)
 			if len(buf) == 0 {
 				delete(e.pendingRemote, dev)
+				_ = os.RemoveAll(e.packCachePeerDir(dev))
 			}
 			pulled++
 			progress = true

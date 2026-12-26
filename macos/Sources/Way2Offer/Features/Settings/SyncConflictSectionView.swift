@@ -54,13 +54,22 @@ struct SyncConflictSectionView: View {
         .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
     }
 
+    private func conflictFieldSuffix(_ cid: String) -> String {
+        guard cid.hasPrefix("record:"), let idx = cid.lastIndex(of: ":") else { return "" }
+        let field = String(cid[cid.index(after: idx)...])
+        return field.isEmpty ? "" : "（\(field)）"
+    }
+
     private func conflictTitle(_ cid: String) -> String {
         if cid.hasPrefix("progress:") { return store.text("任务进度冲突", "Task Progress Conflict") }
         if cid.hasPrefix("delete:") { return store.text("删除与编辑并发冲突", "Delete vs Edit Conflict") }
-        if cid.contains(":interview_session:") || cid.contains(":free_session:") { return store.text("面试会话分支冲突", "Interview Branch Conflict") }
-        if cid.contains(":library_file:") { return store.text("资料库文档/附件冲突", "Library File Conflict") }
-        if cid.contains(":quick_note:") { return store.text("便签正文冲突", "Quick Note Conflict") }
-        return store.text("记录字段冲突", "Record Field Conflict")
+        let suffix = conflictFieldSuffix(cid)
+        if cid.contains(":interview_session:") || cid.contains(":free_session:") { return store.text("面试会话分支冲突", "Interview Branch Conflict") + suffix }
+        if cid.contains(":library_file:") { return store.text("资料库文档/附件冲突", "Library File Conflict") + suffix }
+        if cid.contains(":quick_note:") { return store.text("便签正文冲突", "Quick Note Conflict") + suffix }
+        if cid.contains(":job_board:") || cid.contains(":job_application:") { return store.text("投递进度冲突", "Job Board Conflict") + suffix }
+        if cid.contains(":bank_") { return store.text("题库条目冲突", "Question Bank Conflict") + suffix }
+        return store.text("记录字段冲突", "Record Field Conflict") + suffix
     }
 
     private func summarizeJSON(_ raw: String) -> String? {

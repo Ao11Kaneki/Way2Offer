@@ -17,14 +17,23 @@ function parseJSONObj(raw: string): Record<string, unknown> {
   }
 }
 
+function conflictFieldSuffix(cid: string): string {
+  if (!cid.startsWith('record:')) return ''
+  const idx = cid.lastIndexOf(':')
+  const field = idx > 7 ? cid.slice(idx + 1) : ''
+  return field ? `（${field}）` : ''
+}
+
 function conflictLabel(cid: string, t: (zh: string, en: string) => string): string {
   if (cid.startsWith('progress:')) return t('任务进度冲突', 'Task Progress Conflict')
   if (cid.startsWith('delete:')) return t('删除与编辑并发冲突', 'Delete vs Edit Conflict')
-  if (cid.includes(':interview_session:') || cid.includes(':free_session:')) return t('面试会话分支冲突', 'Interview Branch Conflict')
-  if (cid.includes(':library_file:')) return t('资料库文档/附件冲突', 'Library File Conflict')
-  if (cid.includes(':quick_note:')) return t('便签正文冲突', 'Quick Note Conflict')
-  if (cid.includes(':bank_')) return t('题库条目冲突', 'Question Bank Conflict')
-  return t('记录字段冲突', 'Record Field Conflict')
+  const suffix = conflictFieldSuffix(cid)
+  if (cid.includes(':interview_session:') || cid.includes(':free_session:')) return t('面试会话分支冲突', 'Interview Branch Conflict') + suffix
+  if (cid.includes(':library_file:')) return t('资料库文档/附件冲突', 'Library File Conflict') + suffix
+  if (cid.includes(':quick_note:')) return t('便签正文冲突', 'Quick Note Conflict') + suffix
+  if (cid.includes(':job_board:') || cid.includes(':job_application:')) return t('投递进度冲突', 'Job Board Conflict') + suffix
+  if (cid.includes(':bank_')) return t('题库条目冲突', 'Question Bank Conflict') + suffix
+  return t('记录字段冲突', 'Record Field Conflict') + suffix
 }
 
 function summarize(val: unknown): string {
