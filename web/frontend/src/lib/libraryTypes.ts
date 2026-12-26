@@ -113,6 +113,22 @@ export interface PersonalInterview {
   items?: PersonalInterviewItem[]
 }
 
+export interface ExternalInterviewSummary {
+  id: string
+  name: string
+  company: string
+  role: string
+  round: string
+  interviewDate: string
+  linkedQuestionIds: string[]
+  searchText: string
+}
+
+export interface ExternalInterviewDetail extends ExternalInterviewSummary {
+  rawFile: string
+  rawText: string
+}
+
 export interface BankData {
   schema_version?: number
   projects: BankProject[]
@@ -565,4 +581,94 @@ export function quickNoteDisplayTitle(note: QuickNote): string {
 export function quickNotePreview(note: QuickNote): string {
   const flat = note.content.trim().replace(/\s+/g, ' ')
   return flat ? flat.slice(0, 100) : '暂无内容'
+}
+
+const EXT_COMPANY_ALIASES: Record<string, string[]> = {
+  字节跳动: ['字节跳动', '字节', 'bytedance', 'tiktok', '抖音'],
+  腾讯: ['腾讯', 'tx', 'wxg', 'cdg', 'ieg', 'pcg', 'teg', 'csig'],
+  阿里巴巴: ['阿里巴巴', '阿里', '淘宝', '淘天', 'aliyun', '阿里云'],
+  'Shopee（虾皮）': ['shopee（虾皮）', '虾皮（shopee）', 'shopee虾皮', '虾皮shopee', 'shopee', '虾皮'],
+  蚂蚁集团: ['蚂蚁集团', '蚂蚁'],
+  拼多多: ['拼多多', 'pdd'],
+}
+
+function extCompanyAliases(company: string): string[] {
+  return EXT_COMPANY_ALIASES[company] ?? (company ? [company] : [])
+}
+
+function stripExtCompanyPrefix(rawRole: string, company: string): string {
+  let s = rawRole.trim()
+  if (!s || !company) return s
+  const lower = s.toLowerCase()
+  for (const alias of extCompanyAliases(company)) {
+    if (lower.startsWith(alias.toLowerCase())) {
+      s = s.slice(alias.length).replace(/^[\s\-·—–_/|:：]+/, '')
+      break
+    }
+  }
+  return s
+}
+
+function cleanExtFallbackName(raw: string): string {
+  const s = raw
+    .trim()
+    .replace(/^(?:20\d{2}[-.\s]?\d{2}(?:[-.\s]?\d{2})?|未知日期)\s*/, '')
+    .replace(/🆕|新增场次/g, '')
+    .replace(/^[\s\-·—–]+|[\s\-·—–]+$/g, '')
+  return s || raw
+}
+
+export function externalInterviewDisplayTitle(iv: ExternalInterviewSummary): string {
+  const comp = iv.company && iv.company !== '未知' ? iv.company : ''
+  const rawRole = (iv.role ?? '').trim()
+  const cleanedRole = stripExtCompanyPrefix(rawRole, comp)
+  const roleIsGeneric = !cleanedRole || cleanedRole === '面经' || cleanedRole === '凉经'
+  const roleContainsCompany =
+    !!comp && extCompanyAliases(comp).some((a) => rawRole.toLowerCase().includes(a.toLowerCase()))
+  const roleHasRound = !!iv.round && rawRole.toLowerCase().includes(iv.round.toLowerCase())
+
+  if (comp) {
+    if (!roleIsGeneric) {
+      if (roleContainsCompany && cleanedRole === rawRole) {
+        return roleHasRound || !iv.round ? cleanedRole : `${cleanedRole} · ${iv.round}`
+      }
+      const tail = !iv.round || roleHasRound ? cleanedRole : `${cleanedRole} ${iv.round}`
+      return `${comp} · ${tail}`
+    }
+    if (iv.round) return `${comp} · ${iv.round}`
+    return comp
+  }
+  if (!roleIsGeneric) {
+    return !iv.round || roleHasRound ? cleanedRole : `${cleanedRole} · ${iv.round}`
+  }
+  return cleanExtFallbackName(iv.name)
+}
+
+export function externalInterviewSubtitle(iv: ExternalInterviewSummary): string {
+  const parts: string[] = []
+  if (iv.interviewDate && !iv.interviewDate.startsWith('未知')) parts.push(iv.interviewDate)
+  const title = externalInterviewDisplayTitle(iv)
+  if (iv.round && !title.toLowerCase().includes(iv.round.toLowerCase())) parts.push(iv.round)
+  return parts.length > 0 ? parts.join(' · ') : cleanExtFallbackName(iv.name)
+}
+
+export function buildExternalInterviewExamScript(
+  iv: ExternalInterviewDetail,
+): { script: string; suggestedCount: number } {
+  const title = externalInterviewDisplayTitle(iv)
+  const lines: string[] = [`来源场次：${title}`]
+  if (iv.company && iv.company !== '未知') lines.push(`目标公司：${iv.company}`)
+  if (iv.role) lines.push(`面试岗位：${iv.role}`)
+  if (iv.round) lines.push(`面试轮次：${iv.round}`)
+  lines.push(
+    '',
+    '以下为完整脱敏面经原文，请自行忽略其中的背景说明、时间线（timeline）与候选人吐槽，按原文中面试官的实际技术提问与追问节奏逐题发问：',
+    '',
+  )
+  const trimmed = (iv.rawText ?? '').trim()
+  lines.push(
+    trimmed.length > 6000 ? trimmed.slice(0, 6000) + '\n…（原文较长，已截断保留前 6000 字）' : trimmed,
+  )
+  const suggestedCount = Math.min(Math.max((iv.linkedQuestionIds?.length ?? 0) + 2, 6), 15)
+  return { script: lines.join('\n'), suggestedCount }
 }

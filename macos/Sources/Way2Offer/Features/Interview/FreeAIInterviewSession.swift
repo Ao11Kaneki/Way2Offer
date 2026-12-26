@@ -1080,7 +1080,10 @@ extension InterviewStore {
             total: config.clampedQuestionCount,
             topics: config.effectiveTopics
         )
-        let topicsSummary = allocations.map { "\($0.topic.title)\($0.count)" }.joined(separator: "·")
+        let realTitle = config.realInterviewTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let topicsSummary = realTitle.isEmpty
+            ? allocations.map { "\($0.topic.title)\($0.count)" }.joined(separator: "·")
+            : "真题整场 · \(realTitle)"
         let resumeTitle: String? = switch resume {
         case .embedded(let title, _, _): title
         case .requiresUpload(let title, _): title

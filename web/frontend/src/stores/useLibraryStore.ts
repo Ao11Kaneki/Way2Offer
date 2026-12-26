@@ -1,6 +1,11 @@
 import { create } from 'zustand'
 import { libraryApi } from '@/lib/libraryApi'
-import type { CodeTopCatalog, LibrarySnapshot } from '@/lib/libraryTypes'
+import type {
+  CodeTopCatalog,
+  ExternalInterviewDetail,
+  ExternalInterviewSummary,
+  LibrarySnapshot,
+} from '@/lib/libraryTypes'
 import { useAppStore } from './useAppStore'
 
 export type LibraryScope =
@@ -8,6 +13,7 @@ export type LibraryScope =
   | { kind: 'memorization' }
   | { kind: 'company' }
   | { kind: 'personalInterviews' }
+  | { kind: 'externalInterviews' }
   | { kind: 'resumes' }
   | { kind: 'algorithms' }
   | { kind: 'hot100' }
@@ -18,6 +24,7 @@ export type DetailTab =
   | { kind: 'projectDoc'; id: string }
   | { kind: 'experienceDoc'; id: string }
   | { kind: 'personalInterview'; id: string }
+  | { kind: 'externalInterview'; id: string }
   | { kind: 'resume'; id: string }
 
 export function detailTabKey(tab: DetailTab): string {
@@ -60,12 +67,18 @@ interface LibraryStoreState {
   lastReplaced: { prevTab: DetailTab; replacedKey: string; index: number; at: number } | null
   selectedResumeId: string | null
   selectedPersonalInterviewId: string | null
+  selectedExternalInterviewId: string | null
+  externalInterviews: ExternalInterviewSummary[]
+  externalInterviewsLoaded: boolean
+  externalInterviewDetails: Record<string, ExternalInterviewDetail>
   activeCodeTopCompanyId: number | null
   companyCatalogs: Record<number, CodeTopCatalog>
   companyTopN: Record<number, number>
   modal: LibraryModal
 
   load: () => Promise<void>
+  loadExternalInterviews: (force?: boolean) => Promise<void>
+  loadExternalInterviewDetail: (id: string) => Promise<ExternalInterviewDetail | null>
   applySnapshot: (snap: LibrarySnapshot) => void
   run: (op: () => Promise<LibrarySnapshot>, toast?: string) => Promise<LibrarySnapshot | null>
   setScope: (scope: LibraryScope) => void
@@ -78,6 +91,7 @@ interface LibraryStoreState {
   setModal: (m: LibraryModal) => void
   setSelectedResumeId: (id: string | null) => void
   setSelectedPersonalInterviewId: (id: string | null) => void
+  setSelectedExternalInterviewId: (id: string | null) => void
   setActiveCodeTopCompany: (companyId: number | null) => Promise<void>
   setCompanyTopN: (companyId: number, topN: number) => void
 
@@ -108,6 +122,10 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
   lastReplaced: null,
   selectedResumeId: null,
   selectedPersonalInterviewId: null,
+  selectedExternalInterviewId: null,
+  externalInterviews: [],
+  externalInterviewsLoaded: false,
+  externalInterviewDetails: {},
   activeCodeTopCompanyId: null,
   companyCatalogs: {},
   companyTopN: {},
@@ -125,6 +143,7 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
       if (t.kind === 'projectDoc') return pDocIds.has(t.id)
       if (t.kind === 'experienceDoc') return eDocIds.has(t.id)
       if (t.kind === 'personalInterview') return piIds.has(t.id)
+      if (t.kind === 'externalInterview') return true
       return resumeIds.has(t.id)
     })
     let nextActive = state.activeTabKey
@@ -162,10 +181,59 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
     try {
       const snap = await libraryApi.getSnapshot()
       get().applySnapshot(snap)
+      void get().loadExternalInterviews(true)
     } catch (err) {
       useAppStore.getState().showToast(err instanceof Error ? err.message : '加载知识库失败', 'failure')
     } finally {
       set({ loading: false })
+    }
+  },
+
+  loadExternalInterviews: async (force = false) => {
+    if (!force && get().externalInterviewsLoaded) return
+    try {
+      const res = await libraryApi.listExternalInterviews()
+      const list = res.interviews ?? []
+      const validExtIDs = new Set(list.map((x) => x.id))
+      set((s) => {
+        const nextTabs = s.tabs.filter((t) => t.kind !== 'externalInterview' || validExtIDs.has(t.id))
+        const nextActive =
+          s.activeTabKey && !nextTabs.some((t) => detailTabKey(t) === s.activeTabKey)
+            ? nextTabs[nextTabs.length - 1]
+              ? detailTabKey(nextTabs[nextTabs.length - 1])
+              : null
+            : s.activeTabKey
+        return {
+          externalInterviews: list,
+          externalInterviewsLoaded: true,
+          ...(force ? { externalInterviewDetails: {} } : {}),
+          tabs: nextTabs,
+          activeTabKey: nextActive,
+          selectedExternalInterviewId:
+            s.selectedExternalInterviewId && validExtIDs.has(s.selectedExternalInterviewId)
+              ? s.selectedExternalInterviewId
+              : list[0]?.id ?? null,
+        }
+      })
+    } catch {
+      set({ externalInterviewsLoaded: true })
+    }
+  },
+
+  loadExternalInterviewDetail: async (id) => {
+    const cached = get().externalInterviewDetails[id]
+    if (cached) return cached
+    try {
+      const res = await libraryApi.getExternalInterview(id)
+      if (res.interview) {
+        set((s) => ({
+          externalInterviewDetails: { ...s.externalInterviewDetails, [id]: res.interview },
+        }))
+        return res.interview
+      }
+      return null
+    } catch {
+      return null
     }
   },
 
@@ -194,6 +262,14 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
         const targetId = state.selectedPersonalInterviewId ?? state.snapshot?.bank.personal_interviews?.[0]?.id
         if (targetId) get().openTab({ kind: 'personalInterview', id: targetId }, { newTab: true })
       }
+    } else if (scope.kind === 'externalInterviews') {
+      set({ scope, defaultScopeApplied: true, focusDetail: false })
+      if (!state.externalInterviewsLoaded) void get().loadExternalInterviews()
+      const active = state.tabs.find((t) => detailTabKey(t) === state.activeTabKey)
+      if (!active || active.kind !== 'externalInterview') {
+        const targetId = state.selectedExternalInterviewId ?? state.externalInterviews[0]?.id
+        if (targetId) get().openTab({ kind: 'externalInterview', id: targetId }, { newTab: true })
+      }
     } else if (scope.kind === 'resumes') {
       set({ scope, defaultScopeApplied: true, focusDetail: false })
       const active = state.tabs.find((t) => detailTabKey(t) === state.activeTabKey)
@@ -215,6 +291,7 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
   setModal: (modal) => set({ modal }),
   setSelectedResumeId: (selectedResumeId) => set({ selectedResumeId }),
   setSelectedPersonalInterviewId: (selectedPersonalInterviewId) => set({ selectedPersonalInterviewId }),
+  setSelectedExternalInterviewId: (selectedExternalInterviewId) => set({ selectedExternalInterviewId }),
 
   setActiveCodeTopCompany: async (companyId) => {
     set({ activeCodeTopCompanyId: companyId })
@@ -239,9 +316,11 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
     const selectionPatch =
       tab.kind === 'personalInterview'
         ? { selectedPersonalInterviewId: tab.id }
-        : tab.kind === 'resume'
-          ? { selectedResumeId: tab.id }
-          : {}
+        : tab.kind === 'externalInterview'
+          ? { selectedExternalInterviewId: tab.id }
+          : tab.kind === 'resume'
+            ? { selectedResumeId: tab.id }
+            : {}
 
     if (
       options?.newTab &&

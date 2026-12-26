@@ -157,7 +157,6 @@ export function ObsidianPanel() {
 
       <div className="flex flex-wrap gap-2">
         <DQButton
-          prominent={Boolean(savedDir)}
           disabled={disabled || !savedDir}
           onClick={sync}
           title={savedDir || t('请先设置同步目录', 'Set sync directory first')}

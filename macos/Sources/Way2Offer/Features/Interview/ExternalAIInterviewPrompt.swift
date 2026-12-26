@@ -169,6 +169,8 @@ struct ExternalInterviewConfig: Equatable, Sendable {
     var pressureVerify: Bool = false
     var previousRoundContext: String = ""
     var companyHintsContext: String = ""
+    var realInterviewTitle: String = ""
+    var realInterviewScript: String = ""
 
     var normalizedCompanyName: String {
         companyName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -465,6 +467,25 @@ extension ExternalAIInterviewPrompt {
         \(companyHintsText)
         </company_high_freq_hints>
         """ : ""
+        let realScriptText = config.realInterviewScript.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasRealScript = !realScriptText.isEmpty
+        let realScriptConfigLine = hasRealScript
+            ? "\n- 整场真实面经剧本：已附在文末 `<real_interview_script>` 标签内（请严格按本场真实面经的题目顺序、原问语境与手撕题逐题考察）"
+            : ""
+        let realScriptStrategyBlock = hasRealScript ? """
+
+        # 真实面经整场实考模式（必须严格执行）
+        - **忠实还原场次与提问节奏**：阅读 `<real_interview_script>` 中的完整面经原文，自动跳过背景介绍、timeline、候选人感受或「无手撕」等说明性文字，按面试官真实提问先后顺序一道一道发问，尽量保留原问切入角度，检验候选人的知识灵活迁移能力。
+        - **项目段自动替换**：原面经若涉及前候选人的个人项目或实习经历，**严禁照问对方项目**，改为结合 `<resume>` 与 `<project_grounding>` 拷打当前候选人自己的真实项目（保持该公司同等的追问深度），随后顺畅切入真实面经的八股与场景问题。
+        - **手撕题忠实还原**：仅当原面经中确实包含具体手撕/算法/SQL 题时，放到本场末尾正式出题（允许候选人先说思路再贴代码，点评正确性、复杂度与边界）；若原面经明确未考手撕则不要硬编。
+        """ : ""
+        let realScriptBlock = hasRealScript ? """
+
+        # 本场真实面经考题剧本（\(config.realInterviewTitle.isEmpty ? "真实面经" : config.realInterviewTitle)）
+        <real_interview_script>
+        \(realScriptText)
+        </real_interview_script>
+        """ : ""
         let firstTopic = allocations.first?.topic.title ?? "项目深挖"
         let scoreLineTemplate = hasJD
             ? "- 综合得分：XX/100｜JD匹配度：XX/100｜录用倾向：推荐"
@@ -504,7 +525,7 @@ extension ExternalAIInterviewPrompt {
         - 目标岗位：\(config.normalizedRole)
         - 总主问题数：共 \(total) 题（按此顺序与题量严格执行：\(allocationSummary)）
         - 追问上限：每道主问题最多追问 \(maxFollowUp) 轮
-        - 点评节奏：\(feedbackRule)\(jdConfigLine)\(projConfigLine)\(prevConfigLine)\(companyHintsConfigLine)\(focusLine)
+        - 点评节奏：\(feedbackRule)\(jdConfigLine)\(projConfigLine)\(prevConfigLine)\(companyHintsConfigLine)\(realScriptConfigLine)\(focusLine)
 
         # 铁律（每轮必须严格遵守）
         1. **一次只问一题**：每次回复只提出 1 个主问题或 1 个追问，严禁一次抛出多道题或提前列出题单。
@@ -517,7 +538,7 @@ extension ExternalAIInterviewPrompt {
         \(groundingRule)
 
         # 提问策略
-        \(strategies)\(jdStrategyBlock)\(prevStrategyBlock)
+        \(strategies)\(realScriptStrategyBlock)\(jdStrategyBlock)\(prevStrategyBlock)
 
         # 候选人快捷口令
         - 候选人回复「跳过」：标记该题待补强，立即进入下一主问题。
@@ -529,7 +550,7 @@ extension ExternalAIInterviewPrompt {
         1. **综合评估**：首行严格按格式输出 `\(scoreLineTemplate)`（录用倾向四选一：强烈推荐 / 推荐 / 待定 / 不推荐），随后给出 2 句总评。
         \(jdReportSection)
 
-        \(resumeSection)\(jdBlock)\(projBlock)\(expBlock)\(prevBlock)\(companyHintsBlock)
+        \(resumeSection)\(jdBlock)\(projBlock)\(expBlock)\(prevBlock)\(companyHintsBlock)\(realScriptBlock)
 
         # 启动指令
         \(startRule)

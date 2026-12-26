@@ -33,6 +33,8 @@ type freePromptBuildReq struct {
 	ExperienceIDs       []string `json:"experienceIds"`
 	PreviousSessionID   string   `json:"previousSessionId"`
 	CompanyHintsContext string   `json:"companyHintsContext"`
+	RealInterviewTitle  string   `json:"realInterviewTitle"`
+	RealInterviewScript string   `json:"realInterviewScript"`
 }
 
 func (s *Server) buildPromptFromReq(req freePromptBuildReq) (prompt string, resumeTitle string, topicsSummary string) {
@@ -90,6 +92,9 @@ func (s *Server) buildPromptFromReq(req freePromptBuildReq) (prompt string, resu
 		} else {
 			var lines []string
 			for _, q := range bank.Records("questions") {
+				if library.IsDeprecated(q) {
+					continue
+				}
 				if q.Str("section") == "项目" && q.Str("project_id") == pid && strings.TrimSpace(q.Str("answer")) != "" {
 					ans := []rune(strings.TrimSpace(q.Str("answer")))
 					if len(ans) > 280 {
@@ -143,6 +148,9 @@ func (s *Server) buildPromptFromReq(req freePromptBuildReq) (prompt string, resu
 		}
 	}
 	topicsSummary = strings.Join(tNames, " / ")
+	if rt := strings.TrimSpace(req.RealInterviewTitle); rt != "" {
+		topicsSummary = "真题整场 · " + rt
+	}
 
 	var prevContext string
 	if prevID := strings.TrimSpace(req.PreviousSessionID); prevID != "" {
@@ -176,6 +184,8 @@ func (s *Server) buildPromptFromReq(req freePromptBuildReq) (prompt string, resu
 		ExpContexts:          expContexts,
 		PreviousRoundContext: prevContext,
 		CompanyHintsContext:  req.CompanyHintsContext,
+		RealInterviewTitle:   req.RealInterviewTitle,
+		RealInterviewScript:  req.RealInterviewScript,
 		Bank:                 bank,
 	})
 	return prompt, resumeTitle, topicsSummary

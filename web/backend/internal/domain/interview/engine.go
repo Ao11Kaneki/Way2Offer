@@ -713,6 +713,10 @@ func BuildExternalPrompt(cfg ExternalPromptConfig) string {
 	if companyHints != "" {
 		b.WriteString("- 目标公司高频考点参考：已附在文末 `<company_high_freq_hints>` 标签内（仅作选题倾向参考，须结合简历与本轮定位自然融入，严禁照搬题干或脱离简历硬塞）\n")
 	}
+	realScript := strings.TrimSpace(cfg.RealInterviewScript)
+	if realScript != "" {
+		b.WriteString("- 整场真实面经剧本：已附在文末 `<real_interview_script>` 标签内（请严格按本场真实面经的题目顺序、原问语境与手撕题逐题考察）\n")
+	}
 	b.WriteString(`
 # 铁律
 1. 每次回复严格只提 1 个问题或 1 个追问，等待我作答后再继续。
@@ -727,6 +731,9 @@ func BuildExternalPrompt(cfg ExternalPromptConfig) string {
 - 「提前结束」：立即停止提问并输出完整复盘报告与导入回执。
 `)
 
+	if realScript != "" {
+		b.WriteString("\n# 真实面经整场实考模式（必须严格执行）\n- **忠实还原场次与提问节奏**：阅读 `<real_interview_script>` 中的完整面经原文，自动跳过背景介绍、timeline、候选人感受或「无手撕」等说明性文字，按面试官真实提问先后顺序一道一道发问，尽量保留原问切入角度，检验候选人的知识灵活迁移能力。\n- **项目段自动替换**：原面经若涉及前候选人的个人项目或实习经历，**严禁照问对方项目**，改为结合 `<resume>` 与 `<project_grounding>` 拷打当前候选人自己的真实项目（保持该公司同等的追问深度），随后顺畅切入真实面经的八股与场景问题。\n- **手撕题忠实还原**：仅当原面经中确实包含具体手撕/算法/SQL 题时，放到本场末尾正式出题（允许候选人先说思路再贴代码，点评正确性、复杂度与边界）；若原面经明确未考手撕则不要硬编。\n")
+	}
 	if strings.TrimSpace(cfg.JobDescription) != "" {
 		b.WriteString("\n# JD × 简历交叉提问策略\n优先围绕岗位 JD 核心要求与简历经历的交集与缺口设计问题，在终局报告中给出 JD 匹配度、契合亮点与能力缺口。\n")
 	}
@@ -794,6 +801,13 @@ func BuildExternalPrompt(cfg ExternalPromptConfig) string {
 	}
 	if companyHints != "" {
 		fmt.Fprintf(&b, "\n# 目标公司历年面经高频考点参考（已过滤前序轮次已问考点）\n<company_high_freq_hints>\n%s\n</company_high_freq_hints>\n", truncateRunes(companyHints, 2500))
+	}
+	if realScript != "" {
+		title := strings.TrimSpace(cfg.RealInterviewTitle)
+		if title == "" {
+			title = "真实面经"
+		}
+		fmt.Fprintf(&b, "\n# 本场真实面经考题剧本（%s）\n<real_interview_script>\n%s\n</real_interview_script>\n", title, truncateRunes(realScript, 6000))
 	}
 
 	b.WriteString("\n# 启动指令\n现在直接开始面试，提出第 1 题（首行带进度锚点）。\n")

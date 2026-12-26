@@ -227,7 +227,7 @@ struct InterviewQuestionDraft {
         guard normInput.count >= 2 else { return [] }
         let inputBigrams = bigrams(normInput)
         var hits: [DuplicateCandidate] = []
-        for q in questions {
+        for q in questions where !q.isDeprecated {
             let candidates = [q.title] + q.raw.strings("aliases")
             var bestScore = 0.0
             var exact = false

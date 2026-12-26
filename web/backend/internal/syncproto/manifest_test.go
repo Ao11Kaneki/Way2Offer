@@ -141,3 +141,10 @@ func TestBankSchemaPropertiesClassified(t *testing.T) {
 		checkProps("PersonalInterviewFollowupRef", lf["items"].(map[string]any)["properties"].(map[string]any))
 	}
 }
+
+func TestImportRecordTimestampFieldsClassified(t *testing.T) {
+	raw := []byte(`{"workflow_version":2,"imported_at":"2026-09-01T10:00:00+08:00","source":{"name":"2026-09 华为 一面","company":"华为","kind":"interview"},"question_ids":[],"coverage":[],"reviews":[]}`)
+	if err := syncproto.ValidateDocument("ImportRecord", raw); err != nil {
+		t.Fatalf("expected ImportRecord with imported_at to validate: %v", err)
+	}
+}

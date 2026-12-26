@@ -18,6 +18,7 @@ struct PendingJobApplicationTarget: Equatable, Sendable {
 final class InterviewStore: ObservableObject {
     @Published private(set) var root: URL?
     @Published private(set) var questions: [InterviewQuestion] = []
+    private(set) var allQuestions: [InterviewQuestion] = []
     @Published private(set) var memorizationBankIDs = Set<String>()
     @Published private(set) var pinnedQuestionIDs: [String] = []
     private(set) var pinnedQuestionIDSet = Set<String>()
@@ -28,6 +29,8 @@ final class InterviewStore: ObservableObject {
     @Published private(set) var projects: [InterviewRecord] = []
     @Published private(set) var experiences: [InterviewRecord] = []
     @Published private(set) var personalInterviews: [PersonalInterview] = []
+    @Published private(set) var externalInterviews: [ExternalInterview] = []
+    private var externalInterviewsLoadTask: Task<Void, Never>?
     @Published private(set) var cachedSourceCount: Int = 0
     private(set) var cachedQuestionsByID: [String: InterviewQuestion] = [:]
     private(set) var cachedBankGroups: [InterviewBankGroup] = []
@@ -75,6 +78,7 @@ final class InterviewStore: ObservableObject {
     @Published var pendingPersonalInterviewID: String?
     @Published var pendingJobApplicationTarget: PendingJobApplicationTarget?
     @Published var pendingFreeInterviewJDID: String?
+    @Published var pendingExternalInterviewExam: ExternalInterview?
     @Published var pendingJDMemorizationID: String?
     @Published var busy = false
     @Published private(set) var syncing = false
@@ -270,7 +274,9 @@ final class InterviewStore: ObservableObject {
         topicCatalog = InterviewBankCatalog.catalog(in: bank)
         groupOrder = InterviewBankCatalog.groupOrder(in: bank)
         questionOrder = InterviewBankCatalog.questionOrder(in: bank)
-        questions = bank.records("questions").map { InterviewQuestion(raw: $0) }
+        let loadedQuestions = bank.records("questions").map { InterviewQuestion(raw: $0) }
+        allQuestions = loadedQuestions
+        questions = loadedQuestions.filter { !$0.isDeprecated }
         cachedQuestionsByID = Dictionary(questions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         refreshCodeTopCompanyState(root: repo.root)
         hot100Enabled = (bank["hot100_enabled"] == .bool(true)) || questions.contains(where: \.isInHot100)
@@ -322,7 +328,22 @@ final class InterviewStore: ObservableObject {
         )
         if selectedSessionID == nil || !sessions.contains(where: { $0.id == selectedSessionID }) { selectedSessionID = sessions.first(where: \.active)?.id ?? sessions.first?.id }
         reloadRevision &+= 1
+        scheduleExternalInterviewsLoad(root: repo.root)
         publishWidgetSnapshot()
+    }
+
+    private func scheduleExternalInterviewsLoad(root: URL) {
+        externalInterviewsLoadTask?.cancel()
+        let revision = reloadRevision
+        let redirects = ExternalInterviewLoader.deprecatedRedirectMap(from: allQuestions)
+        externalInterviewsLoadTask = Task.detached(priority: .userInitiated) {
+            let loaded = ExternalInterviewLoader.loadAll(from: root, idRedirects: redirects)
+            if Task.isCancelled { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.reloadRevision == revision else { return }
+                self.externalInterviews = loaded
+            }
+        }
     }
     private func bankFileFingerprint(in repo: InterviewRepository) -> (Date, UInt64)? {
         let watched = [
@@ -767,21 +788,21 @@ final class InterviewStore: ObservableObject {
         let repo = try requireRepository()
         let file = "\(session.id)-\(InterviewDocuments.safeName(session.role))-背诵清单.md"
         let target = repo.exportFolder(config: config).appendingPathComponent(file)
-        try repo.writeText(InterviewDocuments.memorize(session: session, questions: questions, tag: tag), to: target)
+        try repo.writeText(InterviewDocuments.memorize(session: session, questions: allQuestions, tag: tag), to: target)
         notice = "本场背诵清单已保存在本地。"
     }
     func exportPlan(_ plan: InterviewPlan, day: Int? = nil) throws {
         let repo = try requireRepository()
         let name = "\(InterviewDocuments.safeName(plan.id.replacingOccurrences(of: ".json", with: "")))\(day.map { "-D\($0)" } ?? "")-背诵清单.md"
         let target = repo.exportFolder(config: config).appendingPathComponent(name)
-        try repo.writeText(InterviewDocuments.memorize(plan: plan, questions: questions, tag: tag, day: day), to: target)
+        try repo.writeText(InterviewDocuments.memorize(plan: plan, questions: allQuestions, tag: tag, day: day), to: target)
         notice = "试卷背诵清单已保存在本地。"
     }
     func exportReport(_ s: InterviewSession) throws {
         guard !s.active else { throw InterviewError.message("面试结束后才能导出含评分的复盘。") }
         let repo = try requireRepository()
         let target = repo.url("练习记录/\(s.id)-面试复盘.md")
-        try repo.writeText(InterviewDocuments.report(s, questions: questions, pass: config.integer("pass_score", 60)), to: target)
+        try repo.writeText(InterviewDocuments.report(s, questions: allQuestions, pass: config.integer("pass_score", 60)), to: target)
         if outputFolder == nil {
             try exportDailyMemorize(for: s)
         }
@@ -876,7 +897,7 @@ final class InterviewStore: ObservableObject {
         return "\(parts[0]) \(stamp) \(kind).md"
     }
     func exportMemorizeDoc(for session: InterviewSession) throws {
-        _ = try writeMemorizeDocIfNeeded(InterviewDocuments.memorizeDoc(session: session, questions: questions, tag: tag, projectDocs: projectDocs), name: memorizeDocName(for: session), id: session.id)
+        _ = try writeMemorizeDocIfNeeded(InterviewDocuments.memorizeDoc(session: session, questions: allQuestions, tag: tag, projectDocs: projectDocs), name: memorizeDocName(for: session), id: session.id)
     }
     func exportMemorizeDoc(for list: InterviewMemorization) throws {
         _ = try writeMemorizeDocIfNeeded(InterviewDocuments.memorizeDoc(list: list, tag: tag, projectDocs: projectDocs), name: memorizeDocName(for: list), id: list.id)

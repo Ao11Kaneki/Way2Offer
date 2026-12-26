@@ -25,7 +25,14 @@ import {
   type JobDescription,
   type ParsedReceipt,
 } from '@/lib/interviewTypes'
-import { personalInterviewDate, personalInterviewTitle, type PersonalInterview } from '@/lib/libraryTypes'
+import {
+  buildExternalInterviewExamScript,
+  externalInterviewDisplayTitle,
+  personalInterviewDate,
+  personalInterviewTitle,
+  type ExternalInterviewDetail,
+  type PersonalInterview,
+} from '@/lib/libraryTypes'
 import { useAppStore } from '@/stores/useAppStore'
 import { useInterviewStore } from '@/stores/useInterviewStore'
 import { useLibraryStore } from '@/stores/useLibraryStore'
@@ -50,6 +57,7 @@ export function InterviewModals() {
         <FreeAndExternalSetupModal
           preselectedJdId={modal.preselectedJdId}
           previousSessionId={modal.previousSessionId}
+          preselectedExternalInterview={modal.preselectedExternalInterview}
           onClose={() => setModal(null)}
         />
       )}
@@ -400,10 +408,12 @@ function JobDescriptionsModal({ initialJdId, onClose }: { initialJdId?: string; 
 function FreeAndExternalSetupModal({
   preselectedJdId,
   previousSessionId: initialPreviousSessionId,
+  preselectedExternalInterview,
   onClose,
 }: {
   preselectedJdId?: string
   previousSessionId?: string
+  preselectedExternalInterview?: ExternalInterviewDetail
   onClose: () => void
 }) {
   const overview = useInterviewStore((s) => s.overview)
@@ -430,17 +440,49 @@ function FreeAndExternalSetupModal({
     : initialPrev?.jobDescriptionID
       ? jds.find((j) => j.id === initialPrev.jobDescriptionID)
       : undefined
-  const initialRound = initialPrev ? nextRoundKey(initialPrev.roundTitle) : 'firstRound'
+  const initialExtRound = preselectedExternalInterview
+    ? preselectedExternalInterview.round.includes('三面') ||
+      preselectedExternalInterview.round.includes('终面') ||
+      preselectedExternalInterview.round.includes('主管') ||
+      preselectedExternalInterview.round.includes('总监')
+      ? 'thirdRound'
+      : preselectedExternalInterview.round.includes('二面')
+        ? 'secondRound'
+        : 'firstRound'
+    : undefined
+  const initialRound = initialExtRound ?? (initialPrev ? nextRoundKey(initialPrev.roundTitle) : 'firstRound')
+  const initialExtScript = preselectedExternalInterview
+    ? buildExternalInterviewExamScript(preselectedExternalInterview)
+    : null
 
+  const [activeExternalInterview, setActiveExternalInterview] = useState<ExternalInterviewDetail | null>(
+    preselectedExternalInterview ?? null,
+  )
   const [selectedPreviousId, setSelectedPreviousId] = useState(initialPrev?.id ?? '')
-  const [useCompanyHints, setUseCompanyHints] = useState(true)
-  const [company, setCompany] = useState(initialPrev?.companyName ?? initialJD?.company ?? '')
-  const [role, setRole] = useState(initialPrev?.role ?? initialJD?.role ?? String(overview?.config.default_role || '后端工程师'))
+  const [useCompanyHints, setUseCompanyHints] = useState(!preselectedExternalInterview)
+  const [company, setCompany] = useState(
+    (preselectedExternalInterview?.company && preselectedExternalInterview.company !== '未知'
+      ? preselectedExternalInterview.company
+      : '') ||
+      initialPrev?.companyName ||
+      initialJD?.company ||
+      '',
+  )
+  const [role, setRole] = useState(
+    preselectedExternalInterview?.role ||
+      initialPrev?.role ||
+      initialJD?.role ||
+      String(overview?.config.default_role || '后端工程师'),
+  )
   const [round, setRound] = useState<string>(initialRound)
   const [topics, setTopics] = useState<string[]>(
-    initialPrev ? recommendedTopicsForRound(initialRound) : ['project', 'fundamentals'],
+    preselectedExternalInterview
+      ? ['project', 'fundamentals']
+      : initialPrev
+        ? recommendedTopicsForRound(initialRound)
+        : ['project', 'fundamentals'],
   )
-  const [qCount, setQCount] = useState(8)
+  const [qCount, setQCount] = useState(initialExtScript?.suggestedCount ?? 8)
   const [followupDepth, setFollowupDepth] = useState('standard')
   const [feedbackMode, setFeedbackMode] = useState('endSummary')
   const [pressureVerify, setPressureVerify] = useState(false)
@@ -510,6 +552,11 @@ function FreeAndExternalSetupModal({
     }
   }
 
+  const activeExtScript = useMemo(
+    () => (activeExternalInterview ? buildExternalInterviewExamScript(activeExternalInterview) : null),
+    [activeExternalInterview],
+  )
+
   useEffect(() => {
     let cancelled = false
     setPrompt('')
@@ -530,7 +577,11 @@ function FreeAndExternalSetupModal({
           projectIds,
           experienceIds,
           previousSessionId: selectedPreviousId || undefined,
-          companyHintsContext: useCompanyHints ? companyHints.text : undefined,
+          companyHintsContext: !activeExternalInterview && useCompanyHints ? companyHints.text : undefined,
+          realInterviewTitle: activeExternalInterview
+            ? externalInterviewDisplayTitle(activeExternalInterview)
+            : undefined,
+          realInterviewScript: activeExtScript?.script,
         })
         .then((res) => {
           if (!cancelled) {
@@ -567,6 +618,8 @@ function FreeAndExternalSetupModal({
     selectedPreviousId,
     useCompanyHints,
     companyHints.text,
+    activeExternalInterview,
+    activeExtScript,
   ])
 
   const toggle = (list: string[], id: string, setter: (v: string[]) => void) =>
@@ -610,7 +663,11 @@ function FreeAndExternalSetupModal({
           projectIds,
           experienceIds,
           previousSessionId: selectedPreviousId || undefined,
-          companyHintsContext: useCompanyHints ? companyHints.text : undefined,
+          companyHintsContext: !activeExternalInterview && useCompanyHints ? companyHints.text : undefined,
+          realInterviewTitle: activeExternalInterview
+            ? externalInterviewDisplayTitle(activeExternalInterview)
+            : undefined,
+          realInterviewScript: activeExtScript?.script,
         }),
       '自由 AI 面试已开启',
     )
@@ -662,6 +719,26 @@ function FreeAndExternalSetupModal({
       <div className="grid gap-4 md:h-[min(536px,70dvh)] md:grid-cols-[minmax(320px,43%)_minmax(0,1fr)]">
         {/* Left Config */}
         <div className="min-w-0 min-h-0 space-y-3 md:overflow-y-auto md:pr-1">
+          {activeExternalInterview && (
+            <div className="space-y-1.5 rounded-[10px] border border-dq-accent/30 bg-dq-soft/60 p-3">
+              <div className="flex items-center justify-between gap-2 text-[12px]">
+                <span className="font-semibold text-dq-accent">真实面经整场开考</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveExternalInterview(null)}
+                  className="cursor-pointer text-[11px] text-dq-secondary hover:text-dq-accent"
+                >
+                  取消挂载
+                </button>
+              </div>
+              <div className="text-[12.5px] font-medium text-dq-ink">
+                {externalInterviewDisplayTitle(activeExternalInterview)}
+              </div>
+              <div className="text-[11px] text-dq-secondary">
+                已载入本场完整脱敏原文作为面试剧本：AI 将自动忽略背景与时间线、把对方项目段替换为拷打你的简历与项目，并按真实提问顺序逐题考察。
+              </div>
+            </div>
+          )}
           <DQCard radius={10} className="space-y-2 p-3">
             <div className="flex items-center justify-between text-[12px] text-dq-secondary">
               软件内直连模型

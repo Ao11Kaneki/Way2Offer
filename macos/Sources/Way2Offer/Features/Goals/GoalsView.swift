@@ -96,7 +96,7 @@ struct GoalsView: View {
                 Spacer(minLength: 2)
                 if !goal.isComplete {
                     Button(selected ? store.text("当前目标", "Current goal") : store.text("进入目标", "Open goal")) { store.selectGoal(goal.id) }
-                        .buttonStyle(DQButtonStyle(prominent: true))
+                        .buttonStyle(DQButtonStyle())
                 } else {
                     Text(store.text("已完成", "Completed")).font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.success)
                 }

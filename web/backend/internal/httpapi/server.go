@@ -15,7 +15,7 @@ import (
 	"way2offer-web/internal/syncengine"
 )
 
-const AppVersion = "1.3.0"
+const AppVersion = "1.4.0"
 
 // Server exposes REST endpoints and serves the embedded React SPA.
 type Server struct {
@@ -170,6 +170,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/library/personal-interviews/extract", s.requireAuth(s.handleExtractPersonalInterview))
 	s.mux.HandleFunc("POST /api/library/personal-interviews/rematch", s.requireAuth(s.handleRematchPersonalInterview))
 	s.mux.HandleFunc("POST /api/library/personal-interviews/generate-answer", s.requireAuth(s.handleGeneratePersonalAnswer))
+	s.mux.HandleFunc("GET /api/library/external-interviews", s.requireAuth(s.handleListExternalInterviews))
+	s.mux.HandleFunc("GET /api/library/external-interviews/{id}", s.requireAuth(s.handleGetExternalInterview))
 
 	// Panoramic Docs & Assets + Personal Resumes
 	s.mux.HandleFunc("PUT /api/library/doc-options/{kind}", s.requireAuth(s.handleDocOptions))

@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Box,
+  FileSearch,
   FileText,
   Flame,
   Folder,
@@ -29,6 +30,7 @@ interface LibrarySidebarPaneProps {
 
 export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
   const snapshot = useLibraryStore((s) => s.snapshot)
+  const externalInterviews = useLibraryStore((s) => s.externalInterviews)
   const scope = useLibraryStore((s) => s.scope)
   const memorizationOnly = useLibraryStore((s) => s.memorizationOnly)
   const editMode = useLibraryStore((s) => s.editMode)
@@ -196,6 +198,16 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
           <span className="dq-tabular text-[11px] text-dq-secondary">
             {(bank.personal_interviews ?? []).length}
           </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setScope({ kind: 'externalInterviews' })}
+          className={navBtnClass(scopeMatches({ kind: 'externalInterviews' }))}
+        >
+          <FileSearch className="h-[15px] w-[15px] shrink-0 text-dq-secondary" />
+          <span className="flex-1 truncate">外部面经</span>
+          <span className="dq-tabular text-[11px] text-dq-secondary">{externalInterviews.length}</span>
         </button>
 
         <button

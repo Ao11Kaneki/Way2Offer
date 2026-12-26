@@ -159,7 +159,6 @@ export function InterviewView() {
                 直接背诵
               </DQButton>
               <DQButton
-                prominent
                 icon={<MessagesSquare className="h-3.5 w-3.5" />}
                 onClick={() => setModal({ kind: 'setup', initialMode: 'interview' })}
               >

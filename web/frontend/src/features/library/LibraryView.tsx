@@ -19,6 +19,7 @@ import { libraryApi } from '@/lib/libraryApi'
 import { useAppStore } from '@/stores/useAppStore'
 import { detailTabKey, useLibraryStore } from '@/stores/useLibraryStore'
 import { DetailTabBar } from './DetailTabBar'
+import { ExternalInterviewDetailColumn, ExternalInterviewListColumn } from './ExternalInterviewViews'
 import { computeScopedQuestions, LibraryListPane } from './LibraryListPane'
 import { LibraryModals } from './LibraryModals'
 import { LibrarySidebarPane } from './LibrarySidebarPane'
@@ -31,6 +32,7 @@ import { ThreePaneSplit } from './ThreePaneSplit'
 export function LibraryView() {
   const route = useAppStore((s) => s.route)
   const snapshot = useLibraryStore((s) => s.snapshot)
+  const externalInterviews = useLibraryStore((s) => s.externalInterviews)
   const loading = useLibraryStore((s) => s.loading)
   const load = useLibraryStore((s) => s.load)
   const scope = useLibraryStore((s) => s.scope)
@@ -137,10 +139,23 @@ export function LibraryView() {
     () => new Map((snapshot?.bank.personal_interviews ?? []).map((p) => [p.id, p])),
     [snapshot?.bank.personal_interviews],
   )
+  const externalInterviewsById = useMemo(
+    () => new Map(externalInterviews.map((e) => [e.id, e])),
+    [externalInterviews],
+  )
   const resumesById = useMemo(
     () => new Map((snapshot?.resumes ?? []).map((r) => [r.id, r])),
     [snapshot?.resumes],
   )
+
+  const fallbackSeenCount = useMemo(() => {
+    const seen = new Set<string>()
+    for (const q of snapshot?.bank.questions ?? []) {
+      if (q.section === '算法') continue
+      for (const s of q.seen_in ?? []) seen.add(s)
+    }
+    return seen.size
+  }, [snapshot?.bank.questions])
 
   if (!snapshot) {
     return (
@@ -150,8 +165,9 @@ export function LibraryView() {
     )
   }
 
+  const personalCount = snapshot.bank.personal_interviews?.length ?? 0
   const importedCount =
-    (snapshot.bank.interviews?.length ?? 0) + (snapshot.bank.personal_interviews?.length ?? 0)
+    externalInterviews.length > 0 ? personalCount + externalInterviews.length : fallbackSeenCount
   const activeTab = tabs.find((t) => detailTabKey(t) === activeTabKey) ?? null
   const activeQuestion = activeTab?.kind === 'question' ? questionsById.get(activeTab.id) ?? null : null
   const activeQuestionPos = activeQuestion
@@ -166,6 +182,8 @@ export function LibraryView() {
       <ResumeListColumn onCollapse={() => setMiddleCollapsed(true)} />
     ) : scope.kind === 'personalInterviews' ? (
       <PersonalInterviewListColumn onCollapse={() => setMiddleCollapsed(true)} />
+    ) : scope.kind === 'externalInterviews' ? (
+      <ExternalInterviewListColumn onCollapse={() => setMiddleCollapsed(true)} />
     ) : (
       <LibraryListPane
         visibleQuestions={scopedData.questions}
@@ -184,6 +202,7 @@ export function LibraryView() {
         projectDocsById={projectDocsById}
         experienceDocsById={experienceDocsById}
         personalInterviewsById={personalInterviewsById}
+        externalInterviewsById={externalInterviewsById}
         resumesById={resumesById}
         onSelect={selectTab}
         onClose={closeTab}
@@ -213,6 +232,12 @@ export function LibraryView() {
             interviewId={activeTab.id}
             onCollapse={() => setRightCollapsed(true)}
           />
+        ) : activeTab?.kind === 'externalInterview' ? (
+          <ExternalInterviewDetailColumn
+            key={`ext-${activeTab.id}`}
+            interviewId={activeTab.id}
+            onCollapse={() => setRightCollapsed(true)}
+          />
         ) : activeTab?.kind === 'resume' ? (
           <ResumeDetailColumn
             key={`resume-${activeTab.id}`}
@@ -239,7 +264,7 @@ export function LibraryView() {
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-[13px] text-dq-secondary">
             <BookText className="h-8 w-8" />
-            <span className="text-[16px] font-semibold text-dq-ink">选择一道题、文档、个人面经或简历</span>
+            <span className="text-[16px] font-semibold text-dq-ink">选择一道题、文档、面经或简历</span>
           </div>
         )}
       </div>
@@ -247,7 +272,11 @@ export function LibraryView() {
   )
 
   const middleTitle =
-    scope.kind === 'resumes' ? '简历' : scope.kind === 'personalInterviews' ? '面经' : '列表'
+    scope.kind === 'resumes'
+      ? '简历'
+      : scope.kind === 'personalInterviews' || scope.kind === 'externalInterviews'
+        ? '面经'
+        : '列表'
   const rightTitle =
     scope.kind === 'resumes' ? '预览' : scope.kind === 'personalInterviews' ? '详情' : '详情'
 
@@ -257,7 +286,14 @@ export function LibraryView() {
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-dq-line bg-dq-canvas px-[18px] pt-[13px] pb-[13px]">
         <div className="flex flex-wrap items-center gap-2.5 min-w-0">
           <h1 className="text-[16px] font-semibold tracking-[-0.4px] text-dq-ink">知识库</h1>
-          <span className="dq-tabular text-[12px] text-dq-secondary">
+          <span
+            className="dq-tabular text-[12px] text-dq-secondary"
+            title={
+              externalInterviews.length > 0
+                ? `包含个人面经（${personalCount} 场）与外部面经（${externalInterviews.length} 场）`
+                : '按题库中的唯一面经来源统计，同一场重复导入不重复计数。'
+            }
+          >
             已导入 <strong className="rounded-full bg-dq-soft px-1.5 text-[14px] text-dq-accent">{importedCount}</strong> 场面经
           </span>
           <div className="flex h-[30px] w-[220px] sm:w-[270px] xl:w-[320px] items-center gap-1.5 rounded-[8px] border border-dq-line bg-dq-surface px-2.5 focus-within:border-dq-accent">

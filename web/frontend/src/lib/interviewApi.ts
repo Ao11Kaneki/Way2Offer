@@ -46,6 +46,8 @@ export interface FreePromptInput {
   experienceIds?: string[]
   previousSessionId?: string
   companyHintsContext?: string
+  realInterviewTitle?: string
+  realInterviewScript?: string
 }
 
 export const interviewApi = {

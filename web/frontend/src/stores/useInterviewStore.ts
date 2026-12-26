@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { interviewApi } from '@/lib/interviewApi'
 import type { AIProfilesResponse, InterviewOverview } from '@/lib/interviewTypes'
+import type { ExternalInterviewDetail } from '@/lib/libraryTypes'
 import { useAppStore } from './useAppStore'
 
 export type InterviewModal =
@@ -11,7 +12,12 @@ export type InterviewModal =
       preselectedJdId?: string
     }
   | { kind: 'jds'; initialJdId?: string }
-  | { kind: 'freeSetup'; preselectedJdId?: string; previousSessionId?: string }
+  | {
+      kind: 'freeSetup'
+      preselectedJdId?: string
+      previousSessionId?: string
+      preselectedExternalInterview?: ExternalInterviewDetail
+    }
   | { kind: 'importReceipt' }
   | null
 

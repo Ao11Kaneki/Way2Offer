@@ -74,7 +74,7 @@ struct InterviewPreferencesView: View {
                         Button(interview.hot100Enabled ? "移除" : "一键引入") {
                             interview.perform { try interview.setHot100Enabled(!interview.hot100Enabled) }
                         }
-                        .buttonStyle(DQButtonStyle(prominent: !interview.hot100Enabled))
+                        .buttonStyle(DQButtonStyle())
                         .disabled(interview.updatingHot100 || interview.syncing || interview.busy)
                     }
                 }

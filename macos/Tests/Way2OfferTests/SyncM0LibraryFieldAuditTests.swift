@@ -102,5 +102,9 @@ struct SyncM0LibraryFieldAuditTests {
         for key in ["question_id", "q"] {
             #expect(fupRefAllowed[key] != nil, "Unclassified PersonalInterviewFollowupRef.\(key) — add to field_manifest.json")
         }
+        let impAllowed = try #require(rules["ImportRecord"], "Missing entity ImportRecord")
+        for key in ["workflow_version", "source", "new", "question_ids", "coverage", "reviews", "imported_at"] {
+            #expect(impAllowed[key] != nil, "Unclassified ImportRecord.\(key) — add to field_manifest.json")
+        }
     }
 }

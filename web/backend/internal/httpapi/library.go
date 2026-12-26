@@ -53,6 +53,14 @@ func (s *Server) buildLibrarySnapshot() (map[string]any, error) {
 	for _, doc := range expDocs.Documents {
 		addFile("experience", doc.ID, doc.Mode, doc.StoredFile, doc.SourcePath)
 	}
+	rawQuestions := bank.Records("questions")
+	activeQuestions := make([]library.Record, 0, len(rawQuestions))
+	for _, q := range rawQuestions {
+		if !library.IsDeprecated(q) {
+			activeQuestions = append(activeQuestions, q)
+		}
+	}
+	bank["questions"] = toAnySlice(activeQuestions)
 	return map[string]any{
 		"docFiles":                    docFiles,
 		"bank":                        bank,

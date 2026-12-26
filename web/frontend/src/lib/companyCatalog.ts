@@ -185,7 +185,7 @@ export function queryCompanyQuestions(
   const stdCmp = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
 
   for (const q of questions) {
-    if (q.section === '算法') continue
+    if (q.status?.toLowerCase() === 'deprecated' || q.section === '算法') continue
     const seenSet = new Set<string>()
     const orderedSources: string[] = []
     for (const s of [...(q.seen_in ?? []), ...(q.personal_seen_in ?? [])]) {

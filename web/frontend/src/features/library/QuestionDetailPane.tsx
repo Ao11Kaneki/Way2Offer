@@ -63,6 +63,7 @@ export function QuestionDetailPane({ question, position, companySources, onColla
   const hasOral = !isAlgo && Boolean(question.memorization_answer?.trim())
   const hasLegacyBoundaries = !isAlgo && (question.boundaries ?? []).length > 0
   const followups = questionFollowups(question)
+  const activeRelatedIDs = (question.related_ids ?? []).filter((rid) => knownIDs.has(rid.toUpperCase()))
 
   const diffStyle = (diff?: string) => {
     if (diff === '简单') return { color: 'var(--dq-success)', bg: 'color-mix(in srgb, var(--dq-success) 12%, transparent)' }
@@ -76,8 +77,7 @@ export function QuestionDetailPane({ question, position, companySources, onColla
       <div className="flex items-center justify-between gap-2 border-b border-dq-line px-3.5 py-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <DQButton
-            prominent={isBookmarked}
-            icon={<Bookmark className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-current' : ''}`} />}
+            icon={<Bookmark className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-dq-accent text-dq-accent' : ''}`} />}
             onClick={() =>
               void run(
                 () => libraryApi.toggleMemorization([question.id], !isBookmarked),
@@ -89,8 +89,7 @@ export function QuestionDetailPane({ question, position, companySources, onColla
           </DQButton>
 
           <DQButton
-            prominent={isPinned}
-            icon={<Pin className={`h-3.5 w-3.5 ${isPinned ? 'fill-current' : ''}`} />}
+            icon={<Pin className={`h-3.5 w-3.5 ${isPinned ? 'fill-dq-accent text-dq-accent' : ''}`} />}
             onClick={() =>
               void run(
                 () => libraryApi.togglePinned(question.id, !isPinned),
@@ -331,10 +330,10 @@ export function QuestionDetailPane({ question, position, companySources, onColla
               )}
 
               {/* Related Question Pills */}
-              {(question.related_ids ?? []).length > 0 && (
+              {activeRelatedIDs.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-2 text-[12px] text-dq-secondary">
                   <span>关联题：</span>
-                  {(question.related_ids ?? []).map((rid) => (
+                  {activeRelatedIDs.map((rid) => (
                     <button
                       key={rid}
                       type="button"

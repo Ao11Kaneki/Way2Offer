@@ -171,8 +171,9 @@ struct InterviewAlgorithmNotesSection: View {
                         }
                         .lineLimit(1)
                         .fixedSize()
+                        .foregroundStyle(showACM ? DQStyle.accent : DQStyle.ink)
                     }
-                    .buttonStyle(DQButtonStyle(prominent: showACM))
+                    .buttonStyle(DQButtonStyle())
                     .fixedSize()
                     .help(showACM ? "切换回核心代码" : (hasACM ? "切换到 ACM 模式代码" : "生成或填写 ACM 模式代码"))
                 }

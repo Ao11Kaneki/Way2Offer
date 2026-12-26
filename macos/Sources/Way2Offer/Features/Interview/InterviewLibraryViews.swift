@@ -110,8 +110,11 @@ struct InterviewQuestionDetail: View {
                         InterviewMarkdownView(text: f.answer.isEmpty ? "待补充" : f.answer)
                     }
                 }
-                if !question.raw.strings("related_ids").isEmpty {
-                    Text("关联题：" + question.raw.strings("related_ids").map { id in relatedQuestions.first { $0.id == id }?.displayID ?? id }.joined(separator: "、"))
+                let relatedIDs = question.raw.strings("related_ids").filter { id in
+                    relatedQuestions.isEmpty || relatedQuestions.contains(where: { $0.id == id && !$0.isDeprecated })
+                }
+                if !relatedIDs.isEmpty {
+                    Text("关联题：" + relatedIDs.map { id in relatedQuestions.first { $0.id == id }?.displayID ?? id }.joined(separator: "、"))
                         .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                 }
             }
@@ -164,7 +167,15 @@ struct InterviewLibraryRootView: View {
             if interview.root == nil {
                 InterviewEmptyState(icon: "books.vertical", title: "资料库暂不可用", detail: "请在设置中检查资料目录，或刷新重试。")
             } else {
-                InterviewBankView(store: interview, isVisible: quota.route == .library, openSettings: { quota.route = .settings })
+                InterviewBankView(
+                    store: interview,
+                    isVisible: quota.route == .library,
+                    openSettings: { quota.route = .settings },
+                    onStartExternalInterviewExam: { ext in
+                        interview.pendingExternalInterviewExam = ext
+                        quota.route = .interview
+                    }
+                )
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -187,6 +198,7 @@ private enum LibraryScope: Hashable {
     case memorization
     case company
     case personalInterviews
+    case externalInterviews
     case resumes
     case algorithms
     case hot100
@@ -197,6 +209,7 @@ struct InterviewBankView: View {
     @ObservedObject var store: InterviewStore
     var isVisible: Bool = true
     var openSettings: (() -> Void)? = nil
+    var onStartExternalInterviewExam: ((ExternalInterview) -> Void)? = nil
     @State private var search = ""
     @State private var companyQuery = ""
     @State private var companyGroupFilter: String? = nil
@@ -208,16 +221,23 @@ struct InterviewBankView: View {
     @State private var memorizationOnly: Bool
     @State private var memorizationSection = "全部"
 
-    init(store: InterviewStore, isVisible: Bool = true, openSettings: (() -> Void)? = nil) {
+    init(
+        store: InterviewStore,
+        isVisible: Bool = true,
+        openSettings: (() -> Void)? = nil,
+        onStartExternalInterviewExam: ((ExternalInterview) -> Void)? = nil
+    ) {
         self.store = store
         self.isVisible = isVisible
         self.openSettings = openSettings
+        self.onStartExternalInterviewExam = onStartExternalInterviewExam
         let defaultMemo = store.defaultLibraryMemorization
         _scope = State(initialValue: defaultMemo ? .memorization : .all)
         _memorizationOnly = State(initialValue: defaultMemo)
     }
     @State private var selected: String?
     @State private var selectedPersonalInterviewID: String?
+    @State private var selectedExternalInterviewID: String?
     @State private var showPersonalImport = false
     @State private var personalImportPreviousID: String? = nil
     @State private var selectedResumeID: String?
@@ -359,7 +379,7 @@ struct InterviewBankView: View {
                 return cachedCompanySections.first(where: { $0.group.id == gid })?.items ?? []
             }
             return cachedCompanyResult?.matches.map(\.question) ?? []
-        case .personalInterviews, .resumes:
+        case .personalInterviews, .externalInterviews, .resumes:
             return []
         case .algorithms:
             return codetopQuestions
@@ -384,7 +404,7 @@ struct InterviewBankView: View {
     }
 
     private var globalSearchMatchCount: Int {
-        guard !search.isEmpty, scope != .all, scope != .personalInterviews, scope != .resumes else { return 0 }
+        guard !search.isEmpty, scope != .all, scope != .personalInterviews, scope != .externalInterviews, scope != .resumes else { return 0 }
         return store.questions.filter(matchesSearch).count
     }
 
@@ -423,6 +443,7 @@ struct InterviewBankView: View {
                 "公司题单"
             }
         case .personalInterviews: "个人面经"
+        case .externalInterviews: "外部面经"
         case .resumes: "个人简历"
         case .algorithms:
             if let company = store.selectedCodeTopCompany {
@@ -441,7 +462,7 @@ struct InterviewBankView: View {
             topHeader
             Rectangle().fill(DQStyle.line).frame(height: 1).padding(.horizontal, 22)
             statusBanner
-            if store.questions.isEmpty && scope != .algorithms && scope != .hot100 && scope != .personalInterviews && scope != .resumes {
+            if store.questions.isEmpty && scope != .algorithms && scope != .hot100 && scope != .personalInterviews && scope != .externalInterviews && scope != .resumes {
                 VStack(spacing: 16) {
                     InterviewEmptyState(icon: "books.vertical", title: "从你的第一篇面经开始", detail: "导入面经，或从左侧引入 CodeTop / Hot 100 算法题。")
                     HStack(spacing: 10) {
@@ -459,7 +480,7 @@ struct InterviewBankView: View {
                     rightCollapsed: $detailCollapsed,
                     fullRight: focusDetail,
                     leftTitle: "分类",
-                    middleTitle: scope == .personalInterviews ? "面经" : (scope == .resumes ? "简历" : "题目"),
+                    middleTitle: (scope == .personalInterviews || scope == .externalInterviews) ? "面经" : (scope == .resumes ? "简历" : "题目"),
                     rightTitle: {
                         if case .resume = activeTab { return "预览" }
                         return "详情"
@@ -485,6 +506,23 @@ struct InterviewBankView: View {
                             },
                             onOpenInNewTab: { id in
                                 openTabInNewTab(.personalInterview(id))
+                            },
+                            onCollapse: canCollapseMiddle ? { listCollapsed = true } : nil
+                        )
+                    } else if scope == .externalInterviews {
+                        ExternalInterviewListColumn(
+                            interviews: store.externalInterviews,
+                            questionsByID: store.cachedQuestionsByID,
+                            selectedID: Binding(
+                                get: {
+                                    if case .externalInterview(let eid) = activeTab { return eid }
+                                    return nil
+                                },
+                                set: { selectExternalInterviewFromList($0) }
+                            ),
+                            search: $search,
+                            onOpenInNewTab: { id in
+                                openTabInNewTab(.externalInterview(id))
                             },
                             onCollapse: canCollapseMiddle ? { listCollapsed = true } : nil
                         )
@@ -565,6 +603,9 @@ struct InterviewBankView: View {
         .onChange(of: store.personalInterviews.map(\.id)) { _, _ in
             pruneInvalidTabs()
         }
+        .onChange(of: store.externalInterviews.map(\.id)) { _, _ in
+            pruneInvalidTabs()
+        }
         .onChange(of: store.resumes.map(\.id)) { _, _ in
             pruneInvalidTabs()
         }
@@ -624,7 +665,11 @@ struct InterviewBankView: View {
             }
             .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
             .fixedSize()
-            .help("按题库中的唯一面经来源统计，同一场重复导入不重复计数。")
+            .help(
+                store.externalInterviews.isEmpty
+                    ? "按题库中的唯一面经来源统计，同一场重复导入不重复计数。"
+                    : "包含个人面经（\(store.personalInterviews.count) 场）与外部面经（\(store.externalInterviews.count) 场）。"
+            )
         }
         let searchBox = HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
@@ -811,6 +856,7 @@ struct InterviewBankView: View {
                         bookmarkIDsForMenu: (companyBookmarkIDs?.isEmpty == false) ? companyBookmarkIDs : nil
                     )
                     navRow(title: "个人面经", icon: "person.text.rectangle", count: store.personalInterviews.count, target: .personalInterviews)
+                    navRow(title: "外部面经", icon: "doc.text.magnifyingglass", count: store.externalInterviews.count, target: .externalInterviews)
                     navRow(title: "个人简历", icon: "doc.text", count: store.resumes.count, target: .resumes)
 
                     if !experienceGroups.isEmpty {
@@ -933,6 +979,13 @@ struct InterviewBankView: View {
             } else if let targetID = selectedPersonalInterviewID ?? store.personalInterviews.first?.id {
                 selectedPersonalInterviewID = targetID
                 openInNewTab(.personalInterview(targetID))
+            }
+        case .externalInterviews:
+            if case .externalInterview = activeTab {
+                break
+            } else if let targetID = selectedExternalInterviewID ?? store.externalInterviews.first?.id {
+                selectedExternalInterviewID = targetID
+                openInNewTab(.externalInterview(targetID))
             }
         case .resumes:
             if case .resume = activeTab {
@@ -1650,7 +1703,7 @@ struct InterviewBankView: View {
     private var questionList: some View {
         let isSingleScope: Bool = switch scope {
         case .algorithms, .group: true
-        case .all, .memorization, .company, .hot100, .personalInterviews, .resumes: false
+        case .all, .memorization, .company, .hot100, .personalInterviews, .externalInterviews, .resumes: false
         }
         let rankedLookup = memorizationOnly ? store.cachedMemorizationRankedByGroup : store.cachedRankedByGroup
         let pinnedDragKey: Int = {
@@ -1908,6 +1961,7 @@ struct InterviewBankView: View {
         let docsByID = Dictionary(uniqueKeysWithValues: store.projectDocs.documents.map { ($0.id, $0) })
         let expDocsByID = Dictionary(uniqueKeysWithValues: store.experienceDocs.documents.map { ($0.id, $0) })
         let personalByID = Dictionary(store.personalInterviews.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let externalByID = Dictionary(store.externalInterviews.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let resumesByID = Dictionary(store.resumes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let currentTab: InterviewDetailTab? = activeTab ?? selected.map { .question($0) }
 
@@ -1938,6 +1992,7 @@ struct InterviewBankView: View {
                             docsByID: docsByID,
                             experienceDocsByID: expDocsByID,
                             personalInterviewsByID: personalByID,
+                            externalInterviewsByID: externalByID,
                             resumesByID: resumesByID,
                             onSelect: selectTab,
                             onClose: closeTab,
@@ -2040,6 +2095,21 @@ struct InterviewBankView: View {
                         onDeleted: {
                             closeTab(.personalInterview(pid))
                             selectedPersonalInterviewID = store.personalInterviews.first?.id
+                        }
+                    )
+                    .background(DQStyle.canvas)
+                    .zIndex(2)
+                case .externalInterview(let eid):
+                    ExternalInterviewDetailColumn(
+                        store: store,
+                        interview: externalByID[eid],
+                        questionsByID: questionsByID,
+                        focusDetail: $focusDetail,
+                        onJumpToQuestion: { qid in
+                            openInNewTab(.question(qid))
+                        },
+                        onStartExam: { ext in
+                            onStartExternalInterviewExam?(ext)
                         }
                     )
                     .background(DQStyle.canvas)
@@ -2214,7 +2284,7 @@ struct InterviewBankView: View {
                 }
             }
             return ("八股", "", "", nil, "")
-        case .all, .memorization, .company, .personalInterviews, .resumes:
+        case .all, .memorization, .company, .personalInterviews, .externalInterviews, .resumes:
             return ("八股", "", "", nil, "")
         }
     }
@@ -2352,6 +2422,12 @@ struct InterviewBankView: View {
         if let id { replaceActiveTab(with: .personalInterview(id)) }
     }
 
+    private func selectExternalInterviewFromList(_ id: String?) {
+        guard isVisible else { return }
+        selectedExternalInterviewID = id
+        if let id { replaceActiveTab(with: .externalInterview(id)) }
+    }
+
     private func selectResumeFromList(_ id: String?) {
         guard isVisible else { return }
         selectedResumeID = id
@@ -2414,6 +2490,9 @@ struct InterviewBankView: View {
         case .personalInterview(let pid):
             selected = nil
             selectedPersonalInterviewID = pid
+        case .externalInterview(let eid):
+            selected = nil
+            selectedExternalInterviewID = eid
         case .resume(let rid):
             selected = nil
             selectedResumeID = rid
@@ -2428,7 +2507,7 @@ struct InterviewBankView: View {
             switch tab {
             case .projectDoc(let id): liveKeys.insert(id)
             case .experienceDoc(let id): liveKeys.insert("exp:" + id)
-            case .question, .personalInterview, .resume: break
+            case .question, .personalInterview, .externalInterview, .resume: break
             }
         }
         docScrollPositions = docScrollPositions.filter { liveKeys.contains($0.key) }
@@ -2472,6 +2551,7 @@ struct InterviewBankView: View {
         let validDocs = Set(store.projectDocs.documents.map(\.id))
         let validExpDocs = Set(store.experienceDocs.documents.map(\.id))
         let validPIs = Set(store.personalInterviews.map(\.id))
+        let validExts = Set(store.externalInterviews.map(\.id))
         let validResumes = Set(store.resumes.map(\.id))
         openTabs.removeAll { tab in
             switch tab {
@@ -2479,6 +2559,7 @@ struct InterviewBankView: View {
             case .projectDoc(let id): !validDocs.contains(id)
             case .experienceDoc(let id): !validExpDocs.contains(id)
             case .personalInterview(let id): !validPIs.contains(id)
+            case .externalInterview(let id): !validExts.isEmpty && !validExts.contains(id)
             case .resume(let id): !validResumes.contains(id)
             }
         }
@@ -2500,7 +2581,7 @@ struct InterviewBankView: View {
         }
         let isSingleScope: Bool = switch scope {
         case .algorithms, .group: true
-        case .all, .memorization, .company, .hot100, .personalInterviews, .resumes: false
+        case .all, .memorization, .company, .hot100, .personalInterviews, .externalInterviews, .resumes: false
         }
         let rankedLookup = memorizationOnly ? store.cachedMemorizationRankedByGroup : store.cachedRankedByGroup
         if isSingleScope {
@@ -2789,7 +2870,7 @@ struct InterviewHistoryView: View {
                         startNextRound(free)
                     } label: {
                         Label(ExternalInterviewRound.nextRoundButtonTitle(after: free.roundTitle), systemImage: "arrow.right.circle")
-                    }.buttonStyle(DQButtonStyle(prominent: true))
+                    }.buttonStyle(DQButtonStyle())
                 }
             }
             freeSessionBody(free: free, structuredQuestions: structuredQuestions, passScore: passScore, cleanedTurns: cleanedTurns)
@@ -2898,7 +2979,7 @@ struct InterviewHistoryView: View {
                 Spacer()
                 Button { deleting = s } label: { Image(systemName: "trash") }.buttonStyle(DQIconButtonStyle()).help("删除记录")
                 Button {
-                    let md = InterviewDocuments.report(s, questions: store.questions, pass: passScore)
+                    let md = InterviewDocuments.report(s, questions: store.allQuestions, pass: passScore)
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(md, forType: .string)
                     store.notice = "已复制本场面试复盘记录。"
@@ -2933,7 +3014,7 @@ struct InterviewHistoryView: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 12) {
                     let reference = e.raw["reference_snapshot"]?.object
-                    let q = reference.flatMap { $0.isEmpty ? nil : InterviewQuestion(raw: $0) } ?? store.questions.first { $0.id == e.questionID }
+                    let q = reference.flatMap { $0.isEmpty ? nil : InterviewQuestion(raw: $0) } ?? store.allQuestions.first { $0.id == e.questionID }
                     if e.disposition == "known" && !s.active {
                         if !e.isFollowup, let q {
                             InterviewQuestionDetail(question: q, tag: store.tag)
@@ -3222,7 +3303,7 @@ struct InterviewStatsView: View {
                 ).accessibilityLabel("复习范围")
                 Spacer()
                 Button("开始复习") { begin(reviewableBankQuestions) }
-                    .buttonStyle(DQButtonStyle(prominent: true))
+                    .buttonStyle(DQButtonStyle())
                     .disabled(reviewableBankQuestions.isEmpty)
                     .help(reviewableBankQuestions.isEmpty && scope == "weak" && !weakItems.isEmpty
                           ? "仅知识库薄弱题支持抽题复述；自由/外部 AI 薄弱题可直接对照右侧标准答案复习并标记已掌握"
@@ -3376,7 +3457,7 @@ struct InterviewStatsView: View {
                                 store.setFreeQuestionMastered(sessionID: session.id, questionID: question.id, mastered: true)
                                 selected = nil
                             }
-                            .buttonStyle(DQButtonStyle(prominent: true))
+                            .buttonStyle(DQButtonStyle())
                         }
                         FreeAIQuestionReviewBlock(question: question, passScore: passScore) { text in
                             NSPasteboard.general.clearContents()

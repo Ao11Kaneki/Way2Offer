@@ -27,6 +27,7 @@ struct InterviewView: View {
     @State private var externalAI = false
     @State private var preselectedJDID: String? = nil
     @State private var preselectedPreviousSessionID: String? = nil
+    @State private var preselectedExternalInterview: ExternalInterview? = nil
     @State private var jobDescriptionsSheet = false
     @State private var initialJDManagementID: String? = nil
     @State private var openExternalAIAfterJDSheet = false
@@ -49,7 +50,7 @@ struct InterviewView: View {
                     }.buttonStyle(DQButtonStyle())
                     Button { bankInterviewSheet = true } label: {
                         Label("知识库面试", systemImage: "bubble.left.and.bubble.right")
-                    }.buttonStyle(DQButtonStyle(prominent: true))
+                    }.buttonStyle(DQButtonStyle())
                 }
                 Button { interview.refresh() } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
@@ -91,6 +92,7 @@ struct InterviewView: View {
         .sheet(isPresented: $externalAI, onDismiss: {
             preselectedJDID = nil
             preselectedPreviousSessionID = nil
+            preselectedExternalInterview = nil
             if openJDSheetAfterExternalAI {
                 openJDSheetAfterExternalAI = false
                 jobDescriptionsSheet = true
@@ -100,6 +102,7 @@ struct InterviewView: View {
                 store: interview,
                 initialJobDescriptionID: preselectedJDID,
                 initialPreviousSessionID: preselectedPreviousSessionID,
+                initialExternalInterview: preselectedExternalInterview,
                 openSettings: {
                     interview.scrollToAIModelSettings = true
                     quota.route = .settings
@@ -165,6 +168,7 @@ struct InterviewView: View {
             handleWidgetRequest(request)
         }
         .onChange(of: interview.pendingFreeInterviewJDID) { _, _ in consumePendingInterviewHandoffs() }
+        .onChange(of: interview.pendingExternalInterviewExam) { _, _ in consumePendingInterviewHandoffs() }
         .onChange(of: interview.pendingJDMemorizationID) { _, _ in consumePendingInterviewHandoffs() }
         .onChange(of: interview.pendingHistoryItemID) { _, newVal in
             if newVal != nil {
@@ -175,7 +179,12 @@ struct InterviewView: View {
         .onChange(of: interview.showPractice) { _, value in if value { tab = "practice"; interview.showPractice = false } }
     }
     private func consumePendingInterviewHandoffs() {
-        if let jdID = interview.pendingFreeInterviewJDID {
+        if let ext = interview.pendingExternalInterviewExam {
+            interview.pendingExternalInterviewExam = nil
+            tab = "practice"
+            preselectedExternalInterview = ext
+            externalAI = true
+        } else if let jdID = interview.pendingFreeInterviewJDID {
             interview.pendingFreeInterviewJDID = nil
             tab = "practice"
             preselectedJDID = jdID

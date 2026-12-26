@@ -202,6 +202,76 @@ struct PreOpenSourceRegressionTests {
         #expect(store.data.history[WorkspaceData.dayKey(day1)] == .complete)
         #expect(store.tasks.first?.carryOver == 0)
     }
+
+    @MainActor
+    @Test func libraryExcludesDeprecatedQuestionsAcrossStoreExportCompanyAndDuplicates() throws {
+        let dir = try tempDir("DeprecatedFilter")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = InterviewRepository(root: dir)
+        let bank: InterviewRecord = [
+            "projects": .array([]),
+            "memorization_bank_ids": .strings(["BG-219", "BG-374"]),
+            "questions": .array([
+                .object([
+                    "id": .string("BG-219"),
+                    "section": .string("八股"),
+                    "topic": .string("Agent 工具调用/Skill设计"),
+                    "title": .string("Agent Skill 怎么设计和执行？"),
+                    "answer": .string("详细解析"),
+                    "memorization_answer": .string("口述速答"),
+                    "seen_in": .strings(["2026-03-22 字节跳动一面"])
+                ]),
+                .object([
+                    "id": .string("BG-374"),
+                    "section": .string("八股"),
+                    "topic": .string("Agent 工具调用/Skill与MCP"),
+                    "title": .string("Skill 和 MCP 在加载和调用方式上有什么不同？"),
+                    "answer": .string("旧卡详细解析"),
+                    "status": .string("deprecated"),
+                    "seen_in": .strings(["2026-03-22 字节跳动一面", "2026-03-30 腾讯一面"])
+                ])
+            ])
+        ]
+        try repo.write(bank, path: AppStoragePaths.interviewBankPath, create: true)
+
+        let prefs = UserDefaults(suiteName: "DeprecatedFilter-" + UUID().uuidString)!
+        let store = InterviewStore(preferences: prefs)
+        store.connect(dir)
+
+        #expect(store.error == nil)
+        #expect(store.questions.map(\.id) == ["BG-219"])
+        #expect(store.allQuestions.map(\.id) == ["BG-219", "BG-374"])
+        #expect(store.cachedMemorizationBank.map(\.id) == ["BG-219"])
+        #expect(store.cachedGroupCounts.values.reduce(0, +) == 1)
+        #expect(store.cachedAvailableCompanies.map(\.name) == ["字节跳动"])
+
+        let companyRes = InterviewCompanyCatalog.query("腾讯", questions: store.allQuestions)
+        #expect(companyRes?.matches.isEmpty == true)
+
+        let docs = InterviewBankExport.documents(
+            questions: store.allQuestions, projects: [], experiences: [],
+            selected: ["BG-219", "BG-374"], tag: ""
+        )
+        #expect(docs.keys.contains { $0.contains("BG-219") })
+        #expect(!docs.keys.contains { $0.contains("BG-374") })
+
+        let dups = InterviewQuestionDraft.findDuplicates(
+            title: "Skill 和 MCP 在加载和调用方式上有什么不同？",
+            in: store.allQuestions
+        )
+        #expect(dups.isEmpty)
+
+        // Disk bank.json preserves deprecated records after active question edits.
+        var draft = InterviewQuestionDraft()
+        draft.section = "八股"
+        draft.topic = "Agent 工具调用"
+        draft.title = "Skill 和 MCP 在加载和调用方式上有什么不同？"
+        draft.answer = "新建活跃题"
+        let createdID = try store.createQuestion(draft: draft)
+        #expect(createdID != "BG-374")
+        let diskIDs = try repo.read(AppStoragePaths.interviewBankPath).records("questions").map { $0.text("id") }
+        #expect(diskIDs.contains("BG-374"))
+    }
 }
 
 private struct NoopWidgetPublisher: WidgetPublishing {

@@ -201,7 +201,6 @@ export function GoalsView() {
                       </DQIconButton>
                       {!goal.isComplete ? (
                         <DQButton
-                          prominent
                           onClick={async () => {
                             await run(() => quotaApi.selectGoal(goal.id))
                             setRoute({ kind: 'workspace' })

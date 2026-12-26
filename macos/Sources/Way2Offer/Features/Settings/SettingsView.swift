@@ -201,7 +201,7 @@ struct SettingsView: View {
                 }
                 HStack(spacing: 8) {
                     Button(store.text("导出统一备份…", "Export Full Backup…")) { showExportSheet = true }
-                        .buttonStyle(DQButtonStyle(prominent: true))
+                        .buttonStyle(DQButtonStyle())
                     Button(store.text("导入 / 恢复备份…", "Import / Restore…")) { pickBackupToImport() }
                         .buttonStyle(DQButtonStyle())
                     Button(store.text("仅导出 JSON…", "Export JSON…")) { _ = store.exportBackupWithPanel() }

@@ -438,7 +438,6 @@ function FreeSessionReview({
             </DQButton>
           ) : (
             <DQButton
-              prominent
               icon={<ArrowRight className="h-3.5 w-3.5" />}
               onClick={() => setModal({ kind: 'freeSetup', previousSessionId: session.id })}
             >
@@ -931,7 +930,6 @@ function DueAndWeakPanel() {
           ]}
         />
         <DQButton
-          prominent
           disabled={(sub === 'due' ? dueIds : bankWeakIds).length === 0}
           icon={<RotateCcw className="h-3.5 w-3.5" />}
           onClick={() => void startReviewSession(sub === 'due' ? dueIds : bankWeakIds)}
@@ -1025,7 +1023,7 @@ function DueAndWeakPanel() {
                     到期日 {activeDue.dueDate} · 练过 {activeDue.attempts} 次 · 均分 {activeDue.average}
                   </span>
                 </div>
-                <DQButton prominent onClick={() => void startReviewSession([activeDue.questionID])}>
+                <DQButton onClick={() => void startReviewSession([activeDue.questionID])}>
                   复述这题
                 </DQButton>
               </div>
@@ -1041,7 +1039,7 @@ function DueAndWeakPanel() {
                   <span className="text-[12px] text-dq-warning font-medium">
                     当前均分 {activeWeak.score} 分（低于 {passScore} 分）
                   </span>
-                  <DQButton prominent onClick={() => void startReviewSession([activeWeak.id])}>
+                  <DQButton onClick={() => void startReviewSession([activeWeak.id])}>
                     复述这题
                   </DQButton>
                 </div>
@@ -1064,7 +1062,6 @@ function DueAndWeakPanel() {
                     )}
                     {activeWeak.sessionID && (
                       <DQButton
-                        prominent
                         icon={<CheckCircle2 className="h-3.5 w-3.5" />}
                         onClick={() =>
                           void run(

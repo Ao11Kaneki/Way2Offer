@@ -116,7 +116,7 @@ struct InterviewResumeListColumn: View {
                         .font(.system(size: 11, weight: .medium))
                         .lineLimit(1).fixedSize()
                 }
-                .buttonStyle(DQButtonStyle(prominent: true))
+                .buttonStyle(DQButtonStyle())
                 if let onCollapse {
                     Button(action: onCollapse) {
                         Image(systemName: "arrow.down.right.and.arrow.up.left").font(.system(size: 10.5, weight: .semibold))

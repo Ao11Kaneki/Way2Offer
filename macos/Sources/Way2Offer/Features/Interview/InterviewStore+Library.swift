@@ -63,6 +63,7 @@ extension InterviewStore {
         let projectID = card.text("project_id")
         let experienceID = card.text("experience_id")
         if records.contains(where: { old in
+            old.text("status").lowercased() != "deprecated" &&
             old.text("section") == card.text("section") &&
             old.text("project_id") == projectID &&
             old.text("experience_id") == experienceID &&
@@ -924,7 +925,9 @@ extension InterviewStore {
         try saveBank(bank, reason: .edit, repository: repo)
         bankDidChange(message: "八股分类已保存，关联题目与同步目录已更新。")
     }
-    var sourceCount: Int { cachedSourceCount }
+    var sourceCount: Int {
+        externalInterviews.isEmpty ? cachedSourceCount : (personalInterviews.count + externalInterviews.count)
+    }
     func revealDeleted() { if let root { let folder = root.appendingPathComponent("已删除"); try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true); NSWorkspace.shared.open(folder) } }
     func revealBackups() { if let root { let folder = root.appendingPathComponent(AppStoragePaths.interviewBackupsFolderPath); try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true); NSWorkspace.shared.open(folder) } }
     func clearHistory() throws {

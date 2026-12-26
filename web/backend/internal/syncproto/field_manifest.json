@@ -678,6 +678,7 @@
       "declined_new_cards": "business",
       "draft_id": "business",
       "import_reviews": "business",
+      "imported_at": "business",
       "maintenance": "business",
       "matched": "business",
       "matched_ids": "business",

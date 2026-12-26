@@ -3,6 +3,8 @@ import type {
   BankQuestion,
   CodeTopCatalog,
   DuplicateMatch,
+  ExternalInterviewDetail,
+  ExternalInterviewSummary,
   LibrarySnapshot,
   PersonalInterviewItem,
 } from './libraryTypes'
@@ -201,6 +203,12 @@ export const libraryApi = {
   ) => req<LibrarySnapshot>(`/api/library/personal-interviews/${encodeURIComponent(id)}`, 'PUT', payload),
   deletePersonalInterview: (id: string) =>
     req<LibrarySnapshot>(`/api/library/personal-interviews/${encodeURIComponent(id)}`, 'DELETE'),
+  listExternalInterviews: () =>
+    req<{ interviews: ExternalInterviewSummary[] }>('/api/library/external-interviews'),
+  getExternalInterview: (id: string) =>
+    req<{ interview: ExternalInterviewDetail }>(
+      `/api/library/external-interviews/${encodeURIComponent(id)}`,
+    ),
 
   // Algorithms
   applyCodeTop: (topN: number) => req<LibrarySnapshot>('/api/library/algorithms/codetop/apply', 'POST', { topN }),

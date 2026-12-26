@@ -723,6 +723,9 @@ func validPracticeScope(w http.ResponseWriter, bank library.Record, plan intervi
 		selected[id] = true
 	}
 	for _, q := range bank.Records("questions") {
+		if library.IsDeprecated(q) {
+			continue
+		}
 		sec, id := q.Str("section"), q.Str("id")
 		allowed[id] = selected[id] && slices.Contains(sections, sec) && (memo || sec != "算法") &&
 			(sec != "项目" || slices.Contains(projects, q.Str("project_id"))) &&

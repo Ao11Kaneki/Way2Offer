@@ -314,6 +314,9 @@ func exportPersonalInterviews(
 	}
 	qByID := map[string]library.Record{}
 	for _, q := range questions {
+		if library.IsDeprecated(q) {
+			continue
+		}
 		qByID[q.Str("id")] = q
 	}
 	for _, r := range reviews {

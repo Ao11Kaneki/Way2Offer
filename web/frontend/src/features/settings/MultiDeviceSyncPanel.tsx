@@ -150,7 +150,7 @@ export function MultiDeviceSyncPanel() {
             </div>
           )}
           <div className="flex flex-wrap gap-2">
-            <DQButton prominent disabled={busy} onClick={() => void runAction(async () => {
+            <DQButton disabled={busy} onClick={() => void runAction(async () => {
               const res = await syncApi.runNow()
               setStatus(res.status)
               await Promise.all([refresh(), loadWorkspace(), loadQuickNotes(), loadLibrary(), loadInterview()])

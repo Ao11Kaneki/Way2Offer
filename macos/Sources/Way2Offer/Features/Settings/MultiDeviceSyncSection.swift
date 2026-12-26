@@ -72,7 +72,7 @@ struct MultiDeviceSyncSection: View {
                 }
                 HStack(spacing: 8) {
                     Button(store.text("立即同步", "Sync Now")) { run { _ = try await sync.syncNow() } }
-                        .buttonStyle(DQButtonStyle(prominent: true)).disabled(sync.busy)
+                        .buttonStyle(DQButtonStyle()).disabled(sync.busy)
                     Button(sync.status.paused ? store.text("继续同步", "Resume") : store.text("暂停同步", "Pause")) {
                         run { try await sync.togglePause() }
                     }.buttonStyle(DQButtonStyle()).disabled(sync.busy)

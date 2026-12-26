@@ -133,7 +133,7 @@ enum InterviewBankCatalog {
         groupOrder: [String] = []
     ) -> [InterviewBankGroup] {
         let rankMap = Dictionary(groupOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        return Set(questions.map { group($0, projects: projects, experiences: experiences, catalog: catalog) }).sorted {
+        return Set(questions.filter { !$0.isDeprecated }.map { group($0, projects: projects, experiences: experiences, catalog: catalog) }).sorted {
             let order = sections
             let left = order.firstIndex(of: $0.section) ?? 5, right = order.firstIndex(of: $1.section) ?? 5
             if left != right { return left < right }
@@ -334,21 +334,22 @@ enum InterviewBankExport {
         pinnedQuestionIDs: [String] = [],
         enabledSections: Set<InterviewSyncSection>? = nil
     ) -> [String: String] {
-        let allGroups = InterviewBankCatalog.groups(questions, projects: projects, experiences: experiences, catalog: catalog, groupOrder: groupOrder)
+        let activeQuestions = questions.filter { !$0.isDeprecated }
+        let allGroups = InterviewBankCatalog.groups(activeQuestions, projects: projects, experiences: experiences, catalog: catalog, groupOrder: groupOrder)
         func link(_ path: String) -> String { path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "#?()[]"))) ?? path }
         func label(_ value: String) -> String { value.split(whereSeparator: \.isNewline).joined(separator: " ").replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]") }
-        let questionNames = Dictionary(grouping: questions, by: { InterviewBankCatalog.component($0.displayID).lowercased() })
+        let questionNames = Dictionary(grouping: activeQuestions, by: { InterviewBankCatalog.component($0.displayID).lowercased() })
         func name(_ q: InterviewQuestion) -> String {
             let base = InterviewBankCatalog.component(q.displayID)
             return base + ((questionNames[base.lowercased()]?.count ?? 0) > 1 || base == "_目录" ? "-" + InterviewBankCatalog.suffix(q.id) : "") + ".md"
         }
         var targetDirectories = activeDirectories(for: enabledSections)
-        if enabledSections == nil, questions.contains(where: \.isExperience) {
+        if enabledSections == nil, activeQuestions.contains(where: \.isExperience) {
             targetDirectories.append(experiencesDirectory)
         }
         var files: [String: String] = [:]
         for directory in targetDirectories {
-            let pool = questions.filter {
+            let pool = activeQuestions.filter {
                 switch directory {
                 case memorizationDirectory: selected.contains($0.id)
                 case projectsDirectory: $0.section == "项目"
@@ -384,7 +385,7 @@ enum InterviewBankExport {
         }
         let includePersonal = enabledSections?.contains(.personalInterviews) ?? true
         if includePersonal && !personalInterviews.isEmpty {
-            let lookup = Dictionary(uniqueKeysWithValues: questions.map { ($0.id, $0) })
+            let lookup = Dictionary(uniqueKeysWithValues: activeQuestions.map { ($0.id, $0) })
             let sortedInterviews = personalInterviews.sorted { $0.sortKey > $1.sortKey }
             var usedNames = Set<String>()
             for interview in sortedInterviews {
@@ -818,7 +819,7 @@ enum InterviewCompanyCatalog {
         var sourceMatchCache: [String: Bool] = [:]
         var scored: [(match: InterviewCompanyQuestionMatch, totalSeen: Int)] = []
         var uniqueSources = Set<String>()
-        for q in questions where !q.isAlgorithm {
+        for q in questions where !q.isDeprecated && !q.isAlgorithm {
             let rawSeen = q.raw.strings("seen_in")
             let rawPersonal = q.personalSeenSources
             guard !rawSeen.isEmpty || !rawPersonal.isEmpty else { continue }

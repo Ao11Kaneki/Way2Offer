@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
-import { BookOpen, Briefcase, Code2, FileText, UserSquare2, X } from 'lucide-react'
+import { BookOpen, Briefcase, Code2, FileSearch, FileText, UserSquare2, X } from 'lucide-react'
 import {
+  externalInterviewDisplayTitle,
   personalInterviewTitle,
   questionDisplayID,
   type BankQuestion,
   type ExperienceDoc,
+  type ExternalInterviewSummary,
   type PersonalInterview,
   type ProjectDoc,
   type ResumeItem,
@@ -18,6 +20,7 @@ interface DetailTabBarProps {
   projectDocsById: Map<string, ProjectDoc>
   experienceDocsById: Map<string, ExperienceDoc>
   personalInterviewsById?: Map<string, PersonalInterview>
+  externalInterviewsById?: Map<string, ExternalInterviewSummary>
   resumesById?: Map<string, ResumeItem>
   onSelect: (key: string) => void
   onClose: (key: string) => void
@@ -34,6 +37,7 @@ export function DetailTabBar({
   projectDocsById,
   experienceDocsById,
   personalInterviewsById,
+  externalInterviewsById,
   resumesById,
   onSelect,
   onClose,
@@ -78,6 +82,11 @@ export function DetailTabBar({
           title = pi ? personalInterviewTitle(pi) : '个人面经'
           tooltip = pi?.role ? `${title} · ${pi.role}` : title
           icon = <UserSquare2 className="h-[11px] w-[11px] shrink-0" />
+        } else if (tab.kind === 'externalInterview') {
+          const ext = externalInterviewsById?.get(tab.id)
+          title = ext ? externalInterviewDisplayTitle(ext) : '外部面经'
+          tooltip = ext?.name ?? title
+          icon = <FileSearch className="h-[11px] w-[11px] shrink-0" />
         } else if (tab.kind === 'resume') {
           const r = resumesById?.get(tab.id)
           title = r?.title ?? '个人简历'

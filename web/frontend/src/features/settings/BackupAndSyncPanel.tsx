@@ -185,7 +185,7 @@ export function BackupAndSyncPanel() {
         </details>
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <div className="flex flex-wrap items-center gap-2">
-            <DQButton prominent disabled={!hasExportScope} onClick={handleExport}>
+            <DQButton disabled={!hasExportScope} onClick={handleExport}>
               {t('导出统一备份…', 'Export .w2obackup')}
             </DQButton>
             <DQButton disabled={inspecting} onClick={() => fileInputRef.current?.click()}>

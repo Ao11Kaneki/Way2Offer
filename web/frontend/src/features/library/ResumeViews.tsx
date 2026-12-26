@@ -87,7 +87,6 @@ export function ResumeListColumn({ onCollapse }: { onCollapse: () => void }) {
             }}
           />
           <DQButton
-            prominent
             icon={<Plus className="h-3.5 w-3.5" />}
             onClick={() => fileInputRef.current?.click()}
             className="!px-2.5 !py-1 !text-[12px]"

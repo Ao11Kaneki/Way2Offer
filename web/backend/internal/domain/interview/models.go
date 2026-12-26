@@ -312,5 +312,7 @@ type ExternalPromptConfig struct {
 	ExpContexts          []string `json:"expContexts"`
 	PreviousRoundContext string   `json:"previousRoundContext"`
 	CompanyHintsContext  string   `json:"companyHintsContext"`
+	RealInterviewTitle   string   `json:"realInterviewTitle"`
+	RealInterviewScript  string   `json:"realInterviewScript"`
 	Bank                 library.Record
 }

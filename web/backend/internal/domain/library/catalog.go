@@ -286,6 +286,10 @@ func sectionIdx(sec string) int {
 	return 5
 }
 
+func IsDeprecated(q Record) bool {
+	return strings.EqualFold(q.Str("status"), "deprecated")
+}
+
 func Groups(bank Record) []BankGroup {
 	questions := bank.Records("questions")
 	projects := bank.Records("projects")
@@ -300,6 +304,9 @@ func Groups(bank Record) []BankGroup {
 	}
 	seen := map[string]BankGroup{}
 	for _, q := range questions {
+		if IsDeprecated(q) {
+			continue
+		}
 		g := GroupOf(q, projects, experiences, catalog)
 		seen[g.ID] = g
 	}
@@ -379,7 +386,7 @@ func FindDuplicates(title string, questions []Record, excludeID string) []Duplic
 	bgA := bigrams(norm)
 	var matches []DuplicateMatch
 	for _, q := range questions {
-		if q.Str("id") == excludeID {
+		if IsDeprecated(q) || q.Str("id") == excludeID {
 			continue
 		}
 		candidates := append([]string{q.Str("title")}, q.Strings("aliases")...)

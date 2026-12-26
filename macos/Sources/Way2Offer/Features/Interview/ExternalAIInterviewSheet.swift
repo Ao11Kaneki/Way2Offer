@@ -5,6 +5,7 @@ struct ExternalAIInterviewSheet: View {
     @ObservedObject var store: InterviewStore
     var initialJobDescriptionID: String? = nil
     var initialPreviousSessionID: String? = nil
+    var initialExternalInterview: ExternalInterview? = nil
     var openSettings: (() -> Void)? = nil
     var openImportReceipt: (() -> Void)? = nil
     var openAgentWorkspace: (() -> Void)? = nil
@@ -33,6 +34,8 @@ struct ExternalAIInterviewSheet: View {
     @State private var selectedExperienceIDs = Set<String>()
     @State private var pressureVerify = false
     @State private var extraFocus = ""
+    @State private var activeExternalInterview: ExternalInterview? = nil
+    @State private var activeExternalRawText = ""
 
     @State private var extractedPayload: ExternalInterviewResumePayload = .requiresUpload(title: nil, reason: "")
     @State private var importingResume = false
@@ -119,7 +122,8 @@ struct ExternalAIInterviewSheet: View {
     }
 
     private var config: ExternalInterviewConfig {
-        ExternalInterviewConfig(
+        let builtScript = activeExternalInterview?.buildExamScript(rawText: activeExternalRawText)
+        return ExternalInterviewConfig(
             companyName: companyName,
             role: role,
             round: round,
@@ -133,7 +137,9 @@ struct ExternalAIInterviewSheet: View {
             experienceContext: experienceContextText,
             pressureVerify: pressureVerify,
             previousRoundContext: previousHandoff.text,
-            companyHintsContext: useCompanyHints ? companyHints.text : ""
+            companyHintsContext: (activeExternalInterview == nil && useCompanyHints) ? companyHints.text : "",
+            realInterviewTitle: activeExternalInterview?.displayTitle ?? "",
+            realInterviewScript: builtScript?.script ?? ""
         )
     }
 
@@ -198,6 +204,22 @@ struct ExternalAIInterviewSheet: View {
                 selectedPreviousSessionID = initialPrev
                 applyPreviousSessionDefaults(initialPrev)
             }
+            if let ext = initialExternalInterview {
+                activeExternalInterview = ext
+                activeExternalRawText = store.root.map { ExternalInterviewLoader.loadRawText(for: ext, libraryRoot: $0) } ?? ""
+                if !ext.company.isEmpty && ext.company != "未知" { companyName = ext.company }
+                if !ext.role.isEmpty { role = ext.role }
+                if ext.round.contains("三面") || ext.round.contains("终面") || ext.round.contains("主管") || ext.round.contains("总监") {
+                    round = .thirdRound
+                } else if ext.round.contains("二面") {
+                    round = .secondRound
+                } else {
+                    round = .firstRound
+                }
+                questionCount = ext.buildExamScript(rawText: activeExternalRawText).suggestedCount
+                topics = [.project, .fundamentals]
+                useCompanyHints = false
+            }
             selectedProjectIDs = Set(store.projects.compactMap { project in
                 let pid = project.text("id")
                 return projectGroundingBadge(for: pid).hasSource ? pid : nil
@@ -237,6 +259,37 @@ private extension ExternalAIInterviewSheet {
     var configColumn: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if let ext = activeExternalInterview {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "doc.text.magnifyingglass")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(DQStyle.accent)
+                            Text("真实面经整场开考")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(DQStyle.accent)
+                            Spacer()
+                            Button("取消挂载") {
+                                activeExternalInterview = nil
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11))
+                            .foregroundStyle(DQStyle.secondary)
+                        }
+                        Text(ext.displayTitle)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .lineLimit(2)
+                        Text("已载入本场完整脱敏原文作为面试剧本：AI 将自动忽略背景与时间线、把对方项目段替换为拷打你的简历与项目，并按真实提问顺序逐题考察。")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(DQStyle.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(DQStyle.soft.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DQStyle.accent.opacity(0.3)))
+                }
+
                 modelPickerSection
 
                 if !completedFreeSessions.isEmpty {

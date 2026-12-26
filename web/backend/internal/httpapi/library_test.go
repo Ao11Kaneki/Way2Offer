@@ -616,3 +616,82 @@ func TestPinnedQuestionsToggleReorderAndDeleteCleanup(t *testing.T) {
 		t.Fatalf("expected empty starred_question_ids after delete cleanup, got %v", starred)
 	}
 }
+
+func TestDeprecatedQuestionsExcludedFromSnapshotGroupsAndDuplicates(t *testing.T) {
+	store, err := storage.New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.MutateBank(func(bank library.Record) error {
+		bank["questions"] = []any{
+			map[string]any{
+				"id":                  "BG-219",
+				"section":             "八股",
+				"topic":               "Redis",
+				"title":               "Agent Skill 怎么设计和执行？",
+				"answer":              "详细解析",
+				"memorization_answer": "口述速答",
+			},
+			map[string]any{
+				"id":      "BG-374",
+				"section": "八股",
+				"topic":   "Kafka",
+				"title":   "Skill 和 MCP 在加载和调用方式上有什么不同？",
+				"answer":  "旧卡答案",
+				"status":  "deprecated",
+			},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(store, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/library", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/library failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var snap struct {
+		Bank struct {
+			Questions []map[string]any `json:"questions"`
+		} `json:"bank"`
+		Groups []library.BankGroup `json:"groups"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Bank.Questions) != 1 || snap.Bank.Questions[0]["id"] != "BG-219" {
+		t.Fatalf("expected only active BG-219 in snapshot, got %+v", snap.Bank.Questions)
+	}
+	for _, g := range snap.Groups {
+		if g.ID == "八股:消息与分布式" {
+			t.Fatalf("deprecated-only group should not appear in groups: %+v", snap.Groups)
+		}
+	}
+
+	dupRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(dupRec, httptest.NewRequest(http.MethodGet, "/api/library/duplicates?title=Skill+和+MCP+在加载和调用方式上有什么不同", nil))
+	if dupRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/library/duplicates failed: %d", dupRec.Code)
+	}
+	var dupOut struct {
+		Matches []library.DuplicateMatch `json:"matches"`
+	}
+	_ = json.Unmarshal(dupRec.Body.Bytes(), &dupOut)
+	if len(dupOut.Matches) != 0 {
+		t.Fatalf("expected deprecated question excluded from duplicate check, got %+v", dupOut.Matches)
+	}
+
+	// Disk bank.json must still retain BG-374 for historical references.
+	diskBank, err := store.LoadBank()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diskBank.Records("questions")) != 2 {
+		t.Fatalf("expected disk bank.json to preserve deprecated record, got %d questions", len(diskBank.Records("questions")))
+	}
+}
