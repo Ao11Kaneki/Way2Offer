@@ -135,21 +135,35 @@ export const quotaApi = {
     if (goalId) qs.set('goalId', goalId)
     return reqJSON<HistorySummaryResponse>(`/api/history/summary?${qs.toString()}`, 'GET')
   },
-  saveBackfill: (
+  saveBackfill: async (
     dayKey: string,
     rows: BackfillRowInput[],
     notes: BackfillNoteInput[],
     creditLegacyCarry: boolean,
-  ) =>
-    reqJSON<{ workspace: WorkspaceSnapshot; day: LearningHistoryDay }>('/api/history/backfill', 'POST', {
-      dayKey,
-      rows,
-      notes,
-      creditLegacyCarry,
-    }),
-  deleteHistoryRecord: (dayKey: string, taskID: string) =>
-    reqJSON<{ workspace: WorkspaceSnapshot; day: LearningHistoryDay }>('/api/history/delete-record', 'POST', {
-      dayKey,
-      taskID,
-    }),
+  ) => {
+    const data = await reqJSON<{ workspace: WorkspaceSnapshot; day: LearningHistoryDay; revision?: string }>(
+      '/api/history/backfill',
+      'POST',
+      {
+        dayKey,
+        rows,
+        notes,
+        creditLegacyCarry,
+      },
+    )
+    recordKnownRevision(data.revision)
+    return data
+  },
+  deleteHistoryRecord: async (dayKey: string, taskID: string) => {
+    const data = await reqJSON<{ workspace: WorkspaceSnapshot; day: LearningHistoryDay; revision?: string }>(
+      '/api/history/delete-record',
+      'POST',
+      {
+        dayKey,
+        taskID,
+      },
+    )
+    recordKnownRevision(data.revision)
+    return data
+  },
 }

@@ -243,6 +243,7 @@ private struct InterviewAIProfileSettingsCard: View {
                             .buttonStyle(.plain)
                         }
                     }
+                    .dqHorizontalMouseScroll()
                 }
                 Menu {
                     ForEach(InterviewAIProviderPreset.allCases) { preset in

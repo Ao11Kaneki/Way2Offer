@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import type { AppLanguage } from '@/lib/api'
 import type { DayStatus } from '@/lib/quotaTypes'
 
@@ -24,13 +23,13 @@ export function dayStatusFillOpacity(status: DayStatus): number {
     case 'extra':
       return 0.22
     case 'complete':
-      return 0.15
+      return 0.16
     case 'rest':
-      return 0.14
+      return 0.16
     case 'missed':
-      return 0.13
+      return 0.15
     case 'leave':
-      return 0.1
+      return 0.16
     default:
       return 0.04
   }
@@ -55,10 +54,12 @@ export function dayStatusLabel(status: DayStatus, isToday: boolean, lang: AppLan
 }
 
 interface CalendarCellProps {
+  dayKey?: string
   dayNumber: number
   status: DayStatus
   isToday: boolean
   isFuture: boolean
+  isWeekend?: boolean
   selected: boolean
   compact?: boolean
   title?: string
@@ -66,24 +67,25 @@ interface CalendarCellProps {
 }
 
 export function CalendarCell({
+  dayKey,
   dayNumber,
   status,
   isToday,
   isFuture,
+  isWeekend = false,
   selected,
   compact = false,
   title,
   onClick,
 }: CalendarCellProps) {
-  const [hovering, setHovering] = useState(false)
   const displayStatus: DayStatus = isToday && status === 'missed' ? 'neutral' : status
   const color = dayStatusColor(displayStatus)
-  const fillPct = Math.round((dayStatusFillOpacity(displayStatus) + (hovering ? 0.1 : 0)) * 100)
+  const fillPct = Math.round(dayStatusFillOpacity(displayStatus) * 100)
 
   const bg =
     displayStatus === 'neutral'
-      ? hovering
-        ? 'var(--dq-hover)'
+      ? isWeekend
+        ? 'color-mix(in srgb, var(--dq-secondary) 7%, var(--dq-canvas))'
         : 'var(--dq-canvas)'
       : `color-mix(in srgb, ${color} ${fillPct}%, transparent)`
 
@@ -92,37 +94,35 @@ export function CalendarCell({
       ? 'var(--dq-accent)'
       : displayStatus === 'neutral'
         ? isFuture
-          ? 'color-mix(in srgb, var(--dq-ink) 40%, transparent)'
+          ? 'color-mix(in srgb, var(--dq-ink) 52%, transparent)'
           : 'var(--dq-ink)'
         : color
 
-  const borderStyle =
-    displayStatus === 'leave' && !selected
-      ? `0.7px dashed color-mix(in srgb, var(--dq-warning) 42%, transparent)`
-      : selected
-        ? '1px solid color-mix(in srgb, var(--dq-accent) 65%, transparent)'
-        : isToday
-          ? '1px solid color-mix(in srgb, var(--dq-accent) 35%, transparent)'
-          : '1px solid transparent'
+  const borderStyle = selected
+    ? '1.5px solid var(--dq-accent)'
+    : displayStatus === 'leave'
+      ? '1px dashed color-mix(in srgb, var(--dq-warning) 55%, transparent)'
+      : isToday
+        ? '1px solid color-mix(in srgb, var(--dq-accent) 42%, transparent)'
+        : '1px solid transparent'
 
   return (
     <button
       type="button"
+      data-day-key={dayKey}
       onClick={onClick}
-      onMouseEnter={() => setHovering(true)}
-      onMouseLeave={() => setHovering(false)}
       title={title}
       aria-pressed={selected}
       style={{
-        height: compact ? 22 : 30,
-        fontSize: compact ? 10 : 12,
-        fontWeight: isToday ? 700 : 500,
+        height: compact ? 26 : 30,
+        fontSize: compact ? 11 : 12,
+        fontWeight: isToday || selected ? 700 : 500,
         backgroundColor: bg,
         color: textColor,
         border: borderStyle,
-        transform: hovering ? 'scale(1.06)' : 'scale(1)',
+        boxShadow: selected ? '0 0 0 1px color-mix(in srgb, var(--dq-accent) 28%, transparent)' : undefined,
       }}
-      className="dq-tabular relative flex w-full items-center justify-center rounded-[5px] transition-all duration-120 ease-out cursor-pointer select-none"
+      className="dq-tabular relative flex w-full items-center justify-center rounded-[5px] transition-all duration-120 ease-out cursor-pointer select-none [@media(hover:hover)]:hover:scale-[1.06] [@media(hover:hover)]:hover:brightness-95 dark:[@media(hover:hover)]:hover:brightness-125"
     >
       {dayNumber}
       {isToday && (

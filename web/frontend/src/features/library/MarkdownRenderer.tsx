@@ -40,7 +40,17 @@ function resolveDocImageURL(src: string, assetBaseUrl?: string): string {
     return `/api/library/question-assets/${rest.split('/').map(encodeURIComponent).join('/')}`
   }
   if (!assetBaseUrl) return s
-  return `${assetBaseUrl.replace(/\/$/, '')}/${cleaned}`
+  const encoded = cleaned.split('/').map((seg) => encodeURIComponent(decodeURIComponent(seg))).join('/')
+  return `${assetBaseUrl.replace(/\/$/, '')}/${encoded}`
+}
+
+function normalizeHeadingAnchor(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[`*_~]/g, '')
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .replace(/\s+/g, '-')
 }
 
 function preprocessMarkdown(
@@ -104,24 +114,31 @@ function preprocessMarkdown(
     if (idx % 2 === 1) return seg // fenced code untouched
     // Protect display math $$...$$
     let s = separateBlockContinuations(seg).replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => `\n${stashMath(expr, true)}\n`)
-    // Protect inline math $...$ (avoid currency like $100)
-    s = s.replace(/(?<!\\)\$(?!\s)([^\n$]+?)(?<!\s)\$/g, (full, expr) => {
-      if (/^\d[\d,.]*$/.test(expr.trim())) return full
-      return stashMath(expr, false)
-    })
     // Fix CommonMark CJK + backtick/quote flanking edge case: **...** containing inline code
     s = s.replace(/\*\*([^*\n]*`[^*\n]+)\*\*/g, (_, inner) => `<strong>${inner}</strong>`)
-    // Convert [[OF-001]] or bare question IDs outside inline code, stashing each pill so it can never double-match
+    // Split inline code BEFORE inline math / wikilinks / bare question IDs so `$HOME` / `$set` stay untouched
     const inlineParts = s.split(/(`[^`\n]+`)/g)
     return inlineParts
       .map((sub, j) => {
         if (j % 2 === 1) return sub
-        let t = sub.replace(/\[\[([A-Za-z][A-Za-z0-9_-]{1,12}-\d{2,4})(?:\|([^\]]+))?\]\]/g, (_, qid, label) => {
+        // Protect inline math $...$ (avoid currency like $100)
+        let t = sub.replace(/(?<!\\)\$(?!\s)([^\n$]+?)(?<!\s)\$/g, (full, expr) => {
+          if (/^\d[\d,.]*$/.test(expr.trim())) return full
+          return stashMath(expr, false)
+        })
+        // Obsidian in-page heading anchors: [[#Heading]] or [[#Heading|Label]]
+        t = t.replace(/\[\[#([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target, label) => {
+          const heading = String(target).trim()
+          const textLabel = (label ? String(label) : heading).trim()
+          const slug = encodeURIComponent(normalizeHeadingAnchor(heading))
+          return stashToken(`<a class="doc-anchor" href="#heading:${slug}" data-heading-target="${heading.replace(/"/g, '&quot;')}">${textLabel}</a>`)
+        })
+        t = t.replace(/\[\[([A-Za-z][A-Za-z0-9_-]{1,12}-\d{2,4})(?:\|([^\]]+))?\]\]/g, (_, qid, label) => {
           const id = qid.toUpperCase()
           return stashToken(`<a class="q-link" href="#q:${id}" data-qid="${id}">${label || id}</a>`)
         })
         if (knownIDs && knownIDs.size > 0) {
-          t = t.replace(/(?<![A-Za-z0-9_/"'#:-])([A-Z]{2,6}-\d{3})(?![A-Za-z0-9_-])/g, (m, qid) => {
+          t = t.replace(/(?<![A-Za-z0-9_/"'#:-])([A-Z][A-Z0-9]{1,5}-\d{3})(?![A-Za-z0-9_-])/g, (m, qid) => {
             if (!knownIDs.has(qid.toUpperCase())) return m
             return stashToken(`<a class="q-link" href="#q:${qid}" data-qid="${qid}">${qid}</a>`)
           })
@@ -165,10 +182,11 @@ export function MarkdownRenderer({
           const rendered = this.parser.parseInline(tokens)
           const plain = rendered.replace(/<[^>]+>/g, '').trim()
           const id = `w2o-h-${++hCount}`
+          const slug = normalizeHeadingAnchor(plain)
           if (depth <= 4) {
             collectedHeadings.push({ id, level: depth, text: plain })
           }
-          return `<h${depth} id="${id}">${rendered}</h${depth}>\n`
+          return `<h${depth} id="${id}" data-heading-slug="${slug}">${rendered}</h${depth}>\n`
         },
         code({ text: codeText, lang }) {
           const language = (lang || '').trim().toLowerCase()
@@ -214,8 +232,8 @@ export function MarkdownRenderer({
     }
 
     const clean = DOMPurify.sanitize(html, {
-      ADD_TAGS: ['figure', 'figcaption', 'math', 'semantics', 'mrow', 'mi', 'mo', 'mn', 'msup', 'msub', 'mfrac', 'msqrt', 'mspace', 'annotation'],
-      ADD_ATTR: ['data-qid', 'data-mermaid', 'class', 'id', 'loading', 'aria-hidden', 'style', 'target', 'rel'],
+      ADD_TAGS: ['figure', 'figcaption', 'math', 'semantics', 'mrow', 'mi', 'mo', 'mn', 'msup', 'msub', 'mfrac', 'msqrt', 'mspace', 'annotation', 'svg', 'path', 'line', 'rect', 'g'],
+      ADD_ATTR: ['data-qid', 'data-mermaid', 'data-heading-slug', 'data-heading-target', 'class', 'id', 'loading', 'aria-hidden', 'style', 'target', 'rel', 'viewBox', 'd', 'preserveAspectRatio', 'width', 'height'],
     })
 
     return { sanitizedHtml: clean, headings: collectedHeadings }
@@ -284,6 +302,23 @@ export function MarkdownRenderer({
     const anchor = target.closest<HTMLAnchorElement>('a[href]')
     if (anchor) {
       const href = anchor.getAttribute('href') || ''
+      if (href.startsWith('#') && !href.startsWith('#q:')) {
+        e.preventDefault()
+        const rawTarget = anchor.dataset.headingTarget || decodeURIComponent(href.slice(1).replace(/^heading:/, ''))
+        const norm = normalizeHeadingAnchor(rawTarget)
+        const container = rootRef.current
+        if (container && rawTarget) {
+          const byId = container.querySelector<HTMLElement>(`[id="${CSS.escape(rawTarget)}"]`)
+          const bySlug = Array.from(container.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')).find(
+            (h) =>
+              h.dataset.headingSlug === norm ||
+              normalizeHeadingAnchor(h.textContent || '') === norm ||
+              (h.textContent || '').trim().toLowerCase() === rawTarget.trim().toLowerCase(),
+          )
+          ;(byId || bySlug)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }
+        return
+      }
       if (href.startsWith('http://') || href.startsWith('https://')) {
         anchor.target = '_blank'
         anchor.rel = 'noopener noreferrer'

@@ -156,9 +156,10 @@ struct InlineBackfillDraft {
     func save(to store: QuotaStore) -> Bool {
         var amounts: [UUID: Int] = [:]
         for (id, rawText) in inputs {
-            if let val = Int(rawText) {
+            let trimmed = rawText.trimmingCharacters(in: .whitespaces)
+            if let val = Int(trimmed) {
                 amounts[id] = val
-            } else if rawText.isEmpty,
+            } else if trimmed.isEmpty,
                       let row = record.tasks.first(where: { $0.id == id }),
                       record.hasProgress(for: row) {
                 amounts[id] = 0
@@ -200,6 +201,12 @@ struct InlineBackfillTaskRow: View {
     private var step: Int { row.unit.incrementStep }
     private var liveTask: LearningTask? { store.tasks.first { $0.id == row.id } }
     private var hasNote: Bool { !(draft.notes[row.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var rowValid: Bool {
+        if let optDraft = draft.optionInputs[row.id] {
+            return optDraft.total.map { $0 <= 1_000_000 } ?? false
+        }
+        return InlineBackfillDraft.amount(from: draft.inputs[row.id] ?? "") != nil
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -320,7 +327,9 @@ struct InlineBackfillTaskRow: View {
             }
             if !row.isRequired {
                 Text(store.text("按需完成", "Optional"))
-                    .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(DQStyle.canvas))
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Capsule().fill(DQStyle.canvas))
+                    .overlay(Capsule().stroke(DQStyle.line))
             }
             if row.carryOver > 0 {
                 Text(store.text("结转 +\(row.carryOver) \(unit)", "+\(row.carryOver) \(unit) carried"))
@@ -407,25 +416,28 @@ struct InlineBackfillTaskRow: View {
             if let optDraft = draft.optionInputs[row.id] {
                 VStack(spacing: 8) {
                     ForEach(optDraft.options) { option in
+                        let optVal = optDraft.values[option.id, default: 0]
                         HStack(spacing: 8) {
                             Text(option.title)
                                 .font(.system(size: 12, weight: option.id == draft.activeOptionID(for: row) ? .semibold : .regular))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Button { draft.stepOption(taskID: row.id, optionID: option.id, delta: -step) } label: {
                                 Image(systemName: "minus").frame(width: 22, height: 22)
-                            }.buttonStyle(DQIconButtonStyle())
+                            }.buttonStyle(DQIconButtonStyle()).disabled(optVal == 0)
                             TextField("0", text: Binding(
                                 get: { draft.optionInputs[row.id]?.amounts[option.id] ?? "" },
                                 set: { draft.setOption(taskID: row.id, optionID: option.id, value: $0) }
                             ))
-                            .textFieldStyle(.roundedBorder).multilineTextAlignment(.center)
-                            .frame(width: 56).monospacedDigit()
+                            .dqInput().multilineTextAlignment(.center)
+                            .frame(width: 64).monospacedDigit()
+                            .onSubmit { if rowValid { editingProgress = false } }
                             Button { draft.stepOption(taskID: row.id, optionID: option.id, delta: step) } label: {
                                 Image(systemName: "plus").frame(width: 22, height: 22)
                             }.buttonStyle(DQIconButtonStyle())
                         }
                     }
                     if optDraft.unassigned != nil {
+                        let remVal = InlineBackfillDraft.amount(from: optDraft.unassigned ?? "") ?? 0
                         Divider()
                         HStack(spacing: 8) {
                             Text(store.text("未归属", "Unassigned"))
@@ -433,13 +445,14 @@ struct InlineBackfillTaskRow: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Button { draft.stepUnassigned(taskID: row.id, delta: -step) } label: {
                                 Image(systemName: "minus").frame(width: 22, height: 22)
-                            }.buttonStyle(DQIconButtonStyle())
+                            }.buttonStyle(DQIconButtonStyle()).disabled(remVal == 0)
                             TextField("0", text: Binding(
                                 get: { draft.optionInputs[row.id]?.unassigned ?? "" },
                                 set: { draft.setUnassigned(taskID: row.id, value: $0) }
                             ))
-                            .textFieldStyle(.roundedBorder).multilineTextAlignment(.center)
-                            .frame(width: 56).monospacedDigit()
+                            .dqInput().multilineTextAlignment(.center)
+                            .frame(width: 64).monospacedDigit()
+                            .onSubmit { if rowValid { editingProgress = false } }
                             Button { draft.stepUnassigned(taskID: row.id, delta: step) } label: {
                                 Image(systemName: "plus").frame(width: 22, height: 22)
                             }.buttonStyle(DQIconButtonStyle())
@@ -450,29 +463,40 @@ struct InlineBackfillTaskRow: View {
                 HStack(spacing: 8) {
                     Button { draft.stepTask(row, delta: -step) } label: {
                         Image(systemName: "minus").frame(width: 24, height: 24)
-                    }.buttonStyle(DQIconButtonStyle())
+                    }.buttonStyle(DQIconButtonStyle()).disabled(completed == 0)
                     TextField("0", text: Binding(
                         get: { draft.inputs[row.id] ?? "" },
                         set: { draft.setTask(row, value: $0) }
                     ))
-                    .textFieldStyle(.roundedBorder).multilineTextAlignment(.center)
-                    .frame(width: 72).monospacedDigit()
+                    .dqInput().multilineTextAlignment(.center)
+                    .frame(width: 76).monospacedDigit()
+                    .onSubmit { if rowValid { editingProgress = false } }
                     Button { draft.stepTask(row, delta: step) } label: {
                         Image(systemName: "plus").frame(width: 24, height: 24)
                     }.buttonStyle(DQIconButtonStyle())
                     Spacer()
-                    Button(store.text("补齐", "Fill")) { draft.setTask(row, value: String(row.totalTarget)) }
-                        .buttonStyle(DQButtonStyle())
+                    if completed < row.totalTarget {
+                        Button(store.text("补齐", "Fill")) { draft.setTask(row, value: String(row.totalTarget)) }
+                            .buttonStyle(DQButtonStyle())
+                    }
+                    if let goal = row.totalGoal, completed < goal {
+                        Button(store.text("目标 \(goal)", "Goal \(goal)")) { draft.setTask(row, value: String(goal)) }
+                            .buttonStyle(DQButtonStyle())
+                    }
                 }
+            }
+            if !rowValid {
+                FieldError(message: store.text("请输入 0 ~ 1000000 的整数", "Enter a whole number from 0 to 1,000,000"))
             }
             HStack {
                 Spacer()
                 Button(store.text("完成", "Done")) { editingProgress = false }
                     .buttonStyle(DQButtonStyle(prominent: true))
+                    .disabled(!rowValid)
             }
         }
         .padding(14)
-        .frame(width: 280)
+        .frame(width: 300)
     }
 
     private var notePopover: some View {

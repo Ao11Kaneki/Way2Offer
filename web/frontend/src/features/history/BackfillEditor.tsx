@@ -107,6 +107,9 @@ export function BackfillEditor({
       )}
 
       {err && <FieldError message={err} />}
+      {!err && draft.dirty && !isBackfillDraftValid(draft) && (
+        <FieldError message={t('存在无效输入：完成量须为 0–1000000 的整数，备注不超过 10000 字', 'Invalid input: amounts must be integers between 0 and 1,000,000')} />
+      )}
 
       {draft.record.tasks.length === 0 ? (
         <div className="rounded-[10px] border border-dashed border-dq-line py-8 text-center text-[12.5px] text-dq-secondary">
@@ -121,7 +124,14 @@ export function BackfillEditor({
       )}
 
       <div className="flex items-center justify-end gap-2 pt-1">
-        <DQButton onClick={onCancel}>{t('取消', 'Cancel')}</DQButton>
+        <DQButton
+          onClick={() => {
+            if (draft.dirty && !window.confirm(t('当前补记有未保存的修改，确认放弃？', 'Discard unsaved backfill changes?'))) return
+            onCancel()
+          }}
+        >
+          {t('取消', 'Cancel')}
+        </DQButton>
         <DQButton
           prominent
           disabled={saving || !isBackfillDraftValid(draft) || !draft.dirty}

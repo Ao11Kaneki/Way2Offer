@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { DQButton, DQIconButton } from '@/components/dq'
 import { QuickNoteEntryButton } from '@/features/notes/QuickNoteEntryButton'
+import { discoverAvailableCompanies } from '@/lib/companyCatalog'
 import { libraryApi } from '@/lib/libraryApi'
 import { useAppStore } from '@/stores/useAppStore'
 import { detailTabKey, useLibraryStore } from '@/stores/useLibraryStore'
@@ -37,6 +38,8 @@ export function LibraryView() {
   const load = useLibraryStore((s) => s.load)
   const scope = useLibraryStore((s) => s.scope)
   const memorizationOnly = useLibraryStore((s) => s.memorizationOnly)
+  const starredOnly = useLibraryStore((s) => s.starredOnly)
+  const algoSolvedFilter = useLibraryStore((s) => s.algoSolvedFilter)
   const memoSectionFilter = useLibraryStore((s) => s.memoSectionFilter)
   const search = useLibraryStore((s) => s.search)
   const companyQuery = useLibraryStore((s) => s.companyQuery)
@@ -45,8 +48,10 @@ export function LibraryView() {
   const editMode = useLibraryStore((s) => s.editMode)
   const setEditMode = useLibraryStore((s) => s.setEditMode)
   const focusDetail = useLibraryStore((s) => s.focusDetail)
+  const setFocusDetail = useLibraryStore((s) => s.setFocusDetail)
   const tabs = useLibraryStore((s) => s.tabs)
   const activeTabKey = useLibraryStore((s) => s.activeTabKey)
+  const modal = useLibraryStore((s) => s.modal)
   const activeCompanyId = useLibraryStore((s) => s.activeCodeTopCompanyId)
   const companyCatalogs = useLibraryStore((s) => s.companyCatalogs)
   const companyTopN = useLibraryStore((s) => s.companyTopN)
@@ -63,13 +68,31 @@ export function LibraryView() {
   const [leftCollapsed, setLeftCollapsed] = useState(false)
   const [middleCollapsed, setMiddleCollapsed] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(false)
+  const [debouncedSearch, setDebouncedSearch] = useState(search)
   const searchRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!search.trim()) {
+      setDebouncedSearch('')
+      return
+    }
+    const t = window.setTimeout(() => setDebouncedSearch(search), 120)
+    return () => window.clearTimeout(t)
+  }, [search])
 
   useEffect(() => {
     if (!snapshot && !loading) {
       void load()
     }
   }, [snapshot, loading, load])
+
+  const availableCompanies = useMemo(
+    () =>
+      snapshot
+        ? discoverAvailableCompanies(snapshot.bank.questions ?? [], snapshot.bank.personal_interviews ?? [])
+        : [],
+    [snapshot],
+  )
 
   const scopedData = useMemo(() => {
     if (!snapshot) return { questions: [], title: '全部题目', companyResult: null }
@@ -78,21 +101,42 @@ export function LibraryView() {
       scope,
       memorizationOnly,
       memoSectionFilter,
-      search,
+      debouncedSearch,
       activeCompanyId,
       companyCatalogs,
       companyTopN,
       companyQuery,
       companyGroupFilter,
+      starredOnly,
+      algoSolvedFilter,
     )
-  }, [snapshot, scope, memorizationOnly, memoSectionFilter, search, activeCompanyId, companyCatalogs, companyTopN, companyQuery, companyGroupFilter])
+  }, [
+    snapshot,
+    scope,
+    memorizationOnly,
+    memoSectionFilter,
+    debouncedSearch,
+    activeCompanyId,
+    companyCatalogs,
+    companyTopN,
+    companyQuery,
+    companyGroupFilter,
+    starredOnly,
+    algoSolvedFilter,
+  ])
 
-  // Focus-mode Up/Down arrow stepping (exact mirror of FocusModeKeyMonitor in InterviewDetailTabs.swift)
+  // Up/Down arrow question stepping (works in both normal 3-pane and focus mode) + Esc exits focus mode
   useEffect(() => {
-    if (route.kind !== 'library' || !focusDetail) return
+    if (route.kind !== 'library' || modal !== null) return
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement)?.isContentEditable) return
+      const targetEl = e.target as HTMLElement | null
+      const tag = targetEl?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || targetEl?.isContentEditable) return
+      if (e.key === 'Escape' && focusDetail) {
+        e.preventDefault()
+        setFocusDetail(false)
+        return
+      }
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
       const activeTab = tabs.find((t) => detailTabKey(t) === activeTabKey)
@@ -108,20 +152,24 @@ export function LibraryView() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [route.kind, focusDetail, tabs, activeTabKey, scopedData.questions, openTab])
+  }, [route.kind, modal, focusDetail, setFocusDetail, tabs, activeTabKey, scopedData.questions, openTab])
 
-  // ⌘/Ctrl+F focuses library search when on library route
+  // ⌘/Ctrl+F focuses library search unless reading a long panoramic doc or external interview (keep browser Find-in-Page)
   useEffect(() => {
     if (route.kind !== 'library') return
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+        const cur = tabs.find((t) => detailTabKey(t) === activeTabKey)
+        if (cur && (cur.kind === 'projectDoc' || cur.kind === 'experienceDoc' || cur.kind === 'externalInterview')) {
+          return
+        }
         e.preventDefault()
         searchRef.current?.focus()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [route.kind])
+  }, [route.kind, tabs, activeTabKey])
 
   const questionsById = useMemo(
     () => new Map((snapshot?.bank.questions ?? []).map((q) => [q.id, q])),
@@ -189,6 +237,7 @@ export function LibraryView() {
         visibleQuestions={scopedData.questions}
         scopeTitle={scopedData.title}
         companyResult={scopedData.companyResult}
+        availableCompanies={availableCompanies}
         onCollapse={() => setMiddleCollapsed(true)}
       />
     )
@@ -326,7 +375,28 @@ export function LibraryView() {
         <div className="flex flex-wrap items-center gap-1.5">
           <DQButton
             icon={<Plus className="h-3.5 w-3.5" />}
-            onClick={() => setModal({ kind: 'newQuestion' })}
+            onClick={() => {
+              let defaultSection: string | undefined
+              let defaultEntityId: string | undefined
+              let defaultTopic: string | undefined
+              if (scope.kind === 'algorithms' || scope.kind === 'hot100') {
+                defaultSection = '算法'
+              } else if (scope.kind === 'group') {
+                const grp = snapshot.groups.find((g) => g.id === scope.id)
+                if (grp) {
+                  defaultSection = grp.section
+                  if (grp.section === '项目' && grp.id.startsWith('项目:')) defaultEntityId = grp.id.slice('项目:'.length)
+                  if (grp.section === '实习/正职' && grp.id.startsWith('实习/正职:'))
+                    defaultEntityId = grp.id.slice('实习/正职:'.length)
+                  if (grp.section === '八股') {
+                    const catalog = snapshot.bank.topic_catalog ?? {}
+                    const topics = catalog[grp.title]
+                    defaultTopic = topics?.[0] ?? grp.title
+                  }
+                }
+              }
+              setModal({ kind: 'newQuestion', defaultSection, defaultEntityId, defaultTopic })
+            }}
             className="!text-[13px]"
           >
             新建题目
@@ -405,10 +475,16 @@ export function LibraryView() {
         onExpandRight={() => setRightCollapsed(false)}
         fullRight={focusDetail}
         detailKey={activeTabKey}
+        scopeKey={scope.kind === 'group' ? `group:${scope.id}` : scope.kind}
         leftTitle="分类"
         middleTitle={middleTitle}
         rightTitle={rightTitle}
-        left={<LibrarySidebarPane onCollapse={() => setLeftCollapsed(true)} />}
+        left={
+          <LibrarySidebarPane
+            onCollapse={() => setLeftCollapsed(true)}
+            availableCompanies={availableCompanies}
+          />
+        }
         middle={middlePane}
         right={rightPane}
       />

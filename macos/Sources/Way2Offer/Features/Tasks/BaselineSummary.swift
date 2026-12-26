@@ -6,7 +6,7 @@ struct StudyDaysSummary: View {
     var body: some View {
         let period = store.data.learningPeriod
         let startDate = period.start.formatted(.dateTime.year().month(.abbreviated).day().locale(store.language.locale))
-        let countsData = store.data.statusCounts()
+        let countsData = store.cachedStatusCounts()
         let days = countsData.studied
         let met = countsData.met
         let excellent = countsData.excellent
@@ -15,8 +15,8 @@ struct StudyDaysSummary: View {
         let rest = countsData.rest
 
         let elapsed = periodLabel(startDate: startDate, days: period.days)
-        let counts = HStack(alignment: .firstTextBaseline, spacing: 12) {
-            count(store.text("已学习", "Studied"), days, color: DQStyle.accent, size: 19)
+        let counts = DQFlowLayout(spacing: 12, lineSpacing: 4) {
+            count(store.text("已学习", "Studied"), days, color: DQStyle.ink, size: 19)
             count(store.text("达标", "Met"), met, color: DayStatus.complete.color)
             count(store.text("优秀", "Excellent"), excellent, color: DayStatus.excellent.color)
             count(store.text("未达标", "Missed"), missed, color: DayStatus.missed.color)
@@ -28,17 +28,24 @@ struct StudyDaysSummary: View {
             HStack(spacing: 12) {
                 elapsed
                 Rectangle().fill(DQStyle.line).frame(width: 1, height: 22)
-                counts
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    count(store.text("已学习", "Studied"), days, color: DQStyle.ink, size: 19)
+                    count(store.text("达标", "Met"), met, color: DayStatus.complete.color)
+                    count(store.text("优秀", "Excellent"), excellent, color: DayStatus.excellent.color)
+                    count(store.text("未达标", "Missed"), missed, color: DayStatus.missed.color)
+                    count(store.text("请假", "Leave"), leave, color: DayStatus.leave.color)
+                    count(store.text("休息", "Rest"), rest, color: DayStatus.rest.color)
+                }
             }
             .fixedSize(horizontal: true, vertical: false)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 elapsed
                 counts
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12).frame(minHeight: 44)
+        .padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: 44)
         .background(DQStyle.soft.opacity(0.58), in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(store.text("从 \(startDate) 起，至今 \(period.days) 天。已学习 \(days) 天，达标 \(met) 天，优秀 \(excellent) 天，未达标 \(missed) 天，请假 \(leave) 天，休息 \(rest) 天。",
@@ -92,17 +99,26 @@ struct BaselineSummary: View {
             let tasks = store.baseline()
             let done = tasks.filter(\.isDone).count
             let progress = store.progress()
+            if store.leave(on: store.data.currentDay) != nil {
+                return SummaryState(done: done, total: tasks.count, progress: progress, tint: DayStatus.leave.color,
+                                    showCheckmark: false, showLeaveIcon: true, showRestIcon: false,
+                                    subtitle: store.text("今日请假", "On leave"))
+            }
             if store.isRestDay(on: store.data.currentDay) {
                 return SummaryState(done: done, total: tasks.count, progress: progress, tint: DayStatus.rest.color,
                                     showCheckmark: false, showLeaveIcon: false, showRestIcon: true,
                                     subtitle: store.text("今日休息", "Rest day"))
             }
+            let todayStatus = store.data.currentLearningRecord().status
+            let isExcellent = todayStatus == .excellent
             let allDone = !tasks.isEmpty && done == tasks.count
-            let tint = allDone ? DQStyle.success : DQStyle.accent
+            let tint = isExcellent ? DayStatus.excellent.color : DQStyle.accent
             let subtitle = tasks.isEmpty ? store.text("今日按需安排", "Work as needed today")
-                : allDone ? store.text("今日达标", "Goal met today") : store.text("今日基本量", "Today's baseline")
+                : isExcellent ? store.text("今日优秀", "Excellent today")
+                : allDone ? store.text("今日达标", "Goal met today")
+                : store.text("今日基本量", "Today's baseline")
             return SummaryState(done: done, total: tasks.count, progress: progress, tint: tint,
-                                showCheckmark: allDone, showLeaveIcon: false, showRestIcon: false, subtitle: subtitle)
+                                showCheckmark: isExcellent || allDone, showLeaveIcon: false, showRestIcon: false, subtitle: subtitle)
         }
         let record = dayRecord.record
         let required = record?.tasks.filter { $0.isRequired && ($0.baseline > 0 || $0.totalTarget > 0) } ?? []

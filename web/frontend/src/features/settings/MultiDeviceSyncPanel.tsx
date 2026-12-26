@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Cloud, RefreshCw } from 'lucide-react'
+import { Check, Cloud, Copy, RefreshCw } from 'lucide-react'
 import { DQButton, DQCard, DQInput, DQSegmented, FieldLabel } from '@/components/dq'
 import { SyncConflictList } from '@/features/settings/SyncConflictList'
 import { SyncOpsDetails } from '@/features/settings/SyncOpsDetails'
@@ -9,10 +9,12 @@ import { useInterviewStore } from '@/stores/useInterviewStore'
 import { useLibraryStore } from '@/stores/useLibraryStore'
 import { useQuickNotesStore } from '@/stores/useQuickNotesStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
+import { useUpdateStore } from '@/stores/useUpdateStore'
 
 export function MultiDeviceSyncPanel() {
   const t = useT()
   const showToast = useAppStore((s) => s.showToast)
+  const setSyncStatus = useUpdateStore((s) => s.setSyncStatus)
   const loadWorkspace = useQuotaStore((s) => s.load)
   const loadQuickNotes = useQuickNotesStore((s) => s.load)
   const loadLibrary = useLibraryStore((s) => s.load)
@@ -33,6 +35,8 @@ export function MultiDeviceSyncPanel() {
   const [probeMsg, setProbeMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [preview, setPreview] = useState<SyncConnectPreview | null>(null)
   const [issuedRecoveryKey, setIssuedRecoveryKey] = useState('')
+  const [copiedRecoveryKey, setCopiedRecoveryKey] = useState(false)
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false)
   const [busy, setBusy] = useState(false)
 
   const refresh = async () => {
@@ -51,6 +55,9 @@ export function MultiDeviceSyncPanel() {
   }
 
   useEffect(() => { void refresh() }, [])
+  useEffect(() => {
+    if (status) setSyncStatus(status)
+  }, [status, setSyncStatus])
 
   const currentInput = () => ({
     provider,
@@ -89,6 +96,37 @@ export function MultiDeviceSyncPanel() {
     return map[st ?? 'disconnected'] ?? st ?? ''
   }
 
+  const stateBadgeClass = (st?: string) => {
+    if (st === 'synced') return 'bg-[color-mix(in_srgb,var(--dq-success)_14%,transparent)] text-dq-success'
+    if (st === 'conflict' || st === 'auth_required' || st === 'epoch_mismatch' || st === 'quota_exceeded') {
+      return 'bg-[color-mix(in_srgb,var(--dq-danger)_14%,transparent)] text-dq-danger'
+    }
+    if (st === 'offline_pending' || st === 'pending_verification' || st === 'upgrade_required') {
+      return 'bg-[color-mix(in_srgb,var(--dq-warning)_16%,transparent)] text-dq-warning'
+    }
+    return 'bg-dq-hover text-dq-secondary'
+  }
+
+  const copyRecoveryKey = async () => {
+    if (!issuedRecoveryKey) return
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(issuedRecoveryKey)
+      else throw new Error('unavailable')
+    } catch {
+      const ta = document.createElement('textarea')
+      ta.value = issuedRecoveryKey
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      document.execCommand('copy')
+      document.body.removeChild(ta)
+    }
+    setCopiedRecoveryKey(true)
+    showToast(t('恢复密钥已复制', 'Recovery key copied'), 'success')
+    window.setTimeout(() => setCopiedRecoveryKey(false), 1800)
+  }
+
   return (
     <DQCard className="space-y-3 p-[18px] text-[13px]">
       <div className="flex items-center justify-between gap-2">
@@ -96,7 +134,7 @@ export function MultiDeviceSyncPanel() {
           <Cloud className="h-4 w-4 text-dq-accent" />
           <span>{t('多端增量同步', 'Multi-Device Sync')}</span>
         </div>
-        <span className="rounded-full bg-dq-hover px-2 py-0.5 text-[11px] text-dq-secondary">
+        <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${stateBadgeClass(status?.state)}`}>
           {stateLabel(status?.state)}
         </span>
       </div>
@@ -104,16 +142,16 @@ export function MultiDeviceSyncPanel() {
       {status?.enabled ? (
         <div className="space-y-2.5 text-[12px]">
           <div className="rounded-lg bg-dq-hover p-2.5 text-[11px] text-dq-secondary">
-            <div>{t('仓库', 'Repo')}: <span className="font-mono text-dq-ink">{status.provider} · {status.remoteSummary}</span></div>
+            <div className="break-all">{t('仓库', 'Repo')}: <span className="font-mono text-dq-ink">{status.provider} · {status.remoteSummary}</span></div>
             <div>{t('Epoch', 'Epoch')}: {status.epoch ?? 1} · {t('待上传', 'Pending')}: {status.pendingCount} · {t('冲突', 'Conflicts')}: {status.conflictCount}{status.activeSnapshotID ? ` · ${t('快照', 'Snap')}: ${status.activeSnapshotID.slice(0, 14)}` : ''}</div>
-            {status.degradedMode && <div className="mt-1 text-amber-600">{status.degradedMode}</div>}
+            {status.degradedMode && <div className="mt-1 break-words text-dq-warning">{status.degradedMode}</div>}
             {status.pendingVerification && (
-              <div className="mt-1 text-amber-600">{t('检测到外部 Agent 导入待核验，资料库发布已暂停，待办与便签继续同步。', 'Pending external import verification: library publishing paused while tasks & notes keep syncing.')}</div>
+              <div className="mt-1 break-words text-dq-warning">{t('检测到外部 Agent 导入待核验，资料库发布已暂停，待办与便签继续同步。', 'Pending external import verification: library publishing paused while tasks & notes keep syncing.')}</div>
             )}
-            {status.lastError && <div className="mt-1 text-red-500">{status.lastError}</div>}
+            {status.lastError && <div className="mt-1 break-words text-dq-danger">{status.lastError}</div>}
           </div>
           {status.state === 'epoch_mismatch' && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[color-mix(in_srgb,var(--dq-warning)_45%,transparent)] bg-[color-mix(in_srgb,var(--dq-warning)_12%,transparent)] p-2.5 text-[11px]">
               <DQInput
                 type="password"
                 autoComplete="new-password"
@@ -144,12 +182,22 @@ export function MultiDeviceSyncPanel() {
             })}
           />
           {issuedRecoveryKey && (
-            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px]">
-              <div className="font-semibold">{t('请妥善保存恢复密钥（仅展示一次）', 'Save your recovery key (shown once)')}</div>
-              <div className="mt-1 break-all font-mono select-all">{issuedRecoveryKey}</div>
+            <div className="rounded-lg border border-[color-mix(in_srgb,var(--dq-warning)_45%,transparent)] bg-[color-mix(in_srgb,var(--dq-warning)_12%,transparent)] p-2.5 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-dq-ink">{t('请妥善保存恢复密钥（仅展示一次）', 'Save your recovery key (shown once)')}</span>
+                <button
+                  type="button"
+                  onClick={() => void copyRecoveryKey()}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-[6px] border border-dq-line bg-dq-surface px-2 py-0.5 text-[11px] font-medium text-dq-accent hover:bg-dq-soft cursor-pointer"
+                >
+                  {copiedRecoveryKey ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  {copiedRecoveryKey ? t('已复制', 'Copied') : t('复制', 'Copy')}
+                </button>
+              </div>
+              <div className="mt-1 break-all font-mono text-dq-ink select-all">{issuedRecoveryKey}</div>
             </div>
           )}
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <DQButton disabled={busy} onClick={() => void runAction(async () => {
               const res = await syncApi.runNow()
               setStatus(res.status)
@@ -164,14 +212,26 @@ export function MultiDeviceSyncPanel() {
             })}>
               {status.paused ? t('继续同步', 'Resume') : t('暂停同步', 'Pause')}
             </DQButton>
-            <DQButton disabled={busy} onClick={() => void runAction(async () => {
-              const res = await syncApi.disconnect()
-              setStatus(res.status)
-              setIssuedRecoveryKey('')
-              showToast(t('已断开同步，本地数据已保留', 'Disconnected; local data preserved'))
-            })}>
-              {t('断开连接', 'Disconnect')}
-            </DQButton>
+            {confirmDisconnect ? (
+              <div className="flex items-center gap-1.5">
+                <DQButton prominent destructive disabled={busy} onClick={() => void runAction(async () => {
+                  const res = await syncApi.disconnect()
+                  setStatus(res.status)
+                  setIssuedRecoveryKey('')
+                  setConfirmDisconnect(false)
+                  showToast(t('已断开同步，本地数据已保留', 'Disconnected; local data preserved'))
+                })}>
+                  {t('确认断开', 'Confirm Disconnect')}
+                </DQButton>
+                <DQButton disabled={busy} onClick={() => setConfirmDisconnect(false)}>
+                  {t('取消', 'Cancel')}
+                </DQButton>
+              </div>
+            ) : (
+              <DQButton destructive disabled={busy} onClick={() => setConfirmDisconnect(true)}>
+                {t('断开连接', 'Disconnect')}
+              </DQButton>
+            )}
           </div>
           <SyncOpsDetails
             status={status}
@@ -208,7 +268,7 @@ export function MultiDeviceSyncPanel() {
                   onChange={(e) => setBaseURL(e.target.value)}
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <div>
                   <FieldLabel>{t('用户名', 'Username')}</FieldLabel>
                   <DQInput
@@ -316,7 +376,7 @@ export function MultiDeviceSyncPanel() {
             })}>
               {t('测试连接', 'Test')}
             </DQButton>
-            <DQButton prominent disabled={busy} onClick={() => void runAction(async () => {
+            <DQButton prominent={!preview} disabled={busy} onClick={() => void runAction(async () => {
               setProbeMsg(null)
               const res = await syncApi.preview(currentInput())
               setPreview(res.preview)

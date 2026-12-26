@@ -16,13 +16,24 @@ func (s *Server) mutateWorkspaceSynced(
 	loc *time.Location,
 	fn func(*quota.WorkspaceData) error,
 ) (quota.WorkspaceData, error) {
+	data, _, err := s.mutateWorkspaceSyncedWithChanged(now, loc, fn)
+	return data, err
+}
+
+func (s *Server) mutateWorkspaceSyncedWithChanged(
+	now time.Time,
+	loc *time.Location,
+	fn func(*quota.WorkspaceData) error,
+) (quota.WorkspaceData, bool, error) {
 	if !s.syncMgr.IsActive() {
 		if fn == nil {
-			return s.store.LoadWorkspace(now, loc)
+			return s.store.LoadWorkspaceWithChanged(now, loc)
 		}
-		return s.store.MutateWorkspace(now, loc, fn)
+		data, err := s.store.MutateWorkspace(now, loc, fn)
+		return data, err == nil, err
 	}
 	var out quota.WorkspaceData
+	var didChange bool
 	err := s.store.WithWriteLock(func() error {
 		wsPath := s.store.WorkspacePath()
 		raw, rerr := os.ReadFile(wsPath)
@@ -40,15 +51,20 @@ func (s *Server) mutateWorkspaceSynced(
 				ws.Version = 2
 			}
 		}
+		prevDayKey := quota.DayKey(ws.CurrentDay.Time, loc)
 		ws.AdoptLegacyGoal(now)
 		ws.RestoreStoppedLearningHistory(loc)
 		if ws.SelectedGoal() != nil {
 			ws.AdvanceDay(now, true, loc)
 		}
+		if quota.DayKey(ws.CurrentDay.Time, loc) != prevDayKey {
+			didChange = true
+		}
 		if fn != nil {
 			if err := fn(&ws); err != nil {
 				return err
 			}
+			didChange = true
 		}
 		afterRaw, err := json.MarshalIndent(ws, "", "  ")
 		if err != nil {
@@ -59,12 +75,16 @@ func (s *Server) mutateWorkspaceSynced(
 			if err := storage.WriteJSONAtomic(wsPath, ws); err != nil {
 				return err
 			}
+			didChange = true
 			out = ws
 			return nil
 		}
 		_, committed, err := s.syncMgr.CommitWorkspaceDiff(afterRaw, loc.String())
 		if err != nil {
 			return err
+		}
+		if committed {
+			didChange = true
 		}
 		if !committed && fn != nil {
 			if err := storage.WriteJSONAtomic(wsPath, ws); err != nil {
@@ -81,7 +101,7 @@ func (s *Server) mutateWorkspaceSynced(
 		out = ws
 		return nil
 	})
-	return out, err
+	return out, didChange, err
 }
 
 func (s *Server) mutateQuickNotesSynced(fn func(*library.QuickNoteDocument) error) (library.QuickNoteDocument, error) {

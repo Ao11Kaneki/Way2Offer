@@ -10,6 +10,7 @@ struct GoalPhasesSheet: View {
     @State private var renamingID: UUID?
     @State private var renameText = ""
     @State private var renameNote = ""
+    @State private var renameError = false
     @State private var pendingDelete: GoalPhase?
 
     var body: some View {
@@ -81,7 +82,7 @@ struct GoalPhasesSheet: View {
 
     private func phaseRow(_ phase: GoalPhase) -> some View {
         let isActive = phase.id == store.activePhase?.id
-        let studied = store.data.studiedDayCount(for: phase.id)
+        let studied = store.cachedStudiedDayCount(for: phase.id)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 if renamingID == phase.id {
@@ -92,16 +93,20 @@ struct GoalPhasesSheet: View {
                                 .onSubmit { commitRename(phase.id) }
                             Button(store.text("保存", "Save")) { commitRename(phase.id) }
                                 .buttonStyle(DQButtonStyle(prominent: true))
-                            Button(store.text("取消", "Cancel")) { renamingID = nil }
+                            Button(store.text("取消", "Cancel")) { renamingID = nil; renameError = false }
                                 .buttonStyle(DQButtonStyle())
                         }
                         TextField(store.text("备注", "Note"), text: $renameNote)
                             .dqInput()
                             .onSubmit { commitRename(phase.id) }
+                        if renameError {
+                            FieldError(message: store.text("名称不能为空、超过 30 字或重复；备注最多 60 字。", "Name must be 1–30 unique chars; note up to 60 chars."))
+                        }
                     }
                 } else {
                     Text(phase.name).font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(phase.isEnded ? DQStyle.secondary : DQStyle.ink)
+                        .lineLimit(1)
                     if let note = phase.trimmedNote {
                         Text(note).font(.system(size: 11)).foregroundStyle(DQStyle.secondary).lineLimit(1)
                     }
@@ -113,7 +118,7 @@ struct GoalPhasesSheet: View {
                     Spacer(minLength: 4)
                     if !isActive && !phase.isEnded {
                         Button(store.text("切换", "Switch")) { store.activateGoalPhase(phase.id) }
-                            .buttonStyle(DQButtonStyle(prominent: true))
+                            .buttonStyle(DQButtonStyle())
                     }
                     if !phase.isEnded {
                         Button(store.text("结束", "End")) { store.endGoalPhase(phase.id) }
@@ -126,6 +131,7 @@ struct GoalPhasesSheet: View {
                         renamingID = phase.id
                         renameText = phase.name
                         renameNote = phase.note ?? ""
+                        renameError = false
                     } label: { Image(systemName: "pencil").frame(width: 14, height: 14) }
                         .buttonStyle(DQIconButtonStyle())
                         .help(store.text("编辑名称与备注", "Edit name & note"))
@@ -173,6 +179,9 @@ struct GoalPhasesSheet: View {
     private func commitRename(_ id: UUID) {
         if store.updateGoalPhase(id, name: renameText, note: renameNote) {
             renamingID = nil
+            renameError = false
+        } else {
+            renameError = true
         }
     }
 }

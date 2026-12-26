@@ -1,5 +1,5 @@
 import { bankReport, copyText, downloadMarkdown, exportPlan, freeReport, studyText } from './interviewExport'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowRight,
   Check,
@@ -11,8 +11,10 @@ import {
   Download,
   Play,
   RotateCcw,
+  Search,
   Trash2,
   TriangleAlert,
+  X,
   XCircle,
 } from 'lucide-react'
 import { DQButton, DQCard, DQIconButton, DQSegmented } from '@/components/dq'
@@ -21,6 +23,7 @@ import { MarkdownRenderer } from '@/features/library/MarkdownRenderer'
 import { interviewApi } from '@/lib/interviewApi'
 import {
   bankSessionAverage,
+  interviewAttentionCount,
   nextRoundButtonTitle,
   stripReceiptFence,
   type BankSession,
@@ -28,7 +31,13 @@ import {
   type FreeSession,
   type MemorizationList,
 } from '@/lib/interviewTypes'
-import { followupFrequencyLabel, followupPersonalSeenCount, questionDisplayID, questionFollowups } from '@/lib/libraryTypes'
+import {
+  followupFrequencyLabel,
+  followupPersonalSeenCount,
+  questionDisplayID,
+  questionFollowups,
+  type BankQuestion,
+} from '@/lib/libraryTypes'
 import { useAppStore } from '@/stores/useAppStore'
 import { useInterviewStore } from '@/stores/useInterviewStore'
 import { useLibraryStore } from '@/stores/useLibraryStore'
@@ -69,8 +78,7 @@ export function InterviewReviewHub() {
   const setModal = useInterviewStore((s) => s.setModal)
 
   if (!overview) return null
-  const freeWeakCount = overview.weak.filter((w) => w.source !== 'bank').length
-  const attentionCount = overview.due.length + freeWeakCount
+  const attentionCount = interviewAttentionCount(overview)
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -157,7 +165,32 @@ function HistoryRecordsSplit() {
     return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   }, [overview])
 
-  const activeRow = rows.find((r) => r.key === selectedKey) ?? rows[0] ?? null
+  const [search, setSearch] = useState('')
+  const [kindFilter, setKindFilter] = useState<'all' | 'bank' | 'free' | 'mem'>('all')
+
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return rows.filter((r) => {
+      if (kindFilter !== 'all' && r.kind !== kindFilter) return false
+      if (!q) return true
+      return (
+        r.title.toLowerCase().includes(q) ||
+        r.subtitle.toLowerCase().includes(q) ||
+        r.badge.toLowerCase().includes(q) ||
+        r.createdAt.toLowerCase().includes(q)
+      )
+    })
+  }, [rows, search, kindFilter])
+
+  useEffect(() => {
+    if (!selectedKey) return
+    if (rows.some((r) => r.key === selectedKey) && !filteredRows.some((r) => r.key === selectedKey)) {
+      setKindFilter('all')
+      setSearch('')
+    }
+  }, [selectedKey, rows, filteredRows])
+
+  const activeRow = filteredRows.find((r) => r.key === selectedKey) ?? filteredRows[0] ?? null
 
   if (rows.length === 0) {
     return (
@@ -168,40 +201,89 @@ function HistoryRecordsSplit() {
   }
 
   return (
-    <div className="grid h-full grid-cols-1 grid-rows-[minmax(80px,24%)_minmax(0,1fr)] gap-4 md:grid-rows-1 md:grid-cols-[212px_minmax(0,1fr)]">
+    <div className="grid h-full grid-cols-1 grid-rows-[minmax(120px,28%)_minmax(0,1fr)] gap-4 md:grid-rows-1 md:grid-cols-[248px_minmax(0,1fr)]">
       {/* Left History List */}
-      <div className="min-h-0 overflow-y-auto space-y-1">
-        {rows.map((row) => {
-          const selected = row.key === activeRow?.key
-          const ts = row.createdAt.replace('T', ' ').slice(0, 16)
-          return (
+      <div className="flex min-h-0 flex-col gap-2">
+        <div className="flex items-center gap-1.5 rounded-[8px] border border-dq-line bg-dq-surface px-2.5 py-1.5">
+          <Search className="h-3.5 w-3.5 shrink-0 text-dq-secondary" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="搜索公司、岗位或日期…"
+            className="min-w-0 flex-1 bg-transparent text-[12px] text-dq-ink outline-none placeholder:text-dq-secondary"
+          />
+          {search && (
             <button
-              key={row.key}
               type="button"
-              onClick={() => openHistoryItem(row.key)}
-              className={`block w-full rounded-[8px] px-2.5 py-2 text-left transition-colors cursor-pointer ${
-                selected ? 'bg-dq-accent-fill text-white' : 'text-dq-ink hover:bg-dq-hover'
+              onClick={() => setSearch('')}
+              className="text-dq-secondary hover:text-dq-ink cursor-pointer"
+              aria-label="清空搜索"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-1">
+          {(
+            [
+              ['all', '全部'],
+              ['bank', '知识库'],
+              ['free', 'AI 面'],
+              ['mem', '背诵'],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setKindFilter(k)}
+              className={`rounded-full px-2.5 py-0.5 text-[11px] transition-colors cursor-pointer ${
+                kindFilter === k
+                  ? 'bg-dq-soft font-semibold text-dq-accent'
+                  : 'text-dq-secondary hover:bg-dq-hover hover:text-dq-ink'
               }`}
             >
-              <div className="flex items-center justify-between gap-1.5">
-                <span
-                  className={`rounded-full px-1.5 py-[1px] text-[10px] font-medium ${
-                    selected ? 'bg-white/20 text-white' : 'bg-dq-soft text-dq-accent'
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto space-y-1">
+          {filteredRows.length === 0 ? (
+            <div className="py-8 text-center text-[12px] text-dq-secondary">无匹配记录</div>
+          ) : (
+            filteredRows.map((row) => {
+              const selected = row.key === activeRow?.key
+              const ts = row.createdAt.replace('T', ' ').slice(0, 16)
+              return (
+                <button
+                  key={row.key}
+                  type="button"
+                  onClick={() => openHistoryItem(row.key)}
+                  className={`block w-full rounded-[8px] px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                    selected ? 'bg-dq-accent-fill text-white' : 'text-dq-ink hover:bg-dq-hover'
                   }`}
                 >
-                  {row.badge}
-                </span>
-                <span className={`dq-tabular text-[10px] ${selected ? 'text-white/75' : 'text-dq-secondary'}`}>
-                  {ts}
-                </span>
-              </div>
-              <div className="mt-1 truncate text-[12.5px] font-semibold">{row.title}</div>
-              <div className={`truncate text-[11px] ${selected ? 'text-white/80' : 'text-dq-secondary'}`}>
-                {row.subtitle}
-              </div>
-            </button>
-          )
-        })}
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span
+                      className={`rounded-full px-1.5 py-[1px] text-[10px] font-medium ${
+                        selected ? 'bg-white/20 text-white' : 'bg-dq-soft text-dq-accent'
+                      }`}
+                    >
+                      {row.badge}
+                    </span>
+                    <span className={`dq-tabular text-[10px] ${selected ? 'text-white/75' : 'text-dq-secondary'}`}>
+                      {ts}
+                    </span>
+                  </div>
+                  <div className="mt-1 truncate text-[12.5px] font-semibold">{row.title}</div>
+                  <div className={`truncate text-[11px] ${selected ? 'text-white/80' : 'text-dq-secondary'}`}>
+                    {row.subtitle}
+                  </div>
+                </button>
+              )
+            })
+          )}
+        </div>
       </div>
 
       {/* Right Detail Pane */}
@@ -260,7 +342,12 @@ function BankSessionReview({
   onDelete: () => void
 }) {
   const [openRefs, setOpenRefs] = useState<Record<string, boolean>>({})
+  const passScore = Number(useInterviewStore((s) => s.overview?.config.pass_score ?? 60))
   const avg = bankSessionAverage(session)
+  const events = session.events ?? []
+  const weakCount = events.filter(
+    (ev) => typeof ev.score === 'number' && ev.score < passScore && ev.disposition !== 'known' && ev.disposition !== 'skipped',
+  ).length
 
   return (
     <div className="space-y-5">
@@ -268,7 +355,7 @@ function BankSessionReview({
         <div>
           <h2 className="text-[20px] font-semibold text-dq-ink">{session.role} · 知识库模拟面试</h2>
           <div className="dq-tabular mt-1 text-[12px] text-dq-secondary">
-            {session.created_at.replace('T', ' ').slice(0, 16)} · 共 {(session.events ?? []).length} 题
+            {session.created_at.replace('T', ' ').slice(0, 16)} · 共 {events.length} 题
             {avg !== null ? ` · 均分 ${avg} 分` : ''}
           </div>
         </div>
@@ -293,15 +380,51 @@ function BankSessionReview({
         </div>
       </div>
 
-      {session.summary && (
-        <div className="rounded-[10px] border border-dq-accent/20 bg-dq-soft/55 p-3.5 space-y-1">
-          <div className="text-[11.5px] font-semibold text-dq-accent">AI 整场总评</div>
-          <p className="text-[13px] leading-relaxed text-dq-ink whitespace-pre-wrap">{session.summary}</p>
+      {session.status === 'finished' && (avg !== null || session.summary) && (
+        <div className="rounded-[12px] border border-dq-line bg-dq-surface p-4 space-y-3">
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            {avg !== null && (
+              <div>
+                <div className="text-[11px] text-dq-secondary">综合得分</div>
+                <div className="dq-tabular text-[20px] font-semibold text-dq-accent">{Math.round(avg)}</div>
+              </div>
+            )}
+            <div>
+              <div className="text-[11px] text-dq-secondary">总提问数</div>
+              <div className="dq-tabular text-[20px] font-semibold text-dq-ink">{events.length} 题</div>
+            </div>
+            {weakCount > 0 && (
+              <div>
+                <div className="text-[11px] text-dq-secondary">薄弱题</div>
+                <div className="dq-tabular text-[20px] font-semibold text-dq-warning">{weakCount} 题</div>
+              </div>
+            )}
+          </div>
+          {session.summary && (
+            <p className="text-[13px] leading-relaxed text-dq-ink whitespace-pre-wrap">{session.summary}</p>
+          )}
         </div>
       )}
 
       <div className="space-y-3">
-        {(session.events ?? []).map((ev, idx) => (
+        {events.map((ev, idx) => {
+          const isFollowup = ev.section === '追问'
+          const dispLabel =
+            ev.disposition === 'known'
+              ? { text: '自评熟练', cls: 'bg-dq-success/15 text-dq-success' }
+              : ev.disposition === 'unknown'
+                ? { text: '自评不会（0 分 · 次日复习）', cls: 'bg-dq-danger/15 text-dq-danger' }
+                : ev.disposition === 'skipped'
+                  ? { text: '已跳过', cls: 'bg-dq-surface text-dq-secondary' }
+                  : null
+          const refSnapshot = ev.reference_snapshot
+          const hasRef = Boolean(
+            (isFollowup && ev.reference_answer) ||
+              refSnapshot?.memorization_answer?.trim() ||
+              refSnapshot?.answer?.trim() ||
+              ev.reference_answer,
+          )
+          return (
           <div key={ev.event_id} className="space-y-2 rounded-[10px] border border-dq-line bg-dq-canvas/55 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -312,19 +435,26 @@ function BankSessionReview({
                   {ev.section} · {ev.topic}
                 </span>
               </div>
-              {typeof ev.score === 'number' && (
-                <span
-                  className={`dq-tabular rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold ${
-                    ev.score >= 80
-                      ? 'bg-dq-success/15 text-dq-success'
-                      : ev.score >= 60
-                        ? 'bg-dq-soft text-dq-accent'
-                        : 'bg-dq-danger/15 text-dq-danger'
-                  }`}
-                >
-                  {ev.score} 分
-                </span>
-              )}
+              <div className="flex items-center gap-1.5">
+                {dispLabel && (
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${dispLabel.cls}`}>
+                    {dispLabel.text}
+                  </span>
+                )}
+                {typeof ev.score === 'number' && (
+                  <span
+                    className={`dq-tabular rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold ${
+                      ev.score >= 80
+                        ? 'bg-dq-success/15 text-dq-success'
+                        : ev.score >= passScore
+                          ? 'bg-dq-soft text-dq-accent'
+                          : 'bg-dq-danger/15 text-dq-danger'
+                    }`}
+                  >
+                    {ev.score} 分
+                  </span>
+                )}
+              </div>
             </div>
             <div className="text-[14.5px] font-semibold text-dq-ink">{ev.title}</div>
             {ev.answer_text && (
@@ -348,9 +478,7 @@ function BankSessionReview({
                 {ev.improved}
               </div>
             )}
-            {((ev.section === '追问' && ev.reference_answer) ||
-              ev.reference_snapshot?.answer ||
-              ev.reference_answer) && (
+            {hasRef && (
               <div>
                 <button
                   type="button"
@@ -362,24 +490,42 @@ function BankSessionReview({
                   ) : (
                     <ChevronRight className="h-3 w-3" />
                   )}
-                  {ev.section === '追问' && ev.reference_answer ? '追问参考答案' : '参考答案与边界'}
+                  {isFollowup && ev.reference_answer ? '追问参考答案' : '参考答案与边界'}
                 </button>
                 {openRefs[ev.event_id] && (
-                  <div className="mt-2 rounded-[8px] border border-dq-line bg-dq-surface p-3">
-                    <MarkdownRenderer
-                      markdown={
-                        (ev.section === '追问' && ev.reference_answer
-                          ? ev.reference_answer
-                          : ev.reference_snapshot?.answer || ev.reference_answer) || ''
-                      }
-                      compact
-                    />
+                  <div className="mt-2 rounded-[8px] border border-dq-line bg-dq-surface p-3 space-y-2.5">
+                    {!isFollowup && refSnapshot?.memorization_answer?.trim() ? (
+                      <>
+                        <div className="text-[11.5px] font-semibold text-dq-accent">口述速答</div>
+                        <MarkdownRenderer markdown={refSnapshot.memorization_answer} compact />
+                        {refSnapshot.answer?.trim() && (
+                          <details className="rounded-[8px] border border-dq-line bg-dq-canvas/60 px-3 py-2">
+                            <summary className="cursor-pointer text-[12px] font-medium text-dq-secondary select-none">
+                              展开详细解析
+                            </summary>
+                            <div className="mt-2">
+                              <MarkdownRenderer markdown={refSnapshot.answer} compact />
+                            </div>
+                          </details>
+                        )}
+                      </>
+                    ) : (
+                      <MarkdownRenderer
+                        markdown={
+                          (isFollowup && ev.reference_answer
+                            ? ev.reference_answer
+                            : refSnapshot?.answer || ev.reference_answer) || ''
+                        }
+                        compact
+                      />
+                    )}
                   </div>
                 )}
               </div>
             )}
           </div>
-        ))}
+          )
+        })}
       </div>
     </div>
   )
@@ -396,8 +542,9 @@ function FreeSessionReview({
 }) {
   const [rawOpen, setRawOpen] = useState(false)
   const sum = session.resultSummary
-  const passScore = useInterviewStore((s) => s.overview?.config.pass_score ?? 60)
+  const passScore = Number(useInterviewStore((s) => s.overview?.config.pass_score ?? 60))
   const freeSessions = useInterviewStore((s) => s.overview?.freeSessions ?? [])
+  const run = useInterviewStore((s) => s.run)
   const openHistoryItem = useInterviewStore((s) => s.openHistoryItem)
   const setModal = useInterviewStore((s) => s.setModal)
   const prevSession = session.previousSessionID
@@ -517,7 +664,18 @@ function FreeSessionReview({
         <div className="space-y-3">
           <h3 className="text-[14px] font-semibold text-dq-ink">逐题复盘</h3>
           {(sum?.questions ?? []).map((qr, i) => (
-            <FreeQuestionCard key={qr.id || i} review={qr} index={i + 1} />
+            <FreeQuestionCard
+              key={qr.id || i}
+              review={qr}
+              index={i + 1}
+              passScore={passScore}
+              onToggleMastered={(mastered) =>
+                void run(
+                  () => interviewApi.setFreeQuestionMastered(session.id, qr.id, mastered),
+                  mastered ? '已标记为掌握并移出薄弱列表' : '已恢复到薄弱题列表',
+                )
+              }
+            />
           ))}
         </div>
       )}
@@ -551,7 +709,17 @@ function FreeSessionReview({
   )
 }
 
-function FreeQuestionCard({ review, index }: { review: FreeQuestionReview; index: number }) {
+function FreeQuestionCard({
+  review,
+  index,
+  passScore = 60,
+  onToggleMastered,
+}: {
+  review: FreeQuestionReview
+  index: number
+  passScore?: number
+  onToggleMastered?: (mastered: boolean) => void
+}) {
   const showToast = useAppStore((s) => s.showToast)
   const followUpItems =
     review.followUpAnswers && review.followUpAnswers.length > 0
@@ -560,6 +728,9 @@ function FreeQuestionCard({ review, index }: { review: FreeQuestionReview; index
   const answeredFollowUps = followUpItems
     .map((item, idx) => ({ ...item, idx }))
     .filter((item) => item.answer.trim().length > 0)
+  const canToggleMastered = Boolean(
+    onToggleMastered && (review.mastered || (review.score != null && review.score < passScore)),
+  )
 
   return (
     <div className="space-y-2 rounded-[10px] border border-dq-line bg-dq-canvas/55 p-3.5">
@@ -575,19 +746,36 @@ function FreeQuestionCard({ review, index }: { review: FreeQuestionReview; index
             </span>
           )}
         </div>
-        {review.score != null && (
-          <span
-            className={`dq-tabular shrink-0 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold ${
-              review.score >= 80
-                ? 'bg-dq-success/15 text-dq-success'
-                : review.score >= 60
-                  ? 'bg-dq-soft text-dq-accent'
-                  : 'bg-dq-danger/15 text-dq-danger'
-            }`}
-          >
-            {review.score} 分
-          </span>
-        )}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {canToggleMastered && onToggleMastered && (
+            <button
+              type="button"
+              onClick={() => onToggleMastered(!review.mastered)}
+              title={review.mastered ? '点击恢复到薄弱题列表' : '标记为已掌握并移出薄弱题列表'}
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                review.mastered
+                  ? 'border-dq-success/35 bg-dq-success/12 text-dq-success'
+                  : 'border-dq-line bg-dq-surface text-dq-secondary hover:border-dq-accent/40 hover:text-dq-accent'
+              }`}
+            >
+              <CheckCircle2 className="h-3 w-3" />
+              {review.mastered ? '已掌握' : '标记已掌握'}
+            </button>
+          )}
+          {review.score != null && (
+            <span
+              className={`dq-tabular shrink-0 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold ${
+                review.score >= 80
+                  ? 'bg-dq-success/15 text-dq-success'
+                  : review.score >= passScore || review.mastered
+                    ? 'bg-dq-soft text-dq-accent'
+                    : 'bg-dq-danger/15 text-dq-danger'
+              }`}
+            >
+              {review.score} 分
+            </span>
+          )}
+        </div>
       </div>
 
       {review.askedQuestion && <div className="text-[12.5px] text-dq-secondary">提问：{review.askedQuestion}</div>}
@@ -876,6 +1064,59 @@ function MemorizationListReview({ list, onDelete }: { list: MemorizationList; on
   )
 }
 
+function BankQuestionDetailBody({ question }: { question?: BankQuestion }) {
+  if (!question) return null
+  if (question.section === '算法') return <AlgorithmNotesSection question={question} readOnly />
+  const followups = questionFollowups(question)
+  return (
+    <div className="space-y-3">
+      {question.memorization_answer?.trim() ? (
+        <div className="space-y-2">
+          <div className="text-[11.5px] font-semibold text-dq-accent">口述速答</div>
+          <MarkdownRenderer markdown={question.memorization_answer} compact />
+          {question.answer?.trim() && (
+            <details className="rounded-[8px] border border-dq-line bg-dq-canvas/60 px-3 py-2">
+              <summary className="cursor-pointer text-[12px] font-medium text-dq-secondary select-none">
+                展开详细解析
+              </summary>
+              <div className="mt-2">
+                <MarkdownRenderer markdown={question.answer} compact />
+              </div>
+            </details>
+          )}
+        </div>
+      ) : (
+        question.answer && <MarkdownRenderer markdown={question.answer} />
+      )}
+      {followups.map((f, fi) => {
+        const freqLabel = followupFrequencyLabel(f)
+        const isPersonal = followupPersonalSeenCount(f) > 0
+        return (
+          <div key={fi} className="rounded-[9px] bg-dq-canvas p-3 text-[12.5px]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="font-semibold text-dq-accent">
+                追问 {fi + 1} · {f.q}
+              </div>
+              {freqLabel && (
+                <span
+                  className={
+                    isPersonal
+                      ? 'dq-tabular rounded-full bg-dq-soft px-2 py-[1px] text-[10.5px] font-semibold text-dq-accent'
+                      : 'dq-tabular rounded-full bg-dq-surface px-2 py-[1px] text-[10.5px] font-medium text-dq-secondary'
+                  }
+                >
+                  {freqLabel}
+                </span>
+              )}
+            </div>
+            {f.a && <p className="mt-1 text-dq-ink whitespace-pre-wrap">{f.a}</p>}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 function DueAndWeakPanel() {
   const overview = useInterviewStore((s) => s.overview)!
   const run = useInterviewStore((s) => s.run)
@@ -883,7 +1124,9 @@ function DueAndWeakPanel() {
   const openHistoryItem = useInterviewStore((s) => s.openHistoryItem)
   const snapshot = useLibraryStore((s) => s.snapshot)
 
-  const [sub, setSub] = useState<'due' | 'weak'>('due')
+  const [sub, setSub] = useState<'due' | 'weak'>(() =>
+    overview.due.length === 0 && overview.weak.length > 0 ? 'weak' : 'due',
+  )
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
   const passScore = Number(overview.config.pass_score ?? 60)
@@ -1028,9 +1271,7 @@ function DueAndWeakPanel() {
                 </DQButton>
               </div>
               <h3 className="text-[17px] font-semibold text-dq-ink">{activeDue.title}</h3>
-              {qMap.get(activeDue.questionID)?.answer && (
-                <MarkdownRenderer markdown={qMap.get(activeDue.questionID)!.answer!} />
-              )}
+              <BankQuestionDetailBody question={qMap.get(activeDue.questionID)} />
             </div>
           ) : sub === 'weak' && activeWeak ? (
             activeWeak.source === 'bank' ? (
@@ -1044,9 +1285,7 @@ function DueAndWeakPanel() {
                   </DQButton>
                 </div>
                 <h3 className="text-[17px] font-semibold text-dq-ink">{activeWeak.title}</h3>
-                {qMap.get(activeWeak.id)?.answer && (
-                  <MarkdownRenderer markdown={qMap.get(activeWeak.id)!.answer!} />
-                )}
+                <BankQuestionDetailBody question={qMap.get(activeWeak.id)} />
               </div>
             ) : (
               <div className="space-y-4">

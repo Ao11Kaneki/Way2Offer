@@ -161,6 +161,7 @@ export interface ProjectDoc {
   source_path?: string | null
   stored_file?: string | null
   added_at: string
+  updated_at?: string
 }
 
 export interface ExperienceDoc {
@@ -171,6 +172,7 @@ export interface ExperienceDoc {
   source_path?: string | null
   stored_file?: string | null
   added_at: string
+  updated_at?: string
 }
 
 export interface ResumeItem {
@@ -448,24 +450,34 @@ export function rankQuestions(
 export function matchesQuestionSearch(q: BankQuestion, query: string): boolean {
   const needle = query.trim().toLowerCase()
   if (!needle) return true
-  const hay = [
-    q.id,
-    questionDisplayID(q),
-    q.title,
-    q.topic ?? '',
-    q.algorithm_set ?? '',
-    q.codetop_rank ? `codetop #${q.codetop_rank}` : '',
-    q.hot100_rank ? `hot 100 #${q.hot100_rank}` : '',
-    q.hot100_group ?? '',
-    q.leetcode_id ? `lc ${q.leetcode_id}` : '',
-    q.difficulty ?? '',
-    q.answer ?? '',
-    q.memorization_answer ?? '',
-    ...(q.aliases ?? []),
-    ...questionFollowups(q).flatMap((f) => [f.q, f.a]),
-    ...(q.solutions ?? []).flatMap((s) => [s.name, s.note ?? '']),
-  ]
-  return hay.some((s) => s.toLowerCase().includes(needle))
+  const check = (s?: string | null) => Boolean(s && s.toLowerCase().includes(needle))
+  if (
+    check(q.id) ||
+    check(questionDisplayID(q)) ||
+    check(q.title) ||
+    check(q.topic) ||
+    check(q.algorithm_set) ||
+    check(q.hot100_group) ||
+    check(q.difficulty) ||
+    (q.codetop_rank != null && `codetop #${q.codetop_rank}`.includes(needle)) ||
+    (q.hot100_rank != null && `hot 100 #${q.hot100_rank}`.includes(needle)) ||
+    (q.leetcode_id && `lc ${q.leetcode_id}`.toLowerCase().includes(needle))
+  ) {
+    return true
+  }
+  if ((q.aliases ?? []).some(check)) return true
+  if (check(q.memorization_answer) || check(q.answer)) return true
+  for (const f of q.followups ?? []) {
+    if (typeof f === 'string') {
+      if (check(f)) return true
+    } else if (f && (check(f.q) || check(f.a))) {
+      return true
+    }
+  }
+  for (const s of q.solutions ?? []) {
+    if (check(s.name) || check(s.note)) return true
+  }
+  return false
 }
 
 export function personalInterviewTitle(pi: PersonalInterview): string {

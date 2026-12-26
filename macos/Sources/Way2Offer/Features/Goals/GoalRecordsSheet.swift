@@ -6,8 +6,14 @@ struct GoalRecordsSheet: View {
     let goalID: UUID
     @State private var note = ""
     @State private var pendingDelete: GoalRecord?
+    @State private var confirmDiscard = false
+    @FocusState private var noteFocused: Bool
     private var goal: LearningGoal? { store.goals.first { $0.id == goalID } }
     private var workspace: WorkspaceData? { store.data.workspace(for: goalID) }
+    private var hasUnsavedDraft: Bool { !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private func attemptClose() {
+        if hasUnsavedDraft { confirmDiscard = true } else { dismiss() }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -17,28 +23,46 @@ struct GoalRecordsSheet: View {
                 Text(store.text("已学习 \(workspace?.studiedDayCount ?? 0) 天", "\(workspace?.studiedDayCount ?? 0) study days"))
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.accent)
                     .padding(.horizontal, 9).padding(.vertical, 4).background(DQStyle.soft, in: Capsule())
-                Button { dismiss() } label: { Image(systemName: "xmark") }
+                Button { attemptClose() } label: { Image(systemName: "xmark") }
                     .buttonStyle(DQIconButtonStyle())
                     .keyboardShortcut(.cancelAction)
                     .accessibilityLabel(store.text("关闭", "Close"))
             }
-            Button { store.showLearningRecords(goalID: goalID, date: goal?.completedAt ?? Date()) } label: {
+            Button { store.showLearningRecords(goalID: goalID, date: goal?.completedAt ?? store.data.currentDay) } label: {
                 Label(store.text("学习记录", "Learning records"), systemImage: "calendar")
             }.buttonStyle(DQButtonStyle())
             journal
-        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(DQStyle.canvas)
             .confirmationDialog(store.text("删除这条记录？", "Delete this entry?"),
                                 isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), presenting: pendingDelete) { entry in
                 Button(store.text("删除", "Delete"), role: .destructive) { store.deleteGoalNote(entry.id, goalID: goalID) }
+            }
+            .confirmationDialog(store.text("放弃未提交的进展记录？", "Discard unsaved progress note?"),
+                                isPresented: $confirmDiscard, titleVisibility: .visible) {
+                Button(store.text("放弃", "Discard"), role: .destructive) { dismiss() }
+                Button(store.text("继续编辑", "Keep editing"), role: .cancel) { }
             }
     }
 
     private var journal: some View {
         VStack(spacing: 12) {
             VStack(alignment: .trailing, spacing: 8) {
-                TextEditor(text: $note).font(.system(size: 13)).scrollContentBackground(.hidden)
-                    .padding(6).frame(height: 72).dqCard(radius: 9)
-                    .accessibilityLabel(store.text("目标进展", "Goal progress"))
+                ZStack(alignment: .topLeading) {
+                    if note.isEmpty {
+                        Text(store.text("记录阶段性进展、复盘总结或参考链接…", "Log milestone progress, reflections, or links…"))
+                            .font(.system(size: 13))
+                            .foregroundStyle(DQStyle.secondary.opacity(0.6))
+                            .padding(.horizontal, 11).padding(.vertical, 8)
+                            .allowsHitTesting(false)
+                    }
+                    TextEditor(text: $note).font(.system(size: 13)).scrollContentBackground(.hidden)
+                        .focused($noteFocused)
+                        .padding(6)
+                        .accessibilityLabel(store.text("目标进展", "Goal progress"))
+                }
+                .frame(height: 76)
+                .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(noteFocused ? DQStyle.accent.opacity(0.6) : DQStyle.line).allowsHitTesting(false))
                 Button(store.text("添加记录", "Add entry")) {
                     if store.addGoalNote(goalID, content: note) { note = "" }
                 }.buttonStyle(DQButtonStyle(prominent: true))
@@ -57,7 +81,10 @@ struct GoalRecordsSheet: View {
                                         .buttonStyle(DQIconButtonStyle()).accessibilityLabel(store.text("删除记录", "Delete entry"))
                                 }
                             }
-                            if !entry.content.isEmpty { Text(entry.content).font(.system(size: 13)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+                            if !entry.content.isEmpty {
+                                Text(DQLinkified.attributed(entry.content)).font(.system(size: 13))
+                                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            }
                             Text(entry.date.formatted(.dateTime.year().month().day().hour().minute().locale(store.language.locale)))
                                 .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                         }.padding(12).frame(maxWidth: .infinity, alignment: .leading).dqCard(radius: 10)

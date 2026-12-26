@@ -7,6 +7,7 @@ import { useInterviewStore } from '@/stores/useInterviewStore'
 import { useLibraryStore } from '@/stores/useLibraryStore'
 import { useQuickNotesStore } from '@/stores/useQuickNotesStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
+import { useUpdateStore } from '@/stores/useUpdateStore'
 
 type RefreshBucket = 'workspace' | 'quick_notes' | 'library' | 'interview'
 
@@ -57,6 +58,7 @@ async function refreshLibraryIfStale(): Promise<boolean> {
     if (useLibraryStore.getState().snapshot !== null) {
       const snap = await libraryApi.getSnapshot()
       useLibraryStore.getState().applySnapshot(snap)
+      await useLibraryStore.getState().loadExternalInterviews(true)
     }
     return true
   } catch {
@@ -115,6 +117,7 @@ async function refreshBuckets(buckets: RefreshBucket[], targetRev?: string) {
   if (pendingBuckets.size === 0 && pendingRevision > latestRevision) {
     latestRevision = pendingRevision
   }
+  void useUpdateStore.getState().refreshSyncAttention()
 }
 
 async function catchUpChanges() {

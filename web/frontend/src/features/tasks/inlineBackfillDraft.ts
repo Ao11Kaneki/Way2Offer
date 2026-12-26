@@ -69,11 +69,36 @@ export function isBackfillDraftValid(draft: InlineBackfillDraft): boolean {
 }
 
 function resolveBackfillOptions(row: DayTaskRecord, workspace: WorkspaceSnapshot | null): TaskOption[] {
-  if (row.options && row.options.length > 0) return row.options
-  const live =
-    workspace?.tasks.find((t) => t.id === row.id) ??
-    workspace?.archivedTasks.find((t) => t.id === row.id)
-  return live?.options ?? []
+  const result: TaskOption[] = []
+  const seen = new Set<string>()
+  const pushUnique = (opt: TaskOption) => {
+    const key = opt.id.toLowerCase()
+    if (!key || seen.has(key)) return
+    seen.add(key)
+    result.push(opt)
+  }
+  if (row.options && row.options.length > 0) {
+    for (const opt of row.options) pushUnique(opt)
+  } else {
+    const live =
+      workspace?.tasks.find((t) => t.id === row.id) ??
+      workspace?.archivedTasks.find((t) => t.id === row.id)
+    if (
+      live &&
+      live.unit === row.unit &&
+      (live.countUnit ?? '') === (row.countUnit ?? '') &&
+      live.options &&
+      live.options.length > 0
+    ) {
+      for (const opt of live.options) pushUnique(opt)
+    }
+  }
+  if (row.optionProgress && row.optionProgress.length > 0) {
+    for (const p of row.optionProgress) {
+      if (p.id) pushUnique({ id: p.id, title: p.title, action: 'none' })
+    }
+  }
+  return result
 }
 
 export function createInlineBackfillDraft(

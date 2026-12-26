@@ -52,6 +52,7 @@ final class InterviewStore: ObservableObject {
     @Published private(set) var memorizationLists: [InterviewMemorization] = []
     @Published private(set) var codetopTopN: Int = 0
     @Published var codetopUpdatedAt: String = ""
+    private(set) var cachedCodeTopCatalogCount: Int = 0
     @Published var updatingCodeTop = false
     @Published var codetopCompanies: [InterviewLibrary.CodeTopCompany] = InterviewLibrary.defaultCodeTopCompanies
     @Published var selectedCodeTopCompany: InterviewLibrary.CodeTopCompany? = nil
@@ -98,6 +99,7 @@ final class InterviewStore: ObservableObject {
     @Published var freeStreamingText = ""
     @Published var freeStreamError: String?
     var freeStreamTask: Task<Void, Never>?
+    var freeStreamMarkFinishedAfterReply = false
     var lastTargetedMemorizationDraft: InterviewTargetedDraft?
     var onLibraryMutated: (() -> Void)?
     private var repository: InterviewRepository?
@@ -328,8 +330,77 @@ final class InterviewStore: ObservableObject {
         )
         if selectedSessionID == nil || !sessions.contains(where: { $0.id == selectedSessionID }) { selectedSessionID = sessions.first(where: \.active)?.id ?? sessions.first?.id }
         reloadRevision &+= 1
+        cachedCodeTopCatalogCount = InterviewLibrary.loadCodeTopCatalog(libraryRoot: repo.root).count
         scheduleExternalInterviewsLoad(root: repo.root)
         publishWidgetSnapshot()
+    }
+
+    /// Lightweight in-memory update for pin / star / memorization flag mutations
+    /// without re-reading sessions/plans/freeSessions/JDs/jobBoard or rescanning 38+ companies.
+    func applyLightweightBankMutation(
+        bank: InterviewRecord,
+        repo: InterviewRepository,
+        message: String,
+        recomputeOrder: Bool = false,
+        recomputeMemorization: Bool = false
+    ) {
+        memorizationBankIDs = Set(bank.strings("memorization_bank_ids"))
+        pinnedQuestionIDs = InterviewBankCatalog.pinnedQuestionIDs(in: bank)
+        pinnedQuestionIDSet = Set(pinnedQuestionIDs)
+        starredQuestionIDs = InterviewBankCatalog.starredQuestionIDs(in: bank)
+        if recomputeOrder {
+            let grouped = Dictionary(grouping: questions, by: {
+                InterviewBankCatalog.group($0, projects: projects, experiences: experiences, catalog: topicCatalog)
+            })
+            var rankedMap: [String: [InterviewQuestion]] = [:]
+            var positions: [String: (index: Int, total: Int)] = [:]
+            for (g, items) in grouped {
+                let ranked = InterviewBankCatalog.ranked(items, customOrder: questionOrder[g.id] ?? [], pinnedIDs: pinnedQuestionIDs)
+                rankedMap[g.id] = ranked
+                for (offset, q) in ranked.enumerated() {
+                    positions[q.id] = (offset + 1, ranked.count)
+                }
+            }
+            cachedRankedByGroup = rankedMap
+            cachedGroupPositions = positions
+        }
+        if recomputeMemorization || recomputeOrder {
+            let memQuestions = questions.filter { memorizationBankIDs.contains($0.id) }
+            cachedMemorizationBank = InterviewBankCatalog.ranked(memQuestions, pinnedIDs: pinnedQuestionIDs)
+            let memGrouped = Dictionary(grouping: memQuestions, by: {
+                InterviewBankCatalog.group($0, projects: projects, experiences: experiences, catalog: topicCatalog)
+            })
+            cachedMemorizationGroups = InterviewBankCatalog.groups(memQuestions, projects: projects, experiences: experiences, catalog: topicCatalog, groupOrder: groupOrder)
+            var memCounts: [String: Int] = [:], memRankedMap: [String: [InterviewQuestion]] = [:]
+            for (g, items) in memGrouped {
+                let ranked = InterviewBankCatalog.ranked(items, customOrder: questionOrder[g.id] ?? [], pinnedIDs: pinnedQuestionIDs)
+                memCounts[g.id] = ranked.count
+                memRankedMap[g.id] = ranked
+            }
+            cachedMemorizationGroupCounts = memCounts
+            cachedMemorizationRankedByGroup = memRankedMap
+        }
+        if recomputeMemorization {
+            engine = InterviewEngine(
+                questions: questions,
+                sessions: sessions,
+                config: config,
+                allowedQuestionIDs: memorizationBankIDs.isEmpty ? nil : memorizationBankIDs
+            )
+            publishWidgetSnapshot()
+        }
+        lastBankFingerprint = bankFileFingerprint(in: repo)
+        reloadRevision &+= 1
+        do {
+            if outputFolder == nil {
+                try prepareBankDocuments()
+            }
+            syncError = nil
+            scheduleSync(message: message)
+        } catch {
+            syncError = error.localizedDescription
+            notice = "修改已保存在题库，学习文档更新未完成，请在设置中重试同步。"
+        }
     }
 
     private func scheduleExternalInterviewsLoad(root: URL) {
@@ -611,6 +682,9 @@ final class InterviewStore: ObservableObject {
                 try save(updated)
             }
             try finish()
+            if sessions.contains(where: { $0.id == s.id && !$0.active }) {
+                pendingHistoryItemID = s.id
+            }
         } catch { self.error = error.localizedDescription }
     }
     func saveAI() throws {
@@ -1104,5 +1178,5 @@ final class InterviewStore: ObservableObject {
     private func draftKey(session: String, event: String) -> String { "interview.draft.\(root?.path ?? "").\(session).\(event)" }
     func draft(session: String, event: String) -> String { preferences.string(forKey: draftKey(session: session, event: event)) ?? "" }
     func saveDraft(_ text: String, session: String, event: String) { preferences.set(text, forKey: draftKey(session: session, event: event)) }
-    private func clearDraft(session: String, event: String) { preferences.removeObject(forKey: draftKey(session: session, event: event)) }
+    func clearDraft(session: String, event: String) { preferences.removeObject(forKey: draftKey(session: session, event: event)) }
 }

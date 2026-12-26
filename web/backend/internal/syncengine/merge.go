@@ -182,16 +182,39 @@ func (l *progressLedger) evaluate(repoID, uid string, totalTarget int) (int, map
 	}
 
 	finalVal := winVal
+	opts := map[string]int{}
+	if winVal > 0 {
+		opts = cloneIntMap(l.BaseOptionCompleted)
+		for _, a := range activeAdds {
+			if winner.dominates(a.opOrigin) && a.OptionID != "" {
+				opts[a.OptionID] += a.Delta
+			}
+		}
+		if winner.OptionID != "" {
+			sum := 0
+			for _, v := range opts {
+				if v > 0 {
+					sum += v
+				}
+			}
+			if diff := winVal - sum; diff != 0 {
+				opts[winner.OptionID] += diff
+			}
+		}
+	}
 	for _, a := range causalAfterAdds {
 		finalVal += a.Delta
+		if a.OptionID != "" {
+			opts[a.OptionID] += a.Delta
+		}
 	}
-	return clampProgress(finalVal), nil, conflict
+	return clampProgress(finalVal), normalizeOptMap(opts), conflict
 }
 
 func anchorValue(op progressOpEntry, totalTarget int) int {
 	if op.Kind == OpTaskCompleteSet {
 		if op.Completed != nil && *op.Completed {
-			return max(1, totalTarget)
+			return max(0, totalTarget)
 		}
 		return 0
 	}

@@ -214,7 +214,7 @@ func WeakQuestions(bank library.Record, sessions []library.Record, freeSessions 
 	var out []WeakItem
 	for _, q := range bank.Records("questions") {
 		id := q.Str("id")
-		if q.Str("section") == "算法" || !questionPrepared(q) {
+		if strings.EqualFold(q.Str("status"), "deprecated") || q.Str("section") == "算法" || !questionPrepared(q) {
 			continue
 		}
 		if allowed != nil && !allowed[id] {
@@ -704,6 +704,9 @@ func BuildExternalPrompt(cfg ExternalPromptConfig) string {
 	fmt.Fprintf(&b, "# 本场面试配置\n- 轮次风格：%s\n- 计划总题数：%d 题（分配：%s）\n- 追问深度：%s\n- 反馈节奏：%s\n", roundTitle, qCount, strings.Join(dist, " / "), depthLabel, fbLabel)
 	if cfg.PressureVerify {
 		b.WriteString("- 压力验真：开启（对关键数据、并发模型与线上事故细节进行反问压测）\n")
+	}
+	if extraFocus := strings.TrimSpace(cfg.ExtraFocus); extraFocus != "" {
+		fmt.Fprintf(&b, "- 重点考察与补充要求：%s\n", extraFocus)
 	}
 	prevText := strings.TrimSpace(cfg.PreviousRoundContext)
 	if prevText != "" {

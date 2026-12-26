@@ -12,6 +12,7 @@ import {
   type ResumeItem,
 } from '@/lib/libraryTypes'
 import { detailTabKey, type DetailTab } from '@/stores/useLibraryStore'
+import { useHorizontalMouseScroll } from '@/lib/useHorizontalMouseScroll'
 
 interface DetailTabBarProps {
   tabs: DetailTab[]
@@ -48,6 +49,7 @@ export function DetailTabBar({
 }: DetailTabBarProps) {
   const [dragIdx, setDragIdx] = useState<number | null>(null)
   const [ctxMenu, setCtxMenu] = useState<{ key: string; idx: number; x: number; y: number } | null>(null)
+  const hScroll = useHorizontalMouseScroll<HTMLDivElement>(false)
 
   useEffect(() => {
     if (!ctxMenu) return
@@ -59,7 +61,10 @@ export function DetailTabBar({
   if (tabs.length === 0) return null
 
   return (
-    <div className="relative flex h-[36px] shrink-0 items-center overflow-x-auto border-b border-dq-line bg-[color-mix(in_srgb,var(--dq-surface)_55%,transparent)] px-2.5 gap-1">
+    <div
+      ref={hScroll.ref}
+      className="relative flex h-[36px] shrink-0 items-center overflow-x-auto border-b border-dq-line bg-[color-mix(in_srgb,var(--dq-surface)_55%,transparent)] px-2.5 gap-1"
+    >
       {tabs.map((tab, idx) => {
         const key = detailTabKey(tab)
         const isActive = key === activeTabKey
@@ -160,7 +165,10 @@ export function DetailTabBar({
 
       {ctxMenu && (
         <div
-          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          style={{
+            left: Math.max(8, Math.min(ctxMenu.x, window.innerWidth - 172)),
+            top: Math.max(8, Math.min(ctxMenu.y, window.innerHeight - 175)),
+          }}
           className="fixed z-50 w-40 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] text-dq-ink shadow-xl"
         >
           <button

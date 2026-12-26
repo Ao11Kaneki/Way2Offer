@@ -22,12 +22,25 @@ export interface AgentPromptRequest {
 
 const FLOAT_STORAGE_KEY = 'way2offer.floatingNotes.v1'
 
+const FLOAT_Z_BASE = 35
+const FLOAT_Z_MAX = 55
+
+function normalizeFloatingZ(wins: FloatingNoteWindow[]): { wins: FloatingNoteWindow[]; topZ: number } {
+  if (wins.length === 0) return { wins: [], topZ: FLOAT_Z_BASE }
+  const order = [...wins].sort((a, b) => a.zIndex - b.zIndex)
+  const rank = new Map(order.map((w, i) => [w.noteId, FLOAT_Z_BASE + Math.min(i + 1, FLOAT_Z_MAX - FLOAT_Z_BASE)]))
+  const normalized = wins.map((w) => ({ ...w, zIndex: rank.get(w.noteId) ?? FLOAT_Z_BASE + 1 }))
+  const topZ = Math.max(FLOAT_Z_BASE, ...normalized.map((w) => w.zIndex))
+  return { wins: normalized, topZ }
+}
+
 function loadPersistedWindows(): FloatingNoteWindow[] {
   try {
     const raw = localStorage.getItem(FLOAT_STORAGE_KEY)
     if (!raw) return []
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : []
+    if (!Array.isArray(parsed)) return []
+    return normalizeFloatingZ(parsed).wins
   } catch {
     return []
   }
@@ -154,14 +167,17 @@ export const useQuickNotesStore = create<QuickNotesStoreState>((set, get) => {
     })
   }
 
+  const initialWindows = loadPersistedWindows()
+  const initialTopZ = initialWindows.reduce((m, w) => Math.max(m, w.zIndex), FLOAT_Z_BASE)
+
   return {
   notes: [],
   todayKey: '',
   todayCount: 0,
   loading: false,
   saveStatus: {},
-  floatingWindows: loadPersistedWindows(),
-  topZ: 60,
+  floatingWindows: initialWindows,
+  topZ: initialTopZ,
   agentPrompt: null,
 
   applyList: (res) => {
@@ -272,33 +288,32 @@ export const useQuickNotesStore = create<QuickNotesStoreState>((set, get) => {
 
   openFloating: (noteId) => {
     const { floatingWindows, topZ } = get()
-    const nextZ = topZ + 1
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1200
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800
     const existing = floatingWindows.find((w) => w.noteId === noteId)
+    let rawNext: FloatingNoteWindow[]
     if (existing) {
-      const next = floatingWindows.map((w) =>
-        w.noteId === noteId ? clampFloatingWindow({ ...w, collapsed: false, zIndex: nextZ }, vw, vh) : w,
+      rawNext = floatingWindows.map((w) =>
+        w.noteId === noteId ? clampFloatingWindow({ ...w, collapsed: false, zIndex: topZ + 1 }, vw, vh) : w,
       )
-      savePersistedWindows(next)
-      set({ floatingWindows: next, topZ: nextZ })
-      return
+    } else {
+      const offset = (floatingWindows.length * 28) % 140
+      const win = clampFloatingWindow(
+        {
+          noteId,
+          x: Math.round(vw / 2 + 100 + offset),
+          y: Math.round(vh / 2 - 180 + offset),
+          width: 400,
+          height: 390,
+          collapsed: false,
+          zIndex: topZ + 1,
+        },
+        vw,
+        vh,
+      )
+      rawNext = [...floatingWindows, win]
     }
-    const offset = (floatingWindows.length * 28) % 140
-    const win = clampFloatingWindow(
-      {
-        noteId,
-        x: Math.round(vw / 2 + 100 + offset),
-        y: Math.round(vh / 2 - 180 + offset),
-        width: 400,
-        height: 390,
-        collapsed: false,
-        zIndex: nextZ,
-      },
-      vw,
-      vh,
-    )
-    const next = [...floatingWindows, win]
+    const { wins: next, topZ: nextZ } = topZ + 1 > FLOAT_Z_MAX ? normalizeFloatingZ(rawNext) : { wins: rawNext, topZ: topZ + 1 }
     savePersistedWindows(next)
     set({ floatingWindows: next, topZ: nextZ })
   },
@@ -310,8 +325,11 @@ export const useQuickNotesStore = create<QuickNotesStoreState>((set, get) => {
   },
 
   focusFloating: (noteId) => {
-    const nextZ = get().topZ + 1
-    const next = get().floatingWindows.map((w) => (w.noteId === noteId ? { ...w, zIndex: nextZ } : w))
+    const { floatingWindows, topZ } = get()
+    const target = floatingWindows.find((w) => w.noteId === noteId)
+    if (!target || (floatingWindows.length > 0 && target.zIndex === topZ)) return
+    const rawNext = floatingWindows.map((w) => (w.noteId === noteId ? { ...w, zIndex: topZ + 1 } : w))
+    const { wins: next, topZ: nextZ } = topZ + 1 > FLOAT_Z_MAX ? normalizeFloatingZ(rawNext) : { wins: rawNext, topZ: topZ + 1 }
     savePersistedWindows(next)
     set({ floatingWindows: next, topZ: nextZ })
   },

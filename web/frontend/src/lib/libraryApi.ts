@@ -41,6 +41,23 @@ export const libraryApi = {
   },
   createQuestion: (question: Partial<BankQuestion>, addToMemorization: boolean) =>
     req<LibrarySnapshot>('/api/library/questions', 'POST', { question, addToMemorization }),
+  generateQuestionAnswer: (payload: {
+    title: string
+    section: string
+    topic?: string
+    projectId?: string
+    experienceId?: string
+    existingDraft?: string
+  }) =>
+    req<{
+      answer: string
+      memorization_answer?: string
+      aliases?: string[]
+      followup1?: string
+      followupAnswer1?: string
+      followup2?: string
+      followupAnswer2?: string
+    }>('/api/library/questions/generate-answer', 'POST', payload),
   updateQuestion: (id: string, question: Partial<BankQuestion>) =>
     req<LibrarySnapshot>(`/api/library/questions/${encodeURIComponent(id)}`, 'PUT', { question }),
   deleteQuestion: (id: string) =>
@@ -93,7 +110,7 @@ export const libraryApi = {
     req<LibrarySnapshot>('/api/library/entities/' + kind + '/' + encodeURIComponent(id), 'DELETE'),
   // Panoramic Docs
   getDoc: (kind: 'project' | 'experience', id: string) =>
-    req<{ doc: unknown; content: string; missing: boolean; assetBase: string }>(
+    req<{ doc: unknown; content: string; missing: boolean; assetBase: string; assetBaseUrl?: string }>(
       `/api/library/docs/${kind}/${encodeURIComponent(id)}`,
     ),
   createDoc: (kind: 'project' | 'experience', entityId: string, title: string, content: string) =>
@@ -106,6 +123,7 @@ export const libraryApi = {
     const res = await fetch(`/api/library/docs/${kind}`, { method: 'POST', credentials: 'same-origin', body: fd })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+    if (typeof data?.revision === 'string') recordKnownRevision(data.revision)
     return data as LibrarySnapshot
   },
   updateDoc: (kind: 'project' | 'experience', id: string, patch: { title?: string; content?: string }) =>
@@ -147,6 +165,7 @@ export const libraryApi = {
     const res = await fetch('/api/library/resumes', { method: 'POST', credentials: 'same-origin', body: fd })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+    if (typeof data?.revision === 'string') recordKnownRevision(data.revision)
     return data as LibrarySnapshot
   },
   renameResume: (id: string, title: string) =>

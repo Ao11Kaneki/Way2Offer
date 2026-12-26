@@ -290,14 +290,18 @@ struct InterviewQuestionEditor: View {
     @State private var draggingFollowupID: String?
     @State private var draggingFollowupSection: String?
     @State private var dropTargetFollowupID: String?
+    @State private var duplicateMatches: [InterviewQuestionDraft.DuplicateCandidate] = []
     var onCreated: ((String) -> Void)?
     var onOpenExisting: ((String) -> Void)?
     @Environment(\.dismiss) private var dismiss
 
     private var isCreating: Bool { question == nil }
-    private var duplicateMatches: [InterviewQuestionDraft.DuplicateCandidate] {
-        guard isCreating else { return [] }
-        return InterviewQuestionDraft.findDuplicates(title: draft.title, in: store.questions)
+    private func refreshDuplicateMatches() {
+        guard isCreating else {
+            if !duplicateMatches.isEmpty { duplicateMatches = [] }
+            return
+        }
+        duplicateMatches = InterviewQuestionDraft.findDuplicates(title: draft.title, in: store.questions)
     }
 
     init(store: InterviewStore, question: InterviewQuestion) {
@@ -494,7 +498,8 @@ struct InterviewQuestionEditor: View {
                                     let prompt = InterviewQuestionAnswerGenerator.externalSkillPrompt(
                                         draft: draft,
                                         libraryRoot: store.root,
-                                        projects: store.projects
+                                        projects: store.projects,
+                                        experiences: store.experiences
                                     )
                                     NSPasteboard.general.clearContents()
                                     NSPasteboard.general.setString(prompt, forType: .string)
@@ -658,9 +663,11 @@ struct InterviewQuestionEditor: View {
                     } catch {
                         self.error = error.localizedDescription
                     }
-                }.buttonStyle(DQButtonStyle(prominent: true)).keyboardShortcut(.defaultAction).disabled(store.busy || store.syncing || generatingAI)
+                }.buttonStyle(DQButtonStyle(prominent: true)).keyboardShortcut(.return, modifiers: .command).disabled(store.busy || store.syncing || generatingAI)
             }
         }.padding(24).frame(width: 680, height: 740)
+            .onAppear { refreshDuplicateMatches() }
+            .onChange(of: draft.title) { _, _ in refreshDuplicateMatches() }
             .sheet(isPresented: $showTopics, onDismiss: {
                 if let question, let current = store.questions.first(where: { $0.id == question.id }) {
                     var expected = question.raw; expected["topic"] = current.raw["topic"]

@@ -28,12 +28,13 @@ struct CalendarView: View {
     }
 
     var body: some View {
+        let today = store.data.currentDay
         VStack(alignment: .leading, spacing: 10) {
             DQPager(title: month.formatted(.dateTime.year().month(.wide).locale(store.language.locale)),
                     currentTitle: store.text("本月", "This month"),
-                    isCurrent: calendar.isDate(month, equalTo: Date(), toGranularity: .month),
+                    isCurrent: calendar.isDate(month, equalTo: today, toGranularity: .month),
                     previousHelp: store.text("上月", "Previous month"), nextHelp: store.text("下月", "Next month"),
-                    onPrevious: { shift(-1) }, onNext: { shift(1) }, onCurrent: { month = Date(); selected = Date() })
+                    onPrevious: { shift(-1) }, onNext: { shift(1) }, onCurrent: { month = today; selected = today })
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
                 ForEach(0..<7, id: \.self) { index in
                     Text(store.language == .chinese ? ["一", "二", "三", "四", "五", "六", "日"][index] : ["M", "T", "W", "T", "F", "S", "S"][index])
@@ -41,9 +42,16 @@ struct CalendarView: View {
                 }
                 ForEach(0..<offset, id: \.self) { _ in Color.clear.frame(height: 30) }
                 ForEach(days, id: \.self) { date in
-                    CalendarCell(date: date, status: workspace.status(on: date), selected: calendar.isDate(date, inSameDayAs: selected)) { selected = date; if let onSelect { onSelect(date) } else { store.showLearningRecords(goalID: goalID, date: date, selectedDay: date) } }
-                        .accessibilityLabel("\(date.formatted(.dateTime.year().month().day().locale(store.language.locale))), \(statusLabel(on: date))")
-                        .help(statusLabel(on: date))
+                    let status = (goalID == nil || goalID == store.activeGoal?.id) ? store.cachedStatus(on: date) : workspace.status(on: date)
+                    let weekday = calendar.component(.weekday, from: date)
+                    let isWeekend = weekday == 1 || weekday == 7
+                    let label = CalendarCell.label(status, on: date, today: today, language: store.language)
+                    CalendarCell(date: date, status: status, selected: calendar.isDate(date, inSameDayAs: selected), today: today, isWeekend: isWeekend) {
+                        selected = date
+                        if let onSelect { onSelect(date) } else { store.showLearningRecords(goalID: goalID, date: date, selectedDay: date) }
+                    }
+                    .accessibilityLabel("\(date.formatted(.dateTime.year().month().day().locale(store.language.locale))), \(label)")
+                    .help(label)
                 }
             }
             StatusLegend(items: [(.complete, store.text("达标", "Met")), (.excellent, store.text("优秀", "Excellent")),
@@ -60,13 +68,15 @@ struct CalendarView: View {
                                     Spacer(minLength: 0)
                                     Text(leave.carryForward ? store.text("结转", "Carry") : store.text("跳过", "Skip"))
                                     if let end = calendar.date(byAdding: .day, value: leave.days, to: leave.start),
-                                       end > calendar.startOfDay(for: Date()), goalID == nil || goalID == store.activeGoal?.id {
+                                       end > calendar.startOfDay(for: today), goalID == nil || goalID == store.activeGoal?.id {
                                         Button(store.text("撤销", "Cancel")) { store.cancelRemainingLeave(leave.id) }
                                             .buttonStyle(DQIconButtonStyle())
                                             .help(store.text("撤销今天及之后的请假", "Cancel leave from today onward"))
                                     }
                                 }
-                                Text(leave.reason).foregroundStyle(DQStyle.secondary).fixedSize(horizontal: false, vertical: true)
+                                if !leave.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    Text(leave.reason).foregroundStyle(DQStyle.secondary).fixedSize(horizontal: false, vertical: true)
+                                }
                             }.padding(.top, 6)
                         }
                     }
@@ -76,9 +86,6 @@ struct CalendarView: View {
             .onChange(of: month) { _, value in onMonthChange?(value) }
     }
 
-    private func statusLabel(on date: Date) -> String {
-        CalendarCell.label(workspace.status(on: date), on: date, language: store.language)
-    }
     private func shift(_ amount: Int) {
         month = calendar.date(byAdding: .month, value: amount, to: month) ?? month
         selected = firstDay

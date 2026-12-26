@@ -41,6 +41,11 @@ struct AdvanceLearningSheet: View {
                 Button(store.text("全部", "Max")) { amount = String(available) }
                     .buttonStyle(DQIconButtonStyle(active: true)).disabled(available == 0)
             }
+            if !amount.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && parsedAmount == nil {
+                FieldError(message: available > 0
+                           ? store.text("请输入 1 ~ \(available) 的整数。", "Enter a whole number from 1 to \(available).")
+                           : store.text("当前无可延顺量。", "No amount available to advance."))
+            }
             if failed {
                 Text(store.text("任务已更新，请检查可延顺数量。", "Task updated. Check the available amount."))
                     .font(.system(size: 12)).foregroundStyle(.red)
@@ -52,6 +57,7 @@ struct AdvanceLearningSheet: View {
                 Spacer()
                 Button(store.text("确认延顺", "Advance"), action: save)
                     .buttonStyle(DQButtonStyle(prominent: true)).disabled(parsedAmount == nil)
+                    .keyboardShortcut(.defaultAction)
             }
         }
         .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -62,6 +68,7 @@ struct AdvanceLearningSheet: View {
     private func save() {
         guard let parsedAmount else { return }
         guard store.advanceToNextDay(task.id, amount: parsedAmount) else { failed = true; return }
+        store.postToast(store.text("已延顺 \(parsedAmount) \(unit) 到明天", "Advanced \(parsedAmount) \(unit) to tomorrow"))
         dismiss()
     }
 }

@@ -26,9 +26,10 @@ import { detailTabKey, useLibraryStore, type LibraryScope } from '@/stores/useLi
 
 interface LibrarySidebarPaneProps {
   onCollapse: () => void
+  availableCompanies?: ReturnType<typeof discoverAvailableCompanies>
 }
 
-export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
+export function LibrarySidebarPane({ onCollapse, availableCompanies: sharedCompanies }: LibrarySidebarPaneProps) {
   const snapshot = useLibraryStore((s) => s.snapshot)
   const externalInterviews = useLibraryStore((s) => s.externalInterviews)
   const scope = useLibraryStore((s) => s.scope)
@@ -51,13 +52,15 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
     return () => window.removeEventListener('click', close)
   }, [ctxMenu])
 
-  const availableCompanies = useMemo(
+  const computedCompanies = useMemo(
     () =>
-      snapshot
+      sharedCompanies ??
+      (snapshot
         ? discoverAvailableCompanies(snapshot.bank.questions ?? [], snapshot.bank.personal_interviews ?? [])
-        : [],
-    [snapshot],
+        : []),
+    [sharedCompanies, snapshot],
   )
+  const availableCompanies = computedCompanies
   const activeCompanyQueryResult = useMemo(
     () =>
       snapshot && companyQuery.trim()
@@ -72,6 +75,7 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
   const catalog = bank.topic_catalog ?? {}
   const questions = bank.questions ?? []
 
+  const activeMemoCount = questions.reduce((acc, q) => (memoSet.has(q.id) ? acc + 1 : acc), 0)
   const filteredQuestions = memorizationOnly ? questions.filter((q) => memoSet.has(q.id)) : questions
   const countByGroup = new Map<string, number>()
   const idsByGroup = new Map<string, string[]>()
@@ -162,7 +166,7 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
             }`}
           />
           <span className="flex-1 truncate">背诵题库</span>
-          <span className="dq-tabular text-[11px] text-dq-secondary">{memoSet.size}</span>
+          <span className="dq-tabular text-[11px] text-dq-secondary">{activeMemoCount}</span>
         </button>
 
         <button
@@ -465,7 +469,10 @@ export function LibrarySidebarPane({ onCollapse }: LibrarySidebarPaneProps) {
 
       {ctxMenu && ctxMenu.qIds.length > 0 && (
         <div
-          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          style={{
+            left: Math.max(8, Math.min(ctxMenu.x, window.innerWidth - 188)),
+            top: Math.max(8, Math.min(ctxMenu.y, window.innerHeight - 104)),
+          }}
           className="fixed z-50 w-44 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] text-dq-ink shadow-xl"
         >
           <button

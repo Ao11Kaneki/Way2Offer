@@ -30,6 +30,7 @@ import { CalendarStrip } from '@/features/calendar/CalendarStrip'
 import { GoalContextPicker } from '@/features/goals/GoalContextPicker'
 import { GoalPhasesBar } from '@/features/goals/GoalPhasesBar'
 import { QuickNoteEntryButton } from '@/features/notes/QuickNoteEntryButton'
+import { LinkifiedText } from '@/lib/linkify'
 import { quotaApi } from '@/lib/quotaApi'
 import {
   addDaysLocal,
@@ -47,6 +48,7 @@ import { HistoryTaskRow } from './HistoryTaskRow'
 import {
   buildBackfillPayload,
   createInlineBackfillDraft,
+  draftCurrentCompleted,
   isBackfillDraftValid,
   type InlineBackfillDraft,
 } from './inlineBackfillDraft'
@@ -78,15 +80,27 @@ export function TaskListView() {
   const [historyDayResp, setHistoryDayResp] = useState<HistoryDayResponse | null>(null)
   const [historyRefreshTick, setHistoryRefreshTick] = useState(0)
   const prevCurrentDayRef = useRef<string | null>(workspace?.currentDayKey ?? null)
+  const prevScopeRef = useRef<string>('')
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
 
+  const routeScopeKey =
+    route.kind === 'category'
+      ? `category:${route.id}:${workspace?.selectedGoalID ?? ''}`
+      : route.kind === 'workspace'
+        ? `workspace:${workspace?.selectedGoalID ?? ''}`
+        : ''
+
   useEffect(() => {
-    setFilter('all')
-    setQuery('')
-    setBackfillDraft(null)
-    if (workspace?.currentDayKey) setViewingDayKey(workspace.currentDayKey)
-  }, [route, workspace?.selectedGoalID])
+    if (!routeScopeKey) return
+    if (prevScopeRef.current && prevScopeRef.current !== routeScopeKey) {
+      setFilter('all')
+      setQuery('')
+      setBackfillDraft(null)
+      if (workspace?.currentDayKey) setViewingDayKey(workspace.currentDayKey)
+    }
+    prevScopeRef.current = routeScopeKey
+  }, [routeScopeKey, workspace?.currentDayKey])
 
   useEffect(() => {
     const cur = workspace?.currentDayKey
@@ -106,6 +120,7 @@ export function TaskListView() {
   const isCategoryRoute = route.kind === 'category'
   const viewingToday = isCategoryRoute || !workspace || viewingDayKey === workspace.currentDayKey
 
+  // Re-fetch historical day whenever workspace snapshot changes (e.g. leave/rest toggle or SSE sync)
   useEffect(() => {
     if (!workspace || viewingToday) {
       setHistoryDayResp(null)
@@ -124,7 +139,18 @@ export function TaskListView() {
     return () => {
       cancelled = true
     }
-  }, [workspace?.currentDayKey, workspace?.selectedGoalID, viewingDayKey, viewingToday, historyRefreshTick])
+  }, [workspace, viewingDayKey, viewingToday, historyRefreshTick])
+
+  const confirmLeaveBackfill = (): boolean => {
+    if (!backfillDraft?.dirty) return true
+    return window.confirm(t('当前补记有未保存的修改，确认放弃？', 'Discard unsaved backfill changes?'))
+  }
+
+  const navigateDay = (nextDayKey: string) => {
+    if (nextDayKey === viewingDayKey) return
+    if (!confirmLeaveBackfill()) return
+    setViewingDayKey(nextDayKey)
+  }
 
   const startBackfill = () => {
     if (
@@ -169,10 +195,12 @@ export function TaskListView() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (route.kind !== 'workspace' && route.kind !== 'category') return
+      if (useQuotaStore.getState().sheet !== null) return
       if (backfillDraft) {
         if (e.key === 'Escape') {
           e.preventDefault()
-          setBackfillDraft(null)
+          if (confirmLeaveBackfill()) setBackfillDraft(null)
           return
         }
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
@@ -181,22 +209,43 @@ export function TaskListView() {
           return
         }
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
-        if (route.kind === 'workspace' || route.kind === 'category') {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+        const key = e.key.toLowerCase()
+        if (key === 'f') {
           e.preventDefault()
           searchRef.current?.focus()
+          return
         }
-      }
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'n') {
-        if (route.kind === 'workspace' || route.kind === 'category') {
+        if (!e.shiftKey && key === 'n') {
           e.preventDefault()
           setSheet({ kind: 'newTask', defaultCategoryId: route.kind === 'category' ? route.id : null })
+          return
+        }
+        if (route.kind === 'workspace' && workspace) {
+          if (e.key === '[') {
+            e.preventDefault()
+            navigateDay(addDaysLocal(viewingDayKey, -1))
+            return
+          }
+          if (e.key === ']') {
+            const next = addDaysLocal(viewingDayKey, 1)
+            if (next <= workspace.currentDayKey) {
+              e.preventDefault()
+              navigateDay(next)
+            }
+            return
+          }
+          if (key === 't') {
+            e.preventDefault()
+            navigateDay(workspace.currentDayKey)
+            return
+          }
         }
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [route, setSheet, backfillDraft, savingBackfill])
+  }, [route, setSheet, backfillDraft, savingBackfill, viewingDayKey, workspace])
 
   if (!workspace) {
     return (
@@ -229,13 +278,13 @@ export function TaskListView() {
   const primaryIds = primaryTasks.map((x) => x.id)
   const offPhaseIds = offPhaseTasks.map((x) => x.id)
 
-  const handleDragEnd = (event: DragEndEvent) => {
+  const handleDragEnd = (ids: string[]) => (event: DragEndEvent) => {
     const { active, over } = event
     if (!over || active.id === over.id) return
-    const oldIdx = primaryIds.indexOf(String(active.id))
-    const newIdx = primaryIds.indexOf(String(over.id))
+    const oldIdx = ids.indexOf(String(active.id))
+    const newIdx = ids.indexOf(String(over.id))
     if (oldIdx < 0 || newIdx < 0) return
-    const nextOrder = arrayMove(primaryIds, oldIdx, newIdx)
+    const nextOrder = arrayMove(ids, oldIdx, newIdx)
     void run(() => quotaApi.reorderTasks(nextOrder))
   }
 
@@ -280,7 +329,7 @@ export function TaskListView() {
 
   const shiftViewingDay = (delta: number) => {
     const next = addDaysLocal(viewingDayKey, delta)
-    if (next <= workspace.currentDayKey) setViewingDayKey(next)
+    if (next <= workspace.currentDayKey) navigateDay(next)
   }
 
   const historyRecord = historyDayResp?.day.record ?? null
@@ -293,6 +342,27 @@ export function TaskListView() {
       (row.baseline > 0 || dayTaskTotalTarget(row) > 0)
     return (filter === 'all' || !rowDone) && (!trimmed || row.title.toLowerCase().includes(trimmed))
   })
+  const totalListCount = isViewingToday
+    ? baseTasks.length
+    : backfillDraft
+      ? backfillDraft.record.tasks.length
+      : historyRows.length
+  const incompleteListCount = isViewingToday
+    ? baseTasks.filter((x) => !x.isDone).length
+    : backfillDraft
+      ? backfillDraft.record.tasks.filter((r) => {
+          const tt = dayTaskTotalTarget(r)
+          const done = draftCurrentCompleted(backfillDraft, r) >= tt && (r.baseline > 0 || tt > 0)
+          return !done
+        }).length
+      : historyRows.filter((row) => {
+          const done =
+            historyRecord != null &&
+            dayRecordHasProgress(historyRecord, row) &&
+            row.completed >= dayTaskTotalTarget(row) &&
+            (row.baseline > 0 || dayTaskTotalTarget(row) > 0)
+          return !done
+        }).length
   const orphanHistoryNotes = (historyDayResp?.day.notes ?? []).filter(
     (n) =>
       !historyRows.some((r) => r.id === n.taskID) &&
@@ -358,7 +428,7 @@ export function TaskListView() {
             )}
           </div>
 
-          <div className="flex items-center gap-[10px] shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <QuickNoteEntryButton />
             {isViewingToday ? (
               <>
@@ -366,12 +436,24 @@ export function TaskListView() {
                   <DQButton
                     icon={<RotateCcw className="h-3.5 w-3.5" />}
                     title={workspace.todayLeave.reason}
-                    onClick={() =>
+                    onClick={() => {
+                      const prevLeave = workspace.todayLeave!
+                      const day = workspace.currentDayKey
                       void run(
-                        () => quotaApi.cancelLeaveDay(workspace.currentDayKey),
+                        () => quotaApi.cancelLeaveDay(day),
                         t('已撤销今日请假', "Cancelled today's leave"),
+                        {
+                          toastAction: {
+                            label: t('撤销', 'Undo'),
+                            onClick: () =>
+                              void run(
+                                () => quotaApi.addLeave(day, 1, prevLeave.reason, prevLeave.carryForward),
+                                t('已恢复今日请假', 'Leave restored'),
+                              ),
+                          },
+                        },
                       )
-                    }
+                    }}
                   >
                     {t('撤销今日请假', "Cancel today's leave")}
                   </DQButton>
@@ -394,7 +476,13 @@ export function TaskListView() {
               </>
             ) : backfillDraft ? (
               <>
-                <DQButton onClick={() => setBackfillDraft(null)}>{t('取消', 'Cancel')}</DQButton>
+                <DQButton
+                  onClick={() => {
+                    if (confirmLeaveBackfill()) setBackfillDraft(null)
+                  }}
+                >
+                  {t('取消', 'Cancel')}
+                </DQButton>
                 <DQButton
                   prominent
                   disabled={savingBackfill || !isBackfillDraftValid(backfillDraft) || !backfillDraft.dirty}
@@ -410,24 +498,35 @@ export function TaskListView() {
                   <DQButton
                     icon={<RotateCcw className="h-3.5 w-3.5" />}
                     title={viewingLeave.reason}
-                    onClick={() =>
-                      void run(
-                        () => quotaApi.cancelLeaveDay(viewingDayKey),
-                        t('已撤销当天请假', 'Leave cancelled'),
-                      )
-                    }
+                    onClick={() => {
+                      const prevLv = viewingLeave
+                      const d = viewingDayKey
+                      void run(() => quotaApi.cancelLeaveDay(d), t('已撤销当天请假', 'Leave cancelled'), {
+                        toastAction: {
+                          label: t('撤销', 'Undo'),
+                          onClick: () =>
+                            void run(
+                              () => quotaApi.addLeave(d, 1, prevLv.reason, prevLv.carryForward),
+                              t('已恢复当天请假', 'Leave restored'),
+                            ),
+                        },
+                      })
+                    }}
                   >
                     {t('撤销当天请假', 'Cancel leave')}
                   </DQButton>
                 ) : viewingRest ? (
                   <DQButton
                     icon={<RotateCcw className="h-3.5 w-3.5" />}
-                    onClick={() =>
-                      void run(
-                        () => quotaApi.cancelRestDay(viewingDayKey),
-                        t('已撤销当天休息', 'Rest cancelled'),
-                      )
-                    }
+                    onClick={() => {
+                      const d = viewingDayKey
+                      void run(() => quotaApi.cancelRestDay(d), t('已撤销当天休息', 'Rest cancelled'), {
+                        toastAction: {
+                          label: t('撤销', 'Undo'),
+                          onClick: () => void run(() => quotaApi.addRest(d, 1), t('已恢复当天休息', 'Rest restored')),
+                        },
+                      })
+                    }}
                   >
                     {t('撤销当天休息', 'Cancel rest')}
                   </DQButton>
@@ -449,7 +548,7 @@ export function TaskListView() {
                 <DQButton
                   prominent
                   icon={<CornerDownRight className="h-3.5 w-3.5" />}
-                  onClick={() => setViewingDayKey(workspace.currentDayKey)}
+                  onClick={() => navigateDay(workspace.currentDayKey)}
                 >
                   {t('回到今天', 'Back to today')}
                 </DQButton>
@@ -465,6 +564,21 @@ export function TaskListView() {
               <StudyDaysSummary />
               <BaselineSummary dayRecord={isViewingToday ? null : historyDayResp?.day ?? null} />
             </div>
+
+            {isViewingToday && workspace.todayLeave && (
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border px-3.5 py-2"
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--dq-warning) 10%, transparent)',
+                  borderColor: 'color-mix(in srgb, var(--dq-warning) 28%, transparent)',
+                }}
+              >
+                <span className="inline-flex items-center gap-2 text-[12px] font-medium text-dq-warning">
+                  <Coffee className="h-3.5 w-3.5 shrink-0" />
+                  {t(`今日请假 · ${workspace.todayLeave.reason}`, `On leave today · ${workspace.todayLeave.reason}`)}
+                </span>
+              </div>
+            )}
 
             {isViewingToday && workspace.shouldOfferRestToday && (
               <div
@@ -512,12 +626,19 @@ export function TaskListView() {
                   {t('今日休息', 'Rest day today')}
                 </span>
                 <DQButton
-                  onClick={() =>
+                  onClick={() => {
+                    const day = workspace.currentDayKey
                     void run(
-                      () => quotaApi.cancelRestDay(workspace.currentDayKey),
+                      () => quotaApi.cancelRestDay(day),
                       t('已撤销今日休息', "Cancelled today's rest"),
+                      {
+                        toastAction: {
+                          label: t('撤销', 'Undo'),
+                          onClick: () => void run(() => quotaApi.takeRestToday(), t('已恢复今日休息', 'Rest restored')),
+                        },
+                      },
                     )
-                  }
+                  }}
                 >
                   {t('撤销今日休息', "Cancel today's rest")}
                 </DQButton>
@@ -527,10 +648,10 @@ export function TaskListView() {
         )}
 
         {/* Exact macOS listToolbar: Search first -> Segmented (全部/未完成) -> Spacer -> Archive */}
-        <div className="flex items-center gap-2 text-[12px]">
+        <div className="flex flex-wrap items-center gap-2 text-[12px]">
           <div
             className={[
-              'flex h-[28px] w-[186px] items-center gap-[5px] rounded-[8px] border bg-dq-surface px-[9px] transition-colors duration-120',
+              'flex h-[28px] min-w-[130px] flex-1 sm:flex-none sm:w-[186px] items-center gap-[5px] rounded-[8px] border bg-dq-surface px-[9px] transition-colors duration-120',
               searchFocused
                 ? 'border-[color-mix(in_srgb,var(--dq-accent)_60%,transparent)]'
                 : 'border-dq-line',
@@ -567,12 +688,12 @@ export function TaskListView() {
             value={filter}
             onChange={setFilter}
             options={[
-              { value: 'all', title: t('全部', 'All') },
-              { value: 'incomplete', title: t('未完成', 'Open') },
+              { value: 'all', title: t(`全部 ${totalListCount}`, `All ${totalListCount}`) },
+              { value: 'incomplete', title: t(`未完成 ${incompleteListCount}`, `Open ${incompleteListCount}`) },
             ]}
           />
 
-          <div className="flex-1" />
+          <div className="hidden flex-1 sm:block" />
 
           <DQIconButton
             onClick={() => setSheet({ kind: 'taskArchive' })}
@@ -628,7 +749,7 @@ export function TaskListView() {
               </div>
             ) : (
               <div className="space-y-[6px] pb-2">
-                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd(primaryIds)}>
                   <SortableContext items={primaryIds} strategy={verticalListSortingStrategy}>
                     {primaryTasks.map((task) => (
                       <TaskRow
@@ -650,15 +771,20 @@ export function TaskListView() {
                       </span>
                       <div className="h-px flex-1 bg-dq-line" />
                     </div>
-                    {offPhaseTasks.map((task) => (
-                      <TaskRow
-                        key={task.id}
-                        task={task}
-                        isOffPhase
-                        visibleIds={offPhaseIds}
-                        onMoveOrder={(id, dir) => handleMoveOrder(offPhaseIds, id, dir)}
-                      />
-                    ))}
+                    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd(offPhaseIds)}>
+                      <SortableContext items={offPhaseIds} strategy={verticalListSortingStrategy}>
+                        {offPhaseTasks.map((task) => (
+                          <TaskRow
+                            key={task.id}
+                            task={task}
+                            isOffPhase
+                            sortable={offPhaseIds.length > 1}
+                            visibleIds={offPhaseIds}
+                            onMoveOrder={(id, dir) => handleMoveOrder(offPhaseIds, id, dir)}
+                          />
+                        ))}
+                      </SortableContext>
+                    </DndContext>
                   </>
                 )}
 
@@ -690,9 +816,11 @@ export function TaskListView() {
               ) : null}
 
               {backfillDraft ? (() => {
-                const editableRows = backfillDraft.record.tasks.filter(
-                  (r) => !trimmed || r.title.toLowerCase().includes(trimmed),
-                )
+                const editableRows = backfillDraft.record.tasks.filter((r) => {
+                  const tt = dayTaskTotalTarget(r)
+                  const rowDone = draftCurrentCompleted(backfillDraft, r) >= tt && (r.baseline > 0 || tt > 0)
+                  return (filter === 'all' || !rowDone) && (!trimmed || r.title.toLowerCase().includes(trimmed))
+                })
                 return (
                   <div className="space-y-2">
                     {backfillDraft.record.inferred && !backfillDraft.record.skipFreshQuota && (
@@ -713,13 +841,31 @@ export function TaskListView() {
                       </label>
                     )}
                     {editableRows.length === 0 ? (
-                      <EmptyState
-                        icon={<CalendarClock className="h-[22px] w-[22px] stroke-[1.6]" />}
-                        title={t('当天没有可补记的任务', 'No tasks to backfill on this day')}
-                        subtitle=""
-                        button={t('退出补记', 'Exit backfill')}
-                        onAction={() => setBackfillDraft(null)}
-                      />
+                      trimmed ? (
+                        <div className="flex flex-col items-center gap-2 py-8 text-[13px] text-dq-secondary">
+                          <Search className="h-5 w-5" />
+                          <span>{t(`没有匹配「${trimmed}」的补记项`, `No backfill tasks match "${trimmed}"`)}</span>
+                          <DQIconButton active onClick={() => setQuery('')}>
+                            {t('清除搜索', 'Clear search')}
+                          </DQIconButton>
+                        </div>
+                      ) : filter === 'incomplete' && backfillDraft.record.tasks.length > 0 ? (
+                        <div className="flex flex-col items-center gap-2 py-8 text-[13px] text-dq-secondary">
+                          <BadgeCheck className="h-[26px] w-[26px] text-dq-success" />
+                          <span>{t('补记清单已全部达标。', 'All backfill items are complete.')}</span>
+                          <DQIconButton active onClick={() => setFilter('all')}>
+                            {t('显示全部', 'Show all')}
+                          </DQIconButton>
+                        </div>
+                      ) : (
+                        <EmptyState
+                          icon={<CalendarClock className="h-[22px] w-[22px] stroke-[1.6]" />}
+                          title={t('当天没有可补记的任务', 'No tasks to backfill on this day')}
+                          subtitle=""
+                          button={t('退出补记', 'Exit backfill')}
+                          onAction={() => setBackfillDraft(null)}
+                        />
+                      )
                     ) : (
                       <div className="space-y-[6px]">
                         {editableRows.map((row) => (
@@ -790,7 +936,9 @@ export function TaskListView() {
                       className="space-y-1 rounded-[12px] border border-dq-line bg-dq-surface px-[14px] py-2.5 shadow-[var(--dq-card-shadow)]"
                     >
                       <div className="text-[14px] font-semibold text-dq-ink">{note.title}</div>
-                      <p className="text-[12px] text-dq-secondary whitespace-pre-wrap">{note.content}</p>
+                      <p className="text-[12px] text-dq-secondary whitespace-pre-wrap">
+                        <LinkifiedText text={note.content} />
+                      </p>
                     </div>
                   ))}
                 </div>
@@ -803,7 +951,7 @@ export function TaskListView() {
         {!isCategory && (
           <CalendarStrip
             selectedDayKey={viewingDayKey}
-            onSelectDay={(key) => setViewingDayKey(key)}
+            onSelectDay={(key) => navigateDay(key)}
           />
         )}
       </div>

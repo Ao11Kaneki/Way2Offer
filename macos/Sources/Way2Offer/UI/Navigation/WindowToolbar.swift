@@ -4,15 +4,30 @@ struct TaskHeaderActions: View {
     @EnvironmentObject private var store: QuotaStore
     var body: some View {
         HStack(spacing: 10) {
-            if let leave = store.leave(on: Date()) {
-                Button { store.cancelLeave(on: Date()) } label: {
-                    Label(store.text("撤销今日请假", "Cancel today's leave"), systemImage: "arrow.uturn.backward")
+            if let leave = store.leave(on: store.data.currentDay) {
+                Menu {
+                    Button { store.cancelLeave(on: store.data.currentDay) } label: {
+                        Label(store.text("撤销今日请假", "Cancel today's leave"), systemImage: "arrow.uturn.backward")
+                    }
+                    Button { store.sheet = .leave } label: {
+                        Label(store.text("管理请假 / 休息…", "Manage leave / rest…"), systemImage: "cup.and.saucer")
+                    }
+                } label: {
+                    Label(store.text("今日请假", "On leave"), systemImage: "cup.and.saucer")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(DayStatus.leave.color)
+                        .padding(.horizontal, 11).padding(.vertical, 6)
+                        .background(DayStatus.leave.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(DayStatus.leave.color.opacity(0.35)))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help(leave.reason.isEmpty ? store.text("今日请假", "On leave today") : leave.reason)
+            } else {
+                Button { store.sheet = .leave } label: {
+                    Label(store.text("请假/休息", "Leave / Rest"), systemImage: "cup.and.saucer")
                 }.buttonStyle(DQButtonStyle())
-                    .help(leave.reason)
             }
-            Button { store.sheet = .leave } label: {
-                Label(store.text("请假/休息", "Leave / Rest"), systemImage: "cup.and.saucer")
-            }.buttonStyle(DQButtonStyle())
             Button { store.sheet = .newTask } label: {
                 Label(store.text("新建待办", "New task"), systemImage: "plus")
             }.buttonStyle(DQButtonStyle(prominent: true))
@@ -48,6 +63,7 @@ struct GoalContextPicker: View {
                     .tracking(-0.5)
                     .foregroundStyle(titleTint)
                     .lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth: 180, alignment: .leading)
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(DQStyle.secondary)
                     .accessibilityHidden(true)

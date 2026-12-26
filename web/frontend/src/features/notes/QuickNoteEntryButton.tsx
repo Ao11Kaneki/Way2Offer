@@ -2,6 +2,7 @@ import { NoteIcon } from '@/components/dq/NavigationIcons'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalLink, Plus, Search, Sparkles, X } from 'lucide-react'
 import { DQButton, DQIconButton, DQInput } from '@/components/dq'
+import { AnchoredPopover } from '@/components/dq/AnchoredPopover'
 import { quickNoteDisplayTitle, quickNotePreview, type QuickNote } from '@/lib/libraryTypes'
 import { useAppStore, useT } from '@/stores/useAppStore'
 import { useQuickNotesStore } from '@/stores/useQuickNotesStore'
@@ -18,31 +19,12 @@ export function QuickNoteEntryButton() {
   const setRoute = useAppStore((s) => s.setRoute)
 
   const anchor = useRef<HTMLDivElement>(null)
-  const [position, setPosition] = useState({ left: 0, top: 0 })
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
 
   useEffect(() => {
     if (!open) return
-    const alignPopover = () => {
-      const rect = anchor.current?.getBoundingClientRect()
-      if (!rect) return
-      setPosition({
-        left: Math.max(12, Math.min(rect.right - 340, window.innerWidth - 352)),
-        top: Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - 450)),
-      })
-    }
-    alignPopover()
-    window.addEventListener('resize', alignPopover)
     void load()
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('resize', alignPopover)
-    }
   }, [open, load])
 
   const openNoteIds = useMemo(() => new Set(floatingWindows.map((w) => w.noteId)), [floatingWindows])
@@ -78,13 +60,13 @@ export function QuickNoteEntryButton() {
         {floatingWindows.length > 0 && <span className="h-[6px] w-[6px] rounded-full bg-dq-accent" />}
       </DQButton>
 
-      {open && (
-        <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div
-            style={position}
-            className="fixed z-50 max-h-[calc(100dvh-24px)] w-[340px] max-w-[calc(100vw-24px)] overflow-y-auto space-y-2.5 rounded-[12px] border border-dq-line bg-dq-surface p-3 shadow-2xl"
-          >
+      <AnchoredPopover
+        open={open}
+        anchorRef={anchor}
+        onClose={() => setOpen(false)}
+        align="right"
+        className="max-h-[calc(100dvh-24px)] w-[340px] max-w-[calc(100vw-24px)] overflow-y-auto space-y-2.5 rounded-[12px] border border-dq-line bg-dq-surface p-3 shadow-2xl"
+      >
             <div className="flex items-center gap-2">
               <span className="text-[13.5px] font-semibold text-dq-ink">快捷便签</span>
               <span className="dq-tabular text-[11px] font-medium text-dq-secondary">{notes.length}</span>
@@ -192,9 +174,7 @@ export function QuickNoteEntryButton() {
                 ))
               )}
             </div>
-          </div>
-        </>
-      )}
+      </AnchoredPopover>
     </div>
   )
 }

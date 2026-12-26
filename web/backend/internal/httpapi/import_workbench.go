@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -505,16 +506,19 @@ func (s *Server) handleImportMarkdownBundle(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
+	rev := s.notifyLibraryMutated()
 	snap, err := s.buildLibrarySnapshot()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
+	snap["revision"] = strconv.FormatUint(rev, 10)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"docId":      docID,
 		"kind":       kind,
 		"title":      title,
 		"assetCount": assetCount,
+		"revision":   strconv.FormatUint(rev, 10),
 		"snapshot":   snap,
 	})
 }

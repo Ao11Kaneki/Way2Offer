@@ -15,7 +15,7 @@ import (
 	"way2offer-web/internal/syncengine"
 )
 
-const AppVersion = "1.4.1"
+const AppVersion = "1.4.2"
 
 // Server exposes REST endpoints and serves the embedded React SPA.
 type Server struct {
@@ -27,9 +27,15 @@ type Server struct {
 	accessToken     string
 	mux             *http.ServeMux
 	stopCh          chan struct{}
-	libWatchMu      sync.Mutex
-	libLastStatFP   string
-	libLastCanonSHA string
+	libWatchMu       sync.Mutex
+	libLastStatFP    string
+	libLastCanonSHA  string
+	updateMu         sync.Mutex
+	updateETag       string
+	updateCheckedAt  time.Time
+	updateCached        *AppUpdateInfo
+	githubReleaseURL    string
+	githubWebReleaseURL string
 }
 
 func NewServer(store *storage.Store, accessToken string) (*Server, error) {
@@ -84,6 +90,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/auth/unlock", s.handleAuthUnlock)
 	s.mux.HandleFunc("POST /api/auth/logout", s.handleAuthLogout)
 	s.mux.HandleFunc("GET /api/bootstrap", s.requireAuth(s.handleBootstrap))
+	s.mux.HandleFunc("GET /api/app/update-check", s.requireAuth(s.handleUpdateCheck))
 	s.mux.HandleFunc("PATCH /api/preferences", s.requireAuth(s.handleUpdatePreferences))
 
 	// Workspace, Goals, Phases, Categories, Tasks
@@ -156,6 +163,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/library", s.requireAuth(s.handleGetLibrary))
 	s.mux.HandleFunc("GET /api/library/duplicates", s.requireAuth(s.handleCheckDuplicates))
 	s.mux.HandleFunc("POST /api/library/questions", s.requireAuth(s.handleCreateQuestion))
+	s.mux.HandleFunc("POST /api/library/questions/generate-answer", s.requireAuth(s.handleGenerateQuestionAnswer))
 	s.mux.HandleFunc("PUT /api/library/questions/{id}", s.requireAuth(s.handleUpdateQuestion))
 	s.mux.HandleFunc("DELETE /api/library/questions/{id}", s.requireAuth(s.handleDeleteQuestion))
 	s.mux.HandleFunc("POST /api/library/memorization/toggle", s.requireAuth(s.handleToggleMemorization))
@@ -185,6 +193,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PUT /api/library/docs/{kind}/{id}", s.requireAuth(s.handleUpdateDoc))
 	s.mux.HandleFunc("DELETE /api/library/docs/{kind}/{id}", s.requireAuth(s.handleDeleteDoc))
 	s.mux.HandleFunc("POST /api/library/docs/{kind}/{id}/assets", s.requireAuth(s.handleUploadDocAsset))
+	s.mux.HandleFunc("GET /api/library/docs/{kind}/{id}/asset/{filepath...}", s.requireAuth(s.handleServeLinkedDocAsset))
 	s.mux.HandleFunc("GET /api/library/doc-assets/{kind}/{filepath...}", s.requireAuth(s.handleServeDocAsset))
 	s.mux.HandleFunc("POST /api/library/question-assets", s.requireAuth(s.handleUploadQuestionAsset))
 	s.mux.HandleFunc("GET /api/library/question-assets/{filepath...}", s.requireAuth(s.handleServeQuestionAsset))
@@ -243,6 +252,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/interview/free/prompt", s.requireAuth(s.handleBuildFreePrompt))
 	s.mux.HandleFunc("POST /api/interview/free/sessions", s.requireAuth(s.handleCreateFreeSession))
 	s.mux.HandleFunc("POST /api/interview/free/sessions/{id}/stream", s.requireAuth(s.handleStreamFreeSession))
+	s.mux.HandleFunc("POST /api/interview/free/sessions/{id}/finish", s.requireAuth(s.handleFinishFreeSession))
 	s.mux.HandleFunc("POST /api/interview/free/sessions/{id}/mastered", s.requireAuth(s.handleSetFreeQuestionMastered))
 	s.mux.HandleFunc("DELETE /api/interview/free/sessions/{id}", s.requireAuth(s.handleDeleteFreeSession))
 	s.mux.HandleFunc("POST /api/interview/external/preview-receipt", s.requireAuth(s.handlePreviewExternalReceipt))

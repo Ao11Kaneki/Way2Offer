@@ -33,7 +33,11 @@ func (s *Server) handleRefreshCodeTop(w http.ResponseWriter, r *http.Request) {
 		CompanyName string `json:"companyName"`
 	}
 	_ = decodeBody(w, r, &req)
-	cat, err := library.FetchCodeTopLive(r.Context(), req.CompanyID, req.CompanyName, 15)
+	maxPages := 25
+	if req.CompanyID > 0 {
+		maxPages = 15
+	}
+	cat, err := library.FetchCodeTopLive(r.Context(), req.CompanyID, req.CompanyName, maxPages)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "刷新 CodeTop 失败：" + err.Error()})
 		return
@@ -46,6 +50,12 @@ func (s *Server) handleRefreshCodeTop(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"catalog": cat})
 		return
 	}
+	_, _ = s.store.MutateBank(func(bank library.Record) error {
+		if topN, ok := bank.Int("codetop_top_n"); ok && topN > 0 {
+			library.ApplyCodeTopTopN(bank, topN, cat)
+		}
+		return nil
+	})
 	s.respondLibrary(w)
 }
 

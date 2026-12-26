@@ -720,7 +720,7 @@ enum InterviewCompanyCatalog {
         .init(name: "小米", queryAliases: ["小米", "xiaomi"], keywords: ["小米", "xiaomi"], relatedSummary: ""),
         .init(name: "网易", queryAliases: ["网易", "netease"], keywords: ["网易", "netease", "雷火", "有道"], relatedSummary: "网易、雷火、有道等"),
         .init(name: "哔哩哔哩", queryAliases: ["哔哩哔哩", "bilibili", "b站"], keywords: ["哔哩哔哩", "bilibili", "b站"], relatedSummary: ""),
-        .init(name: "蔚来", queryAliases: ["蔚来", "nio"], keywords: ["蔚来"], relatedSummary: ""),
+        .init(name: "蔚来", queryAliases: ["蔚来", "nio"], keywords: ["蔚来", "nio"], relatedSummary: ""),
         .init(name: "得物", queryAliases: ["得物", "poizon"], keywords: ["得物", "poizon"], relatedSummary: ""),
         .init(name: "科大讯飞", queryAliases: ["科大讯飞", "讯飞"], keywords: ["科大讯飞", "讯飞"], relatedSummary: ""),
         .init(name: "度小满", queryAliases: ["度小满"], keywords: ["度小满"], relatedSummary: ""),

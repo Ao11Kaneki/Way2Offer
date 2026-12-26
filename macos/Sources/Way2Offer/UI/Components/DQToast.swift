@@ -11,6 +11,8 @@ struct DQToast: Equatable {
     let id = UUID()
     var text: String
     var kind: Kind = .success
+    var actionTitle: String? = nil
+    var action: (@MainActor () -> Void)? = nil
 
     static func == (lhs: DQToast, rhs: DQToast) -> Bool { lhs.id == rhs.id }
 }
@@ -25,12 +27,23 @@ private struct DQToastCard: View {
             Image(systemName: toast.kind == .success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .font(.system(size: 15)).foregroundStyle(tint)
             Text(toast.text).font(.system(size: 13, weight: .medium)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            if let actionTitle = toast.actionTitle, let action = toast.action {
+                Button(actionTitle) {
+                    dismiss()
+                    action()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(DQStyle.accent)
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .background(DQStyle.soft, in: RoundedRectangle(cornerRadius: 6))
+            }
             Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)) }
                 .buttonStyle(DQIconButtonStyle()).help(store.text("关闭", "Close"))
         }
         .foregroundStyle(DQStyle.ink)
         .padding(.horizontal, 16).padding(.vertical, 11)
-        .frame(maxWidth: 480, alignment: .leading)
+        .frame(maxWidth: 520, alignment: .leading)
         .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(DQStyle.line))
         .shadow(color: Color.black.opacity(0.12), radius: 8, y: 3)
@@ -50,7 +63,8 @@ private struct DQToastModifier: ViewModifier {
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .padding(.top, 8)
                 .task(id: toast.id) {
-                    try? await Task.sleep(for: .seconds(3))
+                    let duration: Double = toast.action != nil ? 4.2 : 3.0
+                    try? await Task.sleep(for: .seconds(duration))
                     guard !Task.isCancelled else { return }
                     withAnimation(DQStyle.spring) { self.toast = nil }
                 }

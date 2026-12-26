@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState, useRef, type RefObject } from 'react'
 import { Check, ChevronDown, Minus, Plus } from 'lucide-react'
 import { DQButton, DQIconButton, FieldError } from '@/components/dq'
+import { AnchoredPopover } from '@/components/dq/AnchoredPopover'
 import { quotaApi } from '@/lib/quotaApi'
 import { formatUnitLabel, unitKeyOf, type TaskView } from '@/lib/quotaTypes'
 import { useAppStore, useT } from '@/stores/useAppStore'
@@ -40,15 +41,6 @@ export function TaskOptionsBar({ task }: { task: TaskView }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    if (!open) return
-    const onDoc = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', onDoc)
-    return () => document.removeEventListener('mousedown', onDoc)
-  }, [open])
-
   const options = task.options ?? []
   const selected = options.find((o) => o.id === task.selectedOptionID) ?? options[0]
   if (!selected) return null
@@ -73,8 +65,8 @@ export function TaskOptionsBar({ task }: { task: TaskView }) {
         <ChevronDown className="h-[10px] w-[10px] shrink-0 stroke-[2.2]" />
       </button>
 
-      {open && (
-        <div className="absolute left-0 sm:left-auto sm:right-0 top-full z-30 mt-1 min-w-[150px] rounded-[10px] border border-dq-line bg-dq-surface p-1 shadow-xl">
+      <AnchoredPopover open={open} anchorRef={ref} onClose={() => setOpen(false)} align="right" minWidth={154}>
+        <div className="rounded-[10px] border border-dq-line bg-dq-surface p-1 shadow-xl">
           {options.map((opt) => {
             const count = task.optionCompleted?.[opt.id] ?? 0
             const isSel = opt.id === selected.id
@@ -101,7 +93,7 @@ export function TaskOptionsBar({ task }: { task: TaskView }) {
             )
           })}
         </div>
-      )}
+      </AnchoredPopover>
     </div>
   )
 }
@@ -189,9 +181,11 @@ export function TaskOptionAccumulatedStrip({
 
 export function ProgressPopover({
   task,
+  anchorRef,
   onClose,
 }: {
   task: TaskView
+  anchorRef: RefObject<HTMLElement | null>
   onClose: () => void
 }) {
   const run = useQuotaStore((s) => s.run)
@@ -209,14 +203,6 @@ export function ProgressPopover({
     for (const o of options) map[o.id] = String(task.optionCompleted?.[o.id] ?? 0)
     return map
   })
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
 
   const parsedTotal = (() => {
     if (hasOptions) {
@@ -243,146 +229,188 @@ export function ProgressPopover({
     if (hasOptions) {
       const vals: Record<string, number> = {}
       for (const o of options) vals[o.id] = Number((optInputs[o.id] ?? '0').trim() || '0')
-      await run(() => quotaApi.setOptionProgress(task.id, vals))
+      await run(() => quotaApi.setOptionProgress(task.id, vals), undefined, { queueKey: task.id })
     } else {
-      await run(() => quotaApi.setProgress(task.id, parsedTotal))
+      await run(() => quotaApi.setProgress(task.id, parsedTotal), undefined, { queueKey: task.id })
     }
     onClose()
   }
 
   const selectedOpt = options.find((o) => o.id === task.selectedOptionID) ?? options[0]
   const quickIncrements = task.unit === 'count' ? [1, 5, 10] : [5, 15, 30]
+  const goalVal = task.totalGoalTarget ?? task.recommendedTarget ?? null
+  const curVal = parsedTotal ?? task.completed
 
   return (
-    <div
-      style={{ width: hasOptions ? 286 : 250 }}
-      className="absolute right-0 top-[calc(100%+6px)] z-30 space-y-3 rounded-[12px] border border-dq-line bg-dq-surface p-4 text-left shadow-2xl"
+    <AnchoredPopover
+      open
+      anchorRef={anchorRef}
+      onClose={onClose}
+      align="right"
+      minWidth={hasOptions ? 286 : 262}
     >
-      <div className="flex items-center justify-between">
-        <span className="text-[13.5px] font-semibold text-dq-ink">{t('完成量', 'Progress')}</span>
-        <span className="dq-tabular text-[11px] text-dq-secondary">
-          {t(`目标 ${task.totalTarget} ${unit}`, `Target ${task.totalTarget} ${unit}`)}
-        </span>
-      </div>
+      <div
+        style={{ width: hasOptions ? 286 : 262 }}
+        className="space-y-3 rounded-[12px] border border-dq-line bg-dq-surface p-4 text-left shadow-2xl"
+      >
+        <div className="flex items-center justify-between">
+          <span className="text-[13.5px] font-semibold text-dq-ink">{t('完成量', 'Progress')}</span>
+          <span className="dq-tabular text-[11px] text-dq-secondary">
+            {t(`基本 ${task.totalTarget} ${unit}`, `Baseline ${task.totalTarget} ${unit}`)}
+          </span>
+        </div>
 
-      {hasOptions ? (
-        <>
-          <div className="space-y-2">
-            {options.map((opt) => {
-              const isSel = opt.id === selectedOpt?.id
-              const cur = Number((optInputs[opt.id] ?? '0').trim() || '0') || 0
-              return (
-                <div key={opt.id} className="flex items-center gap-1.5">
-                  <span
-                    className={`min-w-0 flex-1 truncate text-[12px] ${
-                      isSel ? 'font-semibold text-dq-accent' : 'text-dq-ink'
-                    }`}
-                  >
-                    {opt.title}
-                  </span>
+        {hasOptions ? (
+          <>
+            <div className="space-y-2">
+              {options.map((opt) => {
+                const isSel = opt.id === selectedOpt?.id
+                const cur = Number((optInputs[opt.id] ?? '0').trim() || '0') || 0
+                return (
+                  <div key={opt.id} className="flex items-center gap-1.5">
+                    <span
+                      className={`min-w-0 flex-1 truncate text-[12px] ${
+                        isSel ? 'font-semibold text-dq-accent' : 'text-dq-ink'
+                      }`}
+                    >
+                      {opt.title}
+                    </span>
+                    <DQIconButton
+                      disabled={cur <= 0}
+                      onClick={() =>
+                        setOptInputs((m) => ({ ...m, [opt.id]: String(Math.max(0, cur - step)) }))
+                      }
+                    >
+                      <Minus className="h-3 w-3" />
+                    </DQIconButton>
+                    <input
+                      autoFocus={isSel}
+                      type="text"
+                      inputMode="numeric"
+                      value={optInputs[opt.id] ?? '0'}
+                      onChange={(e) => setOptInputs((m) => ({ ...m, [opt.id]: e.target.value }))}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void commit()
+                      }}
+                      className="dq-tabular w-[54px] rounded-[7px] border border-dq-line bg-dq-canvas px-2 py-1 text-right text-[12.5px] font-medium text-dq-ink outline-none focus:border-dq-accent"
+                    />
+                    <DQIconButton
+                      onClick={() =>
+                        setOptInputs((m) => ({ ...m, [opt.id]: String(Math.min(1_000_000, cur + step)) }))
+                      }
+                    >
+                      <Plus className="h-3 w-3" />
+                    </DQIconButton>
+                  </div>
+                )
+              })}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+              <span className="dq-tabular font-medium text-dq-secondary">
+                {t(
+                  `合计 ${parsedTotal ?? '—'} / ${task.totalTarget} ${unit}`,
+                  `Total ${parsedTotal ?? '—'} / ${task.totalTarget} ${unit}`,
+                )}
+              </span>
+              <div className="flex items-center gap-1">
+                {selectedOpt && parsedTotal !== null && parsedTotal < task.totalTarget && (
                   <DQIconButton
-                    disabled={cur <= 0}
-                    onClick={() =>
-                      setOptInputs((m) => ({ ...m, [opt.id]: String(Math.max(0, cur - step)) }))
-                    }
-                  >
-                    <Minus className="h-3 w-3" />
-                  </DQIconButton>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={optInputs[opt.id] ?? '0'}
-                    onChange={(e) => setOptInputs((m) => ({ ...m, [opt.id]: e.target.value }))}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') void commit()
-                      if (e.key === 'Escape') onClose()
+                    active
+                    onClick={() => {
+                      const curSel = Number((optInputs[selectedOpt.id] ?? '0').trim() || '0') || 0
+                      setOptInputs((m) => ({
+                        ...m,
+                        [selectedOpt.id]: String(Math.min(1_000_000, curSel + (task.totalTarget - parsedTotal))),
+                      }))
                     }}
-                    className="dq-tabular w-[54px] rounded-[7px] border border-dq-line bg-dq-canvas px-2 py-1 text-right text-[12.5px] font-medium text-dq-ink outline-none focus:border-dq-accent"
-                  />
-                  <DQIconButton
-                    onClick={() =>
-                      setOptInputs((m) => ({ ...m, [opt.id]: String(Math.min(1_000_000, cur + step)) }))
-                    }
+                    className="!text-[11px]"
                   >
-                    <Plus className="h-3 w-3" />
+                    {t('补齐基本', 'Fill base')}
                   </DQIconButton>
-                </div>
-              )
-            })}
-          </div>
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="dq-tabular font-medium text-dq-secondary">
-              {t(
-                `合计 ${parsedTotal ?? '—'} / ${task.totalTarget} ${unit}`,
-                `Total ${parsedTotal ?? '—'} / ${task.totalTarget} ${unit}`,
-              )}
-            </span>
-            {selectedOpt && parsedTotal !== null && parsedTotal < task.totalTarget && (
+                )}
+                {selectedOpt && goalVal != null && goalVal > task.totalTarget && parsedTotal !== null && parsedTotal < goalVal && (
+                  <DQIconButton
+                    onClick={() => {
+                      const curSel = Number((optInputs[selectedOpt.id] ?? '0').trim() || '0') || 0
+                      setOptInputs((m) => ({
+                        ...m,
+                        [selectedOpt.id]: String(Math.min(1_000_000, curSel + (goalVal - parsedTotal))),
+                      }))
+                    }}
+                    className="!text-[11px] !text-dq-success"
+                  >
+                    {t(`冲目标 ${goalVal}`, `Goal ${goalVal}`)}
+                  </DQIconButton>
+                )}
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex items-center gap-1.5">
               <DQIconButton
-                active
-                onClick={() => {
-                  const curSel = Number((optInputs[selectedOpt.id] ?? '0').trim() || '0') || 0
-                  setOptInputs((m) => ({
-                    ...m,
-                    [selectedOpt.id]: String(curSel + (task.totalTarget - parsedTotal)),
-                  }))
+                disabled={curVal <= 0}
+                onClick={() => setValueInput(String(Math.max(0, curVal - step)))}
+                title={t(`减 ${step}`, `Minus ${step}`)}
+              >
+                <Minus className="h-3 w-3" />
+              </DQIconButton>
+              <input
+                autoFocus
+                type="text"
+                inputMode="numeric"
+                value={valueInput}
+                onChange={(e) => setValueInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void commit()
                 }}
-                className="!text-[11px]"
-              >
-                {t('补齐到当前项', 'Fill current')}
-              </DQIconButton>
-            )}
-          </div>
-        </>
-      ) : (
-        <>
-          <div className="flex items-center gap-1.5">
-            <input
-              autoFocus
-              type="text"
-              inputMode="numeric"
-              value={valueInput}
-              onChange={(e) => setValueInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void commit()
-                if (e.key === 'Escape') onClose()
-              }}
-              className="dq-input dq-tabular !py-1.5 text-right"
-            />
-            <span className="shrink-0 text-[12px] text-dq-secondary">{unit}</span>
-          </div>
-          <div className="flex items-center gap-1">
-            {quickIncrements.map((amt) => (
-              <DQIconButton
-                key={amt}
-                onClick={() => setValueInput(String((parsedTotal ?? task.completed) + amt))}
-                className="dq-tabular !text-[11px]"
-              >
-                +{amt}
-              </DQIconButton>
-            ))}
-            <span className="flex-1" />
-            <DQIconButton
-              active
-              onClick={() => setValueInput(String(task.totalTarget))}
-              className="!text-[11px]"
-            >
-              {t('填满', 'Fill')}
-            </DQIconButton>
-          </div>
-        </>
-      )}
+                className="dq-input dq-tabular !py-1.5 text-right"
+              />
+              <span className="shrink-0 text-[12px] text-dq-secondary">{unit}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {quickIncrements.map((amt) => (
+                <DQIconButton
+                  key={amt}
+                  onClick={() => setValueInput(String(Math.min(1_000_000, curVal + amt)))}
+                  className="dq-tabular !text-[11px]"
+                >
+                  +{amt}
+                </DQIconButton>
+              ))}
+              <span className="flex-1" />
+              {curVal < task.totalTarget && (
+                <DQIconButton
+                  active
+                  onClick={() => setValueInput(String(task.totalTarget))}
+                  className="!text-[11px]"
+                >
+                  {t('填满', 'Fill')}
+                </DQIconButton>
+              )}
+              {goalVal != null && goalVal > task.totalTarget && curVal < goalVal && (
+                <DQIconButton
+                  onClick={() => setValueInput(String(goalVal))}
+                  className="!text-[11px] !text-dq-success"
+                >
+                  {t(`目标 ${goalVal}`, `Goal ${goalVal}`)}
+                </DQIconButton>
+              )}
+            </div>
+          </>
+        )}
 
-      {parsedTotal === null && (
-        <FieldError message={t('请输入 0 ~ 1000000 的整数', 'Enter a whole number from 0 to 1,000,000')} />
-      )}
+        {parsedTotal === null && (
+          <FieldError message={t('请输入 0 ~ 1000000 的整数', 'Enter a whole number from 0 to 1,000,000')} />
+        )}
 
-      <div className="flex items-center justify-end gap-2 pt-0.5">
-        <DQButton onClick={onClose}>{t('取消', 'Cancel')}</DQButton>
-        <DQButton prominent disabled={parsedTotal === null} onClick={() => void commit()}>
-          {t('保存', 'Save')}
-        </DQButton>
+        <div className="flex items-center justify-end gap-2 pt-0.5">
+          <DQButton onClick={onClose}>{t('取消', 'Cancel')}</DQButton>
+          <DQButton prominent disabled={parsedTotal === null} onClick={() => void commit()}>
+            {t('保存', 'Save')}
+          </DQButton>
+        </div>
       </div>
-    </div>
+    </AnchoredPopover>
   )
 }

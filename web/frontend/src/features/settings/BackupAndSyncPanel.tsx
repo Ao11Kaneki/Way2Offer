@@ -260,7 +260,7 @@ export function BackupAndSyncPanel() {
                   {importResult.restoredScopes.join(' / ')}
                 </div>
                 {importResult.rollbackBackupFile && (
-                  <div className="text-[11.5px] text-dq-secondary">
+                  <div className="break-all text-[11.5px] text-dq-secondary">
                     {t('回滚快照已保存：', 'Rollback snapshot: ')}
                     <code className="font-mono">{importResult.rollbackBackupFile}</code>
                   </div>
@@ -268,8 +268,8 @@ export function BackupAndSyncPanel() {
                 {importResult.requiresAPIKeyReentry && (
                   <div className="text-[11.5px] text-dq-warning">
                     {t(
-                      '出于安全原因备份不含 API 密钥，请到上方「AI 模型服务商配置」重新填写 API Key。',
-                      'API keys are never exported. Please re-enter your API keys in AI Provider Settings.',
+                      '出于安全原因备份不含 API 密钥，请到「设置 → 模拟面试 → AI 模型」重新填写 API Key。',
+                      'API keys are never exported. Please re-enter your API keys under Settings → Interview → AI Models.',
                     )}
                   </div>
                 )}
@@ -282,7 +282,7 @@ export function BackupAndSyncPanel() {
                       )}
                     </div>
                     {importResult.missingLocalPaths.map((p, i) => (
-                      <div key={i} className="font-mono text-[11px]">
+                      <div key={i} className="break-all font-mono text-[11px]">
                         · {p}
                       </div>
                     ))}

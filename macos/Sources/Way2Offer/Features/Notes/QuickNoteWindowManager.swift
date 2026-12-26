@@ -311,6 +311,14 @@ private struct QuickNoteFloatingWindowView: View {
                                 .padding(.horizontal, 7).padding(.vertical, 2)
                                 .background(DQStyle.track, in: Capsule())
                             Spacer(minLength: 4)
+                            Button {
+                                windowManager.toggleCollapse(for: noteID)
+                            } label: {
+                                Image(systemName: "chevron.up")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                            }
+                            .buttonStyle(DQIconButtonStyle())
+                            .help("收起为标题条")
                         }
                         Button {
                             windowManager.openAgentPromptWindow(
@@ -332,20 +340,21 @@ private struct QuickNoteFloatingWindowView: View {
                         .buttonStyle(DQIconButtonStyle())
                         .help("问外部 Agent")
 
-                        Button {
-                            if note.isEmpty {
-                                windowManager.closeWindow(for: noteID)
-                                noteStore.deleteNote(id: noteID)
-                            } else {
-                                confirmDelete = true
+                        if !collapsed {
+                            Button {
+                                if note.isEmpty {
+                                    windowManager.closeWindow(for: noteID)
+                                    noteStore.deleteNote(id: noteID)
+                                } else {
+                                    confirmDelete = true
+                                }
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 11.5))
                             }
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(DQStyle.secondary)
+                            .buttonStyle(DQIconButtonStyle())
+                            .help("删除便签")
                         }
-                        .buttonStyle(DQIconButtonStyle())
-                        .help("删除便签")
                     }
                     .padding(.horizontal, 12)
                     .frame(maxWidth: .infinity)
@@ -376,21 +385,31 @@ private struct QuickNoteFloatingWindowView: View {
 
                             Divider().padding(.horizontal, 14)
 
-                            QuickNoteBodyEditor(
-                                text: note.content,
-                                fontSize: 13,
-                                lineSpacing: 4,
-                                contentInset: NSSize(width: 10, height: 6),
-                                focusBridge: focusBridge,
-                                autoFocusOnAppear: true,
-                                onTextChange: { newValue in
-                                    noteStore.updateNote(id: noteID, content: newValue)
-                                    windowManager.updateWindowTitle(
-                                        for: noteID,
-                                        title: noteStore.note(id: noteID)?.displayTitle ?? "便签"
-                                    )
+                            ZStack(alignment: .topLeading) {
+                                if note.content.isEmpty {
+                                    Text("随手记录灵感、面试问题或待查知识点…")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(DQStyle.secondary.opacity(0.5))
+                                        .padding(.horizontal, 15)
+                                        .padding(.top, 6)
+                                        .allowsHitTesting(false)
                                 }
-                            )
+                                QuickNoteBodyEditor(
+                                    text: note.content,
+                                    fontSize: 13,
+                                    lineSpacing: 4,
+                                    contentInset: NSSize(width: 10, height: 6),
+                                    focusBridge: focusBridge,
+                                    autoFocusOnAppear: true,
+                                    onTextChange: { newValue in
+                                        noteStore.updateNote(id: noteID, content: newValue)
+                                        windowManager.updateWindowTitle(
+                                            for: noteID,
+                                            title: noteStore.note(id: noteID)?.displayTitle ?? "便签"
+                                        )
+                                    }
+                                )
+                            }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .padding(.bottom, 6)
                         }

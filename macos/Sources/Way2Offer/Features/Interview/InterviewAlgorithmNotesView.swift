@@ -19,6 +19,8 @@ struct InterviewAlgorithmNotesSection: View {
     @State private var acmGenerationTask: Task<Void, Never>?
     @State private var copiedID: String?
     @State private var deletingSolution: InterviewAlgorithmSolution?
+    @State private var confirmingClearACM = false
+    @State private var pendingSwitchSolutionID: String?
     @State private var errorMessage: String?
 
     private var solutions: [InterviewAlgorithmSolution] { question.solutions }
@@ -29,6 +31,9 @@ struct InterviewAlgorithmNotesSection: View {
         return solutions.first
     }
     private var canEdit: Bool { store != nil }
+    private var hasUnsavedACMDraft: Bool {
+        editingACM && acmDraft.trimmingCharacters(in: .whitespacesAndNewlines) != (activeSolution?.acmCode.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -55,6 +60,8 @@ struct InterviewAlgorithmNotesSection: View {
             showACM = false
             editingACM = false
             acmDraft = ""
+            confirmingClearACM = false
+            pendingSwitchSolutionID = nil
             errorMessage = nil
         }
         .onDisappear {
@@ -75,6 +82,33 @@ struct InterviewAlgorithmNotesSection: View {
             }
         } message: {
             Text("删除后将从本题的解题笔记中移除该解法代码。")
+        }
+        .confirmationDialog("清除 ACM 模式代码？", isPresented: $confirmingClearACM, titleVisibility: .visible) {
+            Button("清除", role: .destructive) {
+                if let item = activeSolution {
+                    let hasSourceCode = !item.code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    saveACMCode("", for: item)
+                    if !hasSourceCode || InterviewAlgorithmACM.looksLikeACM(item.code) {
+                        showACM = false
+                    }
+                }
+            }
+        } message: {
+            Text("清除后将移除当前解法的 ACM 输入输出代码，如需使用可再次生成或手动填写。")
+        }
+        .confirmationDialog(
+            "放弃未保存的 ACM 代码草稿？",
+            isPresented: Binding(get: { pendingSwitchSolutionID != nil }, set: { if !$0 { pendingSwitchSolutionID = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("放弃并切换", role: .destructive) {
+                if let targetID = pendingSwitchSolutionID {
+                    pendingSwitchSolutionID = nil
+                    applySolutionSwitch(to: targetID)
+                }
+            }
+        } message: {
+            Text("当前 ACM 代码编辑尚未保存，切换解法会丢失未保存内容。")
         }
     }
 
@@ -104,17 +138,27 @@ struct InterviewAlgorithmNotesSection: View {
         }
     }
 
+    private func applySolutionSwitch(to id: String) {
+        selectedID = id
+        hideCode = false
+        showACM = false
+        editingACM = false
+        acmDraft = ""
+        errorMessage = nil
+    }
+
     private var methodTabs: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(solutions) { item in
                     let isSelected = activeSolution?.id == item.id
                     Button {
-                        selectedID = item.id
-                        hideCode = false
-                        showACM = false
-                        editingACM = false
-                        errorMessage = nil
+                        guard !isSelected else { return }
+                        if hasUnsavedACMDraft {
+                            pendingSwitchSolutionID = item.id
+                        } else {
+                            applySolutionSwitch(to: item.id)
+                        }
                     } label: {
                         Text(item.name)
                             .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
@@ -132,6 +176,7 @@ struct InterviewAlgorithmNotesSection: View {
                     .buttonStyle(.plain)
                 }
             }
+            .dqHorizontalMouseScroll()
         }
     }
 
@@ -370,10 +415,7 @@ struct InterviewAlgorithmNotesSection: View {
                                 .disabled(store?.syncing == true || store?.busy == true)
                             }
                             Button("清除") {
-                                saveACMCode("", for: item)
-                                if !hasSourceCode || InterviewAlgorithmACM.looksLikeACM(item.code) {
-                                    showACM = false
-                                }
+                                confirmingClearACM = true
                             }
                             .buttonStyle(.plain)
                             .font(.system(size: 11))
@@ -635,7 +677,9 @@ struct InterviewCodeTopPickerView: View {
     private let presets = [50, 100, 150, 200, 300, 500]
     private var activeTopN: Int { company == nil ? store.codetopTopN : store.codetopCompanyTopN }
     private var maxCount: Int {
-        max(1, company == nil ? store.codetopCatalogCount : store.activeCodeTopCatalogCount)
+        let count = company == nil ? store.codetopCatalogCount : store.activeCodeTopCatalogCount
+        if count > 0 { return count }
+        return company == nil ? 1 : 500
     }
     private var updatedAtText: String {
         let value = company == nil ? store.codetopUpdatedAt : store.activeCodeTopUpdatedAt
@@ -650,7 +694,9 @@ struct InterviewCodeTopPickerView: View {
         self.store = store
         self.company = company
         let initial = company == nil ? store.codetopTopN : store.codetopCompanyTopN
-        _customInput = State(initialValue: "\(initial > 0 ? initial : min(100, max(1, company == nil ? store.codetopCatalogCount : store.activeCodeTopCatalogCount)))")
+        let rawCount = company == nil ? store.codetopCatalogCount : store.activeCodeTopCatalogCount
+        let upper = rawCount > 0 ? rawCount : (company == nil ? 1 : 500)
+        _customInput = State(initialValue: "\(initial > 0 ? initial : min(100, upper))")
     }
 
     var body: some View {

@@ -1,5 +1,5 @@
 import { BooksIcon, NoteIcon } from '@/components/dq/NavigationIcons'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import {
   Crosshair,
@@ -14,17 +14,19 @@ import {
   Table2,
   Trash2,
 } from 'lucide-react'
-import { BrandIcon, DQIconButton, DQ_SPRING, ProgressBar } from '@/components/dq'
+import { BrandIcon, DQButton, DQDialog, DQIconButton, DQ_SPRING, ProgressBar } from '@/components/dq'
 import { SortableItem, SortableList } from '@/components/dq/SortableList'
 import { quotaApi } from '@/lib/quotaApi'
 import { routeKey, useAppStore, useT, type Route } from '@/stores/useAppStore'
 import { useQuickNotesStore } from '@/stores/useQuickNotesStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
+import { hasActiveUpdateBadge, useUpdateStore } from '@/stores/useUpdateStore'
 import { PWAInstallAction } from './PWAInstallAction'
 
 export function Sidebar() {
   const route = useAppStore((s) => s.route)
   const setRoute = useAppStore((s) => s.setRoute)
+  const appVersion = useAppStore((s) => s.version)
   const categories = useAppStore((s) => s.categories)
   const undoneBaselineCount = useAppStore((s) => s.undoneBaselineCount)
   const totalBaselineCount = useAppStore((s) => s.totalBaselineCount)
@@ -33,12 +35,18 @@ export function Sidebar() {
   const setSheet = useQuotaStore((s) => s.setSheet)
   const runQuota = useQuotaStore((s) => s.run)
   const hasActiveGoal = useQuotaStore((s) => Boolean(s.workspace?.selectedGoalID))
+  const updateInfo = useUpdateStore((s) => s.info)
+  const ignoredVersion = useUpdateStore((s) => s.ignoredVersion)
+  const syncAttentionCount = useUpdateStore((s) => s.syncAttentionCount)
   const t = useT()
+  const [confirmDeleteCat, setConfirmDeleteCat] = useState<{ id: string; name: string } | null>(null)
+  const settingsBadgeCount =
+    (hasActiveUpdateBadge({ info: updateInfo, ignoredVersion }, appVersion) ? 1 : 0) + syncAttentionCount
 
   const doneCount = Math.max(0, totalBaselineCount - undoneBaselineCount)
 
   return (
-    <aside className="flex h-full w-[180px] shrink-0 flex-col bg-dq-surface select-none">
+    <aside className="flex h-full w-[220px] md:w-[180px] shrink-0 flex-col bg-dq-surface select-none">
       <div className="flex flex-col items-center gap-[5px] pt-[32px] md:pt-[65px] pb-[20px]">
         <BrandIcon size={76} />
         <span className="dq-brand-name text-[15px] text-dq-ink">Way2Offer</span>
@@ -105,7 +113,9 @@ export function Sidebar() {
             ids={categories.map((c) => c.id)}
             onReorder={(nextIDs) => void runQuota(() => quotaApi.reorderCategories(nextIDs))}
           >
-            {categories.map((cat) => (
+            {categories.map((cat) => {
+              const isSelectedCat = route.kind === 'category' && route.id === cat.id
+              return (
               <SortableItem key={cat.id} id={cat.id} className="group/cat relative">
                 <SidebarItem
                   title={cat.name}
@@ -115,7 +125,10 @@ export function Sidebar() {
                   reserveTrailingOnMobile
                 />
                 <div
-                  className="absolute right-[14px] top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-[6px] bg-dq-surface/95 px-0.5 shadow-sm md:hidden md:group-hover/cat:flex md:group-focus-within/cat:flex"
+                  className={[
+                    'absolute right-[14px] top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-[6px] px-0.5 shadow-sm md:hidden md:group-hover/cat:flex md:group-focus-within/cat:flex',
+                    isSelectedCat ? 'bg-dq-soft/95' : 'bg-dq-surface/95',
+                  ].join(' ')}
                   onPointerDown={(e) => e.stopPropagation()}
                 >
                   <button
@@ -129,10 +142,7 @@ export function Sidebar() {
                   </button>
                   <button
                     type="button"
-                    onClick={async () => {
-                      if (route.kind === 'category' && route.id === cat.id) setRoute({ kind: 'workspace' })
-                      await runQuota(() => quotaApi.deleteCategory(cat.id), t('已删除集合（待办移至未分类）', 'Collection deleted'))
-                    }}
+                    onClick={() => setConfirmDeleteCat({ id: cat.id, name: cat.name })}
                     title={t('删除集合（保留待办）', 'Delete collection (keep tasks)')}
                     aria-label={t(`删除 ${cat.name}`, `Delete ${cat.name}`)}
                     className="rounded p-1 text-dq-danger hover:bg-dq-hover cursor-pointer"
@@ -141,7 +151,8 @@ export function Sidebar() {
                   </button>
                 </div>
               </SortableItem>
-            ))}
+              )
+            })}
           </SortableList>
         </div>
       </div>
@@ -176,9 +187,39 @@ export function Sidebar() {
           title={t('设置', 'Settings')}
           icon={<SlidersHorizontal className="h-[17px] w-[17px] stroke-[1.7]" />}
           route={{ kind: 'settings' }}
+          count={settingsBadgeCount}
           shortcutHelp={t('设置 (⌘,)', 'Settings (⌘,)')}
         />
       </div>
+
+      <DQDialog
+        open={confirmDeleteCat !== null}
+        title={t(`删除集合「${confirmDeleteCat?.name ?? ''}」？`, `Delete collection "${confirmDeleteCat?.name ?? ''}"?`)}
+        onClose={() => setConfirmDeleteCat(null)}
+        width={380}
+        footer={
+          <>
+            <DQButton onClick={() => setConfirmDeleteCat(null)}>{t('取消', 'Cancel')}</DQButton>
+            <DQButton
+              prominent
+              destructive
+              onClick={async () => {
+                if (!confirmDeleteCat) return
+                const target = confirmDeleteCat
+                setConfirmDeleteCat(null)
+                if (route.kind === 'category' && route.id === target.id) setRoute({ kind: 'workspace' })
+                await runQuota(() => quotaApi.deleteCategory(target.id), t('已删除集合（待办移至未分类）', 'Collection deleted'))
+              }}
+            >
+              {t('删除集合', 'Delete collection')}
+            </DQButton>
+          </>
+        }
+      >
+        <p className="text-[13px] text-dq-secondary">
+          {t('集合内的待办不会被删除，将自动移至「未分类」。', 'Tasks in this collection will be kept and moved to Uncategorized.')}
+        </p>
+      </DQDialog>
     </aside>
   )
 }

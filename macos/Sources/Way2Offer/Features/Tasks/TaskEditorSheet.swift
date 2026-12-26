@@ -4,17 +4,28 @@ struct TaskEditorSheet: View {
     @EnvironmentObject private var store: QuotaStore
     @Environment(\.dismissSubwindow) private var dismiss
     @State private var draft = TaskDraft()
+    @State private var initialDraft = TaskDraft()
     @State private var creatingCategory = false
     @State private var categoryName = ""
     @State private var categoryError = false
     @State private var conversionSources: [TaskWorkUnitTotal]?
+    @State private var confirmDiscard = false
     @FocusState private var nameFocused: Bool
     private let task: LearningTask?
-    private var unitLocked: Bool { task.map { $0.completed > 0 || $0.carryOver > 0 } ?? false }
+    private var unitLocked: Bool {
+        task.map { $0.completed > 0 || $0.carryOver > 0 || ($0.activeAdvance ?? 0) > 0 || ($0.advanceCredit ?? 0) > 0 } ?? false
+    }
+    private var isDirty: Bool { draft != initialDraft }
 
     init(task: LearningTask? = nil) {
         self.task = task
-        _draft = State(initialValue: task.map(TaskDraft.init(task:)) ?? TaskDraft())
+        let initial = task.map(TaskDraft.init(task:)) ?? TaskDraft()
+        _draft = State(initialValue: initial)
+        _initialDraft = State(initialValue: initial)
+    }
+
+    private func attemptClose() {
+        if isDirty { confirmDiscard = true } else { dismiss() }
     }
 
     var body: some View {
@@ -42,7 +53,7 @@ struct TaskEditorSheet: View {
                 HStack(alignment: .center, spacing: 10) {
                     FormHeading(title: task == nil ? store.text("新建待办", "New task") : store.text("编辑待办", "Edit task"))
                     Spacer()
-                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                    Button { attemptClose() } label: { Image(systemName: "xmark") }
                         .buttonStyle(DQIconButtonStyle())
                         .accessibilityLabel(store.text("关闭", "Close"))
                 }
@@ -66,6 +77,9 @@ struct TaskEditorSheet: View {
                                   detail: store.text("提供多种执行方式，共用完成进度。", "Different ways to work, sharing the same progress."))
                     if draft.optionsEnabled {
                         TaskOptionsEditor(draft: $draft)
+                        if !draft.optionsAreValid {
+                            FieldError(message: store.text("需填写 2–8 个不重复且不超过 30 字的选项。", "Enter 2–8 unique options (max 30 chars each)."))
+                        }
                     } else {
                         Spacer(minLength: 0)
                     }
@@ -80,7 +94,13 @@ struct TaskEditorSheet: View {
             .animation(DQStyle.spring, value: categoryError)
             .onAppear {
                 if task == nil, case .category(let id) = store.route { draft.categoryID = id }
+                initialDraft = draft
                 nameFocused = true
+            }
+            .confirmationDialog(store.text("放弃未保存的修改？", "Discard unsaved changes?"),
+                                isPresented: $confirmDiscard, titleVisibility: .visible) {
+                Button(store.text("放弃修改", "Discard"), role: .destructive) { dismiss() }
+                Button(store.text("继续编辑", "Keep editing"), role: .cancel) { }
             }
     }
 
@@ -130,6 +150,12 @@ struct TaskEditorSheet: View {
             if creatingCategory {
                 HStack(spacing: 10) {
                     TextField(store.text("集合名称", "Collection name"), text: $categoryName).dqInput()
+                        .onSubmit {
+                            guard !categoryName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                            if let id = store.addCategory(categoryName) {
+                                draft.categoryID = id; categoryName = ""; creatingCategory = false; categoryError = false
+                            } else { categoryError = true }
+                        }
                     Button(store.text("添加", "Add")) {
                         if let id = store.addCategory(categoryName) {
                             draft.categoryID = id; categoryName = ""; creatingCategory = false; categoryError = false
@@ -185,7 +211,7 @@ struct TaskEditorSheet: View {
     private var actions: some View {
         HStack(spacing: 8) {
             Spacer()
-            Button(store.text("取消", "Cancel")) { dismiss() }.buttonStyle(DQButtonStyle()).keyboardShortcut(.cancelAction)
+            Button(store.text("取消", "Cancel")) { attemptClose() }.buttonStyle(DQButtonStyle()).keyboardShortcut(.cancelAction)
             Button(task == nil ? store.text("创建", "Create") : store.text("保存", "Save")) {
                 if let task {
                     guard let current = store.tasks.first(where: { $0.id == task.id }),
@@ -229,6 +255,8 @@ struct TaskEditorSheet: View {
                         .padding(.horizontal, 5).frame(width: 38, height: 24)
                         .background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 5))
                         .overlay(RoundedRectangle(cornerRadius: 5).stroke(DQStyle.line).allowsHitTesting(false))
+                        .disabled(unitLocked).opacity(unitLocked ? 0.55 : 1)
+                        .help(unitLocked ? store.text("保留已完成量、结转与延顺，单位不可更改", "The unit is locked to preserve progress, carryover, and advance") : "")
                         .accessibilityLabel(store.text("数量单位", "Count unit"))
                 } else {
                     Text(store.unitLabel(draft.unit, countUnit: draft.normalizedCountUnit))
@@ -252,7 +280,7 @@ private struct TaskWorkConversionPrompt: View {
 
     init(sources: [TaskWorkUnitTotal], unit: TaskUnit, countUnit: String?, retainedTotal: Int,
          cancel: @escaping () -> Void, save: @escaping ([TaskWorkConversionInput]?) -> Void) {
-        _choices = State(initialValue: sources.map { TaskWorkConversionChoice(source: $0) })
+        _choices = State(initialValue: sources.map { TaskWorkConversionChoice(source: $0, amount: String($0.total)) })
         self.unit = unit; self.countUnit = countUnit; self.retainedTotal = retainedTotal
         self.cancel = cancel; self.save = save
     }

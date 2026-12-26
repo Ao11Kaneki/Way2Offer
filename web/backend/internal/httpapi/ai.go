@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -282,8 +283,18 @@ func (s *Server) handleTestAIProfile(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "AI 配置不存在"})
 		return
 	}
+	testProf := *prof
+	var req struct {
+		ModelOverride string `json:"modelOverride"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if m := strings.TrimSpace(req.ModelOverride); m != "" {
+			testProf.Model = m
+		}
+	}
 	key, _ := s.secrets.Get(id)
-	reply, ms, err := ai.TestConnection(r.Context(), *prof, key)
+	reply, ms, err := ai.TestConnection(r.Context(), testProf, key)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error(), "latencyMs": ms})
 		return

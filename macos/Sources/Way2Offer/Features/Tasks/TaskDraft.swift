@@ -1,6 +1,6 @@
 import Foundation
 
-struct TaskDraft {
+struct TaskDraft: Equatable {
     var title = ""
     var amount = "3"
     var unit: TaskUnit = .count
@@ -34,7 +34,7 @@ struct TaskDraft {
         return valid.isEmpty ? nil : valid
     }
     var validTarget: Int? {
-        guard let value = Int(amount), (1...100_000).contains(value) else { return nil }
+        guard let value = Int(amount.trimmingCharacters(in: .whitespacesAndNewlines)), (1...100_000).contains(value) else { return nil }
         return value
     }
     var validGoalTarget: Int? {

@@ -327,27 +327,62 @@ struct JobApplicationsView: View {
         saveFilters([])
     }
 
-    private func isSummaryPillActive(column: String, value: String) -> Bool {
-        activeFilters.contains { $0.column == column && $0.filterOp == .in && ($0.values ?? []).contains(value) }
+    private func isSummaryPillActive(column: String, values: [String]) -> Bool {
+        guard !values.isEmpty else { return false }
+        return activeFilters.contains { flt in
+            guard flt.column == column && flt.filterOp == .in else { return false }
+            let cur = Set(flt.values ?? [])
+            return values.allSatisfy { cur.contains($0) }
+        }
     }
 
-    private func toggleSummaryPillFilter(column: String, value: String) {
+    private func isStatusSetActive(_ values: [String]) -> Bool {
+        guard !values.isEmpty else { return false }
+        let target = Set(values)
+        return activeFilters.contains {
+            $0.column == "status" && $0.filterOp == .in && Set($0.values ?? []) == target
+        }
+    }
+
+    private func toggleStatusSetFilter(_ values: [String]) {
+        guard !values.isEmpty else { return }
+        var list = board.filters ?? []
+        if isStatusSetActive(values) {
+            list.removeAll { $0.column == "status" && $0.filterOp == .in }
+        } else if let idx = list.firstIndex(where: { $0.column == "status" && $0.filterOp == .in }) {
+            list[idx].values = values
+        } else {
+            list.append(JobBoardFilter(
+                id: "flt-\(UUID().uuidString.prefix(8).lowercased())",
+                column: "status",
+                op: JobBoardFilterOp.in.rawValue,
+                values: values,
+                value: nil
+            ))
+        }
+        saveFilters(list)
+    }
+
+    private func toggleSummaryPillFilter(column: String, values: [String]) {
+        guard !values.isEmpty else { return }
         var list = board.filters ?? []
         if let idx = list.firstIndex(where: { $0.column == column && $0.filterOp == .in }) {
-            var vals = list[idx].values ?? []
-            if let vi = vals.firstIndex(of: value) {
-                vals.remove(at: vi)
-                if vals.isEmpty { list.remove(at: idx) } else { list[idx].values = vals }
+            var cur = list[idx].values ?? []
+            let allPresent = values.allSatisfy { cur.contains($0) }
+            if allPresent {
+                let removeSet = Set(values)
+                cur.removeAll { removeSet.contains($0) }
+                if cur.isEmpty { list.remove(at: idx) } else { list[idx].values = cur }
             } else {
-                vals.append(value)
-                list[idx].values = vals
+                for v in values where !cur.contains(v) { cur.append(v) }
+                list[idx].values = cur
             }
         } else {
             list.append(JobBoardFilter(
                 id: "flt-\(UUID().uuidString.prefix(8).lowercased())",
                 column: column,
                 op: JobBoardFilterOp.in.rawValue,
-                values: [value],
+                values: values,
                 value: nil
             ))
         }
@@ -413,7 +448,14 @@ struct JobApplicationsView: View {
                         board: board,
                         item: selectedRecord,
                         activeSheetID: activeSheetID,
+                        isFilteredOut: selectedRecord != nil
+                            && (!activeFilters.isEmpty || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            && !filteredRows.contains(where: { $0.id == selectedRecord?.id }),
                         isEditing: $inspectorEditing,
+                        onClearFilters: {
+                            searchText = ""
+                            clearAllFilters()
+                        },
                         onSaved: { saved in
                             selectedID = saved.id
                             showInspector = true
@@ -581,6 +623,7 @@ private extension JobApplicationsView {
                 }
                 .padding(.vertical, 2)
                 .padding(.horizontal, 1)
+                .dqHorizontalMouseScroll()
             }
             Spacer(minLength: 4)
             HStack(spacing: 6) {
@@ -702,10 +745,11 @@ private extension JobApplicationsView {
     var compactSummaryCard: some View {
         let rows = sheetRows
         let total = rows.count
-        let activeStatuses: [(JobBoardOption, Int)] = board.statusOptions.compactMap { opt in
-            let c = rows.filter { board.resolveStatusOption(for: $0.status).id == opt.id }.count
-            return c > 0 ? (opt, c) : nil
-        }
+        let activeStatuses = board.summaryStatusPills(in: rows)
+        let inProgressIDs = board.statusOptions
+            .filter { $0.resolvedStage == .inProgress || $0.resolvedStage == .interview }
+            .map(\.id)
+        let offerIDs = board.statusOptions.filter { $0.resolvedStage == .offer }.map(\.id)
         let inProgress = rows.filter {
             let st = board.resolveStatusOption(for: $0.status).resolvedStage
             return st == .inProgress || st == .interview
@@ -715,34 +759,66 @@ private extension JobApplicationsView {
             let c = rows.filter { ($0.channel ?? "") == opt.id || ($0.channel ?? "") == opt.label }.count
             return c > 0 ? (opt, c) : nil
         }
+        let hasAnyFilter = !activeFilters.isEmpty || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
-        return HStack(spacing: 14) {
-            inlineStat("总投递", "\(total)", palette: .blue)
-            inlineStat("推进中", "\(inProgress)", palette: .purple)
-            inlineStat("Offer", "\(offers)", palette: .green)
+        return HStack(spacing: 12) {
+            inlineStat(
+                "总投递",
+                "\(total)",
+                palette: .blue,
+                active: false,
+                helpText: hasAnyFilter ? "点击清除筛选，查看全部 \(total) 条记录" : "当前分表共 \(total) 条投递记录"
+            ) {
+                if hasAnyFilter {
+                    searchText = ""
+                    clearAllFilters()
+                }
+            }
+            inlineStat(
+                "推进中",
+                "\(inProgress)",
+                palette: .purple,
+                active: isStatusSetActive(inProgressIDs),
+                helpText: "点击筛选全部推进中（笔试/测评与面试中）记录"
+            ) {
+                if inProgress > 0 || isStatusSetActive(inProgressIDs) {
+                    toggleStatusSetFilter(inProgressIDs)
+                }
+            }
+            inlineStat(
+                "Offer",
+                "\(offers)",
+                palette: .green,
+                active: isStatusSetActive(offerIDs),
+                helpText: "点击筛选全部 Offer 记录"
+            ) {
+                if offers > 0 || isStatusSetActive(offerIDs) {
+                    toggleStatusSetFilter(offerIDs)
+                }
+            }
             if !activeStatuses.isEmpty || !activeChannels.isEmpty {
                 Divider().frame(height: 14)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(activeStatuses, id: \.0.id) { opt, count in
-                            let active = isSummaryPillActive(column: "status", value: opt.id)
-                            Button { toggleSummaryPillFilter(column: "status", value: opt.id) } label: {
+                        ForEach(activeStatuses) { pill in
+                            let active = isSummaryPillActive(column: "status", values: pill.filterValues)
+                            Button { toggleSummaryPillFilter(column: "status", values: pill.filterValues) } label: {
                                 HStack(spacing: 4) {
-                                    Circle().fill(opt.palette.dot).frame(width: 5.5, height: 5.5)
-                                    Text(opt.label).font(.system(size: 11, weight: active ? .semibold : .medium))
-                                    Text("\(count)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
+                                    Circle().fill(pill.palette.dot).frame(width: 5.5, height: 5.5)
+                                    Text(pill.label).font(.system(size: 11, weight: active ? .semibold : .medium))
+                                    Text("\(pill.count)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
                                 }
-                                .foregroundStyle(active ? opt.palette.fg : DQStyle.ink)
+                                .foregroundStyle(active ? pill.palette.fg : DQStyle.ink)
                                 .padding(.horizontal, 8).padding(.vertical, 3)
-                                .background(active ? opt.palette.bg : DQStyle.canvas, in: RoundedRectangle(cornerRadius: 6))
-                                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(active ? opt.palette.fg.opacity(0.45) : DQStyle.line, lineWidth: 0.75))
+                                .background(active ? pill.palette.bg : DQStyle.canvas, in: RoundedRectangle(cornerRadius: 6))
+                                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(active ? pill.palette.fg.opacity(0.45) : DQStyle.line, lineWidth: 0.75))
                             }.buttonStyle(.plain)
                         }
                         if !activeChannels.isEmpty {
                             Divider().frame(height: 14)
                             ForEach(activeChannels, id: \.0.id) { opt, count in
-                                let active = isSummaryPillActive(column: "channel", value: opt.id)
-                                Button { toggleSummaryPillFilter(column: "channel", value: opt.id) } label: {
+                                let active = isSummaryPillActive(column: "channel", values: [opt.id])
+                                Button { toggleSummaryPillFilter(column: "channel", values: [opt.id]) } label: {
                                     HStack(spacing: 4) {
                                         Text(opt.label).font(.system(size: 11, weight: .medium))
                                         Text("\(count)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
@@ -756,6 +832,7 @@ private extension JobApplicationsView {
                         }
                     }
                     .padding(.vertical, 1)
+                    .dqHorizontalMouseScroll()
                 }
             } else {
                 Spacer()
@@ -770,12 +847,38 @@ private extension JobApplicationsView {
         .dqCard(radius: 10)
     }
 
-    func inlineStat(_ label: String, _ value: String, palette: JobBoardPalette) -> some View {
-        HStack(spacing: 5) {
-            Circle().fill(palette.dot).frame(width: 6, height: 6)
-            Text(label).font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
-            Text(value).font(.system(size: 13.5, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(DQStyle.ink)
+    func inlineStat(
+        _ label: String,
+        _ value: String,
+        detail: String? = nil,
+        palette: JobBoardPalette,
+        active: Bool,
+        helpText: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Circle().fill(palette.dot).frame(width: 6, height: 6)
+                Text(label).font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                    .foregroundStyle(active ? palette.fg : DQStyle.secondary)
+                Text(value).font(.system(size: 13.5, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .foregroundStyle(active ? palette.fg : DQStyle.ink)
+                if let detail {
+                    Text(detail)
+                        .font(.system(size: 10, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(DQStyle.secondary)
+                }
+            }
+            .padding(.horizontal, 6).padding(.vertical, 2.5)
+            .background(active ? palette.bg : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(active ? palette.fg.opacity(0.4) : .clear, lineWidth: 0.75)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6))
         }
+        .buttonStyle(.plain)
+        .help(helpText)
     }
 }
 
@@ -792,7 +895,7 @@ private extension JobApplicationsView {
                             .padding(.horizontal, 8).padding(.vertical, 3.5)
                             .background(DQStyle.soft, in: Capsule())
                         Menu {
-                            ForEach(board.statusOptions) { opt in
+                            ForEach(board.statusMenuOptions) { opt in
                                 Button(opt.label) {
                                     store.batchUpdateJobApplicationStatus(ids: checkedIDs, statusID: opt.id)
                                     store.notice = "已将 \(checkedIDs.count) 条记录改为「\(opt.label)」"
@@ -1567,7 +1670,21 @@ private struct JobApplicationTableRow: View {
         .onHover { hovering = $0 }
         .contextMenu {
             Button("查看 / 编辑详情") { onSelectRow() }
-            Button("复制此条记录") { onDuplicate() }
+                        Menu("修改进度") {
+                            let curID = board.resolvedDisplayStatus(for: item).option.id
+                            ForEach(board.statusMenuOptions) { opt in
+                                Button {
+                                    onUpdateStatus(opt.id)
+                                } label: {
+                                    if curID == opt.id {
+                                        Label(opt.label, systemImage: "checkmark")
+                                    } else {
+                                        Text(opt.label)
+                                    }
+                                }
+                            }
+                        }
+                        Button("复制此条记录") { onDuplicate() }
             if board.sheets.count > 1 {
                 Menu("移动到分表") {
                     ForEach(board.sheets) { s in
@@ -1655,7 +1772,7 @@ private struct JobApplicationTableRow: View {
                     FeishuOptionCellButton(
                         selectedOption: displayStatus.option,
                         dotColor: displayStatus.dotPalette?.dot,
-                        placeholder: "进度", options: board.statusOptions,
+                        placeholder: "进度", options: board.statusMenuOptions,
                         allowClear: false, showStagePickerOnCreate: true,
                         triggerOnDoubleClick: true, fillCell: true,
                         onSelect: { if let id = $0 { onUpdateStatus(id) } },

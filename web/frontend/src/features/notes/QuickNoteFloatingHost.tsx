@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, Sparkles, Trash2, X } from 'lucide-react'
 import { quickNoteDisplayTitle } from '@/lib/libraryTypes'
 import { useQuickNotesStore, type FloatingNoteWindow } from '@/stores/useQuickNotesStore'
@@ -39,6 +39,7 @@ function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
   const updateFloating = useQuickNotesStore((s) => s.updateFloating)
   const openAgentPrompt = useQuickNotesStore((s) => s.openAgentPrompt)
   const dragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
 
   if (!note) return null
 
@@ -107,20 +108,23 @@ function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
         onPointerDown={startDrag}
         className="flex h-[40px] shrink-0 touch-none cursor-grab items-center justify-between gap-2 border-b border-dq-line bg-dq-canvas/80 px-2.5 active:cursor-grabbing select-none"
       >
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-1">
           <button
             type="button"
             onClick={() => closeFloating(win.noteId)}
             title="关闭独立窗口"
-            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-dq-secondary hover:bg-dq-hover hover:text-dq-ink cursor-pointer"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-dq-secondary hover:bg-dq-hover hover:text-dq-ink cursor-pointer"
           >
-            <X className="h-3 w-3" />
+            <X className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
-            onClick={() => updateFloating(win.noteId, { collapsed: !win.collapsed })}
+            onClick={() => {
+              setConfirmingDelete(false)
+              updateFloating(win.noteId, { collapsed: !win.collapsed })
+            }}
             title={win.collapsed ? '展开便签' : '折叠为标题条'}
-            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-dq-secondary hover:bg-dq-hover hover:text-dq-ink cursor-pointer"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-dq-secondary hover:bg-dq-hover hover:text-dq-ink cursor-pointer"
           >
             {win.collapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
           </button>
@@ -136,23 +140,46 @@ function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => openAgentPrompt({ scope: 'single', noteId: note.id })}
-            title="问外部 Agent（此条）"
-            className="flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[11px] text-dq-accent hover:bg-dq-soft cursor-pointer"
-          >
-            <Sparkles className="h-3 w-3" />
-            {!win.collapsed && <span>问 Agent</span>}
-          </button>
-          <button
-            type="button"
-            onClick={() => void deleteNote(note.id)}
-            title="删除便签"
-            className="flex h-6 w-6 items-center justify-center rounded-[6px] text-dq-secondary hover:bg-dq-hover hover:text-dq-danger cursor-pointer"
-          >
-            <Trash2 className="h-3 w-3" />
-          </button>
+          {confirmingDelete ? (
+            <>
+              <button
+                type="button"
+                onClick={() => void deleteNote(note.id)}
+                className="flex h-6 items-center rounded-[6px] bg-dq-danger px-2 text-[11px] font-medium text-white hover:opacity-90 cursor-pointer"
+              >
+                确认删除
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmingDelete(false)}
+                className="flex h-6 items-center rounded-[6px] px-1.5 text-[11px] text-dq-secondary hover:bg-dq-hover hover:text-dq-ink cursor-pointer"
+              >
+                取消
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => openAgentPrompt({ scope: 'single', noteId: note.id })}
+                title="问外部 Agent（此条）"
+                className="flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[11px] text-dq-accent hover:bg-dq-soft cursor-pointer"
+              >
+                <Sparkles className="h-3 w-3" />
+                {!win.collapsed && <span>问 Agent</span>}
+              </button>
+              {!win.collapsed && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(true)}
+                  title="删除便签"
+                  className="flex h-6 w-6 items-center justify-center rounded-[6px] text-dq-secondary hover:bg-dq-hover hover:text-dq-danger cursor-pointer"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              )}
+            </>
+          )}
         </div>
       </div>
 
@@ -181,8 +208,12 @@ function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
           <div
             onPointerDown={startResize}
             title="拖拽缩放"
-            className="absolute bottom-0 right-0 h-4 w-4 touch-none cursor-nwse-resize"
-          />
+            className="absolute bottom-0 right-0 flex h-5 w-5 touch-none cursor-nwse-resize items-end justify-end p-1 text-dq-secondary/45 hover:text-dq-secondary/85"
+          >
+            <svg viewBox="0 0 10 10" className="h-2.5 w-2.5" aria-hidden="true">
+              <path d="M9 1L1 9M9 5L5 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+          </div>
         </div>
       )}
     </div>

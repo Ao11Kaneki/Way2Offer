@@ -154,9 +154,10 @@ struct QuickNoteEntryButton: View {
     }
 
     private func popoverRow(_ note: QuickNote) -> some View {
-        let isOpen = noteWindows.isOpen(note.id)
-        return HStack(spacing: 8) {
-            Button {
+        QuickNotePopoverRow(
+            note: note,
+            isOpen: noteWindows.isOpen(note.id),
+            onOpen: {
                 showPopover = false
                 DispatchQueue.main.async {
                     noteWindows.openWindow(
@@ -166,32 +167,8 @@ struct QuickNoteEntryButton: View {
                         quota: quota
                     )
                 }
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Text(note.displayTitle)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(DQStyle.ink)
-                            .lineLimit(1)
-                        if isOpen {
-                            Text("已打开")
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(DQStyle.accent)
-                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                .background(DQStyle.soft, in: Capsule())
-                        }
-                    }
-                    Text(note.previewText)
-                        .font(.system(size: 11))
-                        .foregroundStyle(DQStyle.secondary)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Button {
+            },
+            onAskAgent: {
                 showPopover = false
                 DispatchQueue.main.async {
                     noteWindows.openAgentPromptWindow(
@@ -202,7 +179,42 @@ struct QuickNoteEntryButton: View {
                         preselectedNoteIDs: [note.id]
                     )
                 }
-            } label: {
+            }
+        )
+    }
+}
+
+private struct QuickNotePopoverRow: View {
+    let note: QuickNote
+    let isOpen: Bool
+    let onOpen: () -> Void
+    let onAskAgent: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(note.displayTitle)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(DQStyle.ink)
+                        .lineLimit(1)
+                    if isOpen {
+                        Text("已打开")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(DQStyle.accent)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(DQStyle.soft, in: Capsule())
+                    }
+                }
+                Text(note.previewText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(DQStyle.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button(action: onAskAgent) {
                 Image(systemName: "sparkles")
                     .font(.system(size: 11))
                     .foregroundStyle(DQStyle.accent)
@@ -211,6 +223,10 @@ struct QuickNoteEntryButton: View {
             .help("用这条便签向外部 Agent 提问")
         }
         .padding(.horizontal, 9).padding(.vertical, 7)
-        .dqCard(radius: 8, fill: isOpen ? DQStyle.soft.opacity(0.45) : DQStyle.surface)
+        .dqCard(radius: 8, fill: isOpen ? DQStyle.soft.opacity(0.45) : (hovering ? DQStyle.hover : DQStyle.surface))
+        .contentShape(RoundedRectangle(cornerRadius: 8))
+        .onTapGesture(perform: onOpen)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }

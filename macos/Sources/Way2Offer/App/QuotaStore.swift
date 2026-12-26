@@ -29,17 +29,78 @@ final class QuotaStore: ObservableObject {
     @Published private(set) var interviewEntryRequest: InterviewEntryRequest?
     @Published var sheet: PresentedSheet?
     @Published private(set) var data = WorkspaceData() {
-        didSet { cachedAccumulatedWork = nil }
+        didSet {
+            cachedAccumulatedWork = nil
+            _cachedOptionBreakdowns = [:]
+            cachedStatusByDay = [:]
+            _cachedStatusCounts = nil
+            cachedPhaseStudiedDays = [:]
+        }
     }
     @Published private(set) var storageURL: URL
     @Published var errorMessage: String?
+    @Published var toast: DQToast?
+    private var lastUndoAction: (@MainActor () -> Void)?
     private var cachedAccumulatedWork: [UUID: TaskAccumulatedWork]?
+    private var _cachedOptionBreakdowns: [UUID: [TaskOptionUnitBreakdown]] = [:]
+    private var cachedStatusByDay: [String: DayStatus] = [:]
+    private var _cachedStatusCounts: WorkspaceData.StatusCounts?
+    private var cachedPhaseStudiedDays: [UUID: Int] = [:]
+
+    func postToast(_ message: String, kind: DQToast.Kind = .success, undo: (@MainActor () -> Void)? = nil) {
+        if let undo {
+            lastUndoAction = undo
+            toast = DQToast(text: message, kind: kind, actionTitle: text("撤销", "Undo")) { [weak self] in
+                self?.lastUndoAction = nil
+                undo()
+            }
+        } else {
+            toast = DQToast(text: message, kind: kind)
+        }
+    }
+
+    @discardableResult
+    func performUndo() -> Bool {
+        guard let undo = lastUndoAction else { return false }
+        lastUndoAction = nil
+        undo()
+        return true
+    }
 
     func accumulatedWork(for taskID: UUID) -> TaskAccumulatedWork {
         if cachedAccumulatedWork == nil {
             cachedAccumulatedWork = data.accumulatedWorkByTask()
         }
         return cachedAccumulatedWork?[taskID] ?? TaskAccumulatedWork(days: [])
+    }
+
+    func cachedOptionBreakdowns(for taskID: UUID) -> [TaskOptionUnitBreakdown] {
+        if let hit = _cachedOptionBreakdowns[taskID] { return hit }
+        let computed = accumulatedWork(for: taskID).optionBreakdowns
+        _cachedOptionBreakdowns[taskID] = computed
+        return computed
+    }
+
+    func cachedStatus(on date: Date) -> DayStatus {
+        let key = Self.dayKey(date)
+        if let hit = cachedStatusByDay[key] { return hit }
+        let computed = data.status(on: date)
+        cachedStatusByDay[key] = computed
+        return computed
+    }
+
+    func cachedStatusCounts() -> WorkspaceData.StatusCounts {
+        if let hit = _cachedStatusCounts { return hit }
+        let computed = data.statusCounts()
+        _cachedStatusCounts = computed
+        return computed
+    }
+
+    func cachedStudiedDayCount(for phaseID: UUID) -> Int {
+        if let hit = cachedPhaseStudiedDays[phaseID] { return hit }
+        let computed = data.studiedDayCount(for: phaseID)
+        cachedPhaseStudiedDays[phaseID] = computed
+        return computed
     }
     private let preferences: UserDefaults?
     private let repository: any WorkspaceRepository
@@ -219,9 +280,10 @@ final class QuotaStore: ObservableObject {
 
     func adjustProgress(_ id: UUID, delta: Int, optionID: UUID? = nil) {
         guard let index = data.tasks.firstIndex(where: { $0.id == id && $0.isLearningActive }) else { return }
+        let resolvedOpt = optionID ?? data.tasks[index].selectedOption?.id
         let amount = max(0, min(data.tasks[index].completed + delta, 1_000_000))
-        if commitTaskProgress(id, amount: amount, optionID: optionID) {
-            emitTaskProgressIntent(kind: "task.progress.add", taskID: id, delta: delta, optionID: optionID)
+        if commitTaskProgress(id, amount: amount, optionID: resolvedOpt) {
+            emitTaskProgressIntent(kind: "task.progress.add", taskID: id, delta: delta, optionID: resolvedOpt)
         }
     }
 
@@ -296,9 +358,11 @@ final class QuotaStore: ObservableObject {
                 sum = min(1_000_000, sum + val)
             }
         }
+        let nextOptionMap: [UUID: Int]? = cleaned.isEmpty ? nil : cleaned
+        guard data.tasks[index].completed != sum || data.tasks[index].optionCompleted != nextOptionMap else { return }
         let original = data
         data.tasks[index].completed = sum
-        data.tasks[index].optionCompleted = cleaned.isEmpty ? nil : cleaned
+        data.tasks[index].optionCompleted = nextOptionMap
         data.tasks[index].reconcilePendingAdvance(on: data.currentDay)
         if !save() {
             data = original
@@ -472,9 +536,25 @@ final class QuotaStore: ObservableObject {
     func toggleComplete(_ task: LearningTask) {
         guard let current = tasks.first(where: { $0.id == task.id }) else { return }
         let targetCompleted = !current.isDone
+        let prevCompleted = current.completed
+        let prevOptions = current.optionCompleted
+        let hasOptions = !(current.options ?? []).isEmpty
         let amount = TaskProgressAction.setCompletion(targetCompleted).amount(for: current)
-        if commitTaskProgress(task.id, amount: amount) {
-            emitTaskProgressIntent(kind: "task.complete.set", taskID: task.id, completed: targetCompleted)
+        let resolvedOpt = targetCompleted ? current.selectedOption?.id : nil
+        if commitTaskProgress(task.id, amount: amount, optionID: resolvedOpt) {
+            emitTaskProgressIntent(kind: "task.complete.set", taskID: task.id, completed: targetCompleted, optionID: resolvedOpt)
+            if !targetCompleted && prevCompleted > 0 {
+                let tid = task.id
+                postToast(text("已清除「\(current.title)」今日进度", "Cleared progress for \"\(current.title)\"")) { [weak self] in
+                    guard let self else { return }
+                    if hasOptions, let prevOptions, !prevOptions.isEmpty {
+                        self.setOptionProgress(tid, optionValues: prevOptions)
+                    } else {
+                        self.setProgress(tid, value: prevCompleted)
+                    }
+                    self.postToast(self.text("已恢复今日进度", "Progress restored"))
+                }
+            }
         }
     }
 
@@ -521,8 +601,10 @@ final class QuotaStore: ObservableObject {
     }
     func moveTask(_ id: UUID, to categoryID: UUID?) {
         guard let index = data.tasks.firstIndex(where: { $0.id == id }) else { return }
+        guard data.tasks[index].categoryID != categoryID else { return }
+        let original = data
         data.tasks[index].categoryID = categoryID
-        save()
+        if !save() { data = original }
     }
 
     /// Reorder just the displayed IDs, leaving filtered-out task slots intact.
@@ -570,6 +652,12 @@ final class QuotaStore: ObservableObject {
         data.tasks[index].learningState = state
         data.tasks[index].stateChangedAt = now
         guard save() else { data = original; return false }
+        postToast(state == .finished ? text("已标记为学完并归档", "Marked finished & archived") : text("已暂停学习并归档", "Paused & archived")) { [weak self] in
+            guard let self else { return }
+            if self.resumeLearning(id) {
+                self.postToast(self.text("已恢复至每日任务", "Task resumed"))
+            }
+        }
         return true
     }
 
@@ -612,8 +700,17 @@ final class QuotaStore: ObservableObject {
     @discardableResult
     func cancelLeave(on date: Date) -> Bool {
         let original = data
+        let prevLeave = data.leave(on: date)
         guard data.cancelLeave(on: date) else { return false }
         guard save() else { data = original; return false }
+        if let prevLeave {
+            postToast(text("已撤销当天请假", "Leave cancelled")) { [weak self] in
+                guard let self else { return }
+                if self.addLeave(start: date, days: 1, reason: prevLeave.reason, carryForward: prevLeave.carryForward) {
+                    self.postToast(self.text("已恢复请假", "Leave restored"))
+                }
+            }
+        }
         return true
     }
 
@@ -640,7 +737,16 @@ final class QuotaStore: ObservableObject {
 
     @discardableResult
     func cancelRest(on date: Date) -> Bool {
-        updateWorkspace { $0.cancelRest(on: date) }
+        let ok = updateWorkspace { $0.cancelRest(on: date) }
+        if ok {
+            postToast(text("已撤销当天休息", "Rest cancelled")) { [weak self] in
+                guard let self else { return }
+                if self.addRest(start: date, days: 1) {
+                    self.postToast(self.text("已恢复休息日", "Rest restored"))
+                }
+            }
+        }
+        return ok
     }
 
     func dismissRestPromptToday() {

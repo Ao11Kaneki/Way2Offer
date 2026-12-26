@@ -19,6 +19,7 @@ struct LearningStatisticsView: View {
     }
 
     var body: some View {
+        let today = store.data.currentDay
         let summary = workspace.learningSummary(period: period, containing: anchor)
         let amounts = detail == .amounts ? summary.learningAmounts : []
         VStack(alignment: .leading, spacing: 12) {
@@ -26,10 +27,10 @@ struct LearningStatisticsView: View {
                 DQSegmented(selection: $period, options: HistoryPeriod.allCases.map { ($0, $0.label(store.language)) })
                     .accessibilityLabel(store.text("范围", "Period"))
                 DQPager(title: periodTitle, currentTitle: currentTitle,
-                        isCurrent: period.interval(containing: anchor).contains(Date()),
-                        canGoForward: period.interval(containing: anchor).end <= Date(),
+                        isCurrent: period.interval(containing: anchor).contains(today),
+                        canGoForward: period.interval(containing: anchor).end <= today,
                         previousHelp: store.text("上一时段", "Previous period"), nextHelp: store.text("下一时段", "Next period"),
-                        onPrevious: { shift(-1) }, onNext: { shift(1) }, onCurrent: { anchor = Date() })
+                        onPrevious: { shift(-1) }, onNext: { shift(1) }, onCurrent: { anchor = today })
             }
             HStack(spacing: 8) {
                 metric(summary.met, store.text("达标", "Met"), .complete)
@@ -73,24 +74,12 @@ struct LearningStatisticsView: View {
                         }
                     case .days:
                         ForEach(summary.days.reversed()) { day in
-                            Button { onSelect(day.date) } label: {
-                                HStack(spacing: 10) {
-                                    Circle().fill(day.isInProgress ? DQStyle.secondary : day.status.color).frame(width: 7, height: 7)
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        Text(day.date.formatted(.dateTime.month().day().weekday(.abbreviated).locale(store.language.locale)))
-                                            .font(.system(size: 13, weight: .medium))
-                                        Text(CalendarCell.label(day.status, on: day.date, language: store.language))
-                                            .font(.system(size: 11)).foregroundStyle(day.isInProgress ? DQStyle.secondary : day.status.color)
-                                    }
-                                    Spacer()
-                                    if day.requiredTasks > 0 {
-                                        Text("\(day.completedTasks)/\(day.requiredTasks)").font(.system(size: 13, weight: .medium)).monospacedDigit()
-                                    }
-                                    if !day.notes.isEmpty { Image(systemName: "note.text").font(.system(size: 11)) }
-                                    Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(DQStyle.secondary)
-                                }.padding(12).dqCard(radius: 10)
-                                    .contentShape(Rectangle())
-                            }.buttonStyle(.plain)
+                            StatisticsDayRow(
+                                day: day,
+                                today: today,
+                                language: store.language,
+                                action: { onSelect(day.date) }
+                            )
                         }
                         if summary.days.isEmpty {
                             emptyState(store.text("暂无学习记录", "No learning records"))
@@ -124,15 +113,59 @@ struct LearningStatisticsView: View {
         anchor = Calendar.current.date(byAdding: period.component, value: amount, to: anchor) ?? anchor
     }
     private func metric(_ value: Int, _ title: String, _ status: DayStatus) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(String(value)).font(.system(size: 22, weight: .semibold)).monospacedDigit().foregroundStyle(status.color)
-            Text(title).font(.system(size: 11)).foregroundStyle(DQStyle.secondary).lineLimit(1)
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
-            .dqCard(radius: 10)
+        VStack(spacing: 2) {
+            Text(String(value))
+                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(status.color)
+            Text(title)
+                .font(.system(size: 10.5))
+                .foregroundStyle(DQStyle.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .padding(.horizontal, 6)
+        .dqCard(radius: 10)
     }
 
     private func emptyState(_ title: String) -> some View {
         Text(title).font(.system(size: 13)).foregroundStyle(DQStyle.secondary)
             .frame(maxWidth: .infinity).padding(.vertical, 40)
+    }
+}
+
+private struct StatisticsDayRow: View {
+    let day: LearningHistoryDay
+    let today: Date
+    let language: AppLanguage
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Circle().fill(day.isInProgress ? DQStyle.secondary : day.status.color).frame(width: 7, height: 7)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(day.date.formatted(.dateTime.month().day().weekday(.abbreviated).locale(language.locale)))
+                        .font(.system(size: 13, weight: .medium))
+                    Text(CalendarCell.label(day.status, on: day.date, today: today, language: language))
+                        .font(.system(size: 11)).foregroundStyle(day.isInProgress ? DQStyle.secondary : day.status.color)
+                }
+                Spacer()
+                if day.requiredTasks > 0 {
+                    Text("\(day.completedTasks)/\(day.requiredTasks)").font(.system(size: 13, weight: .medium)).monospacedDigit()
+                }
+                if !day.notes.isEmpty { Image(systemName: "note.text").font(.system(size: 11)).foregroundStyle(DQStyle.secondary) }
+                Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(DQStyle.secondary)
+            }
+            .padding(12)
+            .dqCard(radius: 10, fill: hovering ? DQStyle.hover : DQStyle.surface)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }

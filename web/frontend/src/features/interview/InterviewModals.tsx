@@ -499,12 +499,19 @@ function FreeAndExternalSetupModal({
   const [experienceIds, setExperienceIds] = useState<string[]>(experiences.map((e) => e.id))
 
   const [prompt, setPrompt] = useState('')
+  const [promptMeta, setPromptMeta] = useState<{ resumeTitle: string; topicsSummary: string }>({
+    resumeTitle: '',
+    topicsSummary: '',
+  })
+  const [extraFocus, setExtraFocus] = useState('')
   const [copied, setCopied] = useState(false)
   const [jdManagerOpen, setJdManagerOpen] = useState(false)
 
   const [profileId, setProfileId] = useState(aiProfiles?.activeID || aiProfiles?.profiles[0]?.id || '')
   const profile = aiProfiles?.profiles.find((p) => p.id === profileId)
-  const hasModel = !!profile?.model.trim() && !!profile?.endpoint.trim()
+  const [modelOverride, setModelOverride] = useState(profile?.model ?? '')
+  const effectiveModel = modelOverride.trim() || profile?.model.trim() || ''
+  const hasModel = !!effectiveModel && !!profile?.endpoint.trim()
   const [testing, setTesting] = useState(false)
   const [testMessage, setTestMessage] = useState('')
   const [starting, setStarting] = useState(false)
@@ -571,6 +578,7 @@ function FreeAndExternalSetupModal({
           followupDepth,
           feedbackMode,
           pressureVerify,
+          extraFocus: extraFocus.trim() || undefined,
           resumeId: resumeSource === 'inApp' ? resumeId : '',
           jobDescriptionId: jdId === 'manual' ? '' : jdId,
           jobDescription: jdText,
@@ -586,6 +594,7 @@ function FreeAndExternalSetupModal({
         .then((res) => {
           if (!cancelled) {
             setPrompt(res.prompt)
+            setPromptMeta({ resumeTitle: res.resumeTitle || '', topicsSummary: res.topicsSummary || '' })
             setPromptError('')
           }
         })
@@ -609,6 +618,7 @@ function FreeAndExternalSetupModal({
     followupDepth,
     feedbackMode,
     pressureVerify,
+    extraFocus,
     resumeId,
     jdId,
     jdText,
@@ -627,12 +637,40 @@ function FreeAndExternalSetupModal({
 
   const handleCopyExternal = async () => {
     if (!prompt) return
+    let effectiveJdId = jdId === 'manual' ? '' : jdId
     if (jdText.trim() && jdId === 'manual') {
       const ov = await run(() => interviewApi.createJD({ company, role, content: jdText }))
       if (!ov) return
+      effectiveJdId = ov.savedJdId ?? ''
       setJdId(ov.savedJdId ?? 'manual')
     }
     if (!(await copyText(prompt, '已复制面试提示词'))) return
+    try {
+      const roundLabel =
+        {
+          firstRound: '技术一面',
+          secondRound: '技术二面',
+          thirdRound: '技术三面',
+          pressure: '压力深挖',
+          coaching: '温和引导',
+        }[round] ?? '技术一面'
+      sessionStorage.setItem(
+        EXTERNAL_INTERVIEW_DRAFT_KEY,
+        JSON.stringify({
+          company,
+          role,
+          roundTitle: roundLabel,
+          questionCount: qCount,
+          topicsSummary: promptMeta.topicsSummary,
+          resumeTitle: promptMeta.resumeTitle,
+          jobDescriptionId: effectiveJdId,
+          jobDescription: jdText,
+          previousSessionId: selectedPreviousId || undefined,
+        }),
+      )
+    } catch {
+      // ignore storage quota errors
+    }
     setCopied(true)
 
     window.setTimeout(() => setCopied(false), 1800)
@@ -649,6 +687,7 @@ function FreeAndExternalSetupModal({
       () =>
         interviewApi.createFreeSession({
           profileId,
+          modelOverride: effectiveModel || undefined,
           company,
           role,
           round,
@@ -657,6 +696,7 @@ function FreeAndExternalSetupModal({
           followupDepth,
           feedbackMode,
           pressureVerify,
+          extraFocus: extraFocus.trim() || undefined,
           resumeId: resumeSource === 'inApp' ? resumeId : '',
           jobDescriptionId: jdId === 'manual' ? '' : jdId,
           jobDescription: jdText,
@@ -757,7 +797,10 @@ function FreeAndExternalSetupModal({
               value={profileId}
               className="max-w-full rounded-md bg-dq-soft px-2 py-1 text-dq-accent"
               onChange={(e) => {
-                setProfileId(e.target.value)
+                const nextId = e.target.value
+                setProfileId(nextId)
+                const nextProfile = aiProfiles?.profiles.find((p) => p.id === nextId)
+                setModelOverride(nextProfile?.model ?? '')
                 setTestMessage('')
               }}
             >
@@ -769,13 +812,32 @@ function FreeAndExternalSetupModal({
               ))}
             </select>
             <div className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-[12px]">{profile?.model || '—'}</span>
+              <div className="min-w-0 flex-1">
+                <input
+                  aria-label="本场模型名称"
+                  list="free-interview-model-options"
+                  value={modelOverride}
+                  placeholder={profile?.model || '输入模型名称'}
+                  onChange={(e) => {
+                    setModelOverride(e.target.value)
+                    setTestMessage('')
+                  }}
+                  className="w-full rounded-[7px] border border-dq-line bg-dq-canvas px-2 py-1 text-[12px] text-dq-ink outline-none focus:border-dq-accent"
+                />
+                {profile?.cachedModels && profile.cachedModels.length > 0 && (
+                  <datalist id="free-interview-model-options">
+                    {profile.cachedModels.map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+                )}
+              </div>
               <DQButton
                 disabled={!hasModel || testing}
                 onClick={async () => {
                   setTesting(true)
                   try {
-                    const result = await interviewApi.testAIProfile(profileId)
+                    const result = await interviewApi.testAIProfile(profileId, effectiveModel)
                     setTestMessage('连接成功 · ' + result.latencyMs + ' ms')
                   } catch (e) {
                     setTestMessage(e instanceof Error ? e.message : '连接失败')
@@ -829,7 +891,7 @@ function FreeAndExternalSetupModal({
               </div>
             </div>
 
-            {companyHints.questionCount > 0 && (
+            {!activeExternalInterview && companyHints.questionCount > 0 && (
               <label className="flex items-start gap-2 rounded-[8px] bg-dq-canvas px-2.5 py-2 text-[12px] cursor-pointer">
                 <input
                   type="checkbox"
@@ -883,7 +945,7 @@ function FreeAndExternalSetupModal({
                   </option>
                 ))}
               </select>
-              {jdId === 'manual' && (
+              {jdId === 'manual' ? (
                 <DQTextarea
                   rows={3}
                   value={jdText}
@@ -892,7 +954,15 @@ function FreeAndExternalSetupModal({
                   }}
                   placeholder="粘贴目标岗位 JD，面试官将做 JD × 简历交叉提问…"
                 />
-              )}
+              ) : jdId && jdText.trim() ? (
+                <div className="rounded-[8px] border border-dq-line/80 bg-dq-canvas px-2.5 py-2 text-[11.5px] leading-relaxed text-dq-secondary">
+                  <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-dq-ink">
+                    <span>已载入 JD 内容</span>
+                    <span className="dq-tabular text-dq-secondary">{jdText.trim().length} 字</span>
+                  </div>
+                  <div className="max-h-20 overflow-y-auto whitespace-pre-wrap break-words">{jdText.trim()}</div>
+                </div>
+              ) : null}
             </div>
 
             <div>
@@ -998,6 +1068,15 @@ function FreeAndExternalSetupModal({
               <span className="text-[12px] text-dq-secondary">开启压力验真</span>
               <DQSwitch checked={pressureVerify} onChange={setPressureVerify} />
             </div>
+
+            <div>
+              <FieldLabel>补充考察重点（可选）</FieldLabel>
+              <DQInput
+                value={extraFocus}
+                onChange={(e) => setExtraFocus(e.target.value)}
+                placeholder="如：重点深挖高并发缓存一致性、分布式事务…"
+              />
+            </div>
           </DQCard>
 
           <DQCard radius={10} className="space-y-2.5 p-3">
@@ -1092,18 +1171,43 @@ function FreeAndExternalSetupModal({
   )
 }
 
+const EXTERNAL_INTERVIEW_DRAFT_KEY = 'way2offer.external_interview_draft'
 const EXT_PROVIDERS = ['ChatGPT', 'Claude', 'DeepSeek', 'Gemini', '豆包', '外部 AI']
+
+interface ExternalDraft {
+  company?: string
+  role?: string
+  roundTitle?: string
+  questionCount?: number
+  topicsSummary?: string
+  resumeTitle?: string
+  jobDescriptionId?: string
+  jobDescription?: string
+  previousSessionId?: string
+}
+
+function readExternalDraft(): ExternalDraft | null {
+  try {
+    const raw = sessionStorage.getItem(EXTERNAL_INTERVIEW_DRAFT_KEY)
+    return raw ? (JSON.parse(raw) as ExternalDraft) : null
+  } catch {
+    return null
+  }
+}
 
 function ExternalReceiptImportModal({ onClose }: { onClose: () => void }) {
   const overview = useInterviewStore((s) => s.overview)
   const run = useInterviewStore((s) => s.run)
   const openHistoryItem = useInterviewStore((s) => s.openHistoryItem)
 
+  const initialDraft = useMemo(() => readExternalDraft(), [])
   const [providerName, setProviderName] = useState('ChatGPT')
-  const [company, setCompany] = useState('')
-  const [role, setRole] = useState(String(overview?.config.default_role || '后端工程师'))
-  const [roundTitle, setRoundTitle] = useState('技术一面')
-  const [qCount, setQCount] = useState(8)
+  const [company, setCompany] = useState(initialDraft?.company ?? '')
+  const [role, setRole] = useState(
+    initialDraft?.role || String(overview?.config.default_role || '后端工程师'),
+  )
+  const [roundTitle, setRoundTitle] = useState(initialDraft?.roundTitle || '技术一面')
+  const [qCount, setQCount] = useState(initialDraft?.questionCount || 8)
   const [rawText, setRawText] = useState('')
   const [importedFileName, setImportedFileName] = useState('')
   const receiptFileRef = useRef<HTMLInputElement | null>(null)
@@ -1144,12 +1248,21 @@ function ExternalReceiptImportModal({ onClose }: { onClose: () => void }) {
           role,
           roundTitle,
           questionCount: qCount,
-          topicsSummary: '',
+          topicsSummary: initialDraft?.topicsSummary ?? '',
+          resumeTitle: initialDraft?.resumeTitle || undefined,
+          jobDescriptionId: initialDraft?.jobDescriptionId || undefined,
+          jobDescription: initialDraft?.jobDescription || undefined,
+          previousSessionId: initialDraft?.previousSessionId || undefined,
           rawText,
         }),
       '外部 AI 复盘回执已导入',
     )
     if (ov?.importedSessionId) {
+      try {
+        sessionStorage.removeItem(EXTERNAL_INTERVIEW_DRAFT_KEY)
+      } catch {
+        // ignore
+      }
       onClose()
       openHistoryItem(`free:${ov.importedSessionId}`)
     }

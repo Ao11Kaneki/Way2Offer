@@ -5,6 +5,7 @@ import type { LibrarySnapshot } from '@/lib/libraryTypes'
 import { libraryApi, type AgentWorkspace } from '@/lib/libraryApi'
 import { useLibraryStore } from '@/stores/useLibraryStore'
 import { useAppStore } from '@/stores/useAppStore'
+import { useHorizontalMouseScroll } from '@/lib/useHorizontalMouseScroll'
 import { MarkdownRenderer } from './MarkdownRenderer'
 import { copyText } from '../interview/interviewExport'
 import { CopyDocumentsModal, NewProjectModal, NewExperienceModal } from './EntityRegistration'
@@ -99,8 +100,14 @@ function Pills({
   onChange: (id: string) => void
   onContextMenu?: (id: string) => void
 }) {
+  const hScroll = useHorizontalMouseScroll<HTMLDivElement>(true)
   return (
-    <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+    <div
+      ref={hScroll.ref}
+      onMouseDown={hScroll.onMouseDown}
+      onClickCapture={hScroll.onClickCapture}
+      className="flex gap-1.5 overflow-x-auto pb-0.5"
+    >
       {Object.entries(options).map(([id, label]) => (
         <button
           key={id}
@@ -677,7 +684,7 @@ export function ImportWorkbenchModal({
                   </DQButton>
                 </div>
               )}
-              {tab === 'bulk' && (
+              {(tab === 'bulk' || (tab === 'interview' && mine)) && (
                 <>
                   {!!bank.projects.length && ids(bank.projects, '涉及项目')}
                   {!!bank.experiences.length && ids(bank.experiences, '涉及实习/正职')}
@@ -788,7 +795,8 @@ export function ImportWorkbenchModal({
                             <div className="px-2 py-1 text-[11px] text-dq-secondary">{e.name}</div>
                             <button
                               className="block w-full rounded p-2 text-left text-[12px] hover:bg-dq-hover"
-                              onClick={() => {
+                              onClick={(ev) => {
+                                ev.currentTarget.closest('details')?.removeAttribute('open')
                                 setLinkPath('')
                                 setLink({ entity: e.id })
                               }}
@@ -797,7 +805,10 @@ export function ImportWorkbenchModal({
                             </button>
                             <button
                               className="block w-full rounded p-2 text-left text-[12px] hover:bg-dq-hover"
-                              onClick={() => setCopyTarget({ kind: tab, id: e.id })}
+                              onClick={(ev) => {
+                                ev.currentTarget.closest('details')?.removeAttribute('open')
+                                setCopyTarget({ kind: tab, id: e.id })
+                              }}
                             >
                               复制到资料库本地管理
                             </button>

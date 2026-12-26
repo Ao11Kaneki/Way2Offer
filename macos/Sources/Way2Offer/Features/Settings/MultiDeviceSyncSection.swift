@@ -19,6 +19,8 @@ struct MultiDeviceSyncSection: View {
     @State private var detailTab = ""
     @State private var probeNotice: String?
     @State private var probeOK = false
+    @State private var confirmDisconnect = false
+    @State private var copiedRecoveryKey = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -27,7 +29,10 @@ struct MultiDeviceSyncSection: View {
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
                 Text(stateLabel(sync.status.state))
-                    .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(stateTint(sync.status.state))
+                    .padding(.horizontal, 8).padding(.vertical, 2)
+                    .background(stateTint(sync.status.state).opacity(0.13), in: Capsule())
             }
 
             if sync.status.enabled {
@@ -38,19 +43,19 @@ struct MultiDeviceSyncSection: View {
                                     "Epoch \(sync.status.epoch ?? 1) · Pending: \(sync.status.pendingCount) · Conflicts: \(sync.status.conflictCount)"))
                         .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                     if let deg = sync.status.degradedMode, !deg.isEmpty {
-                        Text(deg).font(.system(size: 11)).foregroundStyle(.orange)
+                        Text(deg).font(.system(size: 11)).foregroundStyle(DQStyle.warning)
                     }
                     if sync.status.pendingVerification == true {
                         Text(store.text("检测到外部 Agent 导入待核验，资料库发布已暂停，待办与便签继续同步。",
                                         "Pending external import verification: library publishing paused while tasks & notes keep syncing."))
-                            .font(.system(size: 11)).foregroundStyle(.orange)
+                            .font(.system(size: 11)).foregroundStyle(DQStyle.warning)
                     }
                     if let err = sync.status.lastError ?? sync.errorMessage, !err.isEmpty {
-                        Text(err).font(.system(size: 11)).foregroundStyle(.red)
+                        Text(err).font(.system(size: 11)).foregroundStyle(DQStyle.danger)
                     }
                     if sync.status.state == "epoch_mismatch" {
                         HStack(spacing: 8) {
-                            SecureField(store.text("新口令或恢复密钥", "New passphrase/key"), text: $rejoinKey).textFieldStyle(.roundedBorder)
+                            SecureField(store.text("新口令或恢复密钥", "New passphrase/key"), text: $rejoinKey).dqInput()
                             Button(store.text("迁移并保留离线修改", "Rejoin & Merge")) {
                                 run {
                                     let trimmed = rejoinKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -63,53 +68,86 @@ struct MultiDeviceSyncSection: View {
                         }
                     }
                     if let rk = sync.issuedRecoveryKey, !rk.isEmpty {
-                        Text(store.text("恢复密钥（请妥善保存，仅展示一次）：\(rk)", "Recovery key (save once): \(rk)"))
-                            .font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(store.text("请妥善保存恢复密钥（仅展示一次）", "Save your recovery key (shown once)"))
+                                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(DQStyle.ink)
+                                Spacer()
+                                Button {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(rk, forType: .string)
+                                    copiedRecoveryKey = true
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { copiedRecoveryKey = false }
+                                } label: {
+                                    Label(copiedRecoveryKey ? store.text("已复制", "Copied") : store.text("复制", "Copy"),
+                                          systemImage: copiedRecoveryKey ? "checkmark" : "doc.on.doc")
+                                        .font(.system(size: 11))
+                                }
+                                .buttonStyle(DQButtonStyle())
+                            }
+                            Text(rk)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(DQStyle.ink)
+                                .textSelection(.enabled)
+                        }
+                        .padding(10)
+                        .background(DQStyle.warning.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(DQStyle.warning.opacity(0.4)))
                     }
                     if !sync.conflicts.isEmpty {
                         SyncConflictSectionView(conflicts: sync.conflicts)
                     }
                 }
-                HStack(spacing: 8) {
+                DQFlowLayout(spacing: 8, lineSpacing: 8) {
                     Button(store.text("立即同步", "Sync Now")) { run { _ = try await sync.syncNow() } }
                         .buttonStyle(DQButtonStyle()).disabled(sync.busy)
                     Button(sync.status.paused ? store.text("继续同步", "Resume") : store.text("暂停同步", "Pause")) {
                         run { try await sync.togglePause() }
                     }.buttonStyle(DQButtonStyle()).disabled(sync.busy)
-                    Button(store.text("断开连接", "Disconnect")) { run { try await sync.disconnect() } }
-                        .buttonStyle(DQButtonStyle()).disabled(sync.busy)
+                    Button(store.text("断开连接", "Disconnect")) { confirmDisconnect = true }
+                        .buttonStyle(DQButtonStyle(destructive: true)).disabled(sync.busy)
                 }
-                HStack(spacing: 8) {
-                    Button(store.text("设备管理", "Devices")) {
-                        detailTab = detailTab == "devices" ? "" : "devices"
-                        if detailTab == "devices" { Task { await sync.refreshDevices() } }
-                    }.buttonStyle(DQButtonStyle()).disabled(sync.busy)
-                    Button(store.text("同步历史", "History")) {
-                        detailTab = detailTab == "history" ? "" : "history"
-                        if detailTab == "history" { Task { await sync.refreshHistory() } }
-                    }.buttonStyle(DQButtonStyle()).disabled(sync.busy)
-                    Button(store.text("恢复演练与快照", "Drill & Snapshot")) {
-                        detailTab = detailTab == "tools" ? "" : "tools"
-                    }.buttonStyle(DQButtonStyle()).disabled(sync.busy)
+                DQFlowLayout(spacing: 8, lineSpacing: 8) {
+                    detailTabButton("devices", title: store.text("设备管理", "Devices")) {
+                        Task { await sync.refreshDevices() }
+                    }
+                    detailTabButton("history", title: store.text("同步历史", "History")) {
+                        Task { await sync.refreshHistory() }
+                    }
+                    detailTabButton("tools", title: store.text("恢复演练与快照", "Drill & Snapshot"))
                 }
                 if detailTab == "devices" {
                     VStack(alignment: .leading, spacing: 4) {
-                        ForEach(sync.devices) { d in
-                            Text("\(d.deviceID)\(d.isSelf ? " (本机)" : "") · seq \(d.appliedSeq)/\(d.seenHead)")
-                                .font(.system(size: 10, design: .monospaced)).foregroundStyle(DQStyle.secondary)
+                        if sync.devices.isEmpty {
+                            Text(store.text("暂无设备记录", "No devices"))
+                                .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                        } else {
+                            ForEach(sync.devices) { d in
+                                Text("\(d.deviceID)\(d.isSelf ? " (本机)" : "") · seq \(d.appliedSeq)/\(d.seenHead)")
+                                    .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(DQStyle.secondary)
+                            }
                         }
-                    }.padding(8).background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 6))
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                        .background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(DQStyle.line))
                 } else if detailTab == "history" {
                     VStack(alignment: .leading, spacing: 4) {
-                        ForEach(sync.history.prefix(10)) { h in
-                            Text(h.ok ? "↑\(h.pushedTxs) ↓\(h.pulledTxs) · \(h.requests)req · \(h.durationMs)ms" : "ERR \(h.errorCode ?? "")")
-                                .font(.system(size: 10, design: .monospaced)).foregroundStyle(h.ok ? DQStyle.secondary : .red)
+                        if sync.history.isEmpty {
+                            Text(store.text("暂无同步历史", "No sync history"))
+                                .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                        } else {
+                            ForEach(sync.history.prefix(10)) { h in
+                                Text(h.ok ? "↑\(h.pushedTxs) ↓\(h.pulledTxs) · \(h.requests)req · \(h.durationMs)ms" : "ERR \(h.errorCode ?? "")")
+                                    .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(h.ok ? DQStyle.secondary : DQStyle.danger)
+                            }
                         }
-                    }.padding(8).background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 6))
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                        .background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(DQStyle.line))
                 } else if detailTab == "tools" {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 8) {
-                            SecureField(store.text("恢复密钥（W2O-...）或留空", "Recovery key or empty"), text: $drillKey).textFieldStyle(.roundedBorder)
+                            SecureField(store.text("恢复密钥（W2O-...）或留空", "Recovery key or empty"), text: $drillKey).dqInput()
                             Button(store.text("隔离恢复演练", "Recovery Drill")) {
                                 run {
                                     let v = drillKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -125,35 +163,38 @@ struct MultiDeviceSyncSection: View {
                         if let drill = sync.lastDrillResult {
                             Text(store.text("演练通过（\(drill.usedKeyType) · epoch \(drill.epoch) · \(drill.durationMs)ms）：任务 \(drill.taskCount) · 题库 \(drill.questionCount) · 面试 \(drill.sessionCount)",
                                             "Drill OK (\(drill.usedKeyType), epoch \(drill.epoch)): \(drill.taskCount) tasks, \(drill.questionCount) Qs, \(drill.sessionCount) sessions"))
-                                .font(.system(size: 10)).foregroundStyle(.green)
+                                .font(.system(size: 11)).foregroundStyle(DQStyle.success)
                         }
-                    }.padding(8).background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 6))
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                        .background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(DQStyle.line))
                 }
             } else {
-                Picker("", selection: $provider) {
-                    Text("WebDAV").tag("webdav")
-                    Text(store.text("同步文件夹", "Sync Folder")).tag("folder")
-                }.pickerStyle(.segmented).labelsHidden()
+                DQSegmented(
+                    selection: $provider,
+                    options: [("webdav", "WebDAV"), ("folder", store.text("同步文件夹", "Sync Folder"))],
+                    fill: true
+                )
 
                 if provider == "webdav" {
                     syncField(store.text("WebDAV 地址", "WebDAV URL")) {
-                        TextField("https://dav.example.com/dav", text: $baseURL).textFieldStyle(.roundedBorder)
+                        TextField("https://dav.example.com/dav", text: $baseURL).dqInput()
                     }
                     HStack(spacing: 8) {
                         syncField(store.text("用户名", "Username")) {
-                            TextField(store.text("用户名", "Username"), text: $username).textFieldStyle(.roundedBorder)
+                            TextField(store.text("用户名", "Username"), text: $username).dqInput()
                         }
                         syncField(store.text("应用密码", "App Password")) {
-                            SecureField(store.text("应用密码", "App Password"), text: $password).textFieldStyle(.roundedBorder)
+                            SecureField(store.text("应用密码", "App Password"), text: $password).dqInput()
                         }
                     }
                     syncField(store.text("远程目录", "Remote Folder")) {
-                        TextField("/Way2Offer/", text: $remoteDir).textFieldStyle(.roundedBorder)
+                        TextField("/Way2Offer/", text: $remoteDir).dqInput()
                     }
                 } else {
                     syncField(store.text("同步目录", "Sync Folder")) {
                         HStack(spacing: 8) {
-                            TextField(store.text("同步目录路径", "Sync folder path"), text: $folderPath).textFieldStyle(.roundedBorder)
+                            TextField(store.text("同步目录路径", "Sync folder path"), text: $folderPath).dqInput()
                             Button(store.text("选择…", "Choose…")) { pickFolder() }.buttonStyle(DQButtonStyle())
                         }
                     }
@@ -165,23 +206,26 @@ struct MultiDeviceSyncSection: View {
                              : store.text("恢复密钥", "Recovery Key"))
                             .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                         Spacer()
-                        Picker("", selection: $authMode) {
-                            Text(store.text("加密口令", "Passphrase")).tag("passphrase")
-                            Text(store.text("恢复密钥", "Recovery Key")).tag("recovery")
-                        }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                        DQSegmented(
+                            selection: $authMode,
+                            options: [
+                                ("passphrase", store.text("加密口令", "Passphrase")),
+                                ("recovery", store.text("恢复密钥", "Recovery Key"))
+                            ]
+                        )
                     }
                     if authMode == "passphrase" {
                         SecureField(store.text("至少 6 位", "≥6 chars"), text: $passphrase)
-                            .textFieldStyle(.roundedBorder)
+                            .dqInput()
                     } else {
                         SecureField("W2O-XXXX-XXXX-...", text: $recoveryKey)
-                            .textFieldStyle(.roundedBorder)
+                            .dqInput()
                     }
                 }
                 if let msg = probeNotice ?? sync.errorMessage {
                     Text(msg)
                         .font(.system(size: 11))
-                        .foregroundStyle(sync.errorMessage != nil || !probeOK ? .red : .green)
+                        .foregroundStyle(sync.errorMessage != nil || !probeOK ? DQStyle.danger : DQStyle.success)
                 }
                 HStack(spacing: 8) {
                     Button(store.text("测试连接", "Test")) {
@@ -195,7 +239,7 @@ struct MultiDeviceSyncSection: View {
                     Button(store.text("首次连接预览", "Preview Connect")) {
                         let input = makeInput()
                         run { _ = try await sync.previewConnect(input) }
-                    }.buttonStyle(DQButtonStyle(prominent: true)).disabled(sync.busy)
+                    }.buttonStyle(DQButtonStyle(prominent: sync.lastPreview == nil)).disabled(sync.busy)
                 }
                 if let prev = sync.lastPreview {
                     VStack(alignment: .leading, spacing: 6) {
@@ -216,6 +260,19 @@ struct MultiDeviceSyncSection: View {
         .padding(18)
         .font(.system(size: 13))
         .dqCard(radius: 12)
+        .confirmationDialog(
+            store.text("断开多端同步连接？", "Disconnect multi-device sync?"),
+            isPresented: $confirmDisconnect,
+            titleVisibility: .visible
+        ) {
+            Button(store.text("确认断开", "Disconnect"), role: .destructive) {
+                run { try await sync.disconnect() }
+            }
+            Button(store.text("取消", "Cancel"), role: .cancel) { }
+        } message: {
+            Text(store.text("本地所有学习数据、知识库与便签都会完整保留，仅停止与远端同步。",
+                            "All local tasks, library data, and notes will be preserved; only remote sync stops."))
+        }
     }
 
     private func syncField<C: View>(_ title: String, @ViewBuilder content: () -> C) -> some View {
@@ -252,6 +309,30 @@ struct MultiDeviceSyncSection: View {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         if panel.runModal() == .OK, let url = panel.url { folderPath = url.path }
+    }
+
+    private func detailTabButton(_ id: String, title: String, onOpen: (() -> Void)? = nil) -> some View {
+        let active = detailTab == id
+        return Button(title) {
+            detailTab = active ? "" : id
+            if !active { onOpen?() }
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 12, weight: active ? .semibold : .medium))
+        .foregroundStyle(active ? DQStyle.accent : DQStyle.ink)
+        .padding(.horizontal, 11).padding(.vertical, 6)
+        .background(active ? DQStyle.soft : DQStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(active ? DQStyle.accent.opacity(0.45) : DQStyle.line))
+        .disabled(sync.busy)
+    }
+
+    private func stateTint(_ state: String) -> Color {
+        switch state {
+        case "synced": DQStyle.success
+        case "conflict", "auth_required", "epoch_mismatch", "quota_exceeded": DQStyle.danger
+        case "offline_pending", "pending_verification", "upgrade_required": DQStyle.warning
+        default: DQStyle.secondary
+        }
     }
 
     private func stateLabel(_ state: String) -> String {

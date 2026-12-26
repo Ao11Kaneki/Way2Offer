@@ -42,7 +42,7 @@ export function StudyDaysSummary() {
       <span className="hidden h-[22px] w-px bg-dq-line sm:inline-block" />
 
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-        <CountItem label={t('已学习', 'Studied')} value={c.studied} color="var(--dq-accent)" size={19} />
+        <CountItem label={t('已学习', 'Studied')} value={c.studied} color="var(--dq-ink)" size={19} />
         <CountItem label={t('达标', 'Met')} value={c.met} color="var(--dq-accent)" />
         <CountItem label={t('优秀', 'Excellent')} value={c.excellent} color="var(--dq-success)" />
         <CountItem label={t('未达标', 'Missed')} value={c.missed} color="var(--dq-danger)" />
@@ -89,15 +89,18 @@ export function BaselineSummary({ dayRecord = null }: { dayRecord?: LearningHist
   let tintSubtitle = false
 
   if (!dayRecord) {
+    const isExtra = workspace.todayStatus === 'extra'
     const allDone = total > 0 && done === total
-    tint = allDone ? 'var(--dq-success)' : 'var(--dq-accent)'
+    tint = isExtra ? 'var(--dq-success)' : 'var(--dq-accent)'
     subtitle =
       total === 0
         ? t('今日按需安排', 'Work as needed today')
-        : allDone
-          ? t('今日达标', 'Goal met today')
-          : t('今日基本量', "Today's baseline")
-    iconKind = allDone ? 'check' : 'percent'
+        : isExtra
+          ? t('今日优秀', 'Excellent today')
+          : allDone
+            ? t('今日达标', 'Goal met today')
+            : t('今日基本量', "Today's baseline")
+    iconKind = isExtra || allDone ? 'check' : 'percent'
 
     if (workspace.todayLeave) {
       tint = 'var(--dq-warning)'
@@ -188,13 +191,15 @@ export function BaselineSummary({ dayRecord = null }: { dayRecord?: LearningHist
 
       <div className="leading-tight">
         <div className="dq-tabular text-[13px] font-semibold text-dq-ink">
-          {done} / {total}
+          {(iconKind === 'leave' || iconKind === 'rest') && done === 0 ? subtitle : `${done} / ${total}`}
         </div>
         <div
           className="text-[11px]"
           style={{ color: tintSubtitle ? tint : 'var(--dq-secondary)' }}
         >
-          {subtitle}
+          {(iconKind === 'leave' || iconKind === 'rest') && done === 0
+            ? t('今日免计考核', 'Excused today')
+            : subtitle}
         </div>
       </div>
     </div>

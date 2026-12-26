@@ -7,6 +7,9 @@ struct TaskListView: View {
     @State private var query = ""
     @State private var viewingDate = Calendar.current.startOfDay(for: Date())
     @State private var backfillDraft: InlineBackfillDraft?
+    @State private var pendingDateChange: Date?
+    @State private var confirmCancelBackfill = false
+    @State private var lastTaskScopeKey = ""
     @FocusState private var searchFocused: Bool
     private var today: Date { store.data.currentDay }
     private var isViewingToday: Bool { store.route != .workspace || Calendar.current.isDate(viewingDate, inSameDayAs: today) }
@@ -36,9 +39,35 @@ struct TaskListView: View {
     private var shownHistoryRows: [DayTaskRecord] {
         let record = historyDay.record
         return historyRows.filter { row in
-            let done = record.map { $0.hasProgress(for: row) && row.completed >= row.totalTarget } ?? false
+            let done = record.map { $0.hasProgress(for: row) && row.completed >= row.totalTarget && (row.baseline > 0 || row.totalTarget > 0) } ?? false
             return (!incompleteOnly || !done)
                 && (trimmedQuery.isEmpty || row.title.localizedCaseInsensitiveContains(trimmedQuery))
+        }
+    }
+    private var totalListCount: Int {
+        if isViewingToday { return collectionTasks.count }
+        if let draft = backfillDraft { return draft.record.tasks.count }
+        return historyRows.count
+    }
+    private var incompleteListCount: Int {
+        if isViewingToday { return collectionTasks.filter { !$0.isDone }.count }
+        if let draft = backfillDraft {
+            return draft.record.tasks.filter { row in
+                let done = draft.currentCompleted(for: row) >= row.totalTarget && (row.baseline > 0 || row.totalTarget > 0)
+                return !done
+            }.count
+        }
+        let record = historyDay.record
+        return historyRows.filter { row in
+            let done = record.map { $0.hasProgress(for: row) && row.completed >= row.totalTarget && (row.baseline > 0 || row.totalTarget > 0) } ?? false
+            return !done
+        }.count
+    }
+    private var currentTaskScopeKey: String {
+        switch store.route {
+        case .workspace: "workspace:\(store.activeGoal?.id.uuidString ?? "")"
+        case .category(let id): "category:\(id.uuidString):\(store.activeGoal?.id.uuidString ?? "")"
+        default: ""
         }
     }
     private var orphanHistoryNotes: [TaskNote] {
@@ -67,6 +96,9 @@ struct TaskListView: View {
                     BaselineSummary(dayRecord: isViewingToday ? nil : historyDay).fixedSize()
                 }
                 if isViewingToday {
+                    if let leave = store.leave(on: today) {
+                        activeLeaveBanner(leave)
+                    }
                     if store.shouldOfferRestToday {
                         restPromptBanner
                     } else if store.isRestDay(on: today) {
@@ -96,19 +128,20 @@ struct TaskListView: View {
                         .scrollIndicators(.automatic)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
+                        let primaryIDs = primaryShownTasks.map(\.id)
+                        let offPhaseIDs = offPhaseShownTasks.map(\.id)
                         List {
                             ForEach(primaryShownTasks) { task in
-                                TaskRow(task: task)
-                                    .listRowInsets(EdgeInsets(top: 3, leading: 2, bottom: 3, trailing: 2))
+                                TaskRow(task: task, visibleIDs: primaryIDs)
+                                    .listRowInsets(EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6))
                                     .listRowSeparator(.hidden)
                                     .listRowBackground(Color.clear)
                             }
                             .onMove { source, dest in
-                                let currentIDs = primaryShownTasks.map(\.id)
-                                guard currentIDs.count > 1 else { return }
-                                var ids = currentIDs
+                                guard primaryIDs.count > 1 else { return }
+                                var ids = primaryIDs
                                 ids.move(fromOffsets: source, toOffset: dest)
-                                guard ids != currentIDs else { return }
+                                guard ids != primaryIDs else { return }
                                 _ = store.reorderTasks(ids)
                             }
                             if !offPhaseShownTasks.isEmpty {
@@ -119,25 +152,33 @@ struct TaskListView: View {
                                     Rectangle().fill(DQStyle.line).frame(height: 1)
                                 }
                                 .padding(.top, 8).padding(.bottom, 2).padding(.horizontal, 4)
-                                .listRowInsets(EdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2))
+                                .listRowInsets(EdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6))
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(Color.clear)
 
                                 ForEach(offPhaseShownTasks) { task in
-                                    TaskRow(task: task, isOffPhase: true)
-                                        .listRowInsets(EdgeInsets(top: 2, leading: 2, bottom: 2, trailing: 2))
+                                    TaskRow(task: task, isOffPhase: true, visibleIDs: offPhaseIDs)
+                                        .listRowInsets(EdgeInsets(top: 3, leading: 6, bottom: 3, trailing: 6))
                                         .listRowSeparator(.hidden)
                                         .listRowBackground(Color.clear)
                                 }
+                                .onMove { source, dest in
+                                    guard offPhaseIDs.count > 1 else { return }
+                                    var ids = offPhaseIDs
+                                    ids.move(fromOffsets: source, toOffset: dest)
+                                    guard ids != offPhaseIDs else { return }
+                                    _ = store.reorderTasks(ids)
+                                }
                             }
                             AddTaskRow()
-                                .listRowInsets(EdgeInsets(top: 3, leading: 2, bottom: 3, trailing: 2))
+                                .listRowInsets(EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6))
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(Color.clear)
                         }
                         .listStyle(.plain)
                         .scrollContentBackground(.hidden)
                         .environment(\.defaultMinListRowHeight, 10)
+                        // List (NSTableView) re-lays out every row under animated transactions, which stutters on +1/-1.
                         .transaction { $0.animation = nil }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -149,22 +190,68 @@ struct TaskListView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }.frame(maxHeight: .infinity)
-            if store.route == .workspace { CalendarStrip(selectedDate: $viewingDate) }
+            if store.route == .workspace {
+                CalendarStrip(selectedDate: $viewingDate) { target in
+                    requestDateChange(to: target)
+                }
+            }
         }.padding(.horizontal, 22).padding(.vertical, 16).frame(maxWidth: 1080, alignment: .leading).frame(maxWidth: .infinity)
             .animation(DQStyle.spring, value: incompleteOnly)
             .animation(.easeOut(duration: 0.15), value: viewingDate)
-            .onAppear { viewingDate = today }
+            .onAppear {
+                viewingDate = today
+                if !currentTaskScopeKey.isEmpty { lastTaskScopeKey = currentTaskScopeKey }
+            }
             .onChange(of: viewingDate) { _, _ in backfillDraft = nil }
-            .onChange(of: store.route) { _, _ in incompleteOnly = false; query = ""; viewingDate = today; backfillDraft = nil }
-            .onChange(of: store.activeGoal?.id) { _, _ in viewingDate = today; backfillDraft = nil }
+            .onChange(of: currentTaskScopeKey) { _, nextKey in
+                guard !nextKey.isEmpty else { return }
+                if !lastTaskScopeKey.isEmpty && lastTaskScopeKey != nextKey {
+                    incompleteOnly = false
+                    query = ""
+                    viewingDate = today
+                    backfillDraft = nil
+                }
+                lastTaskScopeKey = nextKey
+            }
             .onChange(of: store.data.currentDay) { oldDay, newDay in
                 if Calendar.current.isDate(viewingDate, inSameDayAs: oldDay) { viewingDate = newDay }
             }
+            .confirmationDialog(
+                store.text("放弃未保存的补记修改？", "Discard unsaved backfill changes?"),
+                isPresented: Binding(get: { pendingDateChange != nil || confirmCancelBackfill },
+                                     set: { if !$0 { pendingDateChange = nil; confirmCancelBackfill = false } }),
+                titleVisibility: .visible
+            ) {
+                Button(store.text("放弃并继续", "Discard"), role: .destructive) {
+                    let next = pendingDateChange
+                    pendingDateChange = nil
+                    confirmCancelBackfill = false
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        backfillDraft = nil
+                        if let next { viewingDate = next }
+                    }
+                }
+                Button(store.text("继续编辑", "Keep editing"), role: .cancel) {
+                    pendingDateChange = nil
+                    confirmCancelBackfill = false
+                }
+            } message: {
+                Text(store.text("当前补记内容尚未保存，离开后将丢失已填写的完成量与备注。", "Unsaved backfill edits will be lost if you leave."))
+            }
             .background {
-                if isPaneVisible {
-                    // Hidden shortcut target: ⌘F focuses the search field only while this pane is visible.
-                    Button("") { searchFocused = true }.keyboardShortcut("f")
-                        .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+                if isPaneVisible && store.sheet == nil {
+                    Group {
+                        Button("") { searchFocused = true }.keyboardShortcut("f")
+                        if backfillDraft == nil && !searchFocused {
+                            Button("") { _ = store.performUndo() }.keyboardShortcut("z", modifiers: .command)
+                        }
+                        if store.route == .workspace {
+                            Button("") { shiftViewingDay(-1) }.keyboardShortcut("[", modifiers: .command)
+                            Button("") { shiftViewingDay(1) }.keyboardShortcut("]", modifiers: .command)
+                            Button("") { requestDateChange(to: today) }.keyboardShortcut("t", modifiers: .command)
+                        }
+                    }
+                    .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
                 }
             }
     }
@@ -209,14 +296,14 @@ struct TaskListView: View {
     }
 
     @ViewBuilder private var dateLabel: some View {
-        let shownDate = isViewingToday ? Date() : viewingDate
+        let shownDate = isViewingToday ? today : viewingDate
         let formatted = shownDate.formatted(.dateTime.month().day().weekday(.wide).locale(store.language.locale))
         if store.route == .workspace {
             HStack(spacing: 4) {
                 Button { shiftViewingDay(-1) } label: {
                     Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold)).frame(width: 14, height: 18)
                 }.buttonStyle(DQIconButtonStyle())
-                    .help(store.text("查看前一天", "Previous day"))
+                    .help(store.text("查看前一天 (⌘[)", "Previous day (⌘[)"))
                     .accessibilityLabel(store.text("查看前一天", "Previous day"))
                 if isViewingToday {
                     Text(formatted)
@@ -226,7 +313,7 @@ struct TaskListView: View {
                         .contentTransition(.numericText())
                 } else {
                     let status = historyDay.status
-                    let statusText = CalendarCell.label(status, on: viewingDate, language: store.language)
+                    let statusText = CalendarCell.label(status, on: viewingDate, today: today, language: store.language)
                     HStack(spacing: 5) {
                         Text(formatted)
                         Text("·")
@@ -266,12 +353,17 @@ struct TaskListView: View {
         HStack(spacing: 10) {
             if let draft = backfillDraft {
                 Button(store.text("取消", "Cancel")) {
-                    withAnimation(.easeOut(duration: 0.15)) { backfillDraft = nil }
+                    if draft.dirty {
+                        confirmCancelBackfill = true
+                    } else {
+                        withAnimation(.easeOut(duration: 0.15)) { backfillDraft = nil }
+                    }
                 }
                 .buttonStyle(DQButtonStyle())
-                .keyboardShortcut(.cancelAction)
                 Button {
                     if draft.save(to: store) {
+                        let key = WorkspaceData.dayKey(draft.date)
+                        store.postToast(store.text("已保存 \(key) 的补记", "Backfill saved for \(key)"))
                         withAnimation(.easeOut(duration: 0.15)) { backfillDraft = nil }
                     }
                 } label: {
@@ -299,9 +391,10 @@ struct TaskListView: View {
                     Label(store.text("补记", "Backfill"), systemImage: "calendar.badge.clock")
                 }.buttonStyle(DQButtonStyle())
                     .disabled(store.activeGoal?.isComplete == true)
-                Button { viewingDate = today } label: {
+                Button { requestDateChange(to: today) } label: {
                     Label(store.text("回到今天", "Back to today"), systemImage: "arrow.uturn.right")
                 }.buttonStyle(DQButtonStyle(prominent: true))
+                    .help(store.text("回到今天 (⌘T)", "Back to today (⌘T)"))
             }
         }
         .fixedSize()
@@ -336,8 +429,9 @@ struct TaskListView: View {
                     set: { backfillDraft = $0 }
                 )
                 let draft = draftBinding.wrappedValue
-                let editableRows = draft.record.tasks.filter {
-                    trimmedQuery.isEmpty || $0.title.localizedCaseInsensitiveContains(trimmedQuery)
+                let editableRows = draft.record.tasks.filter { row in
+                    let done = draft.currentCompleted(for: row) >= row.totalTarget && (row.baseline > 0 || row.totalTarget > 0)
+                    return (!incompleteOnly || !done) && (trimmedQuery.isEmpty || row.title.localizedCaseInsensitiveContains(trimmedQuery))
                 }
                 if draft.record.inferred && !draft.record.skipFreshQuota {
                     HStack(spacing: 8) {
@@ -353,11 +447,15 @@ struct TaskListView: View {
                     .background(DQStyle.soft.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
                 }
                 if editableRows.isEmpty {
-                    EmptyState(icon: "calendar.badge.clock",
-                               title: store.text("当天没有可补记的任务", "No tasks to backfill on this day"),
-                               subtitle: "",
-                               button: store.text("退出补记", "Exit backfill")) {
-                        backfillDraft = nil
+                    if !trimmedQuery.isEmpty || (incompleteOnly && !draft.record.tasks.isEmpty) {
+                        filteredEmpty
+                    } else {
+                        EmptyState(icon: "calendar.badge.clock",
+                                   title: store.text("当天没有可补记的任务", "No tasks to backfill on this day"),
+                                   subtitle: "",
+                                   button: store.text("退出补记", "Exit backfill")) {
+                            backfillDraft = nil
+                        }
                     }
                 } else {
                     LazyVStack(spacing: 6) {
@@ -385,7 +483,7 @@ struct TaskListView: View {
                     ForEach(orphans) { note in
                         VStack(alignment: .leading, spacing: 5) {
                             Text(note.title).font(.system(size: 14, weight: .semibold))
-                            Text(note.content).font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                            Text(DQLinkified.attributed(note.content)).font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         }
                         .padding(.horizontal, 14).padding(.vertical, 10)
@@ -397,10 +495,31 @@ struct TaskListView: View {
         }
     }
 
+    private func requestDateChange(to target: Date) {
+        let start = Calendar.current.startOfDay(for: target)
+        guard start <= today, !Calendar.current.isDate(start, inSameDayAs: viewingDate) else { return }
+        if backfillDraft?.dirty == true {
+            pendingDateChange = start
+        } else {
+            viewingDate = start
+        }
+    }
+
     private func shiftViewingDay(_ delta: Int) {
         guard let next = Calendar.current.date(byAdding: .day, value: delta, to: viewingDate) else { return }
-        let start = Calendar.current.startOfDay(for: next)
-        if start <= today { viewingDate = start }
+        requestDateChange(to: next)
+    }
+
+    private func activeLeaveBanner(_ leave: LeaveRecord) -> some View {
+        HStack(spacing: 10) {
+            Label(store.text("今日请假 · \(leave.reason)", "On leave today · \(leave.reason)"), systemImage: "cup.and.saucer")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(DayStatus.leave.color)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(DayStatus.leave.color.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(DayStatus.leave.color.opacity(0.28)))
     }
 
     @ViewBuilder private var filteredEmpty: some View {
@@ -424,7 +543,10 @@ struct TaskListView: View {
     private var listToolbar: some View {
         HStack(spacing: 8) {
             searchField
-            DQSegmented(selection: $incompleteOnly, options: [(false, store.text("全部", "All")), (true, store.text("未完成", "Open"))])
+            DQSegmented(selection: $incompleteOnly, options: [
+                (false, store.text("全部 \(totalListCount)", "All \(totalListCount)")),
+                (true, store.text("未完成 \(incompleteListCount)", "Open \(incompleteListCount)"))
+            ])
                 .help(store.text("筛选未完成的待办", "Show only incomplete tasks"))
             Spacer(minLength: 0)
             toolbarButton(store.text("任务归档", "Archive"), icon: "archivebox",

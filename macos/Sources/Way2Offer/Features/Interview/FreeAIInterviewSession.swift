@@ -39,7 +39,7 @@ enum JobApplicationStatus: String, CaseIterable, Identifiable, Sendable {
         case .interview3: "三面"
         case .hr: "HR面"
         case .offer: "Offer"
-        case .rejected: "已结束"
+        case .rejected: "未通过"
         }
     }
 
@@ -790,7 +790,7 @@ extension InterviewStore {
             : sheetId.trimmingCharacters(in: .whitespacesAndNewlines)
         let saved: JobApplicationRecord
         let cleanTimeline: [JobApplicationTimelineEntry]? = timeline.map { entries in
-            entries.compactMap { e -> JobApplicationTimelineEntry? in
+            next.sortTimeline(entries.compactMap { e -> JobApplicationTimelineEntry? in
                 let lbl = e.label.trimmingCharacters(in: .whitespacesAndNewlines)
                 let dt = e.date.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !lbl.isEmpty || !dt.isEmpty else { return nil }
@@ -800,12 +800,12 @@ extension InterviewStore {
                     id: e.id.isEmpty ? "tl-\(UUID().uuidString.prefix(8).lowercased())" : e.id,
                     date: JobBoardSchema.normalizeTimelineDate(dt),
                     label: lbl,
-                    statusId: e.statusId ?? next.inferStatusID(forLabel: lbl, outcome: nil),
+                    statusId: e.statusId ?? next.inferStatusID(forLabel: lbl, outcome: out),
                     outcome: out,
                     note: note.isEmpty ? nil : note,
                     personalInterviewId: cleanOpt(e.personalInterviewId)
                 )
-            }.sorted { $0.date < $1.date }
+            })
         }
         if let existingID, let idx = list.firstIndex(where: { $0.id == existingID }) {
             list[idx].sheetId = resolvedSheet
@@ -878,17 +878,9 @@ extension InterviewStore {
 
     func updateJobApplicationRecordStatus(id: String, statusID: String) {
         let boardCopy = jobBoard
-        let opt = boardCopy.resolveStatusOption(for: statusID)
         let today = InterviewClock.day()
         mutateJobApplicationRecord(id: id) { row in
-            let changed = row.status != opt.id
-            row.status = opt.id
-            if opt.resolvedStage != .planned && (row.appliedDate ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                row.appliedDate = today
-            }
-            if changed {
-                row.timeline = boardCopy.syncTimelineForStatusChange(row.timeline, to: opt, today: today)
-            }
+            boardCopy.applyStatusSelection(to: &row, statusToken: statusID, today: today)
         }
     }
 
@@ -908,7 +900,7 @@ extension InterviewStore {
         let cleanOutcome = JobApplicationTimelineEntry.normalizedOutcome(outcome)
         let cleanPersonalID = (personalInterviewId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedSID = (statusId ?? "").isEmpty
-            ? jobBoard.inferStatusID(forLabel: cleanLabel, outcome: nil)
+            ? jobBoard.inferStatusID(forLabel: cleanLabel, outcome: cleanOutcome)
             : statusId
         let boardCopy = jobBoard
         mutateJobApplicationRecord(id: recordID) { row in
@@ -924,7 +916,10 @@ extension InterviewStore {
             ))
             tl = boardCopy.autoPassPrecedingTimelineNodes(tl)
             row.timeline = tl
-            row.status = boardCopy.deriveStatusID(from: tl, fallback: row.status ?? "applied")
+            let nextStatus = boardCopy.deriveStatusID(from: tl, fallback: row.status ?? "applied")
+            row.status = nextStatus
+            let nextStage = boardCopy.resolveStatusOption(for: nextStatus).resolvedStage
+            if nextStage == .offer || nextStage == .closed { row.nextInterviewDate = nil }
             if let appliedNode = tl.first(where: { $0.statusId == "applied" || $0.label.contains("投递") }) ?? tl.first {
                 row.appliedDate = String(appliedNode.date.prefix(10))
             }
@@ -939,7 +934,7 @@ extension InterviewStore {
         copy.label = cleanLabel
         copy.outcome = JobApplicationTimelineEntry.normalizedOutcome(entry.outcome)
         if (copy.statusId ?? "").isEmpty {
-            copy.statusId = jobBoard.inferStatusID(forLabel: cleanLabel, outcome: nil)
+            copy.statusId = jobBoard.inferStatusID(forLabel: cleanLabel, outcome: copy.outcome)
         }
         let cleanNote = (entry.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         copy.note = cleanNote.isEmpty ? nil : cleanNote
@@ -950,9 +945,15 @@ extension InterviewStore {
             var tl = row.timeline ?? []
             if let idx = tl.firstIndex(where: { $0.id == copy.id }) {
                 tl[idx] = copy
-                tl.sort { $0.date < $1.date }
+                tl = boardCopy.autoPassPrecedingTimelineNodes(tl)
                 row.timeline = tl
-                row.status = boardCopy.deriveStatusID(from: tl, fallback: row.status ?? "applied")
+                let nextStatus = boardCopy.deriveStatusID(from: tl, fallback: row.status ?? "applied")
+                row.status = nextStatus
+                let nextStage = boardCopy.resolveStatusOption(for: nextStatus).resolvedStage
+                if nextStage == .offer || nextStage == .closed { row.nextInterviewDate = nil }
+                if let appliedNode = tl.first(where: { $0.statusId == "applied" || $0.label.contains("投递") }) ?? tl.first {
+                    row.appliedDate = String(appliedNode.date.prefix(10))
+                }
             }
         }
     }
@@ -987,17 +988,9 @@ extension InterviewStore {
 
     func batchUpdateJobApplicationStatus(ids: Set<String>, statusID: String) {
         let boardCopy = jobBoard
-        let opt = boardCopy.resolveStatusOption(for: statusID)
         let today = InterviewClock.day()
         batchMutateJobApplicationRecords(ids: ids) { row in
-            let changed = row.status != opt.id
-            row.status = opt.id
-            if opt.resolvedStage != .planned && (row.appliedDate ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                row.appliedDate = today
-            }
-            if changed {
-                row.timeline = boardCopy.syncTimelineForStatusChange(row.timeline, to: opt, today: today)
-            }
+            boardCopy.applyStatusSelection(to: &row, statusToken: statusID, today: today)
         }
     }
 
@@ -1086,6 +1079,7 @@ extension InterviewStore {
             : "真题整场 · \(realTitle)"
         let resumeTitle: String? = switch resume {
         case .embedded(let title, _, _): title
+        case .omitted: nil
         case .requiresUpload(let title, _): title
         }
         let normalizedJD = ExternalAIInterviewPrompt.normalizeJobDescription(config.jobDescription, maxCharacters: 20_000).text
@@ -1139,6 +1133,7 @@ extension InterviewStore {
             session.messages.append(FreeAIInterviewTurn(role: "user", content: text))
         }
         persistFreeSession(session)
+        freeStreamMarkFinishedAfterReply = markFinishedAfterReply
         do {
             let client = try aiClient(profileID: session.profileID, modelOverride: session.modelName)
             streamFreeInterviewReply(sessionID: session.id, client: client, markFinishedAfterReply: markFinishedAfterReply)
@@ -1151,7 +1146,11 @@ extension InterviewStore {
         guard !freeStreaming, let session = activeFreeSession, session.active else { return }
         do {
             let client = try aiClient(profileID: session.profileID, modelOverride: session.modelName)
-            streamFreeInterviewReply(sessionID: session.id, client: client)
+            streamFreeInterviewReply(
+                sessionID: session.id,
+                client: client,
+                markFinishedAfterReply: freeStreamMarkFinishedAfterReply
+            )
         } catch {
             freeStreamError = error.localizedDescription
         }
@@ -1173,9 +1172,11 @@ extension InterviewStore {
             session.resultSummary = FreeAIInterviewResultSummary.parse(from: lastAssistant.content)
         }
         persistFreeSession(session)
+        clearDraft(session: sessionID, event: "free")
         if activeFreeSessionID == sessionID {
             activeFreeSessionID = nil
         }
+        pendingHistoryItemID = "free:" + sessionID
         publishWidgetSnapshot()
         notice = "自由 AI 模拟面试已保存到历史复盘。"
     }
@@ -1186,6 +1187,7 @@ extension InterviewStore {
             cancelFreeInterviewStream()
             activeFreeSessionID = nil
         }
+        clearDraft(session: session.id, event: "free")
         try FreeAIInterviewStorage.delete(id: session.id, from: libraryRoot)
         freeSessions.removeAll { $0.id == session.id }
         publishWidgetSnapshot()
@@ -1441,10 +1443,12 @@ extension InterviewStore {
                 }
                 self.freeStreaming = false
                 self.freeStreamingText = ""
+                self.freeStreamMarkFinishedAfterReply = false
                 self.freeStreamTask = nil
             } catch is CancellationError {
                 self.freeStreaming = false
                 self.freeStreamingText = ""
+                self.freeStreamMarkFinishedAfterReply = false
                 self.freeStreamTask = nil
             } catch {
                 self.freeStreaming = false

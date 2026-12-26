@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 	"way2offer-web/internal/domain/library"
 	"way2offer-web/internal/domain/quota"
+	"way2offer-web/internal/storage"
 )
 
 func (s *Server) handleDocOptions(w http.ResponseWriter, r *http.Request) {
@@ -86,11 +87,15 @@ func (s *Server) handleLinkDoc(w http.ResponseWriter, r *http.Request) {
 	id := strings.ToLower(quota.NewUUID())
 	title := strings.TrimSuffix(filepath.Base(source), filepath.Ext(source))
 	at := time.Now().Format(time.RFC3339)
+	var oldStoredFile string
 	if kind == "project" {
 		_, err = s.store.MutateProjectDocs(func(reg *library.ProjectDocsRegistry) error {
 			if req.ID != "" {
 				for i := range reg.Documents {
 					if reg.Documents[i].ID == req.ID && reg.Documents[i].ProjectID == req.EntityID {
+						if reg.Documents[i].Mode == "copied" && reg.Documents[i].StoredFile != nil {
+							oldStoredFile = *reg.Documents[i].StoredFile
+						}
 						reg.Documents[i].Title = title
 						reg.Documents[i].SourcePath = &source
 						reg.Documents[i].StoredFile = nil
@@ -113,6 +118,9 @@ func (s *Server) handleLinkDoc(w http.ResponseWriter, r *http.Request) {
 			if req.ID != "" {
 				for i := range reg.Documents {
 					if reg.Documents[i].ID == req.ID && reg.Documents[i].ExperienceID == req.EntityID {
+						if reg.Documents[i].Mode == "copied" && reg.Documents[i].StoredFile != nil {
+							oldStoredFile = *reg.Documents[i].StoredFile
+						}
 						reg.Documents[i].Title = title
 						reg.Documents[i].SourcePath = &source
 						reg.Documents[i].StoredFile = nil
@@ -130,6 +138,11 @@ func (s *Server) handleLinkDoc(w http.ResponseWriter, r *http.Request) {
 			reg.Documents = append(reg.Documents, library.ExperienceDoc{ID: id, ExperienceID: req.EntityID, Title: title, Mode: "linked", SourcePath: &source, AddedAt: at})
 			return nil
 		})
+	}
+	if err == nil && oldStoredFile != "" {
+		if oldPath, joinErr := storage.SafeJoin(s.store.DocStorageDir(kind), oldStoredFile); joinErr == nil {
+			_ = os.Remove(oldPath)
+		}
 	}
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})

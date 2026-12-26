@@ -17,18 +17,24 @@ func (s *Store) WorkspacePath() string {
 // LoadWorkspace reads /data/workspace.json or initializes a clean default workspace.
 // Automatically settles elapsed days if needed and persists the settled state.
 func (s *Store) LoadWorkspace(now time.Time, loc *time.Location) (quota.WorkspaceData, error) {
+	w, _, err := s.LoadWorkspaceWithChanged(now, loc)
+	return w, err
+}
+
+// LoadWorkspaceWithChanged returns whether loading settled/migrated workspace state on disk.
+func (s *Store) LoadWorkspaceWithChanged(now time.Time, loc *time.Location) (quota.WorkspaceData, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	w, changed, err := s.loadWorkspaceLocked(now, loc)
 	if err != nil {
-		return w, err
+		return w, false, err
 	}
 	if changed {
 		if err := WriteJSONAtomic(s.WorkspacePath(), w); err != nil {
-			return w, err
+			return w, false, err
 		}
 	}
-	return w, nil
+	return w, changed, nil
 }
 
 // MutateWorkspace executes an atomic transactional mutation on workspace.json.

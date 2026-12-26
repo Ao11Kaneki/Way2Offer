@@ -56,6 +56,8 @@ interface LibraryStoreState {
   defaultScopeApplied: boolean
   scope: LibraryScope
   memorizationOnly: boolean
+  starredOnly: boolean
+  algoSolvedFilter: 'all' | 'solved' | 'unsolved'
   memoSectionFilter: string
   search: string
   companyQuery: string
@@ -64,6 +66,8 @@ interface LibraryStoreState {
   focusDetail: boolean
   tabs: DetailTab[]
   activeTabKey: string | null
+  dirtyTabKey: string | null
+  tabScrollPositions: Record<string, number>
   lastReplaced: { prevTab: DetailTab; replacedKey: string; index: number; at: number } | null
   selectedResumeId: string | null
   selectedPersonalInterviewId: string | null
@@ -82,12 +86,17 @@ interface LibraryStoreState {
   applySnapshot: (snap: LibrarySnapshot) => void
   run: (op: () => Promise<LibrarySnapshot>, toast?: string) => Promise<LibrarySnapshot | null>
   setScope: (scope: LibraryScope) => void
+  setMemorizationOnly: (v: boolean) => void
+  setStarredOnly: (v: boolean) => void
+  setAlgoSolvedFilter: (v: 'all' | 'solved' | 'unsolved') => void
   setMemoSectionFilter: (sec: string) => void
   setSearch: (q: string) => void
   setCompanyQuery: (q: string) => void
   setCompanyGroupFilter: (gid: string | null) => void
   setEditMode: (v: boolean) => void
   setFocusDetail: (v: boolean) => void
+  setDirtyTabKey: (key: string | null) => void
+  setTabScrollPosition: (key: string, top: number) => void
   setModal: (m: LibraryModal) => void
   setSelectedResumeId: (id: string | null) => void
   setSelectedPersonalInterviewId: (id: string | null) => void
@@ -111,6 +120,8 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
   defaultScopeApplied: false,
   scope: { kind: 'all' },
   memorizationOnly: false,
+  starredOnly: false,
+  algoSolvedFilter: 'all',
   memoSectionFilter: '全部',
   search: '',
   companyQuery: '',
@@ -119,6 +130,8 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
   focusDetail: false,
   tabs: [],
   activeTabKey: null,
+  dirtyTabKey: null,
+  tabScrollPositions: {},
   lastReplaced: null,
   selectedResumeId: null,
   selectedPersonalInterviewId: null,
@@ -165,12 +178,22 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
       state.scope.kind === 'all' &&
       useAppStore.getState().defaultLibraryMemorization
 
+    const curScope = state.scope
+    const nextScope =
+      applyDefaultMemo
+        ? ({ kind: 'memorization' } as const)
+        : curScope.kind === 'group' && !snap.groups.some((g) => g.id === curScope.id)
+          ? ({ kind: 'all' } as const)
+          : curScope
+
     set({
       snapshot: snap,
       defaultScopeApplied: true,
-      ...(applyDefaultMemo ? { scope: { kind: 'memorization' as const }, memorizationOnly: true } : {}),
+      scope: nextScope,
+      ...(applyDefaultMemo ? { memorizationOnly: true } : {}),
       tabs: validTabs,
       activeTabKey: nextActive,
+      focusDetail: validTabs.length === 0 ? false : state.focusDetail,
       selectedResumeId: nextResume,
       selectedPersonalInterviewId: nextPI,
     })
@@ -203,12 +226,17 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
               ? detailTabKey(nextTabs[nextTabs.length - 1])
               : null
             : s.activeTabKey
+        const prunedDetails: Record<string, ExternalInterviewDetail> = {}
+        for (const [k, v] of Object.entries(s.externalInterviewDetails)) {
+          if (validExtIDs.has(k)) prunedDetails[k] = v
+        }
         return {
           externalInterviews: list,
           externalInterviewsLoaded: true,
-          ...(force ? { externalInterviewDetails: {} } : {}),
+          externalInterviewDetails: prunedDetails,
           tabs: nextTabs,
           activeTabKey: nextActive,
+          focusDetail: nextTabs.length === 0 ? false : s.focusDetail,
           selectedExternalInterviewId:
             s.selectedExternalInterviewId && validExtIDs.has(s.selectedExternalInterviewId)
               ? s.selectedExternalInterviewId
@@ -282,12 +310,18 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
     }
   },
 
+  setMemorizationOnly: (memorizationOnly) => set({ memorizationOnly }),
+  setStarredOnly: (starredOnly) => set({ starredOnly }),
+  setAlgoSolvedFilter: (algoSolvedFilter) => set({ algoSolvedFilter }),
   setMemoSectionFilter: (memoSectionFilter) => set({ memoSectionFilter }),
   setSearch: (search) => set({ search }),
   setCompanyQuery: (companyQuery) => set({ companyQuery, companyGroupFilter: null }),
   setCompanyGroupFilter: (companyGroupFilter) => set({ companyGroupFilter }),
   setEditMode: (editMode) => set({ editMode }),
   setFocusDetail: (focusDetail) => set({ focusDetail }),
+  setDirtyTabKey: (dirtyTabKey) => set({ dirtyTabKey }),
+  setTabScrollPosition: (key, top) =>
+    set((s) => ({ tabScrollPositions: { ...s.tabScrollPositions, [key]: top } })),
   setModal: (modal) => set({ modal }),
   setSelectedResumeId: (selectedResumeId) => set({ selectedResumeId }),
   setSelectedPersonalInterviewId: (selectedPersonalInterviewId) => set({ selectedPersonalInterviewId }),
@@ -312,7 +346,11 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
 
   openTab: (tab, options) => {
     const key = detailTabKey(tab)
-    const { tabs, activeTabKey, lastReplaced } = get()
+    const { tabs, activeTabKey, dirtyTabKey, lastReplaced } = get()
+    if (dirtyTabKey && dirtyTabKey === activeTabKey && dirtyTabKey !== key) {
+      if (!window.confirm('当前标签页有未保存的编辑，切换将放弃修改，确定继续吗？')) return
+      set({ dirtyTabKey: null })
+    }
     const selectionPatch =
       tab.kind === 'personalInterview'
         ? { selectedPersonalInterviewId: tab.id }
@@ -363,9 +401,16 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
   },
 
   selectTab: (activeTabKey) => {
-    const tab = get().tabs.find((t) => detailTabKey(t) === activeTabKey)
+    const state = get()
+    if (state.dirtyTabKey && state.dirtyTabKey === state.activeTabKey && state.dirtyTabKey !== activeTabKey) {
+      if (!window.confirm('当前标签页有未保存的编辑，切换将放弃修改，确定继续吗？')) return
+      set({ dirtyTabKey: null })
+    }
+    const tab = state.tabs.find((t) => detailTabKey(t) === activeTabKey)
     if (tab?.kind === 'personalInterview') {
       set({ activeTabKey, selectedPersonalInterviewId: tab.id })
+    } else if (tab?.kind === 'externalInterview') {
+      set({ activeTabKey, selectedExternalInterviewId: tab.id })
     } else if (tab?.kind === 'resume') {
       set({ activeTabKey, selectedResumeId: tab.id })
     } else {
@@ -374,7 +419,10 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
   },
 
   closeTab: (key) => {
-    const { tabs, activeTabKey } = get()
+    const { tabs, activeTabKey, dirtyTabKey } = get()
+    if (dirtyTabKey && dirtyTabKey === key) {
+      if (!window.confirm('该标签页有未保存的编辑，关闭将放弃修改，确定继续吗？')) return
+    }
     const idx = tabs.findIndex((t) => detailTabKey(t) === key)
     if (idx < 0) return
     const next = tabs.filter((t) => detailTabKey(t) !== key)
@@ -383,24 +431,46 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
       const neighbor = next[Math.min(idx, next.length - 1)]
       nextActive = neighbor ? detailTabKey(neighbor) : null
     }
-    set({ tabs: next, activeTabKey: nextActive })
+    set({
+      tabs: next,
+      activeTabKey: nextActive,
+      ...(dirtyTabKey === key ? { dirtyTabKey: null } : {}),
+      ...(next.length === 0 ? { focusDetail: false } : {}),
+    })
   },
 
   closeOtherTabs: (key) => {
+    const { dirtyTabKey } = get()
+    if (dirtyTabKey && dirtyTabKey !== key) {
+      if (!window.confirm('其他标签页有未保存的编辑，关闭将放弃修改，确定继续吗？')) return
+    }
     const kept = get().tabs.filter((t) => detailTabKey(t) === key)
-    set({ tabs: kept, activeTabKey: kept[0] ? key : null })
+    set({
+      tabs: kept,
+      activeTabKey: kept[0] ? key : null,
+      ...(dirtyTabKey && dirtyTabKey !== key ? { dirtyTabKey: null } : {}),
+    })
   },
 
   closeRightTabs: (key) => {
-    const { tabs, activeTabKey } = get()
+    const { tabs, activeTabKey, dirtyTabKey } = get()
     const idx = tabs.findIndex((t) => detailTabKey(t) === key)
     if (idx < 0) return
     const next = tabs.slice(0, idx + 1)
+    const dirtyRemoved = Boolean(dirtyTabKey && !next.some((t) => detailTabKey(t) === dirtyTabKey))
+    if (dirtyRemoved && !window.confirm('右侧标签页有未保存的编辑，关闭将放弃修改，确定继续吗？')) return
     const stillHas = next.some((t) => detailTabKey(t) === activeTabKey)
-    set({ tabs: next, activeTabKey: stillHas ? activeTabKey : key })
+    set({
+      tabs: next,
+      activeTabKey: stillHas ? activeTabKey : key,
+      ...(dirtyRemoved ? { dirtyTabKey: null } : {}),
+    })
   },
 
-  closeAllTabs: () => set({ tabs: [], activeTabKey: null }),
+  closeAllTabs: () => {
+    if (get().dirtyTabKey && !window.confirm('当前标签页有未保存的编辑，关闭全部将放弃修改，确定继续吗？')) return
+    set({ tabs: [], activeTabKey: null, dirtyTabKey: null, focusDetail: false })
+  },
 
   moveTab: (from, to) => {
     const next = [...get().tabs]

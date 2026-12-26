@@ -329,8 +329,8 @@ struct EmptyState: View {
     let icon: String
     let title: String
     var subtitle: String? = nil
-    let button: String
-    let action: () -> Void
+    var button: String? = nil
+    var action: (() -> Void)? = nil
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: icon).font(.system(size: 22, weight: .light))
@@ -341,8 +341,10 @@ struct EmptyState: View {
                 Text(subtitle).font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                     .multilineTextAlignment(.center).frame(maxWidth: 280)
             }
-            Button(action: action) { Label(button, systemImage: "plus") }
-                .buttonStyle(DQButtonStyle(prominent: true)).padding(.top, 6)
+            if let button, let action {
+                Button(action: action) { Label(button, systemImage: "plus") }
+                    .buttonStyle(DQButtonStyle(prominent: true)).padding(.top, 6)
+            }
         }.frame(maxWidth: .infinity).padding(.vertical, 52)
     }
 }
@@ -456,5 +458,182 @@ struct StatusLegend: View {
                 }
             }
         }.font(.system(size: 10)).foregroundStyle(DQStyle.secondary)
+    }
+}
+
+/// Bridges external mouse vertical scroll-wheel and left-button drag panning onto a 1D horizontal ScrollView.
+private struct DQHorizontalScrollBridge: NSViewRepresentable {
+    @Environment(\.isPaneVisible) private var isPaneVisible
+    let allowDragPan: Bool
+
+    func makeNSView(context: Context) -> BridgeView {
+        let v = BridgeView()
+        v.allowDragPan = allowDragPan
+        v.isPaneVisible = isPaneVisible
+        return v
+    }
+
+    func updateNSView(_ nsView: BridgeView, context: Context) {
+        nsView.allowDragPan = allowDragPan
+        nsView.isPaneVisible = isPaneVisible
+        if !isPaneVisible {
+            nsView.cancelActiveDrag()
+        }
+    }
+
+    static func dismantleNSView(_ nsView: BridgeView, coordinator: ()) {
+        nsView.tearDownMonitor()
+    }
+
+    final class BridgeView: NSView {
+        var allowDragPan: Bool = true
+        var isPaneVisible: Bool = true
+        private nonisolated(unsafe) var monitor: Any?
+        private var downPoint: NSPoint?
+        private var downOriginX: CGFloat = 0
+        private var didDrag = false
+
+        deinit {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+            }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil {
+                installMonitorIfNeeded()
+            } else {
+                tearDownMonitor()
+            }
+        }
+
+        func cancelActiveDrag() {
+            if didDrag {
+                NSCursor.pop()
+                didDrag = false
+            }
+            downPoint = nil
+        }
+
+        private func installMonitorIfNeeded() {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.scrollWheel, .leftMouseDown, .leftMouseDragged, .leftMouseUp]
+            ) { [weak self] event in
+                guard let self else { return event }
+                return self.handleEvent(event)
+            }
+        }
+
+        func tearDownMonitor() {
+            cancelActiveDrag()
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+        }
+
+        private func handleEvent(_ event: NSEvent) -> NSEvent? {
+            guard isPaneVisible, let win = window, event.window === win, win.attachedSheet == nil, !isHiddenOrHasHiddenAncestor,
+                  let sv = enclosingScrollView, let doc = sv.documentView else {
+                return event
+            }
+            let clip = sv.contentView
+            let maxX = max(0, doc.frame.width - clip.bounds.width)
+            let maxY = max(0, doc.frame.height - clip.bounds.height)
+            guard maxX > 0.5, maxY <= 2 else { return event }
+
+            switch event.type {
+            case .scrollWheel:
+                let pt = sv.convert(event.locationInWindow, from: nil)
+                guard sv.bounds.contains(pt) else { return event }
+                if abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX), abs(event.scrollingDeltaY) > 0.01 {
+                    let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : (event.scrollingDeltaY * 26)
+                    let curX = clip.bounds.origin.x
+                    let nextX = min(max(0, curX - delta), maxX)
+                    if abs(nextX - curX) > 0.05 {
+                        clip.scroll(to: NSPoint(x: nextX, y: clip.bounds.origin.y))
+                        sv.reflectScrolledClipView(clip)
+                        return nil
+                    }
+                }
+                return event
+            case .leftMouseDown:
+                guard allowDragPan else { return event }
+                let pt = sv.convert(event.locationInWindow, from: nil)
+                guard sv.bounds.contains(pt) else { return event }
+                downPoint = event.locationInWindow
+                downOriginX = clip.bounds.origin.x
+                didDrag = false
+                return event
+            case .leftMouseDragged:
+                guard allowDragPan, let start = downPoint else { return event }
+                let dx = event.locationInWindow.x - start.x
+                let dy = event.locationInWindow.y - start.y
+                if !didDrag && abs(dx) > 5 && abs(dx) > abs(dy) {
+                    didDrag = true
+                    NSCursor.closedHand.push()
+                }
+                if didDrag {
+                    let nextX = min(max(0, downOriginX - dx), maxX)
+                    clip.scroll(to: NSPoint(x: nextX, y: clip.bounds.origin.y))
+                    sv.reflectScrolledClipView(clip)
+                    return nil
+                }
+                return event
+            case .leftMouseUp:
+                guard downPoint != nil else { return event }
+                let wasDragging = didDrag
+                downPoint = nil
+                didDrag = false
+                if wasDragging {
+                    NSCursor.pop()
+                    return NSEvent.mouseEvent(
+                        with: .leftMouseUp,
+                        location: NSPoint(x: -10000, y: -10000),
+                        modifierFlags: event.modifierFlags,
+                        timestamp: event.timestamp,
+                        windowNumber: event.windowNumber,
+                        context: nil,
+                        eventNumber: event.eventNumber,
+                        clickCount: 0,
+                        pressure: 0
+                    )
+                }
+                return event
+            default:
+                return event
+            }
+        }
+    }
+}
+
+extension View {
+    func dqHorizontalMouseScroll(allowDragPan: Bool = true) -> some View {
+        background(DQHorizontalScrollBridge(allowDragPan: allowDragPan))
+    }
+}
+
+enum DQLinkified {
+    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    static func attributed(_ raw: String) -> AttributedString {
+        var result = AttributedString(raw)
+        guard raw.contains("http://") || raw.contains("https://"), let detector else { return result }
+        let ns = raw as NSString
+        let matches = detector.matches(in: raw, range: NSRange(location: 0, length: ns.length))
+        for match in matches {
+            guard let url = match.url,
+                  (url.scheme == "http" || url.scheme == "https"),
+                  let swiftRange = Range(match.range, in: raw),
+                  let attrRange = Range(swiftRange, in: result) else { continue }
+            result[attrRange].link = url
+            result[attrRange].foregroundColor = DQStyle.accent
+            result[attrRange].underlineStyle = .single
+        }
+        return result
     }
 }

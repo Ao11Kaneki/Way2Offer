@@ -29,10 +29,10 @@ export function PWAInstallAction({ variant = 'button' }: { variant?: 'sidebar' |
             type="button"
             onClick={() => void handleClick()}
             title={t('将 Way2Offer 安装到桌面或程序坞，像原生 App 一样一键打开', 'Install Way2Offer as a standalone desktop app')}
-            className="flex w-full items-center gap-[10px] rounded-[8px] px-[11px] py-[9px] text-[13px] leading-none text-dq-ink transition-colors duration-120 ease-out hover:bg-dq-hover cursor-pointer"
+            className="flex w-full items-center gap-[10px] rounded-[8px] px-[11px] py-[7px] text-[13px] leading-[1.3] text-dq-ink transition-colors duration-120 ease-out hover:bg-dq-hover cursor-pointer"
           >
             <span className="flex w-[19px] shrink-0 items-center justify-center text-dq-accent">
-              <MonitorDown className="h-[14px] w-[14px] stroke-[1.9]" />
+              <MonitorDown className="h-[17px] w-[17px] stroke-[1.7]" />
             </span>
             <span className="min-w-0 flex-1 truncate text-left">
               {t('安装到桌面', 'Install App')}

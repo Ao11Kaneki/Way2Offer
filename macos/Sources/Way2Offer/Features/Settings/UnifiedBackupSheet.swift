@@ -13,39 +13,54 @@ struct UnifiedBackupExportSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(store.text("导出统一全量备份（.w2obackup）", "Export Full Backup (.w2obackup)"))
-                .font(.system(size: 16, weight: .semibold))
+            HStack(alignment: .center, spacing: 10) {
+                FormHeading(title: store.text("导出统一全量备份（.w2obackup）", "Export Full Backup (.w2obackup)"))
+                Spacer()
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(DQIconButtonStyle())
+                    .accessibilityLabel(store.text("关闭", "Close"))
+            }
 
             VStack(alignment: .leading, spacing: 10) {
-                Toggle(store.text("学习工作区（目标、任务、打卡历史与备注）", "Learning Workspace (goals, tasks, history, notes)"), isOn: $options.includeWorkspace)
-                Toggle(store.text("随手便签（quick-notes.json）", "Quick Notes (quick-notes.json)"), isOn: $options.includeQuickNotes)
-                Toggle(store.text("个人面试知识库与全部练习/复盘痕迹", "Interview Knowledge Base & Practice History"), isOn: $options.includeInterviewLibrary)
-                Toggle(store.text("界面外观与 AI 服务商配置（不含 API 密钥）", "Appearance & AI Provider Profiles (no API keys)"), isOn: $options.includePreferences)
+                backupToggle(store.text("学习工作区（目标、任务、打卡历史与备注）", "Learning Workspace (goals, tasks, history, notes)"), isOn: $options.includeWorkspace)
+                backupToggle(store.text("随手便签（quick-notes.json）", "Quick Notes (quick-notes.json)"), isOn: $options.includeQuickNotes)
+                backupToggle(store.text("个人面试知识库与全部练习/复盘痕迹", "Interview Knowledge Base & Practice History"), isOn: $options.includeInterviewLibrary)
+                backupToggle(store.text("界面外观与 AI 服务商配置（不含 API 密钥）", "Appearance & AI Provider Profiles (no API keys)"), isOn: $options.includePreferences)
                 Divider()
-                Toggle(store.text("脱敏导出（排除个人简历，隐藏严格脱敏经历的公司名与文档）", "Sanitized export (omit resumes & redact strict-confidentiality experiences)"), isOn: $options.excludeSensitive)
+                backupToggle(store.text("脱敏导出（排除个人简历，隐藏严格脱敏经历的公司名与文档）", "Sanitized export (omit resumes & redact strict-confidentiality experiences)"), isOn: $options.excludeSensitive)
                     .disabled(!options.includeInterviewLibrary)
+                    .opacity(options.includeInterviewLibrary ? 1 : 0.5)
             }
             .font(.system(size: 13))
-            .padding(12)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .dqCard(radius: 10)
 
             if let errorMessage {
-                Text(errorMessage)
-                    .font(.system(size: 12))
-                    .foregroundStyle(DQStyle.danger)
+                FieldError(message: errorMessage)
             }
 
             HStack {
                 Spacer()
                 Button(store.text("取消", "Cancel")) { dismiss() }
                     .buttonStyle(DQButtonStyle())
+                    .keyboardShortcut(.cancelAction)
                 Button(store.text("选择保存位置…", "Export…")) { runExport() }
                     .buttonStyle(DQButtonStyle(prominent: true))
+                    .keyboardShortcut(.defaultAction)
                     .disabled(!hasAnyScope)
             }
         }
         .padding(20)
-        .frame(width: 480)
+        .frame(width: 490)
+        .background(DQStyle.canvas)
+    }
+
+    private func backupToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Text(title).fixedSize(horizontal: false, vertical: true)
+        }
+        .toggleStyle(.checkbox)
     }
 
     private var hasAnyScope: Bool {
@@ -96,8 +111,13 @@ struct UnifiedBackupImportSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(store.text("导入统一备份（.w2obackup）", "Import Unified Backup (.w2obackup)"))
-                .font(.system(size: 16, weight: .semibold))
+            HStack(alignment: .center, spacing: 10) {
+                FormHeading(title: store.text("导入统一备份（.w2obackup）", "Import Unified Backup (.w2obackup)"))
+                Spacer()
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(DQIconButtonStyle())
+                    .accessibilityLabel(store.text("关闭", "Close"))
+            }
             Text(store.text(
                 "来源：\(archiveURL.lastPathComponent) · 导出时间：\(inspection.manifest.exportedAt)",
                 "File: \(archiveURL.lastPathComponent) · Exported: \(inspection.manifest.exportedAt)"
@@ -112,7 +132,8 @@ struct UnifiedBackupImportSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 480)
+        .frame(width: 490)
+        .background(DQStyle.canvas)
         .onAppear {
             options.includeWorkspace = inspection.containsWorkspace
             options.includeQuickNotes = inspection.containsQuickNotes
@@ -121,35 +142,46 @@ struct UnifiedBackupImportSheet: View {
         }
     }
 
+    private func importToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Text(title).fixedSize(horizontal: false, vertical: true)
+        }
+        .toggleStyle(.checkbox)
+    }
+
     private var selectionView: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 if inspection.containsWorkspace {
-                    Toggle(store.text("学习工作区（将覆盖当前目标、任务与历史）", "Learning Workspace (replaces current goals, tasks & history)"), isOn: $options.includeWorkspace)
+                    importToggle(store.text("学习工作区（将覆盖当前目标、任务与历史）", "Learning Workspace (replaces current goals, tasks & history)"), isOn: $options.includeWorkspace)
                 }
                 if inspection.containsQuickNotes {
-                    Toggle(store.text("随手便签（将覆盖当前便签）", "Quick Notes (replaces current notes)"), isOn: $options.includeQuickNotes)
+                    importToggle(store.text("随手便签（将覆盖当前便签）", "Quick Notes (replaces current notes)"), isOn: $options.includeQuickNotes)
                 }
                 if inspection.containsInterviewLibrary {
-                    Toggle(store.text("面试知识库与练习记录（保留当前内置模板规则）", "Interview Library & History (keeps current built-in templates)"), isOn: $options.includeInterviewLibrary)
+                    importToggle(store.text("面试知识库与练习记录（保留当前内置模板规则）", "Interview Library & History (keeps current built-in templates)"), isOn: $options.includeInterviewLibrary)
                 }
                 if inspection.containsPreferences {
-                    Toggle(store.text("界面外观与 AI 服务商配置（不含 API 密钥）", "Appearance & AI Profiles (no API keys)"), isOn: $options.includePreferences)
+                    importToggle(store.text("界面外观与 AI 服务商配置（不含 API 密钥）", "Appearance & AI Profiles (no API keys)"), isOn: $options.includePreferences)
                 }
             }
             .font(.system(size: 13))
-            .padding(12)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .dqCard(radius: 10)
 
             if let errorMessage {
-                Text(errorMessage).font(.system(size: 12)).foregroundStyle(DQStyle.danger)
+                FieldError(message: errorMessage)
             }
 
             HStack {
                 Spacer()
-                Button(store.text("取消", "Cancel")) { dismiss() }.buttonStyle(DQButtonStyle())
+                Button(store.text("取消", "Cancel")) { dismiss() }
+                    .buttonStyle(DQButtonStyle())
+                    .keyboardShortcut(.cancelAction)
                 Button(store.text("确认导入并覆盖", "Confirm Import")) { runImport() }
                     .buttonStyle(DQButtonStyle(prominent: true))
+                    .keyboardShortcut(.defaultAction)
                     .disabled(!(options.includeWorkspace || options.includeQuickNotes || options.includeInterviewLibrary || options.includePreferences))
             }
         }
@@ -161,12 +193,12 @@ struct UnifiedBackupImportSheet: View {
                 .foregroundStyle(DQStyle.success)
                 .font(.system(size: 14, weight: .semibold))
             if summary.requiresAPIKeyReentry {
-                Text(store.text("出于安全原因备份不含钥匙串密钥，请到「设置 → AI 配置」重新填写 API Key。", "API keys are never exported. Re-enter your API keys under Settings → AI Profiles."))
+                Text(store.text("出于安全原因备份不含钥匙串密钥，请到「设置 → 模拟面试 → AI 模型」重新填写 API Key。", "API keys are never exported. Re-enter your API keys under Settings → Interview → AI Models."))
                     .font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
             }
             if !summary.missingLocalPaths.isEmpty {
                 Text(store.text("以下项目/经历的本机源码路径在当前电脑不存在，可稍后在项目卡片中重新定位：", "These local project/experience paths do not exist on this Mac and can be relocated later:"))
-                    .font(.system(size: 12)).foregroundStyle(Color.orange)
+                    .font(.system(size: 12)).foregroundStyle(DQStyle.warning)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(summary.missingLocalPaths, id: \.self) { path in
@@ -177,7 +209,9 @@ struct UnifiedBackupImportSheet: View {
             }
             HStack {
                 Spacer()
-                Button(store.text("完成", "Done")) { dismiss() }.buttonStyle(DQButtonStyle(prominent: true))
+                Button(store.text("完成", "Done")) { dismiss() }
+                    .buttonStyle(DQButtonStyle(prominent: true))
+                    .keyboardShortcut(.defaultAction)
             }
         }
     }

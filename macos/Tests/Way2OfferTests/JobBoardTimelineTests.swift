@@ -91,9 +91,20 @@ struct JobBoardTimelineTests {
 
         // Closing after 评估 does NOT mark 评估 as pass
         let closed = board.syncTimelineForStatusChange(toEval, to: rejectedOpt, today: "2026-12-21")
-        #expect(closed.map(\.label) == ["已投递", "评估", "已结束"])
+        #expect(closed.map(\.label) == ["已投递", "评估", "未通过"])
         #expect(closed[0].outcome == "pass")
         #expect(closed[1].outcome == nil)
+
+        // Legacy default "已结束" label migrates smoothly to "未通过" while custom labels remain untouched
+        var legacyBoard = JobBoardSchema.defaultBoard
+        if let idx = legacyBoard.statusOptions.firstIndex(where: { $0.id == "rejected" }) {
+            legacyBoard.statusOptions[idx].label = "已结束"
+        }
+        #expect(JobBoardSchema.normalized(legacyBoard).statusOptions.first(where: { $0.id == "rejected" })?.label == "未通过")
+        if let idx = legacyBoard.statusOptions.firstIndex(where: { $0.id == "rejected" }) {
+            legacyBoard.statusOptions[idx].label = "已淘汰"
+        }
+        #expect(JobBoardSchema.normalized(legacyBoard).statusOptions.first(where: { $0.id == "rejected" })?.label == "已淘汰")
     }
 
     @Test func inlineDateEditUpdatesTargetTimelineNodeOrFallbackAppliedDate() throws {
@@ -270,5 +281,101 @@ struct JobBoardTimelineTests {
         #expect(FeishuInlineURLCell.pillClickAction(forClickCount: 3) == .edit)
         #expect(JobBoardSchema.normalizedURL("join.qq.com")?.absoluteString == "https://join.qq.com")
         #expect(JobBoardSchema.normalizedURL("https://jobs.mihoyo.com/#/campus")?.host == "jobs.mihoyo.com")
+    }
+
+    @Test func sameDayTimedInterviewAndDateOnlyOfferOrderHealAndDeclinedOfferFunnel() throws {
+        var board = makeBoard()
+
+        // 1. Persisted inverted record [12-26 Offer, 12-26 21:00 一面] self-heals on load to Offer
+        board.records = [
+            JobApplicationRecord(
+                id: "r-inv",
+                sheetId: "sheet-daily",
+                company: "优游科技信息",
+                role: "开发工程师",
+                status: "interview_1",
+                nextInterviewDate: "2026-12-26 21:00",
+                timeline: [
+                    JobApplicationTimelineEntry(id: "t-offer", date: "2026-12-26", label: "Offer", statusId: "offer"),
+                    JobApplicationTimelineEntry(id: "t-iv1", date: "2026-12-26 21:00", label: "一面", statusId: "interview_1")
+                ],
+                createdAt: "2026-12-26T10:00:00Z",
+                updatedAt: "2026-12-26T13:30:00Z"
+            )
+        ]
+        let healedBoard = JobBoardSchema.normalized(board)
+        let healedRec = try #require(healedBoard.records?.first)
+        #expect(healedRec.timeline?.map(\.label) == ["一面", "Offer"])
+        #expect(healedRec.timeline?.first?.outcome == "pass")
+        #expect(healedRec.status == "offer")
+        #expect(healedRec.nextInterviewDate == nil)
+        #expect(healedBoard.resolvedDisplayStatusOption(for: healedRec).label == "Offer")
+        #expect(healedBoard.resolveStatusOption(for: healedRec.status).resolvedStage == .offer)
+
+        // 2. Resurrected ("被捞") after an earlier failed round derives latest active/offer status
+        let resurrectedTL = [
+            JobApplicationTimelineEntry(id: "a1", date: "2026-12-10", label: "一面", statusId: "interview_1", outcome: "fail"),
+            JobApplicationTimelineEntry(id: "a2", date: "2026-12-18", label: "一面", statusId: "interview_1", outcome: "pass"),
+            JobApplicationTimelineEntry(id: "a3", date: "2026-12-26", label: "Offer", statusId: "offer")
+        ]
+        #expect(healedBoard.deriveStatusID(from: resurrectedTL, fallback: "applied") == "offer")
+
+        // 3. One-click "Offer·已拒绝" keeps Offer funnel stage while displaying gray "Offer·已拒绝", and toggles back cleanly
+        var offerRec = JobApplicationRecord(
+            id: "r-dec",
+            sheetId: "sheet-daily",
+            company: "测试公司",
+            role: "后端开发",
+            status: "interview_1",
+            timeline: [
+                JobApplicationTimelineEntry(id: "d1", date: "2026-12-25 16:40", label: "一面", statusId: "interview_1")
+            ],
+            createdAt: "2026-12-25T00:00:00Z",
+            updatedAt: "2026-12-25T00:00:00Z"
+        )
+        healedBoard.applyStatusSelection(to: &offerRec, statusToken: JobBoardSchema.offerDeclinedStatusToken, today: "2026-12-26")
+        #expect(offerRec.status == "offer")
+        #expect(healedBoard.resolveStatusOption(for: offerRec.status).resolvedStage == .offer)
+        #expect(offerRec.timeline?.first?.outcome == "pass")
+        #expect(offerRec.timeline?.last?.outcome == "declined")
+        let decDisp = healedBoard.resolvedDisplayStatus(for: offerRec)
+        #expect(decDisp.option.label == "Offer·已拒绝")
+        #expect(decDisp.option.color == "gray")
+
+        healedBoard.applyStatusSelection(to: &offerRec, statusToken: "offer", today: "2026-12-26")
+        #expect(offerRec.timeline?.last?.outcome == nil)
+        #expect(healedBoard.resolvedDisplayStatus(for: offerRec).option.label == "Offer")
+
+        // 4. Offer filter matches both active Offer and Offer·已拒绝 internal state; label:Offer·已拒绝 still filters sub-state
+        var declinedCopy = offerRec
+        healedBoard.applyStatusSelection(to: &declinedCopy, statusToken: JobBoardSchema.offerDeclinedStatusToken, today: "2026-12-26")
+        let offerStageFilter = JobBoardFilter(id: "f1", column: "status", op: "in", values: ["offer"])
+        let onlyDeclinedOfferFilter = JobBoardFilter(id: "f2", column: "status", op: "in", values: ["label:Offer·已拒绝"])
+        #expect(healedBoard.matches(filter: offerStageFilter, item: healedRec) == true)
+        #expect(healedBoard.matches(filter: offerStageFilter, item: declinedCopy) == true)
+        #expect(healedBoard.matches(filter: onlyDeclinedOfferFilter, item: healedRec) == false)
+        #expect(healedBoard.matches(filter: onlyDeclinedOfferFilter, item: declinedCopy) == true)
+
+        // 5. Summary status pills aggregate 评估 / 初筛 / 复筛 into one 1-click pill while keeping 笔试测评 & 一面 separate
+        var screenBoard = healedBoard
+        screenBoard.statusOptions.insert(JobBoardOption(id: "st-rescreen", label: "复筛", color: "blue", stage: "in_progress"), at: 4)
+        let sampleRows: [JobApplicationRecord] = [
+            JobApplicationRecord(id: "x1", sheetId: "sheet-daily", company: "阿里", role: "开发", status: "st-eval", createdAt: "2026-12-20T00:00:00Z", updatedAt: "2026-12-20T00:00:00Z"),
+            JobApplicationRecord(id: "x2", sheetId: "sheet-daily", company: "腾讯", role: "开发", status: "st-screen", createdAt: "2026-12-20T00:00:00Z", updatedAt: "2026-12-20T00:00:00Z"),
+            JobApplicationRecord(id: "x3", sheetId: "sheet-daily", company: "米哈游", role: "开发", status: "st-screen", createdAt: "2026-12-20T00:00:00Z", updatedAt: "2026-12-20T00:00:00Z"),
+            JobApplicationRecord(id: "x4", sheetId: "sheet-daily", company: "美团", role: "开发", status: "written_test", createdAt: "2026-12-20T00:00:00Z", updatedAt: "2026-12-20T00:00:00Z"),
+            JobApplicationRecord(id: "x5", sheetId: "sheet-daily", company: "字节", role: "开发", status: "interview_1", createdAt: "2026-12-20T00:00:00Z", updatedAt: "2026-12-20T00:00:00Z"),
+            healedRec,
+            declinedCopy
+        ]
+        let summaryPills = screenBoard.summaryStatusPills(in: sampleRows)
+        #expect(summaryPills.map(\.label) == ["评估/初筛", "笔试测评", "一面", "Offer"])
+        #expect(summaryPills.map(\.count) == [3, 1, 1, 2])
+        #expect(summaryPills.first?.filterValues == ["st-eval", "st-screen", "st-rescreen"])
+
+        // 6. Label inference handles "录用" / "意向书" / "一面挂"
+        #expect(healedBoard.inferStatusID(forLabel: "正式录用") == "offer")
+        #expect(healedBoard.inferStatusID(forLabel: "意向书") == "offer")
+        #expect(healedBoard.inferStatusID(forLabel: "一面挂") == "rejected")
     }
 }

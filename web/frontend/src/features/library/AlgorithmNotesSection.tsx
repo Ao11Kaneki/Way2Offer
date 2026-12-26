@@ -33,8 +33,53 @@ interface AlgorithmNotesSectionProps {
   readOnly?: boolean
 }
 
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/** Split hljs HTML by newline while properly closing & reopening multiline <span> tags per table row. */
+function splitHighlightedLines(html: string): string[] {
+  const rawLines = html.split('\n')
+  const openStack: string[] = []
+  return rawLines.map((line) => {
+    const prefix = openStack.join('')
+    const tagRe = /<(\/?)span([^>]*)>/g
+    let m: RegExpExecArray | null
+    while ((m = tagRe.exec(line)) !== null) {
+      if (m[1] === '/') {
+        openStack.pop()
+      } else {
+        openStack.push(`<span${m[2]}>`)
+      }
+    }
+    const suffix = '</span>'.repeat(openStack.length)
+    return prefix + line + suffix
+  })
+}
+
+async function copyCodeText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // fallback below for HTTP LAN deployments
+  }
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.style.position = 'fixed'
+  ta.style.opacity = '0'
+  document.body.appendChild(ta)
+  ta.select()
+  const ok = document.execCommand('copy')
+  document.body.removeChild(ta)
+  return ok
+}
+
 export function AlgorithmNotesSection({ question, readOnly = false }: AlgorithmNotesSectionProps) {
   const run = useLibraryStore((s) => s.run)
+  const setDirtyTabKey = useLibraryStore((s) => s.setDirtyTabKey)
   const showToast = useAppStore((s) => s.showToast)
 
   const solutions = question.solutions ?? []
@@ -65,6 +110,16 @@ export function AlgorithmNotesSection({ question, readOnly = false }: AlgorithmN
     setHideCode(false)
     setEditing(null)
   }, [question.id])
+
+  useEffect(() => {
+    if (readOnly) return
+    setDirtyTabKey(editing ? `question:${question.id}` : null)
+    return () => {
+      if (useLibraryStore.getState().dirtyTabKey === `question:${question.id}`) {
+        setDirtyTabKey(null)
+      }
+    }
+  }, [editing, question.id, readOnly, setDirtyTabKey])
 
   useEffect(() => {
     setDescHtml(null)
@@ -133,6 +188,7 @@ export function AlgorithmNotesSection({ question, readOnly = false }: AlgorithmN
   }
 
   const handleDeleteSolution = async (solId: string) => {
+    if (!window.confirm('确定删除这个解法？此操作无法撤销。')) return
     const nextList = solutions.filter((s) => s.id !== solId)
     const ok = await run(
       () => libraryApi.updateQuestion(question.id, { solutions: nextList }),
@@ -149,15 +205,19 @@ export function AlgorithmNotesSection({ question, readOnly = false }: AlgorithmN
     if (!displayedCode) return []
     try {
       const html = hljs.highlightAuto(displayedCode).value
-      return html.split('\n')
+      return splitHighlightedLines(html)
     } catch {
-      return displayedCode.split('\n')
+      return escapeHtml(displayedCode).split('\n')
     }
   }, [displayedCode])
 
   const copyCode = async () => {
     if (!displayedCode) return
-    await navigator.clipboard.writeText(displayedCode)
+    const ok = await copyCodeText(displayedCode)
+    if (!ok) {
+      showToast('复制失败，请手动选中代码复制', 'failure')
+      return
+    }
     setCopied(true)
     showToast('已复制代码', 'success')
     window.setTimeout(() => setCopied(false), 1500)
@@ -247,8 +307,8 @@ export function AlgorithmNotesSection({ question, readOnly = false }: AlgorithmN
                   const uploaded = await Promise.all(imgs.map((f) => libraryApi.uploadQuestionAsset(f)))
                   const lines = uploaded.map((u) => `![图片](${u.relativePath})`)
                   setDraftNote((prev) => insertMarkdownAtSelection(el, prev, lines).nextValue)
-                } catch {
-                  // keep current draft untouched on upload error
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : '图片上传失败', 'failure')
                 }
               }}
               onDragOver={(e) => e.preventDefault()}
@@ -261,8 +321,8 @@ export function AlgorithmNotesSection({ question, readOnly = false }: AlgorithmN
                   const uploaded = await Promise.all(imgs.map((f) => libraryApi.uploadQuestionAsset(f)))
                   const lines = uploaded.map((u) => `![图片](${u.relativePath})`)
                   setDraftNote((prev) => insertMarkdownAtSelection(el, prev, lines).nextValue)
-                } catch {
-                  // keep current draft untouched on upload error
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : '图片上传失败', 'failure')
                 }
               }}
               placeholder="思路与时间/空间复杂度要点"

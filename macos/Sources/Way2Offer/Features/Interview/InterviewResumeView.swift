@@ -97,6 +97,7 @@ enum InterviewResumes {
 struct InterviewResumeListColumn: View {
     @ObservedObject var store: InterviewStore
     @Binding var selectedID: String?
+    @Binding var search: String
     var onOpenInNewTab: ((String) -> Void)? = nil
     var onCollapse: (() -> Void)? = nil
     @State private var picker = false
@@ -104,12 +105,25 @@ struct InterviewResumeListColumn: View {
     @State private var renaming: InterviewResume?
     @State private var renameText = ""
     @State private var deleting: InterviewResume?
+    @State private var draggingID: String?
+    @State private var draggingSection: String?
+    @State private var dropTargetID: String?
+
+    private var filteredResumes: [InterviewResume] {
+        let q = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return store.resumes }
+        return store.resumes.filter {
+            $0.title.localizedCaseInsensitiveContains(q)
+                || $0.formatLabel.localizedCaseInsensitiveContains(q)
+                || $0.fileExtension.localizedCaseInsensitiveContains(q)
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text("个人简历").font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text("\(store.resumes.count) 份").font(.system(size: 11)).foregroundStyle(DQStyle.secondary).monospacedDigit()
+                Text("\(filteredResumes.count) 份").font(.system(size: 11)).foregroundStyle(DQStyle.secondary).monospacedDigit()
                 Spacer(minLength: 4)
                 Button { picker = true } label: {
                     Label("导入简历", systemImage: "plus")
@@ -128,64 +142,31 @@ struct InterviewResumeListColumn: View {
             .padding(.horizontal, 12).padding(.vertical, 10)
             Rectangle().fill(DQStyle.line).frame(height: 1)
 
-            if store.resumes.isEmpty {
+            if filteredResumes.isEmpty {
                 VStack(spacing: 12) {
                     InterviewEmptyState(
                         icon: "doc.text",
-                        title: "还没有导入简历",
-                        detail: "支持拖入 PDF、Markdown、文本或图片。"
+                        title: store.resumes.isEmpty ? "还没有导入简历" : "没有匹配的简历",
+                        detail: store.resumes.isEmpty ? "支持拖入 PDF、Markdown、文本或图片。" : "换个关键词试试。"
                     )
-                    Button("选择简历文件…") { picker = true }
-                        .buttonStyle(DQButtonStyle(prominent: true))
+                    if store.resumes.isEmpty {
+                        Button("选择简历文件…") { picker = true }
+                            .buttonStyle(DQButtonStyle(prominent: true))
+                    }
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 let orderedIDs = store.resumes.map(\.id)
-                List(selection: $selectedID) {
-                    ForEach(store.resumes) { resume in
-                        HStack(spacing: 8) {
-                            Image(systemName: resume.iconName)
-                                .font(.system(size: 13))
-                                .foregroundStyle(selectedID == resume.id ? .white.opacity(0.9) : DQStyle.accent)
-                                .frame(width: 18)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(resume.title).font(.system(size: 13, weight: .medium)).lineLimit(2)
-                                Text("\(resume.formatLabel) · \(String(resume.addedAt.prefix(10)))")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(selectedID == resume.id ? .white.opacity(0.82) : DQStyle.secondary)
-                            }
-                            Spacer(minLength: 0)
+                let canReorder = search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && orderedIDs.count > 1
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(filteredResumes) { resume in
+                            resumeRow(resume, orderedIDs: orderedIDs, canReorder: canReorder)
                         }
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                        .tag(resume.id)
                     }
-                    .onMove { source, dest in
-                        guard orderedIDs.count > 1 else { return }
-                        var ids = orderedIDs
-                        ids.move(fromOffsets: source, toOffset: dest)
-                        guard ids != orderedIDs else { return }
-                        store.perform { try store.reorderResumes(ids) }
-                    }
+                    .padding(10)
                 }
-                .contextMenu(forSelectionType: String.self) { ids in
-                    if let id = ids.first, let resume = store.resumes.first(where: { $0.id == id }) {
-                        if let onOpenInNewTab {
-                            Button("在新标签页打开") { onOpenInNewTab(resume.id) }
-                            Divider()
-                        }
-                        Button("重命名…") { renameText = resume.title; renaming = resume }
-                        Divider()
-                        Button("删除简历…", role: .destructive) { deleting = resume }
-                    }
-                } primaryAction: { ids in
-                    if let id = ids.first {
-                        onOpenInNewTab?(id)
-                    }
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -219,6 +200,60 @@ struct InterviewResumeListColumn: View {
         }
     }
 
+    private func resumeRow(_ resume: InterviewResume, orderedIDs: [String], canReorder: Bool) -> some View {
+        let active = selectedID == resume.id
+        return HStack(spacing: 8) {
+            Image(systemName: resume.iconName)
+                .font(.system(size: 13))
+                .foregroundStyle(DQStyle.accent)
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(resume.title)
+                    .font(.system(size: 13, weight: active ? .semibold : .medium))
+                    .foregroundStyle(active ? DQStyle.accent : DQStyle.ink)
+                    .lineLimit(2)
+                Text("\(resume.formatLabel) · \(String(resume.addedAt.prefix(10)))")
+                    .font(.system(size: 11))
+                    .foregroundStyle(DQStyle.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8).fill(active ? DQStyle.soft : DQStyle.surface.opacity(0.6)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(active ? DQStyle.accent.opacity(0.32) : DQStyle.line.opacity(0.6)))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let event = NSApp.currentEvent, event.type == .leftMouseUp, event.clickCount >= 2, let onOpenInNewTab {
+                onOpenInNewTab(resume.id)
+            } else {
+                selectedID = resume.id
+            }
+        }
+        .simultaneousGesture(TapGesture(count: 2).onEnded { onOpenInNewTab?(resume.id) })
+        .contextMenu {
+            if let onOpenInNewTab {
+                Button("在新标签页打开") { onOpenInNewTab(resume.id) }
+                Divider()
+            }
+            Button("重命名…") { renameText = resume.title; renaming = resume }
+            Divider()
+            Button("删除简历…", role: .destructive) { deleting = resume }
+        }
+        .dragReorderable(
+            enabled: canReorder,
+            id: resume.id,
+            section: "resumes",
+            orderedIDs: orderedIDs,
+            draggingID: $draggingID,
+            draggingSection: $draggingSection,
+            dropTargetID: $dropTargetID
+        ) { nextIDs in
+            guard nextIDs != orderedIDs else { return }
+            store.perform { try store.reorderResumes(nextIDs) }
+        }
+    }
+
     private func importURLs(_ urls: [URL]) {
         store.perform {
             let added = try store.importResumes(urls: urls)
@@ -234,6 +269,8 @@ struct InterviewResumeDetailColumn: View {
     var onCollapse: (() -> Void)? = nil
     @State private var zoomCommand: PDFZoomCommand?
     @State private var textContent: String?
+    @State private var loadedImage: NSImage?
+    @State private var loadingContent = false
 
     private var fileURL: URL? {
         guard let resume, let root = store.root else { return nil }
@@ -276,7 +313,7 @@ struct InterviewResumeDetailColumn: View {
                     }
                     .buttonStyle(DQIconButtonStyle())
                     .help(focusDetail ? "还原三栏视图" : "宽屏专注查看")
-                    if let onCollapse {
+                    if !focusDetail, let onCollapse {
                         Button(action: onCollapse) {
                             Image(systemName: "arrow.down.right.and.arrow.up.left").font(.system(size: 10.5, weight: .semibold))
                         }
@@ -300,12 +337,32 @@ struct InterviewResumeDetailColumn: View {
         }
         .frame(minWidth: 250, maxWidth: .infinity, maxHeight: .infinity)
         .task(id: resume?.id) {
-            guard let resume, let url = fileURL,
-                  ["md", "markdown", "txt"].contains(resume.fileExtension.lowercased()) else {
-                textContent = nil
+            textContent = nil
+            loadedImage = nil
+            guard let resume, let url = fileURL else {
+                loadingContent = false
                 return
             }
-            textContent = try? String(contentsOf: url, encoding: .utf8)
+            let ext = resume.fileExtension.lowercased()
+            if ["md", "markdown", "txt"].contains(ext) {
+                loadingContent = true
+                let loaded = await Task.detached(priority: .userInitiated) {
+                    try? String(contentsOf: url, encoding: .utf8)
+                }.value
+                guard !Task.isCancelled else { return }
+                textContent = loaded
+                loadingContent = false
+            } else if ["png", "jpg", "jpeg", "webp"].contains(ext) {
+                loadingContent = true
+                let imgData = await Task.detached(priority: .userInitiated) {
+                    try? Data(contentsOf: url)
+                }.value
+                guard !Task.isCancelled else { return }
+                loadedImage = imgData.flatMap(NSImage.init(data:))
+                loadingContent = false
+            } else {
+                loadingContent = false
+            }
         }
     }
 
@@ -316,29 +373,39 @@ struct InterviewResumeDetailColumn: View {
             ResumePDFView(url: url, zoomCommand: $zoomCommand)
                 .id(resume.id)
         } else if ["png", "jpg", "jpeg", "webp"].contains(ext) {
-            ScrollView {
-                if let img = NSImage(contentsOf: url) {
-                    Image(nsImage: img)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: 880)
-                        .padding(20)
-                        .frame(maxWidth: .infinity)
-                } else {
-                    InterviewEmptyState(icon: "photo", title: "无法读取简历图片", detail: "")
-                        .padding(40)
+            if loadingContent {
+                ProgressView("正在加载简历图片…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    if let img = loadedImage {
+                        Image(nsImage: img)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 880)
+                            .padding(20)
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        InterviewEmptyState(icon: "photo", title: "无法读取简历图片", detail: "")
+                            .padding(40)
+                    }
                 }
+                .id(resume.id)
             }
-            .id(resume.id)
         } else {
-            ScrollView {
-                InterviewMarkdownView(text: textContent ?? "无法读取文件内容")
-                    .textSelection(.enabled)
-                    .padding(24)
-                    .frame(maxWidth: 820, alignment: .leading)
-                    .frame(maxWidth: .infinity)
+            if loadingContent {
+                ProgressView("正在读取简历内容…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    InterviewMarkdownView(text: textContent ?? "无法读取文件内容")
+                        .textSelection(.enabled)
+                        .padding(24)
+                        .frame(maxWidth: 820, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                }
+                .id(resume.id)
             }
-            .id(resume.id)
         }
     }
 }

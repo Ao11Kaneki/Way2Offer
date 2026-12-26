@@ -33,6 +33,49 @@ struct QuickNoteAgentPromptSheet: View {
     @State private var targetRole = ""
     @State private var extraInstruction = ""
     @State private var copied = false
+    @State private var cachedPrompt = ""
+
+    private struct PromptRefreshKey: Equatable {
+        let scopeKind: String
+        let singleNoteID: UUID?
+        let selectedNoteIDs: Set<UUID>
+        let selectedDayKey: String
+        let selectedProjectIDs: Set<String>
+        let selectedExperienceIDs: Set<String>
+        let selectedKnowledgeTopics: Set<String>
+        let includeAlgorithm: Bool
+        let includeLibraryPath: Bool
+        let answerStyle: QuickNoteAnswerStyle
+        let numberByNote: Bool
+        let includeFollowUps: Bool
+        let includePitfalls: Bool
+        let suggestBankAdditions: Bool
+        let targetRole: String
+        let extraInstruction: String
+        let notesStamp: [Date]
+    }
+
+    private var promptRefreshKey: PromptRefreshKey {
+        PromptRefreshKey(
+            scopeKind: scopeKind,
+            singleNoteID: singleNoteID,
+            selectedNoteIDs: selectedNoteIDs,
+            selectedDayKey: selectedDayKey,
+            selectedProjectIDs: selectedProjectIDs,
+            selectedExperienceIDs: selectedExperienceIDs,
+            selectedKnowledgeTopics: selectedKnowledgeTopics,
+            includeAlgorithm: includeAlgorithm,
+            includeLibraryPath: includeLibraryPath,
+            answerStyle: answerStyle,
+            numberByNote: numberByNote,
+            includeFollowUps: includeFollowUps,
+            includePitfalls: includePitfalls,
+            suggestBankAdditions: suggestBankAdditions,
+            targetRole: targetRole,
+            extraInstruction: extraInstruction,
+            notesStamp: noteStore.notes.map(\.updatedAt)
+        )
+    }
 
     private var availableKnowledgeTopics: [String] {
         let fromBank = interview.cachedBankGroups
@@ -132,8 +175,8 @@ struct QuickNoteAgentPromptSheet: View {
         )
     }
 
-    private var generatedPrompt: String {
-        QuickNoteAgentPrompt.build(notes: targetNotes, config: promptConfig)
+    private func rebuildPrompt() {
+        cachedPrompt = QuickNoteAgentPrompt.build(notes: targetNotes, config: promptConfig)
     }
 
     var body: some View {
@@ -150,7 +193,7 @@ struct QuickNoteAgentPromptSheet: View {
             }
 
             HStack(alignment: .top, spacing: 16) {
-                configColumn.frame(width: 390)
+                configColumn.frame(width: 350)
                 previewColumn.frame(maxWidth: .infinity)
             }
             .frame(maxHeight: .infinity)
@@ -159,10 +202,12 @@ struct QuickNoteAgentPromptSheet: View {
         }
         .padding(22)
         .frame(
-            minWidth: onClose == nil ? 920 : 780,
-            maxWidth: onClose == nil ? 920 : .infinity,
-            minHeight: onClose == nil ? 660 : 540,
-            maxHeight: onClose == nil ? 660 : .infinity
+            minWidth: 740,
+            idealWidth: 860,
+            maxWidth: .infinity,
+            minHeight: 520,
+            idealHeight: 620,
+            maxHeight: .infinity
         )
         .background(DQStyle.canvas)
         .onAppear {
@@ -181,6 +226,10 @@ struct QuickNoteAgentPromptSheet: View {
             case .all:
                 scopeKind = "all"
             }
+            rebuildPrompt()
+        }
+        .onChange(of: promptRefreshKey) { _, _ in
+            rebuildPrompt()
         }
     }
 
@@ -268,11 +317,11 @@ struct QuickNoteAgentPromptSheet: View {
                     HStack(spacing: 8) {
                         Text("目标岗位").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                         TextField("如：Java 后端工程师", text: $targetRole)
-                            .textFieldStyle(.roundedBorder)
+                            .dqInput()
                             .font(.system(size: 12))
                     }
                     TextField("例如：结合高并发秒杀场景解答", text: $extraInstruction)
-                        .textFieldStyle(.roundedBorder)
+                        .dqInput()
                         .font(.system(size: 12))
                 }
             }
@@ -361,7 +410,7 @@ struct QuickNoteAgentPromptSheet: View {
     private func chipGroup(title: String, items: [(id: String, label: String)], selection: Binding<Set<String>>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(DQStyle.secondary)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 6)], alignment: .leading, spacing: 6) {
+            DQFlowLayout(spacing: 6, lineSpacing: 6) {
                 ForEach(items, id: \.id) { item in
                     let active = selection.wrappedValue.contains(item.id)
                     Button {
@@ -372,8 +421,7 @@ struct QuickNoteAgentPromptSheet: View {
                             .font(.system(size: 11, weight: active ? .semibold : .regular))
                             .lineLimit(1)
                             .foregroundStyle(active ? DQStyle.accent : DQStyle.ink)
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 9).padding(.vertical, 4)
                             .background(active ? DQStyle.soft : DQStyle.canvas, in: RoundedRectangle(cornerRadius: 6))
                             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(active ? DQStyle.accent.opacity(0.5) : DQStyle.line))
                     }
@@ -388,13 +436,13 @@ struct QuickNoteAgentPromptSheet: View {
             HStack {
                 Text("提示词预览").font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Text("含 \(targetNotes.count) 条便签 · \(generatedPrompt.count) 字")
+                Text("含 \(targetNotes.count) 条便签 · \(cachedPrompt.count) 字")
                     .font(.system(size: 11))
                     .monospacedDigit()
                     .foregroundStyle(DQStyle.secondary)
             }
             ScrollView {
-                Text(generatedPrompt)
+                Text(cachedPrompt)
                     .font(.system(size: 12, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -417,7 +465,7 @@ struct QuickNoteAgentPromptSheet: View {
                 .buttonStyle(DQButtonStyle())
             Button {
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(generatedPrompt, forType: .string)
+                NSPasteboard.general.setString(cachedPrompt, forType: .string)
                 copied = true
                 interview.notice = "已复制 \(targetNotes.count) 条便签的提问提示词"
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { copied = false }

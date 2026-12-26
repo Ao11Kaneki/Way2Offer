@@ -50,7 +50,7 @@ func matchExistingAlgoIndex(questions []Record, lcID, slug, title string) int {
 	slug = strings.ToLower(strings.TrimSpace(slug))
 	norm := NormalizeTitle(title)
 	for i, q := range questions {
-		if q.Str("section") != "算法" {
+		if q.Str("section") != "算法" || IsDeprecated(q) {
 			continue
 		}
 		if lcID != "" && strings.TrimSpace(q.Str("leetcode_id")) == lcID {
@@ -66,11 +66,56 @@ func matchExistingAlgoIndex(questions []Record, lcID, slug, title string) int {
 	return -1
 }
 
-func algoProtected(q Record, memoSet map[string]bool) bool {
-	if memoSet[q.Str("id")] {
+func algoProtectedSet(bank Record) map[string]bool {
+	protected := map[string]bool{}
+	for _, key := range []string{"memorization_bank_ids", "pinned_question_ids", "starred_question_ids"} {
+		for _, id := range bank.Strings(key) {
+			protected[id] = true
+		}
+	}
+	return protected
+}
+
+func algoProtected(q Record, protectedSet map[string]bool) bool {
+	if protectedSet[q.Str("id")] || q.Bool("user_edited") {
 		return true
 	}
 	return len(q.Records("solutions")) > 0
+}
+
+func pruneRemovedAlgoRefs(bank Record, remaining map[string]bool) {
+	for _, key := range []string{"pinned_question_ids", "starred_question_ids"} {
+		ids := bank.Strings(key)
+		if len(ids) == 0 {
+			continue
+		}
+		var kept []any
+		for _, id := range ids {
+			if remaining[id] {
+				kept = append(kept, id)
+			}
+		}
+		bank[key] = kept
+	}
+	if qo, ok := bank["question_order"].(map[string]any); ok {
+		for gid, raw := range qo {
+			arr, ok := raw.([]any)
+			if !ok {
+				continue
+			}
+			var kept []any
+			for _, item := range arr {
+				if s, ok := item.(string); ok && remaining[s] {
+					kept = append(kept, s)
+				}
+			}
+			if len(kept) == 0 {
+				delete(qo, gid)
+			} else {
+				qo[gid] = kept
+			}
+		}
+	}
 }
 
 // ApplyCodeTopTopN seeds/updates CodeTop Top-N algorithm questions into bank while protecting user solutions & bookmarks.
@@ -82,10 +127,7 @@ func ApplyCodeTopTopN(bank Record, topN int, catalog CodeTopCatalog) int {
 		topN = len(catalog.Questions)
 	}
 	questions := bank.Records("questions")
-	memoSet := map[string]bool{}
-	for _, id := range bank.Strings("memorization_bank_ids") {
-		memoSet[id] = true
-	}
+	protectedSet := algoProtectedSet(bank)
 
 	target := catalog.Questions[:topN]
 	keptIDs := map[string]bool{}
@@ -150,7 +192,7 @@ func ApplyCodeTopTopN(bank Record, topN int, catalog CodeTopCatalog) int {
 				filtered = append(filtered, q)
 				continue
 			}
-			if algoProtected(q, memoSet) {
+			if algoProtected(q, protectedSet) {
 				filtered = append(filtered, q)
 				continue
 			}
@@ -160,10 +202,13 @@ func ApplyCodeTopTopN(bank Record, topN int, catalog CodeTopCatalog) int {
 	}
 
 	rawList := make([]any, len(filtered))
+	remaining := make(map[string]bool, len(filtered))
 	for i, q := range filtered {
 		rawList[i] = map[string]any(q)
+		remaining[q.Str("id")] = true
 	}
 	bank["questions"] = rawList
+	pruneRemovedAlgoRefs(bank, remaining)
 	bank["codetop_top_n"] = float64(topN)
 	bank["codetop_seeded_version"] = float64(max(1, catalog.Version))
 	return len(target)
@@ -172,10 +217,7 @@ func ApplyCodeTopTopN(bank Record, topN int, catalog CodeTopCatalog) int {
 // ToggleHot100 enables/disables LeetCode Hot 100 in bank while preserving solved/bookmarked questions.
 func ToggleHot100(bank Record, enabled bool, catalog Hot100Catalog) int {
 	questions := bank.Records("questions")
-	memoSet := map[string]bool{}
-	for _, id := range bank.Strings("memorization_bank_ids") {
-		memoSet[id] = true
-	}
+	protectedSet := algoProtectedSet(bank)
 
 	if enabled {
 		for _, entry := range catalog.Questions {
@@ -226,7 +268,7 @@ func ToggleHot100(bank Record, enabled bool, catalog Hot100Catalog) int {
 				_, hasHot := q.Int("hot100_rank")
 				_, hasCT := q.Int("codetop_rank")
 				if hasHot {
-					if hasCT || algoProtected(q, memoSet) {
+					if hasCT || algoProtected(q, protectedSet) {
 						delete(q, "hot100_rank")
 						delete(q, "hot100_group")
 						filtered = append(filtered, q)
@@ -241,10 +283,15 @@ func ToggleHot100(bank Record, enabled bool, catalog Hot100Catalog) int {
 	}
 
 	rawList := make([]any, len(questions))
+	remaining := make(map[string]bool, len(questions))
 	for i, q := range questions {
 		rawList[i] = map[string]any(q)
+		remaining[q.Str("id")] = true
 	}
 	bank["questions"] = rawList
+	if !enabled {
+		pruneRemovedAlgoRefs(bank, remaining)
+	}
 	bank["hot100_enabled"] = enabled
 	return len(catalog.Questions)
 }
@@ -275,8 +322,8 @@ func mapDifficulty(raw any) string {
 
 // FetchCodeTopLive queries codetop.cc public JSON API (up to maxPages pages of 20 items).
 func FetchCodeTopLive(ctx context.Context, companyID int, companyName string, maxPages int) (CodeTopCatalog, error) {
-	if maxPages <= 0 || maxPages > 25 {
-		maxPages = 15
+	if maxPages <= 0 || maxPages > 40 {
+		maxPages = 25
 	}
 	client := &http.Client{Timeout: 15 * time.Second}
 	var all []CodeTopEntry

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Calendar, CheckCircle2, Play, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { DQButton, DQDialog, DQIconButton, DQInput, FieldError, FieldLabel } from '@/components/dq'
+import { LinkifiedText } from '@/lib/linkify'
 import { quotaApi } from '@/lib/quotaApi'
 import { appleTimeToDate, formatAppleDate, formatLocalDayKey } from '@/lib/quotaTypes'
 import { useAppStore, useT } from '@/stores/useAppStore'
@@ -19,6 +20,7 @@ export function GoalAndCategoryModals() {
   const [noteInput, setNoteInput] = useState('')
   const [phaseName, setPhaseName] = useState('')
   const [phaseNote, setPhaseNote] = useState('')
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
@@ -45,6 +47,7 @@ export function GoalAndCategoryModals() {
     if (sheet.kind === 'renameCategory' && !workspace) return
     initKeyRef.current = sheetKey
     setErr(null)
+    setConfirmDeleteId(null)
     setNoteInput('')
     setPhaseName('')
     setPhaseNote('')
@@ -60,6 +63,49 @@ export function GoalAndCategoryModals() {
   const goalForJournal =
     sheet?.kind === 'goalJournal' ? workspace?.goals.find((g) => g.id === sheet.goalId) ?? null : null
 
+  const submitGoal = async () => {
+    if (submittingRef.current) return
+    if (!title.trim()) {
+      setErr(t('请输入目标名称', 'Please enter a goal title'))
+      return
+    }
+    submittingRef.current = true
+    setSubmitting(true)
+    try {
+      const ok =
+        sheet?.kind === 'editGoal'
+          ? await run(() => quotaApi.renameGoal(sheet.goalId, title))
+          : await run(() => quotaApi.addGoal(title), t('已创建并切换到新目标', 'Goal created'))
+      if (ok) {
+        setSheet(null)
+        if (sheet?.kind === 'newGoal') setRoute({ kind: 'workspace' })
+      }
+    } finally {
+      submittingRef.current = false
+      setSubmitting(false)
+    }
+  }
+
+  const submitCategory = async () => {
+    if (submittingRef.current) return
+    if (!title.trim()) {
+      setErr(t('请输入集合名称', 'Please enter a collection name'))
+      return
+    }
+    submittingRef.current = true
+    setSubmitting(true)
+    try {
+      const ok =
+        sheet?.kind === 'renameCategory'
+          ? await run(() => quotaApi.renameCategory(sheet.categoryId, title))
+          : await run(() => quotaApi.addCategory(title))
+      if (ok) setSheet(null)
+    } finally {
+      submittingRef.current = false
+      setSubmitting(false)
+    }
+  }
+
   return (
     <>
       <DQDialog
@@ -70,32 +116,7 @@ export function GoalAndCategoryModals() {
         footer={
           <>
             <DQButton onClick={() => setSheet(null)}>{t('取消', 'Cancel')}</DQButton>
-            <DQButton
-              prominent
-              disabled={submitting}
-              onClick={async () => {
-                if (submittingRef.current) return
-                if (!title.trim()) {
-                  setErr(t('请输入目标名称', 'Please enter a goal title'))
-                  return
-                }
-                submittingRef.current = true
-                setSubmitting(true)
-                try {
-                  const ok =
-                    sheet?.kind === 'editGoal'
-                      ? await run(() => quotaApi.renameGoal(sheet.goalId, title))
-                      : await run(() => quotaApi.addGoal(title), t('已创建并切换到新目标', 'Goal created'))
-                  if (ok) {
-                    setSheet(null)
-                    if (sheet?.kind === 'newGoal') setRoute({ kind: 'workspace' })
-                  }
-                } finally {
-                  submittingRef.current = false
-                  setSubmitting(false)
-                }
-              }}
-            >
+            <DQButton prominent disabled={submitting} onClick={() => void submitGoal()}>
               {sheet?.kind === 'editGoal' ? t('保存', 'Save') : t('创建', 'Create')}
             </DQButton>
           </>
@@ -106,7 +127,13 @@ export function GoalAndCategoryModals() {
           <DQInput
             autoFocus
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => {
+              setTitle(e.target.value)
+              if (err) setErr(null)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) void submitGoal()
+            }}
             placeholder={t('例如：后端 / AI Agent 求职', 'e.g. Backend / AI Agent Prep')}
           />
           {err && <FieldError message={err} />}
@@ -121,29 +148,7 @@ export function GoalAndCategoryModals() {
         footer={
           <>
             <DQButton onClick={() => setSheet(null)}>{t('取消', 'Cancel')}</DQButton>
-            <DQButton
-              prominent
-              disabled={submitting}
-              onClick={async () => {
-                if (submittingRef.current) return
-                if (!title.trim()) {
-                  setErr(t('请输入集合名称', 'Please enter a collection name'))
-                  return
-                }
-                submittingRef.current = true
-                setSubmitting(true)
-                try {
-                  const ok =
-                    sheet?.kind === 'renameCategory'
-                      ? await run(() => quotaApi.renameCategory(sheet.categoryId, title))
-                      : await run(() => quotaApi.addCategory(title))
-                  if (ok) setSheet(null)
-                } finally {
-                  submittingRef.current = false
-                  setSubmitting(false)
-                }
-              }}
-            >
+            <DQButton prominent disabled={submitting} onClick={() => void submitCategory()}>
               {sheet?.kind === 'renameCategory' ? t('保存', 'Save') : t('创建', 'Create')}
             </DQButton>
           </>
@@ -154,7 +159,13 @@ export function GoalAndCategoryModals() {
           <DQInput
             autoFocus
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => {
+              setTitle(e.target.value)
+              if (err) setErr(null)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) void submitCategory()
+            }}
             placeholder={t('例如：算法、八股、项目', 'e.g. Algorithms, Fundamentals')}
           />
           {err && <FieldError message={err} />}
@@ -229,19 +240,39 @@ export function GoalAndCategoryModals() {
                     key={rec.id}
                     className="flex items-start justify-between gap-2 rounded-[9px] border border-dq-line bg-dq-canvas/60 px-3 py-2"
                   >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="text-[12.5px] text-dq-ink whitespace-pre-wrap">{label}</div>
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="break-words text-[12.5px] text-dq-ink whitespace-pre-wrap">
+                        <LinkifiedText text={label} />
+                      </div>
                       <div className="dq-tabular text-[10.5px] text-dq-secondary">
                         {formatAppleDate(rec.date, language, true)}
                       </div>
                     </div>
                     {rec.kind === 'note' && (
-                      <DQIconButton
-                        onClick={() => void run(() => quotaApi.deleteGoalNote(goalForJournal.id, rec.id))}
-                        title={t('删除记录', 'Delete note')}
-                      >
-                        <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
-                      </DQIconButton>
+                      confirmDeleteId === rec.id ? (
+                        <div className="flex shrink-0 items-center gap-1">
+                          <DQButton
+                            destructive
+                            className="!px-2 !py-0.5 !text-[11px]"
+                            onClick={() => {
+                              setConfirmDeleteId(null)
+                              void run(() => quotaApi.deleteGoalNote(goalForJournal.id, rec.id))
+                            }}
+                          >
+                            {t('确认', 'Delete')}
+                          </DQButton>
+                          <DQButton className="!px-2 !py-0.5 !text-[11px]" onClick={() => setConfirmDeleteId(null)}>
+                            {t('取消', 'Cancel')}
+                          </DQButton>
+                        </div>
+                      ) : (
+                        <DQIconButton
+                          onClick={() => setConfirmDeleteId(rec.id)}
+                          title={t('删除记录', 'Delete note')}
+                        >
+                          <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
+                        </DQIconButton>
+                      )
                     )}
                   </div>
                 )
@@ -327,9 +358,27 @@ export function GoalAndCategoryModals() {
                         <RotateCcw className="h-3.5 w-3.5 text-dq-accent" />
                       </DQIconButton>
                     )}
-                    <DQIconButton onClick={() => void run(() => quotaApi.deletePhase(p.id))} title={t('删除阶段', 'Delete phase')}>
-                      <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
-                    </DQIconButton>
+                    {confirmDeleteId === p.id ? (
+                      <div className="flex items-center gap-1">
+                        <DQButton
+                          destructive
+                          className="!px-2 !py-0.5 !text-[11px]"
+                          onClick={() => {
+                            setConfirmDeleteId(null)
+                            void run(() => quotaApi.deletePhase(p.id), t('已删除阶段状态', 'Phase deleted'))
+                          }}
+                        >
+                          {t('确认删除', 'Confirm')}
+                        </DQButton>
+                        <DQButton className="!px-2 !py-0.5 !text-[11px]" onClick={() => setConfirmDeleteId(null)}>
+                          {t('取消', 'Cancel')}
+                        </DQButton>
+                      </div>
+                    ) : (
+                      <DQIconButton onClick={() => setConfirmDeleteId(p.id)} title={t('删除阶段', 'Delete phase')}>
+                        <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
+                      </DQIconButton>
+                    )}
                   </div>
                 </div>
               )

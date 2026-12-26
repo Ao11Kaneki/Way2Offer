@@ -87,3 +87,42 @@ func TestCodeTopAndHot100SeedingAndProtection(t *testing.T) {
 		t.Fatalf("expected hot100 disabled")
 	}
 }
+
+func TestCodeTopProtectsPinnedStarredUserEditedAndSkipsDeprecated(t *testing.T) {
+	ct := BundledCodeTop()
+	bank := Record{
+		"questions":             []any{},
+		"memorization_bank_ids": []any{},
+		"pinned_question_ids":   []any{},
+		"starred_question_ids":  []any{},
+	}
+	ApplyCodeTopTopN(bank, 30, ct)
+	qs := bank.Records("questions")
+	if len(qs) != 30 {
+		t.Fatalf("expected 30 questions, got %d", len(qs))
+	}
+	pinnedID := qs[20].Str("id")
+	starredID := qs[21].Str("id")
+	editedID := qs[22].Str("id")
+	qs[22]["user_edited"] = true
+	// Also mark #5 as deprecated and ensure re-applying Top 10 inserts an active replacement rather than reusing deprecated.
+	qs[4]["status"] = "deprecated"
+	raw := make([]any, len(qs))
+	for i, q := range qs {
+		raw[i] = map[string]any(q)
+	}
+	bank["questions"] = raw
+	bank["pinned_question_ids"] = []any{pinnedID}
+	bank["starred_question_ids"] = []any{starredID}
+
+	ApplyCodeTopTopN(bank, 10, ct)
+	kept := map[string]bool{}
+	for _, q := range bank.Records("questions") {
+		kept[q.Str("id")] = true
+	}
+	for _, mustKeep := range []string{pinnedID, starredID, editedID} {
+		if !kept[mustKeep] {
+			t.Fatalf("expected protected algo question %s to be preserved", mustKeep)
+		}
+	}
+}

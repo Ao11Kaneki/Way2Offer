@@ -88,21 +88,28 @@ enum InterviewQuestionAnswerGenerator {
     static func externalSkillPrompt(
         draft: InterviewQuestionDraft,
         libraryRoot: URL?,
-        projects: [InterviewRecord]
+        projects: [InterviewRecord],
+        experiences: [InterviewRecord] = []
     ) -> String {
         let rootPath = libraryRoot?.path ?? "~/Library/Application Support/Way2Offer/InterviewLibrary"
         let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let projectName = projects.first(where: { $0.text("id") == draft.project })?.text("name") ?? draft.project
-        let targetDesc = draft.section == "项目"
-            ? "项目题（所属项目：\(projectName)，主题：\(draft.topic)）"
-            : "\(draft.section)题（主题：\(draft.topic)）"
-        let projectLinkageLine = (draft.section != "项目" && !projects.isEmpty)
+        let experienceName = experiences.first(where: { $0.text("id") == draft.experience })?.text("name") ?? draft.experience
+        let targetDesc: String
+        if draft.section == "项目" {
+            targetDesc = "项目题（所属项目：\(projectName)，主题：\(draft.topic)）"
+        } else if draft.section == "实习/正职" {
+            targetDesc = "实习/正职题（所属经历：\(experienceName)，主题：\(draft.topic)）"
+        } else {
+            targetDesc = "\(draft.section)题（主题：\(draft.topic)）"
+        }
+        let projectLinkageLine = (draft.section == "八股" && !projects.isEmpty)
             ? "\n- 项目联动：若该八股考点命中已登记项目（\(projects.map { $0.text("name") }.joined(separator: "、"))）的真实源码或文档落点，请在答案末尾按 AGENT.md 追加 2–4 句「**项目实战联动（<项目名>）**」，未命中则不强行添加。"
             : ""
         return """
         在 Way2Offer 资料库目录「\(rootPath)」内，自动使用内置 way2offer-import Skill 为以下新建题目编写高质量双层答案（`memorization_answer` 口述速答 + `answer` 详细解析）并入库（或输出 Markdown 供我粘贴）：
 
-        先读取 .agents/skills/way2offer-import/SKILL.md 与 AGENT.md 的双层答案规范：`memorization_answer` 为 220–320 字口语当量的第一人称自然口语短段（约 1 分钟说完、带关键机制细节、忌大纲体）；`answer` 为通俗讲透的详细解析（单点小题 250–450 字、综合大题 600–950 字，末尾加 1 句「**避坑**」或「**注意**」；项目题附至少两条有源码依据的追问与回答，八股题按需支持无上限追问）。
+        先读取 .agents/skills/way2offer-import/SKILL.md 与 AGENT.md 的双层答案规范：`memorization_answer` 为 220–320 字口语当量的第一人称自然口语短段（约 1 分钟说完、带关键机制细节、忌大纲体）；`answer` 为通俗讲透的详细解析（单点小题 250–450 字、综合大题 600–950 字，末尾加 1 句「**避坑**」或「**注意**」；项目题/经历题附至少两条有依据的追问与回答，八股题按需支持无上限追问）。
 
         - 题干：\(title.isEmpty ? "（请补充题干）" : title)
         - 分类：\(targetDesc)\(projectLinkageLine)

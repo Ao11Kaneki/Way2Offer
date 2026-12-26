@@ -180,6 +180,12 @@ struct MergeTasksSheet: View {
             if creatingCategory {
                 HStack(spacing: 10) {
                     TextField(store.text("集合名称", "Collection name"), text: $categoryName).dqInput()
+                        .onSubmit {
+                            guard !categoryName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                            if let id = store.addCategory(categoryName) {
+                                draft.categoryID = id; categoryName = ""; creatingCategory = false; categoryError = false
+                            } else { categoryError = true }
+                        }
                     Button(store.text("添加", "Add")) {
                         if let id = store.addCategory(categoryName) {
                             draft.categoryID = id; categoryName = ""; creatingCategory = false; categoryError = false

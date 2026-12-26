@@ -81,10 +81,10 @@ enum JobBoardStage: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .planned: "待投递"
         case .applied: "已投递"
-        case .inProgress: "笔试/测评"
+        case .inProgress: "筛评 / 笔试"
         case .interview: "面试中"
         case .offer: "Offer"
-        case .closed: "已结束"
+        case .closed: "未通过"
         }
     }
 
@@ -245,7 +245,7 @@ struct JobApplicationRecord: Codable, Equatable, Identifiable, Sendable {
     var updatedAt: String
 
     var sortedTimeline: [JobApplicationTimelineEntry] {
-        (timeline ?? []).sorted { $0.date < $1.date }
+        JobBoardSchema.sortTimelineEntries(timeline ?? [], board: nil)
     }
 
     var displayTitle: String {
@@ -398,7 +398,7 @@ struct JobBoardSchema: Codable, Equatable, Sendable {
                 JobBoardOption(id: "interview_3", label: "三面", color: "orange", stage: "interview"),
                 JobBoardOption(id: "hr", label: "HR面", color: "amber", stage: "interview"),
                 JobBoardOption(id: "offer", label: "Offer", color: "green", stage: "offer"),
-                JobBoardOption(id: "rejected", label: "已结束", color: "red", stage: "closed")
+                JobBoardOption(id: "rejected", label: "未通过", color: "red", stage: "closed")
             ],
             channelOptions: [
                 JobBoardOption(id: "官网", label: "官网", color: "blue"),
@@ -434,18 +434,42 @@ extension JobBoardSchema {
         if out.schemaVersion <= 0 { out.schemaVersion = 1 }
         if out.sheets.isEmpty { out.sheets = def.sheets }
         if out.statusOptions.isEmpty { out.statusOptions = def.statusOptions }
+        for idx in out.statusOptions.indices {
+            if out.statusOptions[idx].id == "rejected", out.statusOptions[idx].label == "已结束" {
+                out.statusOptions[idx].label = "未通过"
+            }
+        }
         if out.channelOptions.isEmpty { out.channelOptions = def.channelOptions }
         if (out.locationOptions ?? []).isEmpty { out.locationOptions = def.locationOptions }
         if out.jobTypeOptions.isEmpty { out.jobTypeOptions = def.jobTypeOptions }
         if out.records == nil { out.records = [] }
-        // Reconcile records whose latest timeline node previously failed to infer a statusId.
+        // Reconcile same-day timeline inversions, declined-offer stage, and unbound custom labels.
         if var recs = out.records {
             for idx in recs.indices {
                 guard let tl = recs[idx].timeline, !tl.isEmpty else { continue }
-                let sorted = tl.sorted { $0.date < $1.date }
-                guard let last = sorted.last,
-                      (last.statusId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                let sorted = out.sortTimeline(tl)
+                let orderChanged = sorted.map(\.id) != tl.map(\.id)
+                if orderChanged {
+                    let healed = out.autoPassPrecedingTimelineNodes(sorted)
+                    recs[idx].timeline = healed
+                    let nextStatus = out.deriveStatusID(from: healed, fallback: recs[idx].status ?? "applied")
+                    recs[idx].status = nextStatus
+                    let nextStage = out.resolveStatusOption(for: nextStatus).resolvedStage
+                    if nextStage == .closed || nextStage == .offer {
+                        recs[idx].nextInterviewDate = nil
+                    }
+                    continue
+                }
+                guard let last = sorted.last else { continue }
                 let curStage = out.resolveStatusOption(for: recs[idx].status).resolvedStage
+                if last.isDeclined,
+                   let lastOpt = out.statusOption(for: last),
+                   lastOpt.resolvedStage == .offer,
+                   curStage == .closed {
+                    recs[idx].status = lastOpt.id
+                    continue
+                }
+                guard (last.statusId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
                 if curStage == .closed || curStage == .offer { continue }
                 if out.inferStatusID(forLabel: last.label, outcome: last.outcome) != nil {
                     recs[idx].status = out.deriveStatusID(from: sorted, fallback: recs[idx].status ?? "applied")
@@ -520,6 +544,131 @@ extension JobBoardSchema {
         return sheets.first { $0.id == id }
     }
 
+    static let offerDeclinedStatusToken = "__offer_declined__"
+
+    var statusMenuOptions: [JobBoardOption] {
+        let hasCustomDeclinedOffer = statusOptions.contains {
+            let l = $0.label.lowercased()
+            return (l.contains("offer") || l.contains("录用")) && l.contains("拒")
+        }
+        guard !hasCustomDeclinedOffer else { return statusOptions }
+        var out: [JobBoardOption] = []
+        var inserted = false
+        for opt in statusOptions {
+            out.append(opt)
+            if !inserted && opt.resolvedStage == .offer {
+                out.append(JobBoardOption(
+                    id: Self.offerDeclinedStatusToken,
+                    label: "\(opt.label)·已拒绝",
+                    color: JobBoardPalette.gray.rawValue,
+                    stage: JobBoardStage.offer.rawValue
+                ))
+                inserted = true
+            }
+        }
+        if !inserted {
+            out.append(JobBoardOption(
+                id: Self.offerDeclinedStatusToken,
+                label: "Offer·已拒绝",
+                color: JobBoardPalette.gray.rawValue,
+                stage: JobBoardStage.offer.rawValue
+            ))
+        }
+        return out
+    }
+
+    func sortTimeline(_ timeline: [JobApplicationTimelineEntry]) -> [JobApplicationTimelineEntry] {
+        Self.sortTimelineEntries(timeline, board: self)
+    }
+
+    static func sortTimelineEntries(
+        _ timeline: [JobApplicationTimelineEntry],
+        board: JobBoardSchema?
+    ) -> [JobApplicationTimelineEntry] {
+        guard timeline.count > 1 else { return timeline }
+        struct Meta {
+            let entry: JobApplicationTimelineEntry
+            let dayKey: String
+            let timeMinutes: Double?
+            let rank: Int?
+        }
+        func entryRank(_ e: JobApplicationTimelineEntry) -> Int? {
+            if let board, let opt = board.statusOption(for: e) {
+                switch opt.resolvedStage {
+                case .planned: return 0
+                case .applied: return 10
+                case .inProgress: return board.isWrittenTestEntry(e, option: opt) ? 25 : 20
+                case .interview:
+                    if opt.id == "interview_1" { return 31 }
+                    if opt.id == "interview_2" { return 32 }
+                    if opt.id == "interview_3" { return 33 }
+                    if opt.id == "hr" { return 34 }
+                    return 35
+                case .offer: return 50
+                case .closed: return 60
+                }
+            }
+            let sid = (e.statusId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let l = e.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if sid == "planned" || l.contains("待投递") { return 0 }
+            if sid == "applied" || l.contains("投递") { return 10 }
+            if sid == "written_test" || l.contains("笔试") || l.contains("测评") || l.contains("机试") { return 25 }
+            if l.contains("初筛") || l.contains("评估") { return 20 }
+            if sid == "interview_1" || l.contains("一面") { return 31 }
+            if sid == "interview_2" || l.contains("二面") || l.contains("复试") { return 32 }
+            if sid == "interview_3" || l.contains("三面") || l.contains("终面") { return 33 }
+            if sid == "hr" || l.contains("hr") { return 34 }
+            if l.contains("面试") || l.contains("技术面") || l.contains("主管面") || l.contains("加面") { return 35 }
+            if sid == "offer" || l.contains("offer") || l.contains("录用") || l.contains("意向") { return 50 }
+            if sid == "rejected" || l.contains("已结束") || l.contains("未通过") || l.contains("淘汰") { return 60 }
+            return nil
+        }
+        let metas: [Meta] = timeline.map { e in
+            let s = e.date.trimmingCharacters(in: .whitespacesAndNewlines)
+            let day = s.count >= 10 ? String(s.prefix(10)) : s
+            var mins: Double? = nil
+            if s.count > 10, let sp = s.firstIndex(of: " ") {
+                let tParts = s[s.index(after: sp)...].trimmingCharacters(in: .whitespaces).split(separator: ":")
+                if tParts.count >= 2, let h = Int(tParts[0]), let m = Int(tParts[1]), (0...23).contains(h), (0...59).contains(m) {
+                    mins = Double(h * 60 + m)
+                }
+            }
+            return Meta(entry: e, dayKey: day, timeMinutes: mins, rank: entryRank(e))
+        }
+        let uniqueDays = Array(Set(metas.map(\.dayKey))).sorted()
+        var result: [JobApplicationTimelineEntry] = []
+        result.reserveCapacity(timeline.count)
+        for day in uniqueDays {
+            let group = metas.filter { $0.dayKey == day }
+            if group.count <= 1 || !group.contains(where: { $0.timeMinutes != nil }) {
+                result.append(contentsOf: group.map(\.entry))
+                continue
+            }
+            let virtuals: [Double] = group.enumerated().map { idx, m in
+                if let tm = m.timeMinutes { return tm }
+                if let r = m.rank, r <= 20 { return -100 + Double(r) }
+                if let r = m.rank, r >= 50 { return 1500 + Double(r) }
+                let afterTimed = m.rank.flatMap { r in
+                    group.compactMap { ($0.rank != nil && $0.rank! < r) ? $0.timeMinutes : nil }.max()
+                }
+                let beforeTimed = m.rank.flatMap { r in
+                    group.compactMap { ($0.rank != nil && $0.rank! > r) ? $0.timeMinutes : nil }.min()
+                }
+                if let a = afterTimed, let b = beforeTimed, a < b { return (a + b) / 2.0 }
+                if let a = afterTimed { return a + 0.5 }
+                if let b = beforeTimed { return b - 0.5 }
+                if let prev = group[..<idx].last(where: { $0.timeMinutes != nil })?.timeMinutes { return prev + 0.5 }
+                if let next = group[(idx + 1)...].first(where: { $0.timeMinutes != nil })?.timeMinutes { return next - 0.5 }
+                return 720
+            }
+            let orderedIdx = group.indices.sorted { i, j in
+                virtuals[i] != virtuals[j] ? virtuals[i] < virtuals[j] : i < j
+            }
+            for i in orderedIdx { result.append(group[i].entry) }
+        }
+        return result
+    }
+
     func resolveStatusOption(for raw: String?) -> JobBoardOption {
         let key = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !key.isEmpty, let match = statusOptions.first(where: { $0.id == key || $0.label == key }) {
@@ -560,6 +709,11 @@ extension JobBoardSchema {
         }
         let pal = paletteForTimelineEntry(entry)
         if entry.isPass {
+            let entryStage = statusOption(for: entry)?.resolvedStage
+            if entryStage == .offer {
+                let text = base.contains("接受") ? base : "\(base)·已接受"
+                return (text, pal, .green)
+            }
             let text = base.hasSuffix("通过") ? base : "\(base)通过"
             return (text, pal, .green)
         }
@@ -591,13 +745,89 @@ extension JobBoardSchema {
         return d.count > 10 ? d < nowFull : d < today
     }
 
+    struct SummaryStatusPill: Identifiable, Equatable {
+        let id: String
+        let label: String
+        let palette: JobBoardPalette
+        let count: Int
+        let filterValues: [String]
+    }
+
+    func isWrittenTestOption(_ opt: JobBoardOption) -> Bool {
+        if opt.id == "written_test" { return true }
+        return opt.label.contains("笔试") || opt.label.contains("测评") || opt.label.contains("机试")
+    }
+
+    func isScreeningStatusOption(_ opt: JobBoardOption) -> Bool {
+        opt.resolvedStage == .inProgress && !isWrittenTestOption(opt)
+    }
+
+    /// Aggregates同质 resume-screening options (评估 / 初筛 / 复筛 etc., excluding written tests) into one 1-click summary pill.
+    func summaryStatusPills(in rows: [JobApplicationRecord]) -> [SummaryStatusPill] {
+        let allScreeningOpts = statusOptions.filter { isScreeningStatusOption($0) }
+        let allScreeningIDs = allScreeningOpts.map(\.id)
+        var countsByID: [String: Int] = [:]
+        for r in rows {
+            let sid = resolveStatusOption(for: r.status).id
+            countsByID[sid, default: 0] += 1
+        }
+        let activeScreeningOpts = allScreeningOpts.filter { (countsByID[$0.id] ?? 0) > 0 }
+        let screeningTotal = activeScreeningOpts.reduce(0) { $0 + (countsByID[$1.id] ?? 0) }
+
+        var out: [SummaryStatusPill] = []
+        var emittedScreening = false
+        for opt in statusOptions {
+            if isScreeningStatusOption(opt) {
+                guard !emittedScreening else { continue }
+                emittedScreening = true
+                guard screeningTotal > 0, let firstActive = activeScreeningOpts.first else { continue }
+                let label: String
+                if activeScreeningOpts.count == 1 {
+                    label = firstActive.label
+                } else if activeScreeningOpts.count == 2,
+                          activeScreeningOpts[0].label.count <= 3,
+                          activeScreeningOpts[1].label.count <= 3 {
+                    label = "\(activeScreeningOpts[0].label)/\(activeScreeningOpts[1].label)"
+                } else {
+                    let hasEval = activeScreeningOpts.contains { $0.label.contains("评") }
+                    let hasScreen = activeScreeningOpts.contains { $0.label.contains("筛") }
+                    label = (hasEval && hasScreen) ? "初筛/评估" : (hasScreen ? "简历筛选" : "\(firstActive.label)/筛评")
+                }
+                out.append(SummaryStatusPill(
+                    id: "group:screening",
+                    label: label,
+                    palette: firstActive.palette,
+                    count: screeningTotal,
+                    filterValues: allScreeningIDs
+                ))
+            } else {
+                let c = countsByID[opt.id] ?? 0
+                if c > 0 {
+                    out.append(SummaryStatusPill(
+                        id: opt.id,
+                        label: opt.label,
+                        palette: opt.palette,
+                        count: c,
+                        filterValues: [opt.id]
+                    ))
+                }
+            }
+        }
+        return out
+    }
+
+    func isDeclinedOffer(_ item: JobApplicationRecord) -> Bool {
+        guard resolveStatusOption(for: item.status).resolvedStage == .offer else { return false }
+        return sortTimeline(item.timeline ?? []).last?.isDeclined == true
+    }
+
     func resolvedDisplayStatusOption(for item: JobApplicationRecord, now: Date = Date()) -> JobBoardOption {
         resolvedDisplayStatus(for: item, now: now).option
     }
 
     func resolvedDisplayStatus(for item: JobApplicationRecord, now: Date = Date()) -> ResolvedDisplayStatus {
         let base = resolveStatusOption(for: item.status)
-        let tl = item.sortedTimeline
+        let tl = sortTimeline(item.timeline ?? [])
         if base.resolvedStage == .closed {
             if let declined = tl.last(where: { $0.isDeclined }) {
                 let lbl = declined.label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -636,13 +866,30 @@ extension JobBoardSchema {
                 }
             }
         } else if base.resolvedStage == .offer {
-            if let last = tl.last, last.isPending {
+            if let last = tl.last {
                 let lbl = last.label.trimmingCharacters(in: .whitespacesAndNewlines)
-                let text = lbl.isEmpty ? "\(base.label)·待结果" : (lbl.contains("待结果") ? lbl : "\(lbl)·待结果")
-                return ResolvedDisplayStatus(
-                    option: JobBoardOption(id: base.id, label: text, color: base.color, stage: base.stage),
-                    dotPalette: .amber
-                )
+                let offerBase = lbl.isEmpty ? base.label : lbl
+                if last.isDeclined {
+                    let text = offerBase.contains("拒绝") ? offerBase : "\(offerBase)·已拒绝"
+                    return ResolvedDisplayStatus(
+                        option: JobBoardOption(id: Self.offerDeclinedStatusToken, label: text, color: JobBoardPalette.gray.rawValue, stage: base.stage),
+                        dotPalette: nil
+                    )
+                }
+                if last.isPass {
+                    let text = offerBase.contains("接受") ? offerBase : "\(offerBase)·已接受"
+                    return ResolvedDisplayStatus(
+                        option: JobBoardOption(id: base.id, label: text, color: base.color, stage: base.stage),
+                        dotPalette: .green
+                    )
+                }
+                if last.isPending {
+                    let text = offerBase.contains("待结果") ? offerBase : "\(offerBase)·待结果"
+                    return ResolvedDisplayStatus(
+                        option: JobBoardOption(id: base.id, label: text, color: base.color, stage: base.stage),
+                        dotPalette: .amber
+                    )
+                }
             }
         } else {
             if let last = tl.last {
@@ -712,18 +959,19 @@ extension JobBoardSchema {
     }
 
     func deriveStatusID(from timeline: [JobApplicationTimelineEntry], fallback: String) -> String {
-        let sorted = timeline.sorted { $0.date < $1.date }
+        let sorted = sortTimeline(timeline)
         guard !sorted.isEmpty else { return fallback }
-        if let last = sorted.last, let opt = statusOption(for: last), opt.resolvedStage == .closed {
-            return opt.id
-        }
-        if sorted.contains(where: { $0.isFail || $0.isDeclined }) {
-            return statusOptions.first { $0.resolvedStage == .closed }?.id ?? "rejected"
-        }
+        let closedID = statusOptions.first { $0.resolvedStage == .closed }?.id ?? "rejected"
         for entry in sorted.reversed() {
-            if let opt = statusOption(for: entry) {
-                return opt.id
+            let opt = statusOption(for: entry)
+            let st = opt?.resolvedStage
+            if let opt, st == .closed { return opt.id }
+            if entry.isFail { return closedID }
+            if entry.isDeclined {
+                if let opt, st == .offer { return opt.id }
+                return closedID
             }
+            if let opt { return opt.id }
         }
         return fallback
     }
@@ -750,7 +998,7 @@ extension JobBoardSchema {
            let idx = tl.firstIndex(where: { $0.id == entryID }) {
             guard !trimmed.isEmpty else { return }
             tl[idx].date = Self.normalizeTimelineDate(trimmed)
-            tl.sort { $0.date < $1.date }
+            tl = sortTimeline(tl)
             row.timeline = tl
             row.status = deriveStatusID(from: tl, fallback: row.status ?? "applied")
             if let appliedNode = tl.first(where: { $0.statusId == "applied" || $0.label.contains("投递") }) ?? tl.first {
@@ -763,7 +1011,7 @@ extension JobBoardSchema {
 
     /// Automatically mark earlier unsettled nodes as "pass" once a subsequent non-closed, non-planned node exists.
     func autoPassPrecedingTimelineNodes(_ timeline: [JobApplicationTimelineEntry]) -> [JobApplicationTimelineEntry] {
-        var tl = timeline.sorted { $0.date < $1.date }
+        var tl = sortTimeline(timeline)
         guard tl.count >= 2 else { return tl }
         var hasActiveSuccessor = false
         for idx in stride(from: tl.count - 1, through: 0, by: -1) {
@@ -773,11 +1021,63 @@ extension JobBoardSchema {
                stage != .closed && stage != .offer && stage != .planned {
                 tl[idx].outcome = "pass"
             }
-            if stage != .closed && stage != .planned && !tl[idx].isDeclined {
+            if stage == .offer || (stage != .closed && stage != .planned && !tl[idx].isDeclined) {
                 hasActiveSuccessor = true
             }
         }
         return tl
+    }
+
+    func applyStatusSelection(to row: inout JobApplicationRecord, statusToken: String, today: String) {
+        if statusToken == Self.offerDeclinedStatusToken {
+            let offerOpt = statusOptions.first(where: { $0.resolvedStage == .offer })
+                ?? JobBoardOption(id: "offer", label: "Offer", color: "green", stage: "offer")
+            row.status = offerOpt.id
+            row.nextInterviewDate = nil
+            if (row.appliedDate ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                row.appliedDate = today
+            }
+            var tl = sortTimeline(row.timeline ?? [])
+            if let lastIdx = tl.indices.last, statusOption(for: tl[lastIdx])?.resolvedStage == .offer {
+                tl[lastIdx].outcome = "declined"
+                row.timeline = autoPassPrecedingTimelineNodes(tl)
+            } else {
+                let lastDay = tl.last.map { String($0.date.trimmingCharacters(in: .whitespacesAndNewlines).prefix(10)) } ?? ""
+                let effDay = lastDay > today ? lastDay : today
+                tl.append(JobApplicationTimelineEntry(
+                    id: "tl-\(UUID().uuidString.prefix(8).lowercased())",
+                    date: effDay,
+                    label: offerOpt.label,
+                    statusId: offerOpt.id,
+                    outcome: "declined"
+                ))
+                row.timeline = autoPassPrecedingTimelineNodes(tl)
+            }
+            return
+        }
+        let opt = resolveStatusOption(for: statusToken)
+        let changed = row.status != opt.id
+        row.status = opt.id
+        if opt.resolvedStage == .offer || opt.resolvedStage == .closed {
+            row.nextInterviewDate = nil
+        }
+        if opt.resolvedStage != .planned && (row.appliedDate ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            row.appliedDate = today
+        }
+        if opt.resolvedStage == .offer,
+           var tl = row.timeline, !tl.isEmpty {
+            tl = sortTimeline(tl)
+            if let lastIdx = tl.indices.last,
+               statusOption(for: tl[lastIdx])?.resolvedStage == .offer,
+               tl[lastIdx].isDeclined {
+                tl[lastIdx].outcome = nil
+                row.timeline = tl
+                return
+            }
+        }
+        if changed {
+            row.timeline = syncTimelineForStatusChange(row.timeline, to: opt, today: today)
+        }
     }
 
     /// Keep timeline in sync when status is switched directly from the table or batch bar.
@@ -786,10 +1086,15 @@ extension JobBoardSchema {
         to opt: JobBoardOption,
         today: String
     ) -> [JobApplicationTimelineEntry] {
-        var tl = (timeline ?? []).sorted { $0.date < $1.date }
-        if let last = tl.last,
-           last.date.hasPrefix(today),
-           last.statusId == opt.id || last.label == opt.label {
+        var tl = sortTimeline(timeline ?? [])
+        let lastDay = tl.last.map { String($0.date.trimmingCharacters(in: .whitespacesAndNewlines).prefix(10)) } ?? ""
+        let effDay = lastDay > today ? lastDay : today
+        if let lastIdx = tl.indices.last,
+           tl[lastIdx].date.hasPrefix(effDay),
+           tl[lastIdx].statusId == opt.id || tl[lastIdx].label == opt.label {
+            if opt.resolvedStage == .offer && tl[lastIdx].isDeclined {
+                tl[lastIdx].outcome = nil
+            }
             return autoPassPrecedingTimelineNodes(tl)
         }
         let optIdx = statusOptions.firstIndex(where: { $0.id == opt.id })
@@ -824,7 +1129,7 @@ extension JobBoardSchema {
         }
         tl.append(JobApplicationTimelineEntry(
             id: "tl-\(UUID().uuidString.prefix(8).lowercased())",
-            date: today,
+            date: effDay,
             label: opt.label,
             statusId: opt.id
         ))
@@ -836,7 +1141,7 @@ extension JobBoardSchema {
         let c = cal.dateComponents([.year, .month, .day, .hour, .minute], from: now)
         let today = String(format: "%04d-%02d-%02d", c.year ?? 2026, c.month ?? 1, c.day ?? 1)
         let nowFull = String(format: "%@ %02d:%02d", today, c.hour ?? 0, c.minute ?? 0)
-        let tl = item.sortedTimeline
+        let tl = sortTimeline(item.timeline ?? [])
         let tooltip = tl.map { e in
             let suffix = e.outcomeTitle.map { "(\($0))" } ?? ""
             return "\(Self.shortTimelineDate(e.date, referenceDay: today)) \(e.label)\(suffix)"
@@ -893,15 +1198,27 @@ extension JobBoardSchema {
     }
 
     func inferStatusID(forLabel label: String, outcome: String? = nil) -> String? {
-        if outcome == "fail" || outcome == "declined" {
-            return statusOptions.first { $0.resolvedStage == .closed }?.id ?? "rejected"
+        let closedID = statusOptions.first { $0.resolvedStage == .closed }?.id ?? "rejected"
+        let offerID = statusOptions.first { $0.resolvedStage == .offer }?.id ?? "offer"
+        if outcome == "fail" {
+            return closedID
         }
         let clean = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = clean.lowercased()
+        let isOfferWord = lower.contains("offer") || lower.contains("oc") || lower.contains("录用") || lower.contains("意向")
+        if outcome == "declined" {
+            return isOfferWord ? offerID : closedID
+        }
         guard !clean.isEmpty else { return nil }
         if let exact = statusOptions.first(where: { $0.label == clean || $0.id == clean }) {
             return exact.id
         }
-        let lower = clean.lowercased()
+        if clean.hasSuffix("挂") || lower.contains("淘汰") || lower.contains("未通过") || lower.contains("不匹配") {
+            return closedID
+        }
+        if lower.contains("拒绝") || lower.hasPrefix("拒") {
+            return isOfferWord ? offerID : closedID
+        }
         // Match custom/built-in option labels contained in the node label (longest wins; ties favor later stage).
         var bestSub: (id: String, length: Int)? = nil
         for opt in statusOptions {
@@ -912,7 +1229,7 @@ extension JobBoardSchema {
             }
         }
         if let bestSub { return bestSub.id }
-        if lower.contains("offer") || lower.contains("oc") { return statusOptions.first { $0.resolvedStage == .offer }?.id ?? "offer" }
+        if isOfferWord { return offerID }
         if lower.contains("hr") { return statusOptions.first { $0.id == "hr" }?.id }
         if lower.contains("三面") || lower.contains("终面") { return statusOptions.first { $0.id == "interview_3" }?.id ?? statusOptions.first { $0.resolvedStage == .interview }?.id }
         if lower.contains("二面") || lower.contains("复试") { return statusOptions.first { $0.id == "interview_2" }?.id ?? statusOptions.first { $0.resolvedStage == .interview }?.id }
@@ -1043,8 +1360,14 @@ extension JobBoardSchema {
                     }
                 }
             }
-            let tl = item.sortedTimeline.map { entry in
-                let suffix = entry.outcomeTitle.map { "(\($0))" } ?? ""
+            let tl = sortTimeline(item.timeline ?? []).map { entry in
+                let isOffer = statusOption(for: entry)?.resolvedStage == .offer
+                let suffix: String
+                if isOffer && entry.isPass {
+                    suffix = "(已接受)"
+                } else {
+                    suffix = entry.outcomeTitle.map { "(\($0))" } ?? ""
+                }
                 return "\(Self.shortTimelineDate(entry.date)) \(entry.label)\(suffix)"
             }.joined(separator: " → ")
             cols.append(tl)
@@ -1209,7 +1532,7 @@ extension JobBoardSchema {
             return opt.palette
         }
         let l = entry.label.lowercased()
-        if l.contains("挂") || l.contains("拒") || l.contains("结束") || l.contains("淘汰") { return .red }
+        if l.contains("挂") || l.contains("拒") || l.contains("结束") || l.contains("未通过") || l.contains("淘汰") { return .red }
         if let opt = statusOption(for: entry) {
             return opt.palette
         }

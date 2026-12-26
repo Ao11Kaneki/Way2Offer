@@ -1,6 +1,7 @@
 import { NoteIcon } from '@/components/dq/NavigationIcons'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Calendar,
   CheckSquare,
   ChevronLeft,
   ExternalLink,
@@ -11,7 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { DQButton, DQIconButton, EmptyState } from '@/components/dq'
+import { DQButton, DQDialog, DQIconButton, EmptyState } from '@/components/dq'
 import { quickNoteDisplayTitle, quickNotePreview, type QuickNote } from '@/lib/libraryTypes'
 import { addDaysLocal, formatLocalDayKey, parseLocalDayKey } from '@/lib/quotaTypes'
 import { useQuickNotesStore } from '@/stores/useQuickNotesStore'
@@ -39,7 +40,6 @@ function formatShortDateTime(iso: string): string {
 export function QuickNotesView() {
   const notes = useQuickNotesStore((s) => s.notes)
   const todayKey = useQuickNotesStore((s) => s.todayKey) || formatLocalDayKey(new Date())
-  const todayCount = useQuickNotesStore((s) => s.todayCount)
   const floatingWindows = useQuickNotesStore((s) => s.floatingWindows)
   const load = useQuickNotesStore((s) => s.load)
   const createNote = useQuickNotesStore((s) => s.createNote)
@@ -52,25 +52,22 @@ export function QuickNotesView() {
   const openAgentPrompt = useQuickNotesStore((s) => s.openAgentPrompt)
 
   const [search, setSearch] = useState('')
-  const [filterDay, setFilterDay] = useState('')
   const [editingOnMobile, setEditingOnMobile] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [checkedIds, setCheckedIds] = useState<string[]>([])
+  const [confirmDelete, setConfirmDelete] = useState<{ mode: 'single'; note: QuickNote } | { mode: 'batch'; ids: string[] } | null>(null)
   const bodyRef = useRef<HTMLTextAreaElement>(null)
+
+  const liveNoteIds = useMemo(() => new Set(notes.map((n) => n.id)), [notes])
+  const validCheckedIds = useMemo(() => checkedIds.filter((id) => liveNoteIds.has(id)), [checkedIds, liveNoteIds])
 
   useEffect(() => {
     void load()
   }, [load])
 
-  const allDayKeys = useMemo(
-    () => Array.from(new Set(notes.map((n) => n.dayKey))).sort((a, b) => b.localeCompare(a)),
-    [notes],
-  )
-
   const filteredNotes = useMemo(() => {
     const q = search.trim().toLowerCase()
     return notes.filter((n) => {
-      if (filterDay && n.dayKey !== filterDay) return false
       if (!q) return true
       return (
         n.title.toLowerCase().includes(q) ||
@@ -78,7 +75,7 @@ export function QuickNotesView() {
         n.dayKey.includes(q)
       )
     })
-  }, [notes, search, filterDay])
+  }, [notes, search])
 
   const dayGroups = useMemo(() => {
     const map = new Map<string, QuickNote[]>()
@@ -107,7 +104,6 @@ export function QuickNotesView() {
     const created = await createNote({ dayKey })
     if (created) {
       setSearch('')
-      if (filterDay !== created.dayKey) setFilterDay('')
       setSelectedId(created.id)
       setEditingOnMobile(true)
     }
@@ -118,16 +114,11 @@ export function QuickNotesView() {
   return (
     <div className="flex h-full flex-col overflow-hidden bg-dq-canvas">
       {/* Header Bar matching QuickNotesView.swift */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-dq-line bg-dq-canvas px-[22px] pt-[14px] pb-[12px]">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-baseline gap-2">
-            <h1 className="text-[16px] font-semibold tracking-[-0.4px] text-dq-ink">便签</h1>
-            <span className="dq-tabular text-[11.5px] text-dq-secondary">
-              共 {notes.length} 条 · 今日 {todayCount} 条
-            </span>
-          </div>
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-dq-line bg-dq-canvas px-3 pt-[14px] pb-[12px] sm:px-[22px]">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+          <h1 className="shrink-0 text-[16px] font-semibold tracking-[-0.4px] text-dq-ink">便签</h1>
 
-          <div className="flex h-[30px] w-[200px] lg:w-[260px] items-center gap-1.5 rounded-[8px] border border-dq-line bg-dq-surface px-2.5 focus-within:border-dq-accent">
+          <div className="flex h-[30px] min-w-[150px] flex-1 sm:flex-none sm:w-[200px] lg:w-[260px] items-center gap-1.5 rounded-[8px] border border-dq-line bg-dq-surface px-2.5 focus-within:border-dq-accent">
             <Search className="h-3.5 w-3.5 shrink-0 text-dq-secondary" />
             <input
               value={search}
@@ -145,46 +136,25 @@ export function QuickNotesView() {
               </button>
             )}
           </div>
-
-          {allDayKeys.length > 0 && (
-            <select
-              value={filterDay}
-              onChange={(e) => {
-                setSelectedId(null)
-                setEditingOnMobile(false)
-                setFilterDay(e.target.value)
-              }}
-              className="h-[30px] w-[148px] rounded-[8px] border border-dq-line bg-dq-surface px-2 text-[12px] text-dq-ink outline-none"
-            >
-              <option value="">全部日期</option>
-              {allDayKeys.map((dk) => (
-                <option key={dk} value={dk}>
-                  {formatDayGroupTitle(dk, todayKey)}
-                </option>
-              ))}
-            </select>
-          )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <DQButton
             icon={<Sparkles className="h-3.5 w-3.5 text-dq-accent" />}
             onClick={() =>
               openAgentPrompt(
-                checkedIds.length > 0
-                  ? { scope: 'selected', selectedIds: checkedIds }
-                  : filterDay
-                    ? { scope: 'day', dayKey: filterDay }
-                    : { scope: 'all' },
+                validCheckedIds.length > 0
+                  ? { scope: 'selected', selectedIds: validCheckedIds }
+                  : { scope: 'all' },
               )
             }
           >
-            问外部 Agent{checkedIds.length > 0 ? ` (${checkedIds.length})` : ''}
+            问外部 Agent{validCheckedIds.length > 0 ? ` (${validCheckedIds.length})` : ''}
           </DQButton>
           <DQButton
             prominent
             icon={<Plus className="h-3.5 w-3.5" />}
-            onClick={() => void handleCreate(filterDay || undefined)}
+            onClick={() => void handleCreate()}
           >
             新建便签
           </DQButton>
@@ -192,18 +162,17 @@ export function QuickNotesView() {
       </div>
 
       {/* Conditional Batch Selection Banner */}
-      {checkedIds.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dq-line bg-[color-mix(in_srgb,var(--dq-soft)_55%,transparent)] px-[22px] py-2 text-[12px]">
-          <span className="font-semibold text-dq-accent">已勾选 {checkedIds.length} 条便签</span>
+      {validCheckedIds.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dq-line bg-[color-mix(in_srgb,var(--dq-soft)_55%,transparent)] px-3 py-2 text-[12px] sm:px-[22px]">
+          <span className="font-semibold text-dq-accent">已勾选 {validCheckedIds.length} 条便签</span>
           <div className="flex flex-wrap items-center gap-1.5">
             <DQIconButton onClick={() => setCheckedIds(filteredNotes.map((n) => n.id))}>
               全选当前列表
             </DQIconButton>
             <DQIconButton onClick={() => setCheckedIds([])}>清空勾选</DQIconButton>
             <DQButton
-              prominent
-              icon={<Sparkles className="h-3.5 w-3.5" />}
-              onClick={() => openAgentPrompt({ scope: 'selected', selectedIds: checkedIds })}
+              icon={<Sparkles className="h-3.5 w-3.5 text-dq-accent" />}
+              onClick={() => openAgentPrompt({ scope: 'selected', selectedIds: validCheckedIds })}
               className="!py-1 !text-[12px]"
             >
               用已勾选问 Agent
@@ -211,11 +180,7 @@ export function QuickNotesView() {
             <DQButton
               destructive
               icon={<Trash2 className="h-3.5 w-3.5" />}
-              onClick={async () => {
-                const ids = [...checkedIds]
-                setCheckedIds([])
-                await batchDelete(ids)
-              }}
+              onClick={() => setConfirmDelete({ mode: 'batch', ids: [...validCheckedIds] })}
               className="!py-1 !text-[12px]"
             >
               批量删除
@@ -242,7 +207,7 @@ export function QuickNotesView() {
           <div className="min-h-0 flex-1 overflow-y-auto p-2.5 space-y-3">
             {dayGroups.length === 0 ? (
               <div className="py-12 text-center text-[12.5px] text-dq-secondary">
-                {search || filterDay ? '没有匹配的便签' : '暂无便签，点击「新建便签」随时记下灵感'}
+                {search ? '没有匹配的便签' : '暂无便签，点击「新建便签」随时记下灵感'}
               </div>
             ) : (
               dayGroups.map((grp) => (
@@ -351,14 +316,10 @@ export function QuickNotesView() {
                   <DQIconButton className="md:hidden" onClick={() => setEditingOnMobile(false)}>
                     <ChevronLeft className="h-4 w-4" />列表
                   </DQIconButton>
-                  <input
-                    type="date"
-                    value={activeNote.dayKey}
-                    onChange={(e) => {
-                      if (e.target.value) updateNote(activeNote.id, { dayKey: e.target.value })
-                    }}
-                    className="dq-tabular rounded-[8px] border border-dq-line bg-dq-canvas px-2.5 py-1 text-[12px] text-dq-ink outline-none focus:border-dq-accent"
-                  />
+                  <span className="dq-tabular inline-flex items-center gap-1.5 rounded-full bg-dq-track/70 px-2.5 py-1 text-[12px] font-medium text-dq-secondary">
+                    <Calendar className="h-3 w-3 shrink-0" />
+                    {formatDayGroupTitle(activeNote.dayKey, todayKey)}
+                  </span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <DQButton
@@ -376,12 +337,7 @@ export function QuickNotesView() {
                     问 Agent（此条）
                   </DQButton>
                   <DQIconButton
-                    onClick={async () => {
-                      const id = activeNote.id
-                      setEditingOnMobile(false)
-                      setSelectedId(null)
-                      await deleteNote(id)
-                    }}
+                    onClick={() => setConfirmDelete({ mode: 'single', note: activeNote })}
                     title="删除便签"
                   >
                     <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
@@ -454,6 +410,46 @@ export function QuickNotesView() {
         </div>
       </div>
       )}
+
+      <DQDialog
+        open={confirmDelete !== null}
+        title={
+          confirmDelete?.mode === 'batch'
+            ? `删除已勾选的 ${confirmDelete.ids.length} 条便签？`
+            : `删除便签「${confirmDelete ? quickNoteDisplayTitle(confirmDelete.note) : ''}」？`
+        }
+        onClose={() => setConfirmDelete(null)}
+        width={380}
+        footer={
+          <>
+            <DQButton onClick={() => setConfirmDelete(null)}>取消</DQButton>
+            <DQButton
+              prominent
+              destructive
+              onClick={async () => {
+                const target = confirmDelete
+                setConfirmDelete(null)
+                if (!target) return
+                if (target.mode === 'batch') {
+                  setCheckedIds([])
+                  await batchDelete(target.ids)
+                } else {
+                  setCheckedIds((prev) => prev.filter((id) => id !== target.note.id))
+                  setEditingOnMobile(false)
+                  setSelectedId(null)
+                  await deleteNote(target.note.id)
+                }
+              }}
+            >
+              确认删除
+            </DQButton>
+          </>
+        }
+      >
+        <p className="text-[13px] text-dq-secondary">
+          删除后无法撤销，对应已打开的悬浮便签窗口也会同步关闭。
+        </p>
+      </DQDialog>
     </div>
   )
 }

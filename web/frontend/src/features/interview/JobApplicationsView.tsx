@@ -8,9 +8,11 @@ import {
   Briefcase,
   Building2,
   Calendar,
+  Check,
   ChevronRight,
   Copy,
   Download,
+  ExternalLink,
   EyeOff,
   Filter,
   Flag,
@@ -76,11 +78,14 @@ import {
 } from './JobBoardModals'
 import {
   applyInlineDateEdit,
+  applyStatusSelection,
+  buildSummaryStatusPills,
   deriveStatusIdFromTimeline,
   exportJobBoardCSV,
   formatMultiValues,
   getColorMeta,
   normalizeBoard,
+  normalizeExternalUrl,
   orderedColumnKeys,
   parseMultiValues,
   resolveDisplayStatus,
@@ -91,7 +96,7 @@ import {
   resolveStatusOption,
   resolveTimelineColumnDisplay,
   resolvedLocationOptions,
-  syncTimelineForStatusChange,
+  statusMenuOptions,
   todayDateKey,
   visibleCustomFields,
 } from './jobBoardUtils'
@@ -342,28 +347,68 @@ export function JobApplicationsView() {
 
   const clearAllFilters = () => saveFilters([])
 
-  const isSummaryPillActive = (column: string, value: string) =>
-    activeFilters.some((f) => f.column === column && f.op === 'in' && (f.values ?? []).includes(value))
+  const isSummaryPillActive = (column: string, values: string[]) => {
+    if (!values.length) return false
+    return activeFilters.some((f) => {
+      if (f.column !== column || f.op !== 'in') return false
+      const cur = new Set(f.values ?? [])
+      return values.every((v) => cur.has(v))
+    })
+  }
 
-  const toggleSummaryPillFilter = (column: string, value: string) => {
+  const toggleSummaryPillFilter = (column: string, values: string[]) => {
+    if (!values.length) return
     const list = [...(board.filters ?? [])]
     const idx = list.findIndex((f) => f.column === column && f.op === 'in')
     if (idx >= 0) {
-      const vals = [...(list[idx].values ?? [])]
-      const vi = vals.indexOf(value)
-      if (vi >= 0) {
-        vals.splice(vi, 1)
-        if (vals.length === 0) list.splice(idx, 1)
-        else list[idx] = { ...list[idx], values: vals }
+      const cur = [...(list[idx].values ?? [])]
+      const allPresent = values.every((v) => cur.includes(v))
+      if (allPresent) {
+        const removeSet = new Set(values)
+        const next = cur.filter((v) => !removeSet.has(v))
+        if (next.length === 0) list.splice(idx, 1)
+        else list[idx] = { ...list[idx], values: next }
       } else {
-        list[idx] = { ...list[idx], values: [...vals, value] }
+        for (const v of values) {
+          if (!cur.includes(v)) cur.push(v)
+        }
+        list[idx] = { ...list[idx], values: cur }
       }
     } else {
       list.push({
         id: `flt-${Date.now().toString(36).slice(-5)}${Math.random().toString(36).slice(2, 5)}`,
         column,
         op: 'in',
-        values: [value],
+        values,
+      })
+    }
+    saveFilters(list)
+  }
+
+  const isStatusSetActive = (values: string[]) => {
+    if (!values.length) return false
+    const wanted = new Set(values)
+    return activeFilters.some((f) => {
+      if (f.column !== 'status' || f.op !== 'in') return false
+      const cur = f.values ?? []
+      return cur.length === wanted.size && cur.every((v) => wanted.has(v))
+    })
+  }
+
+  const toggleStatusSetFilter = (values: string[]) => {
+    if (!values.length) return
+    const list = [...(board.filters ?? [])]
+    const idx = list.findIndex((f) => f.column === 'status' && f.op === 'in')
+    if (isStatusSetActive(values)) {
+      if (idx >= 0) list.splice(idx, 1)
+    } else if (idx >= 0) {
+      list[idx] = { ...list[idx], values }
+    } else {
+      list.push({
+        id: `flt-${Date.now().toString(36).slice(-5)}${Math.random().toString(36).slice(2, 5)}`,
+        column: 'status',
+        op: 'in',
+        values,
       })
     }
     saveFilters(list)
@@ -402,13 +447,13 @@ export function JobApplicationsView() {
   }
 
   const updateInlineStatus = (item: JobApplication, statusId: string) => {
-    const opt = resolveStatusOption(board, statusId)
-    const stage = resolveOptionStage(opt)
-    const today = todayDateKey()
-    const nextApplied = stage !== 'planned' && !(item.appliedDate ?? '').trim() ? today : item.appliedDate
-    const nextTimeline =
-      item.status !== opt.id ? syncTimelineForStatusChange(board, item.timeline, opt, today) : item.timeline
-    void patchRow(item, { status: opt.id, appliedDate: nextApplied, timeline: nextTimeline })
+    const patch = applyStatusSelection(board, item, statusId, todayDateKey())
+    void patchRow(item, {
+      status: patch.status,
+      appliedDate: patch.appliedDate,
+      nextInterviewDate: patch.nextInterviewDate,
+      timeline: patch.timeline,
+    })
   }
 
   const addOptionToGroup = (group: string, opt: JobBoardOption) => {
@@ -441,12 +486,14 @@ export function JobApplicationsView() {
   }
 
   const total = sheetRows.length
-  const activeStatuses = board.statusOptions
-    .map((opt) => ({
-      opt,
-      count: sheetRows.filter((r) => resolveStatusOption(board, r.status).id === opt.id).length,
-    }))
-    .filter((x) => x.count > 0)
+  const activeStatuses = buildSummaryStatusPills(board, sheetRows)
+  const inProgressIds = board.statusOptions
+    .filter((o) => {
+      const st = resolveOptionStage(o)
+      return st === 'in_progress' || st === 'interview'
+    })
+    .map((o) => o.id)
+  const offerIds = board.statusOptions.filter((o) => resolveOptionStage(o) === 'offer').map((o) => o.id)
   const inProgress = sheetRows.filter((r) => {
     const st = resolveOptionStage(resolveStatusOption(board, r.status))
     return st === 'in_progress' || st === 'interview'
@@ -454,6 +501,7 @@ export function JobApplicationsView() {
   const offers = sheetRows.filter(
     (r) => resolveOptionStage(resolveStatusOption(board, r.status)) === 'offer',
   ).length
+  const hasAnyFilter = activeFilters.length > 0 || Boolean(search.trim())
   const activeChannels = board.channelOptions
     .map((opt) => ({
       opt,
@@ -817,22 +865,53 @@ export function JobApplicationsView() {
       {/* Row 2: Single Sleek Collapsible Summary Strip */}
       {!expandedTable && showSummary && (
         <DQCard radius={10} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2">
-          <div className="flex flex-wrap items-center gap-3.5">
-            <InlineStat label="总投递" value={String(total)} color="blue" />
-            <InlineStat label="推进中" value={String(inProgress)} color="purple" />
-            <InlineStat label="Offer" value={String(offers)} color="green" />
+          <div className="flex flex-wrap items-center gap-2.5">
+            <InlineStat
+              label="总投递"
+              value={String(total)}
+              color="blue"
+              title={hasAnyFilter ? `点击清除筛选，查看全部 ${total} 条记录` : `当前分表共 ${total} 条投递记录`}
+              onClick={
+                hasAnyFilter
+                  ? () => {
+                      setSearch('')
+                      clearAllFilters()
+                    }
+                  : undefined
+              }
+            />
+            <InlineStat
+              label="推进中"
+              value={String(inProgress)}
+              color="purple"
+              active={isStatusSetActive(inProgressIds)}
+              title="点击筛选全部推进中（笔试/测评与面试中）记录"
+              onClick={
+                inProgress > 0 || isStatusSetActive(inProgressIds)
+                  ? () => toggleStatusSetFilter(inProgressIds)
+                  : undefined
+              }
+            />
+            <InlineStat
+              label="Offer"
+              value={String(offers)}
+              color="green"
+              active={isStatusSetActive(offerIds)}
+              title="点击筛选全部 Offer 记录"
+              onClick={offers > 0 || isStatusSetActive(offerIds) ? () => toggleStatusSetFilter(offerIds) : undefined}
+            />
             {(activeStatuses.length > 0 || activeChannels.length > 0) && (
               <>
                 <span className="h-3.5 w-px bg-dq-line" />
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {activeStatuses.map(({ opt, count }) => {
-                    const meta = getColorMeta(opt.color)
-                    const active = isSummaryPillActive('status', opt.id)
+                  {activeStatuses.map((pill) => {
+                    const meta = getColorMeta(pill.color)
+                    const active = isSummaryPillActive('status', pill.filterValues)
                     return (
                       <button
-                        key={opt.id}
+                        key={pill.id}
                         type="button"
-                        onClick={() => toggleSummaryPillFilter('status', opt.id)}
+                        onClick={() => toggleSummaryPillFilter('status', pill.filterValues)}
                         className={`inline-flex items-center gap-1.5 rounded-[6px] border px-2 py-0.5 text-[11px] transition-colors cursor-pointer ${
                           active
                             ? `${meta.pillClass} ${meta.activeRingClass} font-semibold`
@@ -840,20 +919,20 @@ export function JobApplicationsView() {
                         }`}
                       >
                         <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: meta.dot }} />
-                        <span>{opt.label}</span>
-                        <span className="dq-tabular font-semibold">{count}</span>
+                        <span>{pill.label}</span>
+                        <span className="dq-tabular font-semibold">{pill.count}</span>
                       </button>
                     )
                   })}
                   {activeChannels.length > 0 && <span className="mx-0.5 h-3.5 w-px bg-dq-line" />}
                   {activeChannels.map(({ opt, count }) => {
                     const meta = getColorMeta(opt.color)
-                    const active = isSummaryPillActive('channel', opt.id)
+                    const active = isSummaryPillActive('channel', [opt.id])
                     return (
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() => toggleSummaryPillFilter('channel', opt.id)}
+                        onClick={() => toggleSummaryPillFilter('channel', [opt.id])}
                         className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
                           meta.pillClass
                         } ${active ? 'ring-2 ring-dq-accent/40' : 'opacity-80 hover:opacity-100'}`}
@@ -895,24 +974,30 @@ export function JobApplicationsView() {
                     onChange={(e) => {
                       const statusId = e.target.value
                       if (!statusId) return
-                      const opt = resolveStatusOption(board, statusId)
-                      const stage = resolveOptionStage(opt)
                       const today = todayDateKey()
+                      let label = statusId
                       batchUpdateRecords(
                         checkedIds,
                         (r) => {
-                          const nextApplied = stage !== 'planned' && !(r.appliedDate ?? '').trim() ? today : r.appliedDate
-                          const tl =
-                            r.status !== opt.id ? syncTimelineForStatusChange(board, r.timeline, opt, today) : r.timeline
-                          return { ...r, status: opt.id, appliedDate: nextApplied, timeline: tl }
+                          const patch = applyStatusSelection(board, r, statusId, today)
+                          label = patch.displayLabel
+                          return {
+                            ...r,
+                            status: patch.status,
+                            appliedDate: patch.appliedDate,
+                            nextInterviewDate: patch.nextInterviewDate,
+                            timeline: patch.timeline,
+                          }
                         },
-                        `已将 ${checkedIds.size} 条改为「${opt.label}」`,
+                        `已将 ${checkedIds.size} 条改为「${
+                          statusMenuOptions(board).find((o) => o.id === statusId)?.label ?? label
+                        }」`,
                       )
                     }}
                     className="rounded-[6px] border border-dq-line bg-dq-canvas px-2 py-1 text-[11.5px] text-dq-ink outline-none cursor-pointer"
                   >
                     <option value="">批量改进度…</option>
-                    {board.statusOptions.map((o) => (
+                    {statusMenuOptions(board).map((o) => (
                       <option key={o.id} value={o.id}>{o.label}</option>
                     ))}
                   </select>
@@ -1542,7 +1627,7 @@ export function JobApplicationsView() {
                                 <FeishuOptionCell
                                   selectedOption={statusDisplay.option}
                                   dotColor={statusDisplay.dotColor}
-                                  options={board.statusOptions}
+                                  options={statusMenuOptions(board)}
                                   allowClear={false}
                                   showStageOnCreate
                                   triggerOnDoubleClick
@@ -1700,6 +1785,13 @@ export function JobApplicationsView() {
               personalInterviews={personalInterviews}
               item={selectedItem}
               activeSheetId={activeSheetId}
+              isFilteredOut={
+                Boolean(selectedItem) && hasAnyFilter && !filteredRows.some((r) => r.id === selectedItem?.id)
+              }
+              onClearFilters={() => {
+                setSearch('')
+                clearAllFilters()
+              }}
               isEditing={inspectorEditing}
               setIsEditing={setInspectorEditing}
               onSave={async (payload) => {
@@ -1728,12 +1820,15 @@ export function JobApplicationsView() {
               onInlineLocation={(rec, nextLoc) => void patchRow(rec, { location: nextLoc })}
               onUpdateTimeline={(rec, nextTimeline) => {
                 const derivedStatus = deriveStatusIdFromTimeline(board, nextTimeline, rec.status ?? 'applied')
+                const derivedStage = resolveOptionStage(resolveStatusOption(board, derivedStatus))
                 const appliedNode =
                   nextTimeline.find((e) => e.statusId === 'applied' || e.label.includes('投递')) ?? nextTimeline[0]
                 void patchRow(rec, {
                   timeline: nextTimeline,
                   status: derivedStatus,
                   appliedDate: appliedNode?.date ? appliedNode.date.slice(0, 10) : rec.appliedDate,
+                  nextInterviewDate:
+                    derivedStage === 'offer' || derivedStage === 'closed' ? '' : rec.nextInterviewDate,
                 })
               }}
               onAddOption={addOptionToGroup}
@@ -2065,6 +2160,54 @@ export function JobApplicationsView() {
             <Copy className="h-3.5 w-3.5 text-dq-secondary" />
             <span>复制此条记录</span>
           </button>
+          {(() => {
+            const safeRowUrl = normalizeExternalUrl(rowMenu.item.url ?? '')
+            return safeRowUrl ? (
+              <a
+                href={safeRowUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setRowMenu(null)}
+                className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-dq-ink hover:bg-dq-hover"
+              >
+                <ExternalLink className="h-3.5 w-3.5 text-dq-secondary" />
+                <span>打开投递链接</span>
+              </a>
+            ) : null
+          })()}
+          <div className="my-1 h-px bg-dq-line" />
+          <div className="px-2.5 py-1 text-[10.5px] font-semibold text-dq-secondary">快捷修改进度</div>
+          <div className="max-h-[180px] space-y-0.5 overflow-y-auto">
+            {(() => {
+              const curId = resolveDisplayStatus(board, rowMenu.item).option.id
+              return statusMenuOptions(board).map((opt) => {
+                const active = curId === opt.id
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      const target = rowMenu.item
+                      setRowMenu(null)
+                      updateInlineStatus(target, opt.id)
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-1 text-left text-dq-ink hover:bg-dq-hover cursor-pointer ${
+                      active ? 'bg-dq-hover font-semibold' : ''
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5 truncate">
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: getColorMeta(opt.color).dot }}
+                      />
+                      <span className="truncate">{opt.label}</span>
+                    </span>
+                    {active && <Check className="h-3 w-3 shrink-0 text-dq-accent" />}
+                  </button>
+                )
+              })
+            })()}
+          </div>
           {board.sheets.length > 1 && (
             <>
               <div className="my-1 h-px bg-dq-line" />
@@ -2161,13 +2304,51 @@ function SheetTabPill({
   )
 }
 
-function InlineStat({ label, value, color }: { label: string; value: string; color: string }) {
+function InlineStat({
+  label,
+  value,
+  detail,
+  color,
+  active = false,
+  title,
+  onClick,
+}: {
+  label: string
+  value: string
+  detail?: string
+  color: string
+  active?: boolean
+  title?: string
+  onClick?: () => void
+}) {
   const meta = getColorMeta(color)
-  return (
-    <div className="inline-flex items-center gap-1.5">
+  const content = (
+    <>
       <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: meta.dot }} />
-      <span className="text-[11.5px] text-dq-secondary">{label}</span>
-      <span className="dq-tabular text-[13.5px] font-semibold text-dq-ink">{value}</span>
-    </div>
+      <span className={`text-[11.5px] ${active ? 'font-semibold' : 'text-dq-secondary'}`}>{label}</span>
+      <span className={`dq-tabular text-[13.5px] font-semibold ${active ? '' : 'text-dq-ink'}`}>{value}</span>
+      {detail && <span className="dq-tabular text-[10px] font-medium text-dq-secondary">{detail}</span>}
+    </>
+  )
+  if (!onClick) {
+    return (
+      <div title={title} className="inline-flex items-center gap-1.5 px-1.5 py-0.5">
+        {content}
+      </div>
+    )
+  }
+  return (
+    <button
+      type="button"
+      title={title}
+      onClick={onClick}
+      className={`inline-flex items-center gap-1.5 rounded-[6px] border px-1.5 py-0.5 transition-colors cursor-pointer ${
+        active
+          ? `${meta.pillClass} ${meta.activeRingClass}`
+          : 'border-transparent hover:bg-dq-hover'
+      }`}
+    >
+      {content}
+    </button>
   )
 }

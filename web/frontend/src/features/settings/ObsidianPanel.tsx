@@ -173,20 +173,21 @@ export function ObsidianPanel() {
       <div className="border-t border-dq-line pt-2.5 text-[12px]">
         <div className="mb-1.5 flex flex-wrap items-center gap-3">
           <span className="flex-1 font-medium">{t('同步内容', 'Content')}</span>
-          <button className="cursor-pointer text-dq-accent" onClick={() => select(all)}>
+          <button type="button" className="cursor-pointer text-dq-accent hover:underline" onClick={() => select(all)}>
             {t('全选', 'Select all')}
           </button>
           <button
-            className="cursor-pointer text-dq-accent"
+            type="button"
+            className="cursor-pointer text-dq-accent hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:no-underline"
             disabled={!content}
             onClick={() => select(all.filter((id) => content?.counts[id - 1]))}
           >
             {t('仅选已有内容', 'Nonempty only')}
           </button>
         </div>
-        <div className="grid grid-cols-2 gap-x-2 gap-y-1 sm:grid-cols-3">
+        <div className="grid grid-cols-2 gap-x-2 gap-y-1.5 sm:grid-cols-3">
           {folders.map(([zh, en], i) => (
-            <label key={zh} className="flex cursor-pointer items-center gap-1">
+            <label key={zh} className="flex min-w-0 cursor-pointer items-center gap-1.5">
               <input
                 type="checkbox"
                 className="size-[15px] shrink-0 accent-dq-accent"
@@ -195,8 +196,8 @@ export function ObsidianPanel() {
                   select(e.target.checked ? [...selected, i + 1] : selected.filter((id) => id !== i + 1))
                 }
               />
-              {t(zh, en)}
-              <span className="dq-tabular text-[11px] text-dq-secondary">
+              <span className="truncate">{t(zh, en)}</span>
+              <span className="dq-tabular shrink-0 text-[11px] text-dq-secondary">
                 {content ? content.counts[i] || t('暂无', '—') : '—'}
               </span>
             </label>

@@ -1,8 +1,9 @@
 import {NewProjectModal,NewExperienceModal} from './EntityRegistration'
-import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Eye, GripVertical, ImagePlus, Link2, Pencil, Plus, RefreshCw, Sparkles, Trash2, Upload } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, Copy, Eye, GripVertical, ImagePlus, Link2, Pencil, Plus, RefreshCw, Sparkles, Trash2, Upload } from 'lucide-react'
 import { DQButton, DQDialog, DQIconButton, DQInput, DQTextarea, FieldError, FieldLabel } from '@/components/dq'
 import { SortableItem, SortableList } from '@/components/dq/SortableList'
+import { copyText } from '@/features/interview/interviewExport'
 import { libraryApi } from '@/lib/libraryApi'
 import {
   extractImageFilesFromClipboard,
@@ -10,6 +11,7 @@ import {
   insertMarkdownAtSelection,
 } from '@/lib/markdownImagePaste'
 import {
+  followupFrequencyLabel,
   nextPersonalRoundLabel,
   personalInterviewDate,
   personalInterviewTitle,
@@ -47,6 +49,7 @@ export function LibraryModals() {
           }
           defaultSection={modal.kind === 'newQuestion' ? modal.defaultSection : undefined}
           defaultEntityId={modal.kind === 'newQuestion' ? modal.defaultEntityId : undefined}
+          defaultTopic={modal.kind === 'newQuestion' ? modal.defaultTopic : undefined}
           defaultTitle={modal.kind === 'newQuestion' ? modal.defaultTitle : undefined}
           defaultAnswer={modal.kind === 'newQuestion' ? modal.defaultAnswer : undefined}
           onCreated={modal.kind === 'newQuestion' ? modal.onCreated : undefined}
@@ -74,6 +77,7 @@ function QuestionEditorModal({
   editingQuestion,
   defaultSection,
   defaultEntityId,
+  defaultTopic,
   defaultTitle,
   defaultAnswer,
   onCreated,
@@ -82,6 +86,7 @@ function QuestionEditorModal({
   editingQuestion: BankQuestion | null
   defaultSection?: string
   defaultEntityId?: string
+  defaultTopic?: string
   defaultTitle?: string
   defaultAnswer?: string
   onCreated?: (questionId: string) => void
@@ -105,7 +110,9 @@ function QuestionEditorModal({
   const [experienceId, setExperienceId] = useState(
     editingQuestion?.experience_id || (section === '实习/正职' ? defaultEntityId : '') || experiences[0]?.id || '',
   )
-  const [topic, setTopic] = useState(editingQuestion?.topic || (families[0] ? catalog[families[0]]?.[0] || families[0] : ''))
+  const [topic, setTopic] = useState(
+    editingQuestion?.topic || defaultTopic || (families[0] ? catalog[families[0]]?.[0] || families[0] : ''),
+  )
   const [algorithmSet, setAlgorithmSet] = useState(editingQuestion?.algorithm_set || '')
   const [leetcodeId, setLeetcodeId] = useState(editingQuestion?.leetcode_id || '')
   const [difficulty, setDifficulty] = useState(editingQuestion?.difficulty || '中等')
@@ -140,8 +147,80 @@ function QuestionEditorModal({
   const answerRef = useRef<HTMLTextAreaElement>(null)
   const imgInputRef = useRef<HTMLInputElement>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [generatingAI, setGeneratingAI] = useState(false)
   const submittingRef = useRef(false)
   const [topicManagerOpen, setTopicManagerOpen] = useState(false)
+
+  const isDirty =
+    title !== (editingQuestion?.title || defaultTitle || '') ||
+    answer !== (editingQuestion?.answer || defaultAnswer || '') ||
+    memorizationAnswer !== (editingQuestion?.memorization_answer || '')
+
+  const requestClose = () => {
+    if (submitting || generatingAI) return
+    if (isDirty && !window.confirm('有未保存的编辑内容，确定放弃并关闭吗？')) return
+    onClose()
+  }
+
+  const handleGenerateWithAI = async () => {
+    if (generatingAI) return
+    if (!title.trim()) {
+      setErr('请先填写题干，再让 AI 生成答案')
+      return
+    }
+    setErr(null)
+    setImgNotice(null)
+    setGeneratingAI(true)
+    try {
+      const res = await libraryApi.generateQuestionAnswer({
+        title: title.trim(),
+        section,
+        topic: topic.trim(),
+        projectId: section === '项目' ? projectId : undefined,
+        experienceId: section === '实习/正职' ? experienceId : undefined,
+        existingDraft: answer.trim() || undefined,
+      })
+      if (res.memorization_answer?.trim()) setMemorizationAnswer(res.memorization_answer.trim())
+      if (res.answer?.trim()) setAnswer(res.answer.trim())
+      if (res.aliases?.length && !aliasesText.trim()) setAliasesText(res.aliases.join('\n'))
+      const genFups: Array<{ q: string; a: string }> = []
+      if (res.followup1?.trim() && res.followupAnswer1?.trim()) {
+        genFups.push({ q: res.followup1.trim(), a: res.followupAnswer1.trim() })
+      }
+      if (res.followup2?.trim() && res.followupAnswer2?.trim()) {
+        genFups.push({ q: res.followup2.trim(), a: res.followupAnswer2.trim() })
+      }
+      if (genFups.length > 0 && followups.every((f) => !f.q.trim() && !f.a.trim())) {
+        setFollowups(genFups.map((g) => makeFup(g)))
+      }
+      setImgNotice('AI 已生成口述速答、详细解析与追问初稿，可核对修改后保存。')
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'AI 生成答案失败')
+    } finally {
+      setGeneratingAI(false)
+    }
+  }
+
+  const handleCopySkillPrompt = () => {
+    const rootDir = snapshot.libraryDir || 'Way2Offer 资料库'
+    const projName = projects.find((p) => p.id === projectId)?.name || projectId
+    const expName = experiences.find((e) => e.id === experienceId)?.name || experienceId
+    const targetDesc =
+      section === '项目'
+        ? `项目题（所属项目：${projName}，主题：${topic}）`
+        : section === '实习/正职'
+          ? `实习/正职题（所属经历：${expName}，主题：${topic}）`
+          : `${section}题（主题：${topic}）`
+    const linkageLine =
+      section === '八股' && projects.length > 0
+        ? `\n- 项目联动：若该八股考点命中已登记项目（${projects.map((p) => p.name).join('、')}）的真实源码或文档落点，请在答案末尾追加 2–4 句「**项目实战联动（<项目名>）**」，未命中则不强行添加。`
+        : ''
+    const prompt = [
+      `在 Way2Offer 资料库目录「${rootDir}」内，使用内置 way2offer-import Skill 为以下题目编写双层答案（\`memorization_answer\` 口述速答 + \`answer\` 详细解析）并入库（或输出 Markdown 供我粘贴）：`,
+      `- 题干：${title.trim() || '（请补充题干）'}\n- 分类：${targetDesc}${linkageLine}`,
+    ].join('\n\n')
+    void copyText(prompt, '已复制内置 Skill 写题指令')
+  }
 
   const uploadAndInsertImages = async (
     files: File[],
@@ -266,7 +345,7 @@ function QuestionEditorModal({
     <DQDialog
       open
       title={editingQuestion ? `编辑题目 · ${questionDisplayID(editingQuestion)}` : '新建题目'}
-      onClose={onClose}
+      onClose={requestClose}
       width={680}
       canvasBody
       footer={
@@ -282,7 +361,7 @@ function QuestionEditorModal({
               <span>同时加入背诵题库</span>
             </label>
           )}
-          <DQButton disabled={submitting} onClick={onClose}>取消</DQButton>
+          <DQButton disabled={submitting} onClick={requestClose}>取消</DQButton>
           <DQButton prominent disabled={submitting} onClick={() => void handleSubmit()}>
             {editingQuestion ? '保存修改' : '创建题目'}
           </DQButton>
@@ -488,6 +567,21 @@ function QuestionEditorModal({
                     }}
                   />
                   <DQIconButton
+                    disabled={generatingAI || !title.trim()}
+                    onClick={() => void handleGenerateWithAI()}
+                    title="调用当前配置的 AI 模型生成口述速答、详细解析与追问"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-dq-accent" />
+                    <span>{generatingAI ? '生成中…' : 'AI 写答案'}</span>
+                  </DQIconButton>
+                  <DQIconButton
+                    onClick={handleCopySkillPrompt}
+                    title="复制给 Claude Code / Codex 等外部 Agent 按内置 Skill 写题"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>Skill 指令</span>
+                  </DQIconButton>
+                  <DQIconButton
                     disabled={uploadingImg}
                     onClick={() => imgInputRef.current?.click()}
                     title="选择图片插入答案（也支持在输入框内直接粘贴截图或拖入图片）"
@@ -593,6 +687,14 @@ function QuestionEditorModal({
                               }
                               placeholder={`追问 ${idx + 1} 问题`}
                             />
+                            {followupFrequencyLabel(f) && (
+                              <span
+                                title="展示时将按个人面经频次和总频次优先排序"
+                                className="dq-tabular shrink-0 rounded-full bg-dq-soft px-2 py-0.5 text-[10.5px] font-medium text-dq-accent"
+                              >
+                                {followupFrequencyLabel(f)}
+                              </span>
+                            )}
                             {(!isScoped || followups.length > 2) && (
                               <DQIconButton
                                 onClick={() => setFollowups((list) => list.filter((it) => it.uid !== f.uid))}
@@ -661,9 +763,23 @@ function TopicManagerModal({ onClose }: { onClose: () => void }) {
   const [selectedFamily, setSelectedFamily] = useState(families[0] ?? '')
   const [newFamily, setNewFamily] = useState('')
   const [newTopic, setNewTopic] = useState('')
+  const [renamingFamily, setRenamingFamily] = useState(false)
+  const [familyDraft, setFamilyDraft] = useState('')
+  const [renamingTopic, setRenamingTopic] = useState<string | null>(null)
+  const [topicDraft, setTopicDraft] = useState('')
 
   const activeFamily = families.includes(selectedFamily) ? selectedFamily : families[0] ?? ''
   const topics = catalog[activeFamily] ?? []
+
+  const topicCounts = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const q of snapshot.bank.questions ?? []) {
+      if (q.section !== '八股') continue
+      const t = (q.topic ?? '').trim()
+      if (t) m.set(t, (m.get(t) ?? 0) + 1)
+    }
+    return m
+  }, [snapshot.bank.questions])
 
   const addFamily = async () => {
     const name = newFamily.trim()
@@ -673,6 +789,23 @@ function TopicManagerModal({ onClose }: { onClose: () => void }) {
     if (ok) {
       setSelectedFamily(name)
       setNewFamily('')
+    }
+  }
+
+  const commitRenameFamily = async () => {
+    const nextName = familyDraft.trim()
+    if (!activeFamily || !nextName || nextName === activeFamily || catalog[nextName]) {
+      setRenamingFamily(false)
+      return
+    }
+    const next: Record<string, string[]> = {}
+    for (const [k, v] of Object.entries(catalog)) {
+      next[k === activeFamily ? nextName : k] = v
+    }
+    const ok = await run(() => libraryApi.updateTopics({ topicCatalog: next }), `已重命名大类为「${nextName}」`)
+    if (ok) {
+      setSelectedFamily(nextName)
+      setRenamingFamily(false)
     }
   }
 
@@ -690,14 +823,36 @@ function TopicManagerModal({ onClose }: { onClose: () => void }) {
     if (ok) setNewTopic('')
   }
 
+  const commitRenameTopic = async (from: string) => {
+    const to = topicDraft.trim()
+    if (!to || to === from) {
+      setRenamingTopic(null)
+      return
+    }
+    const ok = await run(() => libraryApi.updateTopics({ renameTopic: { from, to } }), `已将主题「${from}」重命名为「${to}」`)
+    if (ok) setRenamingTopic(null)
+  }
+
+  const moveTopic = async (tp: string, targetFamily: string) => {
+    if (!activeFamily || !targetFamily || targetFamily === activeFamily) return
+    const next: Record<string, string[]> = {
+      ...catalog,
+      [activeFamily]: topics.filter((x) => x !== tp),
+      [targetFamily]: [...(catalog[targetFamily] ?? []).filter((x) => x !== tp), tp],
+    }
+    await run(() => libraryApi.updateTopics({ topicCatalog: next }), `已将「${tp}」移至「${targetFamily}」`)
+  }
+
   const removeTopic = async (tp: string) => {
+    const count = topicCounts.get(tp) ?? 0
+    if (count > 0) return
     const next = { ...catalog, [activeFamily]: topics.filter((x) => x !== tp) }
     await run(() => libraryApi.updateTopics({ topicCatalog: next }), `已移除主题「${tp}」`)
   }
 
   return (
-    <DQDialog open title="管理八股分类目录" onClose={onClose} width={720}>
-      <div className="grid min-h-[380px] grid-cols-1 gap-4 sm:grid-cols-[210px_1fr]">
+    <DQDialog open title="管理八股分类目录" onClose={onClose} width={760}>
+      <div className="grid min-h-[400px] grid-cols-1 gap-4 sm:grid-cols-[220px_1fr]">
         <div className="flex flex-col gap-2 border-r border-dq-line pr-3">
           <div className="flex gap-1.5">
             <DQInput
@@ -711,31 +866,68 @@ function TopicManagerModal({ onClose }: { onClose: () => void }) {
             </DQButton>
           </div>
           <div className="flex-1 space-y-1 overflow-y-auto">
-            {families.map((fam) => (
-              <div
-                key={fam}
-                onClick={() => setSelectedFamily(fam)}
-                className={`flex items-center justify-between rounded-[7px] px-2.5 py-1.5 text-[12.5px] cursor-pointer ${
-                  fam === activeFamily
-                    ? 'bg-dq-soft font-semibold text-dq-accent'
-                    : 'text-dq-ink hover:bg-dq-hover'
-                }`}
-              >
-                <span className="truncate">{fam}</span>
-                <span className="dq-tabular text-[11px] text-dq-secondary">
-                  {(catalog[fam] ?? []).length}
-                </span>
-              </div>
-            ))}
+            {families.map((fam) => {
+              const famTotal = (catalog[fam] ?? []).reduce((acc, tp) => acc + (topicCounts.get(tp) ?? 0), 0)
+              return (
+                <div
+                  key={fam}
+                  onClick={() => {
+                    setSelectedFamily(fam)
+                    setRenamingFamily(false)
+                    setRenamingTopic(null)
+                  }}
+                  className={`flex items-center justify-between gap-2 rounded-[7px] px-2.5 py-1.5 text-[12.5px] cursor-pointer ${
+                    fam === activeFamily
+                      ? 'bg-dq-soft font-semibold text-dq-accent'
+                      : 'text-dq-ink hover:bg-dq-hover'
+                  }`}
+                >
+                  <span className="truncate">{fam}</span>
+                  <span className="dq-tabular shrink-0 text-[11px] text-dq-secondary">
+                    {(catalog[fam] ?? []).length} 类 · {famTotal} 题
+                  </span>
+                </div>
+              )
+            })}
           </div>
         </div>
 
         <div className="flex flex-col gap-3">
           {activeFamily ? (
             <>
-              <div className="flex items-center justify-between">
-                <div className="text-[14px] font-semibold text-dq-ink">{activeFamily}</div>
-                {topics.length === 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {renamingFamily ? (
+                  <div className="flex flex-1 items-center gap-1.5">
+                    <DQInput
+                      autoFocus
+                      value={familyDraft}
+                      onChange={(e) => setFamilyDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void commitRenameFamily()
+                        if (e.key === 'Escape') setRenamingFamily(false)
+                      }}
+                      className="!py-1 text-[13px]"
+                    />
+                    <DQButton prominent onClick={() => void commitRenameFamily()}>
+                      保存
+                    </DQButton>
+                    <DQButton onClick={() => setRenamingFamily(false)}>取消</DQButton>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <div className="text-[14px] font-semibold text-dq-ink">{activeFamily}</div>
+                    <DQIconButton
+                      onClick={() => {
+                        setFamilyDraft(activeFamily)
+                        setRenamingFamily(true)
+                      }}
+                      title="重命名大类"
+                    >
+                      <Pencil className="h-3 w-3" />
+                    </DQIconButton>
+                  </div>
+                )}
+                {topics.length === 0 && !renamingFamily && (
                   <DQButton destructive onClick={() => void removeFamily(activeFamily)}>
                     删除空大类
                   </DQButton>
@@ -745,28 +937,87 @@ function TopicManagerModal({ onClose }: { onClose: () => void }) {
                 <DQInput
                   value={newTopic}
                   onChange={(e) => setNewTopic(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void addTopic()
+                  }}
                   placeholder={`在「${activeFamily}」下新增技术主题…`}
                 />
                 <DQButton prominent disabled={!newTopic.trim()} onClick={() => void addTopic()}>
                   添加主题
                 </DQButton>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {topics.map((tp) => (
-                  <span
-                    key={tp}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-dq-line bg-dq-canvas px-3 py-1 text-[12px] text-dq-ink"
-                  >
-                    <span>{tp}</span>
-                    <button
-                      type="button"
-                      onClick={() => void removeTopic(tp)}
-                      className="text-dq-secondary hover:text-dq-danger cursor-pointer"
+              <div className="space-y-1.5 overflow-y-auto max-h-[290px] pr-1">
+                {topics.map((tp) => {
+                  const count = topicCounts.get(tp) ?? 0
+                  const isEditingThis = renamingTopic === tp
+                  return (
+                    <div
+                      key={tp}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-dq-line bg-dq-canvas px-2.5 py-1.5 text-[12px]"
                     >
-                      ×
-                    </button>
-                  </span>
-                ))}
+                      {isEditingThis ? (
+                        <div className="flex flex-1 items-center gap-1.5">
+                          <DQInput
+                            autoFocus
+                            value={topicDraft}
+                            onChange={(e) => setTopicDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void commitRenameTopic(tp)
+                              if (e.key === 'Escape') setRenamingTopic(null)
+                            }}
+                            className="!py-0.5 text-[12px]"
+                          />
+                          <DQButton prominent onClick={() => void commitRenameTopic(tp)}>
+                            保存
+                          </DQButton>
+                          <DQButton onClick={() => setRenamingTopic(null)}>取消</DQButton>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="truncate font-medium text-dq-ink">{tp}</span>
+                            <span className="dq-tabular rounded-full bg-dq-surface px-1.5 py-0.5 text-[10.5px] text-dq-secondary">
+                              {count} 题
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {families.length > 1 && (
+                              <select
+                                aria-label={`移动主题 ${tp} 到其他大类`}
+                                value={activeFamily}
+                                onChange={(e) => void moveTopic(tp, e.target.value)}
+                                className="max-w-[110px] truncate rounded-[6px] border border-dq-line bg-dq-surface px-1.5 py-0.5 text-[11px] text-dq-secondary outline-none"
+                                title="移动到其他大类"
+                              >
+                                {families.map((f) => (
+                                  <option key={f} value={f}>
+                                    {f === activeFamily ? '移至…' : f}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                            <DQIconButton
+                              onClick={() => {
+                                setRenamingTopic(tp)
+                                setTopicDraft(tp)
+                              }}
+                              title="重命名主题（同步更新该主题下所有题目）"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </DQIconButton>
+                            <DQIconButton
+                              disabled={count > 0}
+                              onClick={() => void removeTopic(tp)}
+                              title={count > 0 ? `该主题下仍有 ${count} 道题，请先改名或迁移题目` : '删除空主题'}
+                            >
+                              <Trash2 className={`h-3 w-3 ${count > 0 ? 'text-dq-secondary/40' : 'text-dq-danger'}`} />
+                            </DQIconButton>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
             </>
           ) : (
@@ -894,6 +1145,7 @@ function NewPersonalInterviewModal({
   const run = useLibraryStore((s) => s.run)
   const setSelectedPI = useLibraryStore((s) => s.setSelectedPersonalInterviewId)
   const setScope = useLibraryStore((s) => s.setScope)
+  const openTab = useLibraryStore((s) => s.openTab)
   const aiProfiles = useInterviewStore((s) => s.aiProfiles)
   const interviewOverview = useInterviewStore((s) => s.overview)
   const interviewLoading = useInterviewStore((s) => s.loading)
@@ -984,9 +1236,18 @@ function NewPersonalInterviewModal({
     )
     if (snap) {
       setScope({ kind: 'personalInterviews' })
-      if (snap.savedId) setSelectedPI(snap.savedId)
+      if (snap.savedId) {
+        setSelectedPI(snap.savedId)
+        openTab({ kind: 'personalInterview', id: snap.savedId }, { newTab: true })
+      }
       onClose()
     }
+  }
+
+  const requestClose = () => {
+    if (extracting) return
+    if ((rawText.trim() || items.length > 0) && !window.confirm('当前面经内容尚未保存，确定放弃并关闭吗？')) return
+    onClose()
   }
 
   return (
@@ -994,13 +1255,13 @@ function NewPersonalInterviewModal({
       <DQDialog
         open
         title={step === 1 ? '导入个人面经（1/2 · 录入与提取）' : '导入个人面经（2/2 · 标记项目并关联知识库）'}
-        onClose={onClose}
+        onClose={requestClose}
         width={680}
         canvasBody
         footer={
           step === 1 ? (
             <div className="flex w-full flex-wrap items-center gap-2">
-              <DQButton disabled={extracting} onClick={onClose}>
+              <DQButton disabled={extracting} onClick={requestClose}>
                 取消
               </DQButton>
               <span className="flex-1" />

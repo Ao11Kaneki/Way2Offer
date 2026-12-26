@@ -159,3 +159,36 @@ func TestMultiRoundHandoffAndThirdRoundPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestWeakQuestionsSkipsDeprecatedAndPromptExtraFocus(t *testing.T) {
+	bank := library.Record{
+		"questions": []any{
+			map[string]any{"id": "q-active", "title": "活跃弱题", "section": "八股", "topic": "Redis", "answer": "ans"},
+			map[string]any{"id": "q-dep", "title": "废弃弱题", "section": "八股", "topic": "Redis", "answer": "ans", "status": "deprecated"},
+		},
+	}
+	sessions := []library.Record{
+		{
+			"session_id": "s1",
+			"status":     "finished",
+			"created_at": "2026-12-26T10:00:00Z",
+			"events": []any{
+				map[string]any{"question_id": "q-active", "disposition": "answered", "score": float64(40)},
+				map[string]any{"question_id": "q-dep", "disposition": "answered", "score": float64(40)},
+			},
+		},
+	}
+	weak := WeakQuestions(bank, sessions, nil, 60)
+	if len(weak) != 1 || weak[0].ID != "q-active" {
+		t.Fatalf("expected only active weak question, got %+v", weak)
+	}
+
+	prompt := BuildExternalPrompt(ExternalPromptConfig{
+		Role:       "后端工程师",
+		Round:      "firstRound",
+		ExtraFocus: "重点考察高并发缓存一致性",
+	})
+	if !strings.Contains(prompt, "重点考察与补充要求：重点考察高并发缓存一致性") {
+		t.Fatalf("expected ExtraFocus in prompt, got:\n%s", prompt)
+	}
+}

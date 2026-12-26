@@ -261,6 +261,7 @@ struct ExternalInterviewDetailColumn: View {
     var onStartExam: (ExternalInterview) -> Void
 
     @State private var expandedQuestionIDs = Set<String>()
+    @State private var expandedFollowupQuestionIDs = Set<String>()
     @State private var rawTextCache = ""
     @State private var copiedRaw = false
 
@@ -282,6 +283,7 @@ struct ExternalInterviewDetailColumn: View {
             .background(DQStyle.canvas)
             .onChange(of: item.id, initial: true) { _, _ in
                 expandedQuestionIDs.removeAll()
+                expandedFollowupQuestionIDs.removeAll()
                 copiedRaw = false
                 if let root = store.root {
                     rawTextCache = ExternalInterviewLoader.loadRawText(for: item, libraryRoot: root)
@@ -452,11 +454,24 @@ struct ExternalInterviewDetailColumn: View {
                     InterviewMarkdownView(text: q.answer, libraryRoot: store.root)
                 }
                 if !q.followups.isEmpty {
+                    let showAll = expandedFollowupQuestionIDs.contains(q.id)
+                    let visibleFollowups = showAll ? q.followups : Array(q.followups.prefix(4))
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("常见追问（\(q.followups.count)）")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(DQStyle.secondary)
-                        ForEach(Array(q.followups.prefix(4).enumerated()), id: \.offset) { _, fu in
+                        HStack(spacing: 8) {
+                            Text("常见追问（\(q.followups.count)）")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(DQStyle.secondary)
+                            if q.followups.count > 4 {
+                                Button(showAll ? "收起" : "展开全部 \(q.followups.count) 条") {
+                                    if showAll { expandedFollowupQuestionIDs.remove(q.id) }
+                                    else { expandedFollowupQuestionIDs.insert(q.id) }
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(DQStyle.accent)
+                            }
+                        }
+                        ForEach(Array(visibleFollowups.enumerated()), id: \.offset) { _, fu in
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("• \(fu.question)").font(.system(size: 12, weight: .medium))
                                 if !fu.answer.isEmpty {

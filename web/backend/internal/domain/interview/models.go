@@ -138,7 +138,7 @@ func DefaultJobBoard() JobBoard {
 			{ID: "interview_3", Label: "三面", Color: "orange", Stage: "interview"},
 			{ID: "hr", Label: "HR面", Color: "amber", Stage: "interview"},
 			{ID: "offer", Label: "Offer", Color: "green", Stage: "offer"},
-			{ID: "rejected", Label: "已结束", Color: "red", Stage: "closed"},
+			{ID: "rejected", Label: "未通过", Color: "red", Stage: "closed"},
 		},
 		ChannelOptions: []JobBoardOption{
 			{ID: "官网", Label: "官网", Color: "blue"},
@@ -302,6 +302,7 @@ type ExternalPromptConfig struct {
 	QuestionCount        int      `json:"questionCount"`   // 3..30
 	FollowupDepth        string   `json:"followupDepth"`   // light | standard | deep
 	FeedbackMode         string   `json:"feedbackMode"`    // endSummary | perQuestion
+	ExtraFocus           string   `json:"extraFocus"`
 	PressureVerify       bool     `json:"pressureVerify"`
 	ResumeText           string   `json:"resumeText"`
 	ResumeTitle          string   `json:"resumeTitle"`

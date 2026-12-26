@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Check, ChevronUp, ExternalLink, FileText, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronUp, ExternalLink, FileText, Filter, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { DQButton, DQIconButton, DQInput, DQTextarea, FieldLabel } from '@/components/dq'
 import {
   jdDisplayTitle,
@@ -41,6 +41,8 @@ import {
   resolvedLocationOptions,
   sheetDefaultValue,
   shortTimelineDate,
+  sortTimelineEntries,
+  statusMenuOptions,
   todayDateKey,
   visibleCustomFields,
 } from './jobBoardUtils'
@@ -93,6 +95,8 @@ export function JobApplicationInspector({
   personalInterviews,
   item,
   activeSheetId,
+  isFilteredOut = false,
+  onClearFilters,
   isEditing,
   setIsEditing,
   onSave,
@@ -110,6 +114,8 @@ export function JobApplicationInspector({
   personalInterviews: PersonalInterview[]
   item: JobApplication | null
   activeSheetId: string | null
+  isFilteredOut?: boolean
+  onClearFilters?: () => void
   isEditing: boolean
   setIsEditing: (v: boolean) => void
   onSave: (payload: {
@@ -176,7 +182,7 @@ export function JobApplicationInspector({
       setNotes(item.notes ?? '')
       setJdId(item.jdId ?? '')
       setCustomFields(item.customFields ? { ...item.customFields } : {})
-      setDraftTimeline([...(item.timeline ?? [])].sort((a, b) => a.date.localeCompare(b.date)))
+      setDraftTimeline(sortTimelineEntries(board, item.timeline ?? []))
       setTlDate(todayDateKey())
       setTlLabel('')
       setTlStatusId('')
@@ -234,14 +240,14 @@ export function JobApplicationInspector({
           id: `tl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
           date: normalizeTimelineDate(tlDate),
           label: pendingLbl,
-          statusId: tlStatusId || inferStatusIdFromTimeline(board, pendingLbl),
+          statusId: tlStatusId || inferStatusIdFromTimeline(board, pendingLbl, tlOutcome || undefined),
           outcome: tlOutcome || undefined,
           personalInterviewId: tlPersonalInterviewId || undefined,
         })
       }
       const sortedTL = pendingLbl
         ? autoPassPrecedingTimelineNodes(board, workingTL)
-        : workingTL.sort((a, b) => a.date.localeCompare(b.date))
+        : sortTimelineEntries(board, workingTL)
       const derivedStatus = deriveStatusIdFromTimeline(board, sortedTL, status)
       const appliedNode = sortedTL.find((e) => e.statusId === 'applied' || e.label.includes('投递')) ?? sortedTL[0]
       const derivedApplied = appliedNode?.date ? appliedNode.date.slice(0, 10) : appliedDate
@@ -537,21 +543,29 @@ export function JobApplicationInspector({
             {(() => {
               const selOpt = board.statusOptions.find((o) => o.id === tlStatusId || o.label === tlLabel)
               const selSt = selOpt ? resolveOptionStage(selOpt) : undefined
+              const inferredId = inferStatusIdFromTimeline(board, tlLabel)
+              const inferredOpt = inferredId ? board.statusOptions.find((o) => o.id === inferredId) : undefined
+              const isOffer = selSt === 'offer' || (inferredOpt ? resolveOptionStage(inferredOpt) === 'offer' : false)
               const showOutcome = selSt !== 'closed' && selSt !== 'planned'
               return (
                 <div className="flex items-center justify-between gap-2">
-                  <div>{showOutcome && <TimelineOutcomePicker value={tlOutcome} onChange={setTlOutcome} />}</div>
+                  <div>
+                    {showOutcome && (
+                      <TimelineOutcomePicker value={tlOutcome} onChange={setTlOutcome} isOfferStage={isOffer} />
+                    )}
+                  </div>
                   <DQButton
                     disabled={!tlLabel.trim()}
                     onClick={() => {
                       const lbl = tlLabel.trim()
                       if (!lbl) return
+                      const outVal = showOutcome ? tlOutcome || undefined : undefined
                       const entry: JobApplicationTimelineEntry = {
                         id: `tl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
                         date: normalizeTimelineDate(tlDate),
                         label: lbl,
-                        statusId: tlStatusId || inferStatusIdFromTimeline(board, lbl),
-                        outcome: showOutcome ? tlOutcome || undefined : undefined,
+                        statusId: tlStatusId || inferStatusIdFromTimeline(board, lbl, outVal),
+                        outcome: outVal,
                         personalInterviewId: tlPersonalInterviewId || undefined,
                       }
                       setDraftTimeline((prev) => autoPassPrecedingTimelineNodes(board, [...prev, entry]))
@@ -668,12 +682,29 @@ export function JobApplicationInspector({
       </div>
 
       <div className="flex-1 space-y-3 overflow-y-auto p-3.5">
+        {isFilteredOut && (
+          <div className="flex items-center justify-between gap-2 rounded-[8px] bg-dq-soft/70 px-2.5 py-1.5 text-[11.5px] text-dq-secondary">
+            <span className="inline-flex items-center gap-1.5">
+              <Filter className="h-3 w-3 shrink-0" />
+              <span>当前记录已被表格筛选条件隐藏</span>
+            </span>
+            {onClearFilters && (
+              <button
+                type="button"
+                onClick={onClearFilters}
+                className="shrink-0 font-semibold text-dq-accent hover:underline cursor-pointer"
+              >
+                显示全部
+              </button>
+            )}
+          </div>
+        )}
         <div className="space-y-2 rounded-[10px] border border-dq-line bg-dq-canvas/60 p-3 text-[12px]">
           <PropRow label="进度状态">
             <FeishuOptionCell
               selectedOption={statusDisplay.option}
               dotColor={statusDisplay.dotColor}
-              options={board.statusOptions}
+              options={statusMenuOptions(board)}
               allowClear={false}
               showStageOnCreate
               onSelect={(v) => v && onInlineStatus(item, v)}
@@ -771,7 +802,7 @@ function TimelineCard({
   onChange: (next: JobApplicationTimelineEntry[]) => void
   onOpenPersonalInterview: (piId: string) => void
 }) {
-  const entries = [...(item.timeline ?? [])].sort((a, b) => a.date.localeCompare(b.date))
+  const entries = sortTimelineEntries(board, item.timeline ?? [])
   const candidates = sortPersonalInterviewCandidates(personalInterviews, item.company, item.jdId)
   const piById = new Map(personalInterviews.map((pi) => [pi.id, pi]))
 
@@ -789,32 +820,42 @@ function TimelineCard({
   const [editNote, setEditNote] = useState('')
   const [editPersonalInterviewId, setEditPersonalInterviewId] = useState('')
   const [linkingEntryId, setLinkingEntryId] = useState<string | null>(null)
+  const [outcomeMenuEntryId, setOutcomeMenuEntryId] = useState<string | null>(null)
   const linkMenuRef = useRef<HTMLDivElement>(null)
+  const outcomeMenuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!linkingEntryId) return
+    if (!linkingEntryId && !outcomeMenuEntryId) return
     const onDown = (e: MouseEvent) => {
-      if (linkMenuRef.current && !linkMenuRef.current.contains(e.target as Node)) {
+      if (linkingEntryId && linkMenuRef.current && !linkMenuRef.current.contains(e.target as Node)) {
         setLinkingEntryId(null)
+      }
+      if (outcomeMenuEntryId && outcomeMenuRef.current && !outcomeMenuRef.current.contains(e.target as Node)) {
+        setOutcomeMenuEntryId(null)
       }
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
-  }, [linkingEntryId])
+  }, [linkingEntryId, outcomeMenuEntryId])
 
   const selectedAddOpt = board.statusOptions.find((o) => o.id === newStatusId || o.label === newLabel)
   const selectedAddStage = selectedAddOpt ? resolveOptionStage(selectedAddOpt) : undefined
+  const inferredAddId = inferStatusIdFromTimeline(board, newLabel)
+  const inferredAddOpt = inferredAddId ? board.statusOptions.find((o) => o.id === inferredAddId) : undefined
+  const addIsOffer =
+    selectedAddStage === 'offer' || (inferredAddOpt ? resolveOptionStage(inferredAddOpt) === 'offer' : false)
   const showAddOutcome = selectedAddStage !== 'closed' && selectedAddStage !== 'planned'
 
   const addEntry = () => {
     const cleanLabel = newLabel.trim()
     if (!cleanLabel) return
+    const outVal = showAddOutcome ? newOutcome || undefined : undefined
     const entry: JobApplicationTimelineEntry = {
       id: `tl-${Date.now().toString(36)}`,
       date: normalizeTimelineDate(newDate),
       label: cleanLabel,
-      statusId: newStatusId || inferStatusIdFromTimeline(board, cleanLabel),
-      outcome: showAddOutcome ? newOutcome || undefined : undefined,
+      statusId: newStatusId || inferStatusIdFromTimeline(board, cleanLabel, outVal),
+      outcome: outVal,
       note: newNote.trim() || undefined,
       personalInterviewId: newPersonalInterviewId || undefined,
     }
@@ -888,7 +929,20 @@ function TimelineCard({
                     </div>
                   )}
                   <div className="flex items-center justify-between gap-2">
-                    <TimelineOutcomePicker value={editOutcome} onChange={setEditOutcome} />
+                    {(() => {
+                      const editInferId = inferStatusIdFromTimeline(board, editLabel)
+                      const editInferOpt = editInferId
+                        ? board.statusOptions.find((o) => o.id === editInferId)
+                        : undefined
+                      const editIsOffer = editInferOpt ? resolveOptionStage(editInferOpt) === 'offer' : false
+                      return (
+                        <TimelineOutcomePicker
+                          value={editOutcome}
+                          onChange={setEditOutcome}
+                          isOfferStage={editIsOffer}
+                        />
+                      )
+                    })()}
                     <div className="flex items-center gap-1.5">
                       <DQButton onClick={() => setEditingId(null)}>取消</DQButton>
                       <DQButton
@@ -897,18 +951,24 @@ function TimelineCard({
                         onClick={() => {
                           const cleanEditLabel = editLabel.trim()
                           const labelChanged = cleanEditLabel !== entry.label.trim()
+                          const outVal = editOutcome || undefined
                           const updated: JobApplicationTimelineEntry = {
                             ...entry,
                             date: normalizeTimelineDate(editDate),
                             label: cleanEditLabel,
                             statusId: labelChanged
-                              ? inferStatusIdFromTimeline(board, cleanEditLabel)
-                              : entry.statusId || inferStatusIdFromTimeline(board, cleanEditLabel),
-                            outcome: editOutcome || undefined,
+                              ? inferStatusIdFromTimeline(board, cleanEditLabel, outVal)
+                              : entry.statusId || inferStatusIdFromTimeline(board, cleanEditLabel, outVal),
+                            outcome: outVal,
                             note: editNote.trim() || undefined,
                             personalInterviewId: editPersonalInterviewId || undefined,
                           }
-                          onChange(entries.map((e) => (e.id === entry.id ? updated : e)).sort((a, b) => a.date.localeCompare(b.date)))
+                          onChange(
+                            autoPassPrecedingTimelineNodes(
+                              board,
+                              entries.map((e) => (e.id === entry.id ? updated : e)),
+                            ),
+                          )
                           setEditingId(null)
                         }}
                       >
@@ -933,13 +993,89 @@ function TimelineCard({
                       </span>
                       {(() => {
                         const badge = resolveTimelineEntryBadge(board, entry)
+                        const entryOpt = resolveEntryStatusOption(board, entry)
+                        const entryStage = entryOpt ? resolveOptionStage(entryOpt) : undefined
+                        const allowQuickOutcome = entryStage !== 'closed' && entryStage !== 'planned'
+                        if (!allowQuickOutcome) {
+                          return (
+                            <FeishuOptionPill
+                              label={badge.label}
+                              color={badge.color}
+                              dotColor={badge.dotColor}
+                              compact
+                            />
+                          )
+                        }
+                        const choices: Array<{ val: TimelineOutcome | undefined; label: string }> =
+                          entryStage === 'offer'
+                            ? [
+                                { val: undefined, label: '已获Offer' },
+                                { val: 'pending', label: '待发/审批' },
+                                { val: 'pass', label: '已接受' },
+                                { val: 'fail', label: '审批未过' },
+                                { val: 'declined', label: '已拒Offer' },
+                              ]
+                            : [
+                                { val: undefined, label: '进行中' },
+                                { val: 'pending', label: '待结果' },
+                                { val: 'pass', label: '通过' },
+                                { val: 'fail', label: '挂' },
+                                { val: 'declined', label: '已拒绝' },
+                              ]
                         return (
-                          <FeishuOptionPill
-                            label={badge.label}
-                            color={badge.color}
-                            dotColor={badge.dotColor}
-                            compact
-                          />
+                          <div
+                            ref={outcomeMenuEntryId === entry.id ? outcomeMenuRef : undefined}
+                            className="relative"
+                          >
+                            <button
+                              type="button"
+                              title="点击快捷切换节点结果"
+                              onClick={() => {
+                                setLinkingEntryId(null)
+                                setOutcomeMenuEntryId((cur) => (cur === entry.id ? null : entry.id))
+                              }}
+                              className="inline-flex cursor-pointer rounded-full hover:opacity-85 transition-opacity"
+                            >
+                              <FeishuOptionPill
+                                label={badge.label}
+                                color={badge.color}
+                                dotColor={badge.dotColor}
+                                compact
+                              />
+                            </button>
+                            {outcomeMenuEntryId === entry.id && (
+                              <div className="absolute left-0 top-full z-40 mt-1 w-[132px] rounded-[9px] border border-dq-line bg-dq-surface p-1 shadow-xl">
+                                {choices.map((ch) => {
+                                  const active = (entry.outcome || undefined) === ch.val
+                                  return (
+                                    <button
+                                      key={ch.label}
+                                      type="button"
+                                      onClick={() => {
+                                        const updated: JobApplicationTimelineEntry = {
+                                          ...entry,
+                                          outcome: ch.val,
+                                        }
+                                        onChange(
+                                          autoPassPrecedingTimelineNodes(
+                                            board,
+                                            entries.map((e) => (e.id === entry.id ? updated : e)),
+                                          ),
+                                        )
+                                        setOutcomeMenuEntryId(null)
+                                      }}
+                                      className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2 py-1 text-left text-[11.5px] text-dq-ink hover:bg-dq-hover cursor-pointer ${
+                                        active ? 'bg-dq-hover font-semibold' : ''
+                                      }`}
+                                    >
+                                      <span>{ch.label}</span>
+                                      {active && <Check className="h-3 w-3 shrink-0 text-dq-accent" />}
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            )}
+                          </div>
                         )
                       })()}
                     </div>
@@ -1114,6 +1250,12 @@ function TimelineCard({
                 const hit = board.statusOptions.find((o) => o.label === val)
                 setNewStatusId(hit ? hit.id : '')
               }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  addEntry()
+                }
+              }}
               placeholder="阶段名称"
               className="flex-1"
             />
@@ -1121,6 +1263,12 @@ function TimelineCard({
           <DQInput
             value={newNote}
             onChange={(e) => setNewNote(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                addEntry()
+              }
+            }}
             placeholder="备注"
             className="!py-1 !text-[11.5px]"
           />
@@ -1143,7 +1291,11 @@ function TimelineCard({
             </div>
           )}
           <div className="flex items-center justify-between gap-2">
-            <div>{showAddOutcome && <TimelineOutcomePicker value={newOutcome} onChange={setNewOutcome} />}</div>
+            <div>
+              {showAddOutcome && (
+                <TimelineOutcomePicker value={newOutcome} onChange={setNewOutcome} isOfferStage={addIsOffer} />
+              )}
+            </div>
             <DQButton prominent disabled={!newLabel.trim()} onClick={addEntry}>
               添加
             </DQButton>
@@ -1157,17 +1309,27 @@ function TimelineCard({
 function TimelineOutcomePicker({
   value,
   onChange,
+  isOfferStage = false,
 }: {
   value: TimelineOutcome
   onChange: (v: TimelineOutcome) => void
+  isOfferStage?: boolean
 }) {
-  const items: Array<{ id: TimelineOutcome; label: string; color: string }> = [
-    { id: '', label: '进行中', color: 'gray' },
-    { id: 'pending', label: '待结果', color: 'amber' },
-    { id: 'pass', label: '通过', color: 'green' },
-    { id: 'fail', label: '挂', color: 'red' },
-    { id: 'declined', label: '已拒绝', color: 'gray' },
-  ]
+  const items: Array<{ id: TimelineOutcome; label: string; color: string }> = isOfferStage
+    ? [
+        { id: '', label: '已获Offer', color: 'green' },
+        { id: 'pending', label: '待发/审批', color: 'amber' },
+        { id: 'pass', label: '已接受', color: 'green' },
+        { id: 'fail', label: '审批未过', color: 'red' },
+        { id: 'declined', label: '已拒Offer', color: 'gray' },
+      ]
+    : [
+        { id: '', label: '进行中', color: 'gray' },
+        { id: 'pending', label: '待结果', color: 'amber' },
+        { id: 'pass', label: '通过', color: 'green' },
+        { id: 'fail', label: '挂', color: 'red' },
+        { id: 'declined', label: '已拒绝', color: 'gray' },
+      ]
   return (
     <div className="flex flex-wrap items-center gap-1">
       {items.map((it) => {

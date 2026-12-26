@@ -6,7 +6,9 @@ struct JobApplicationInspector: View {
     let board: JobBoardSchema
     let item: JobApplicationRecord?
     let activeSheetID: String?
+    var isFilteredOut: Bool = false
     @Binding var isEditing: Bool
+    var onClearFilters: (() -> Void)? = nil
     let onSaved: (JobApplicationRecord) -> Void
     let onDelete: (JobApplicationRecord) -> Void
     let onClose: () -> Void
@@ -77,7 +79,7 @@ struct JobApplicationInspector: View {
             draftNotes = rec.notes ?? ""
             draftJDID = rec.jdId ?? ""
             draftCustomFields = rec.customFields ?? [:]
-            draftTimeline = rec.sortedTimeline
+            draftTimeline = board.sortTimeline(rec.timeline ?? [])
             tlDate = InterviewClock.day()
             tlLabel = ""
             tlStatusID = ""
@@ -151,12 +153,31 @@ private extension JobApplicationInspector {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    if isFilteredOut {
+                        HStack(spacing: 6) {
+                            Image(systemName: "line.3.horizontal.decrease.circle")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(DQStyle.secondary)
+                            Text("当前记录已被表格筛选条件隐藏")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(DQStyle.secondary)
+                            Spacer(minLength: 4)
+                            if let onClearFilters {
+                                Button("显示全部") { onClearFilters() }
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(DQStyle.accent)
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(DQStyle.soft.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+                    }
                     VStack(alignment: .leading, spacing: 8) {
                         propRow("进度状态") {
                             FeishuOptionCellButton(
                                 selectedOption: displayStatus.option,
                                 dotColor: displayStatus.dotPalette?.dot,
-                                placeholder: "选择进度", options: board.statusOptions,
+                                placeholder: "选择进度", options: board.statusMenuOptions,
                                 allowClear: false, showStagePickerOnCreate: true,
                                 onSelect: { if let id = $0 { store.updateJobApplicationRecordStatus(id: rec.id, statusID: id) } },
                                 onAddOption: { opt in
@@ -431,8 +452,8 @@ private extension JobApplicationInspector {
         var workingTL = draftTimeline
         let pendingLbl = tlLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         if !pendingLbl.isEmpty {
-            let sid = tlStatusID.isEmpty ? board.inferStatusID(forLabel: pendingLbl, outcome: nil) : tlStatusID
             let out = JobApplicationTimelineEntry.normalizedOutcome(tlOutcome)
+            let sid = tlStatusID.isEmpty ? board.inferStatusID(forLabel: pendingLbl, outcome: out) : tlStatusID
             workingTL.append(JobApplicationTimelineEntry(
                 id: "tl-\(UUID().uuidString.prefix(8).lowercased())",
                 date: JobBoardSchema.normalizeTimelineDate(tlDate),
@@ -443,7 +464,7 @@ private extension JobApplicationInspector {
             ))
         }
         let sortedTL = pendingLbl.isEmpty
-            ? workingTL.sorted { $0.date < $1.date }
+            ? board.sortTimeline(workingTL)
             : board.autoPassPrecedingTimelineNodes(workingTL)
         let derivedStatus = board.deriveStatusID(from: sortedTL, fallback: draftStatus)
         let appliedNode = sortedTL.first { $0.statusId == "applied" || $0.label.contains("投递") } ?? sortedTL.first
@@ -484,6 +505,8 @@ private extension JobApplicationInspector {
 
     var draftTimelineEditorSection: some View {
         let selectedOpt = board.statusOptions.first { $0.id == tlStatusID || $0.label == tlLabel }
+        let inferredOffer = selectedOpt?.resolvedStage == .offer
+            || board.inferStatusID(forLabel: tlLabel, outcome: nil).flatMap({ id in board.statusOptions.first(where: { $0.id == id })?.resolvedStage }) == .offer
         let showOutcome = selectedOpt.map { $0.resolvedStage != .closed && $0.resolvedStage != .planned } ?? true
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -544,27 +567,24 @@ private extension JobApplicationInspector {
                     }
                 }
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
-                    ForEach(board.statusOptions) { opt in
-                        let active = tlStatusID == opt.id || (tlStatusID.isEmpty && tlLabel == opt.label)
-                        Button {
-                            tlLabel = opt.label
-                            tlStatusID = opt.id
-                            if opt.resolvedStage == .closed || opt.resolvedStage == .planned {
-                                tlOutcome = ""
-                            }
-                        } label: {
-                            Text(opt.label)
-                                .font(.system(size: 11, weight: active ? .semibold : .medium))
-                                .foregroundStyle(active ? opt.palette.fg : DQStyle.secondary)
-                                .padding(.horizontal, 8).padding(.vertical, 3.5)
-                                .background(active ? opt.palette.bg : DQStyle.surface, in: Capsule())
-                                .overlay(Capsule().strokeBorder(active ? opt.palette.fg.opacity(0.45) : DQStyle.line, lineWidth: 0.75))
-                        }.buttonStyle(.plain)
-                    }
+            FeishuWrapLayout(spacing: 5, lineSpacing: 5) {
+                ForEach(board.statusOptions) { opt in
+                    let active = tlStatusID == opt.id || (tlStatusID.isEmpty && tlLabel == opt.label)
+                    Button {
+                        tlLabel = opt.label
+                        tlStatusID = opt.id
+                        if opt.resolvedStage == .closed || opt.resolvedStage == .planned {
+                            tlOutcome = ""
+                        }
+                    } label: {
+                        Text(opt.label)
+                            .font(.system(size: 11, weight: active ? .semibold : .medium))
+                            .foregroundStyle(active ? opt.palette.fg : DQStyle.secondary)
+                            .padding(.horizontal, 8).padding(.vertical, 3.5)
+                            .background(active ? opt.palette.bg : DQStyle.surface, in: Capsule())
+                            .overlay(Capsule().strokeBorder(active ? opt.palette.fg.opacity(0.45) : DQStyle.line, lineWidth: 0.75))
+                    }.buttonStyle(.plain)
                 }
-                .padding(.vertical, 1)
             }
             HStack(spacing: 6) {
                 FeishuDateTimePickerButton(
@@ -585,6 +605,7 @@ private extension JobApplicationInspector {
                             tlStatusID = ""
                         }
                     }
+                    .onSubmit { appendDraftTimelineEntry() }
                     .dqInput()
             }
             if !store.personalInterviews.isEmpty {
@@ -599,7 +620,7 @@ private extension JobApplicationInspector {
             }
             HStack(spacing: 6) {
                 if showOutcome {
-                    TimelineOutcomePicker(selection: $tlOutcome)
+                    TimelineOutcomePicker(selection: $tlOutcome, isOfferStage: inferredOffer)
                 }
                 Spacer()
                 Button("添加") { appendDraftTimelineEntry() }
@@ -616,7 +637,7 @@ private extension JobApplicationInspector {
         guard !lbl.isEmpty else { return }
         let out = JobApplicationTimelineEntry.normalizedOutcome(tlOutcome)
         let date = JobBoardSchema.normalizeTimelineDate(tlDate)
-        let sid = tlStatusID.isEmpty ? board.inferStatusID(forLabel: lbl, outcome: nil) : tlStatusID
+        let sid = tlStatusID.isEmpty ? board.inferStatusID(forLabel: lbl, outcome: out) : tlStatusID
         let entry = JobApplicationTimelineEntry(
             id: "tl-\(UUID().uuidString.prefix(8).lowercased())",
             date: date,
@@ -645,14 +666,26 @@ private extension JobApplicationInspector {
 
 private struct TimelineOutcomePicker: View {
     @Binding var selection: String
+    var isOfferStage: Bool = false
 
-    private let items: [(String, String, JobBoardPalette)] = [
-        ("", "进行中", .gray),
-        ("pending", "待结果", .amber),
-        ("pass", "通过", .green),
-        ("fail", "挂", .red),
-        ("declined", "已拒绝", .gray)
-    ]
+    private var items: [(String, String, JobBoardPalette)] {
+        if isOfferStage {
+            return [
+                ("", "已获Offer", .green),
+                ("pending", "待发/审批", .amber),
+                ("pass", "已接受", .green),
+                ("fail", "审批未过", .red),
+                ("declined", "已拒Offer", .gray)
+            ]
+        }
+        return [
+            ("", "进行中", .gray),
+            ("pending", "待结果", .amber),
+            ("pass", "通过", .green),
+            ("fail", "挂", .red),
+            ("declined", "已拒绝", .gray)
+        ]
+    }
 
     var body: some View {
         FeishuWrapLayout(spacing: 4, lineSpacing: 4) {
@@ -807,8 +840,26 @@ private struct JobApplicationTimelineCard: View {
         return store.personalInterviews.first { $0.id == pid }
     }
 
+    private func submitNewEntry() {
+        guard !newLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        store.addJobApplicationTimelineEntry(
+            recordID: record.id,
+            rawDate: newDate,
+            label: newLabel,
+            statusId: newStatusID.isEmpty ? nil : newStatusID,
+            outcome: newOutcome.isEmpty ? nil : newOutcome,
+            note: newNote,
+            personalInterviewId: newPersonalInterviewID.isEmpty ? nil : newPersonalInterviewID
+        )
+        newLabel = ""
+        newStatusID = ""
+        newOutcome = ""
+        newNote = ""
+        newPersonalInterviewID = ""
+    }
+
     var body: some View {
-        let entries = record.sortedTimeline
+        let entries = board.sortTimeline(record.timeline ?? [])
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 FieldLabel(title: entries.isEmpty ? "进展时间线" : "进展时间线（\(entries.count)）")
@@ -856,8 +907,10 @@ private struct JobApplicationTimelineCard: View {
                                         candidates: personalInterviewCandidates
                                     )
                                 }
+                                let editIsOffer = board.inferStatusID(forLabel: editLabel, outcome: nil)
+                                    .flatMap { id in board.statusOptions.first(where: { $0.id == id })?.resolvedStage } == .offer
                                 HStack(spacing: 6) {
-                                    TimelineOutcomePicker(selection: $editOutcome)
+                                    TimelineOutcomePicker(selection: $editOutcome, isOfferStage: editIsOffer)
                                     Spacer()
                                     Button("取消") { editingEntryID = nil }.buttonStyle(DQButtonStyle())
                                     Button("保存") {
@@ -893,15 +946,49 @@ private struct JobApplicationTimelineCard: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     HStack(spacing: 6) {
                                         let badge = board.resolvedTimelineEntryBadge(entry)
+                                        let entryStage = board.statusOption(for: entry)?.resolvedStage
+                                        let allowQuickOutcome = entryStage != .closed && entryStage != .planned
                                         Text(JobBoardSchema.shortTimelineDate(entry.date))
                                             .font(.system(size: 11.5, weight: .semibold)).monospacedDigit()
                                             .foregroundStyle(DQStyle.secondary)
-                                        FeishuOptionPill(
-                                            label: badge.label,
-                                            palette: badge.palette,
-                                            dotColor: badge.dotPalette?.dot,
-                                            compact: true
-                                        )
+                                        if allowQuickOutcome {
+                                            let outcomeChoices: [(String?, String)] = entryStage == .offer
+                                                ? [(nil, "已获Offer"), ("pending", "待发/审批"), ("pass", "已接受"), ("fail", "审批未过"), ("declined", "已拒Offer")]
+                                                : [(nil, "进行中"), ("pending", "待结果"), ("pass", "通过"), ("fail", "挂"), ("declined", "已拒绝")]
+                                            Menu {
+                                                ForEach(outcomeChoices, id: \.1) { val, title in
+                                                    Button {
+                                                        var updated = entry
+                                                        updated.outcome = val
+                                                        store.updateJobApplicationTimelineEntry(recordID: record.id, entry: updated)
+                                                    } label: {
+                                                        if entry.outcome == val {
+                                                            Label(title, systemImage: "checkmark")
+                                                        } else {
+                                                            Text(title)
+                                                        }
+                                                    }
+                                                }
+                                            } label: {
+                                                FeishuOptionPill(
+                                                    label: badge.label,
+                                                    palette: badge.palette,
+                                                    dotColor: badge.dotPalette?.dot,
+                                                    compact: true
+                                                )
+                                            }
+                                            .menuStyle(.borderlessButton)
+                                            .menuIndicator(.hidden)
+                                            .fixedSize()
+                                            .help("点击快捷切换节点结果")
+                                        } else {
+                                            FeishuOptionPill(
+                                                label: badge.label,
+                                                palette: badge.palette,
+                                                dotColor: badge.dotPalette?.dot,
+                                                compact: true
+                                            )
+                                        }
                                         Spacer(minLength: 2)
                                         Menu {
                                             if personalInterviewCandidates.isEmpty {
@@ -991,28 +1078,28 @@ private struct JobApplicationTimelineCard: View {
 
             if showAddForm {
                 let selectedAddOpt = board.statusOptions.first { $0.id == newStatusID || $0.label == newLabel }
+                let addIsOffer = selectedAddOpt?.resolvedStage == .offer
+                    || board.inferStatusID(forLabel: newLabel, outcome: nil)
+                        .flatMap({ id in board.statusOptions.first(where: { $0.id == id })?.resolvedStage }) == .offer
                 let showAddOutcome = selectedAddOpt.map { $0.resolvedStage != .closed && $0.resolvedStage != .planned } ?? true
                 VStack(alignment: .leading, spacing: 7) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 5) {
-                            ForEach(board.statusOptions) { opt in
-                                let active = newStatusID == opt.id || (newStatusID.isEmpty && newLabel == opt.label)
-                                Button {
-                                    newLabel = opt.label
-                                    newStatusID = opt.id
-                                    if opt.resolvedStage == .closed || opt.resolvedStage == .planned {
-                                        newOutcome = ""
-                                    }
-                                } label: {
-                                    Text(opt.label).font(.system(size: 11, weight: active ? .semibold : .medium))
-                                        .foregroundStyle(active ? opt.palette.fg : DQStyle.secondary)
-                                        .padding(.horizontal, 8).padding(.vertical, 3.5)
-                                        .background(active ? opt.palette.bg : DQStyle.surface, in: Capsule())
-                                        .overlay(Capsule().strokeBorder(active ? opt.palette.fg.opacity(0.45) : DQStyle.line, lineWidth: 0.75))
-                                }.buttonStyle(.plain)
-                            }
+                    FeishuWrapLayout(spacing: 5, lineSpacing: 5) {
+                        ForEach(board.statusOptions) { opt in
+                            let active = newStatusID == opt.id || (newStatusID.isEmpty && newLabel == opt.label)
+                            Button {
+                                newLabel = opt.label
+                                newStatusID = opt.id
+                                if opt.resolvedStage == .closed || opt.resolvedStage == .planned {
+                                    newOutcome = ""
+                                }
+                            } label: {
+                                Text(opt.label).font(.system(size: 11, weight: active ? .semibold : .medium))
+                                    .foregroundStyle(active ? opt.palette.fg : DQStyle.secondary)
+                                    .padding(.horizontal, 8).padding(.vertical, 3.5)
+                                    .background(active ? opt.palette.bg : DQStyle.surface, in: Capsule())
+                                    .overlay(Capsule().strokeBorder(active ? opt.palette.fg.opacity(0.45) : DQStyle.line, lineWidth: 0.75))
+                            }.buttonStyle(.plain)
                         }
-                        .padding(.vertical, 1)
                     }
                     HStack(spacing: 6) {
                         FeishuDateTimePickerButton(
@@ -1034,10 +1121,13 @@ private struct JobApplicationTimelineCard: View {
                                     newStatusID = ""
                                 }
                             }
+                            .onSubmit { submitNewEntry() }
                             .dqInput()
                     }
                     HStack(spacing: 6) {
-                        TextField("备注", text: $newNote).dqInput()
+                        TextField("备注", text: $newNote)
+                            .onSubmit { submitNewEntry() }
+                            .dqInput()
                     }
                     if !personalInterviewCandidates.isEmpty {
                         TimelinePersonalInterviewPickerRow(
@@ -1047,27 +1137,12 @@ private struct JobApplicationTimelineCard: View {
                     }
                     HStack(spacing: 6) {
                         if showAddOutcome {
-                            TimelineOutcomePicker(selection: $newOutcome)
+                            TimelineOutcomePicker(selection: $newOutcome, isOfferStage: addIsOffer)
                         }
                         Spacer()
-                        Button("添加") {
-                            store.addJobApplicationTimelineEntry(
-                                recordID: record.id,
-                                rawDate: newDate,
-                                label: newLabel,
-                                statusId: newStatusID.isEmpty ? nil : newStatusID,
-                                outcome: newOutcome.isEmpty ? nil : newOutcome,
-                                note: newNote,
-                                personalInterviewId: newPersonalInterviewID.isEmpty ? nil : newPersonalInterviewID
-                            )
-                            newLabel = ""
-                            newStatusID = ""
-                            newOutcome = ""
-                            newNote = ""
-                            newPersonalInterviewID = ""
-                        }
-                        .buttonStyle(DQButtonStyle(prominent: true))
-                        .disabled(newLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("添加") { submitNewEntry() }
+                            .buttonStyle(DQButtonStyle(prominent: true))
+                            .disabled(newLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
                 .padding(9)

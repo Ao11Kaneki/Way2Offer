@@ -13,10 +13,16 @@ export type Route =
   | { kind: 'settings'; section?: SettingsSection }
   | { kind: 'category'; id: string }
 
+export interface ToastAction {
+  label: string
+  onClick: () => void
+}
+
 export interface ToastItem {
   id: string
   text: string
   kind: 'success' | 'failure'
+  action?: ToastAction
 }
 
 export interface SidebarCategory {
@@ -55,7 +61,7 @@ interface AppState {
   setDefaultLibraryMemorization: (enabled: boolean) => Promise<void>
   syncSystemDark: (isDark: boolean) => void
   setMobileSidebarOpen: (open: boolean) => void
-  showToast: (text: string, kind?: 'success' | 'failure') => void
+  showToast: (text: string, kind?: 'success' | 'failure', action?: ToastAction) => void
   dismissToast: () => void
   t: (zh: string, en: string) => string
 }
@@ -197,8 +203,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setMobileSidebarOpen: (open) => set({ mobileSidebarOpen: open }),
 
-  showToast: (text, kind = 'success') =>
-    set({ toast: { id: `${Date.now()}-${Math.random()}`, text, kind } }),
+  showToast: (text, kind = 'success', action) =>
+    set({ toast: { id: `${Date.now()}-${Math.random()}`, text, kind, action } }),
 
   dismissToast: () => set({ toast: null }),
 

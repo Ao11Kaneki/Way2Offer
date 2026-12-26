@@ -1,4 +1,3 @@
-import { exportPlan } from './interviewExport'
 import { useEffect, useRef, useState } from 'react'
 import { Bookmark, Copy, FolderOpen, Sparkles, TriangleAlert } from 'lucide-react'
 import {
@@ -404,8 +403,6 @@ export function InterviewSetupModal({
       store.applyOverview(ov)
       if (ov.memorizationId) viewList(ov.memorizationId)
       if (ov.sessionId) {
-        const session = ov.sessions.find((s) => s.session_id === ov.sessionId)
-        if (session) exportPlan(session)
         onClose()
         store.setActiveBankSessionId(ov.sessionId)
       }

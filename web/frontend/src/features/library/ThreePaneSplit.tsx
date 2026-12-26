@@ -85,6 +85,7 @@ interface ThreePaneSplitProps {
   onExpandRight: () => void
   fullRight?: boolean
   detailKey?: string | null
+  scopeKey?: string
   leftTitle: string
   middleTitle: string
   rightTitle: string
@@ -102,6 +103,7 @@ export function ThreePaneSplit({
   onExpandRight,
   fullRight = false,
   detailKey = null,
+  scopeKey,
   leftTitle,
   middleTitle,
   rightTitle,
@@ -128,13 +130,18 @@ export function ThreePaneSplit({
 
   const [mobilePane, setMobilePane] = useState<'left' | 'middle' | 'right'>('middle')
   const prevDetailKeyRef = useRef<string | null>(detailKey)
+  const prevScopeKeyRef = useRef<string | undefined>(scopeKey)
 
   useEffect(() => {
+    if (scopeKey !== prevScopeKeyRef.current) {
+      prevScopeKeyRef.current = scopeKey
+      setMobilePane('middle')
+    }
     if (detailKey && detailKey !== prevDetailKeyRef.current) {
       setMobilePane('right')
     }
     prevDetailKeyRef.current = detailKey
-  }, [detailKey])
+  }, [detailKey, scopeKey])
 
   const layout = computeThreePaneLayout(
     totalWidth,

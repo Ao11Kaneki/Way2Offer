@@ -393,7 +393,20 @@ export function bankSessionAverage(sess: BankSession): number | null {
 export function stripReceiptFence(md: string): string {
   return md
     .replace(/(?:\n#{1,4}\s*[^\n]*导入回执[^\n]*\s*)?```\s*way2offer-receipt[\s\S]*?```\s*/gi, '\n')
+    .replace(/^\s*(?:\d+\.\s*)?(?:\*\*)?导入回执[^\n]*\n*\s*$/gm, '')
     .trim()
+}
+
+export function stripStreamingReceipt(md: string): { text: string; generatingReceipt: boolean } {
+  const closed = stripReceiptFence(md)
+  const openMatch = closed.match(/(?:\n[^\n]*导入回执[^\n]*\s*)?```\s*way2offer-receipt[\s\S]*$/i)
+  if (!openMatch || openMatch.index === undefined) {
+    return { text: closed, generatingReceipt: false }
+  }
+  return {
+    text: closed.slice(0, openMatch.index).trim(),
+    generatingReceipt: true,
+  }
 }
 
 export function extractProgressTag(messages: FreeTurn[]): string | null {
@@ -500,4 +513,11 @@ export function buildCompanyHintsText(
     includedCount: picked.length,
     displayName: res.resolution.displayName,
   }
+}
+
+export function interviewAttentionCount(overview: Pick<InterviewOverview, 'due' | 'weak'> | null | undefined): number {
+  if (!overview) return 0
+  const dueIds = new Set(overview.due.map((d) => d.questionID))
+  const extraWeak = overview.weak.filter((w) => w.source !== 'bank' || !dueIds.has(w.id)).length
+  return overview.due.length + extraWeak
 }

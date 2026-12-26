@@ -34,6 +34,15 @@ enum FreeAIInterviewReceiptParser {
         return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    static func stripStreamingReceipt(from markdown: String) -> (text: String, generatingReceipt: Bool) {
+        let closed = stripReceiptBlock(from: markdown)
+        let pattern = #"(?is)(?:\n[^\n]*导入回执[^\n]*\s*)?```[ \t]*way2offer-receipt[\s\S]*$"#
+        if let range = closed.range(of: pattern, options: .regularExpression) {
+            return (String(closed[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines), true)
+        }
+        return (closed, false)
+    }
+
     static func parse(from rawText: String) -> ParsedExternalInterviewReceipt {
         let trimmed = rawText
             .replacingOccurrences(of: "\u{FEFF}", with: "")

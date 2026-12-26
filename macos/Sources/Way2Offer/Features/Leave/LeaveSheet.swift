@@ -10,8 +10,16 @@ struct LeaveSheet: View {
     @State private var reason = ""
     @State private var carry = true
     @State private var overlapping = false
+    private static let dayKeyFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
     private let onSaved: ((Date) -> Void)?
-    private var isBackdated: Bool { start < Calendar.current.startOfDay(for: Date()) }
+    private var today: Date { Calendar.current.startOfDay(for: store.data.currentDay) }
+    private var isBackdated: Bool { start < today }
 
     init(start: Date = Date(), onSaved: ((Date) -> Void)? = nil) {
         _start = State(initialValue: Calendar.current.startOfDay(for: start))
@@ -21,18 +29,15 @@ struct LeaveSheet: View {
     private var scheduledLeaves: [LeaveRecord] {
         store.data.leaves.filter {
             let end = Calendar.current.date(byAdding: .day, value: $0.days, to: $0.start)!
-            return end > Calendar.current.startOfDay(for: Date())
+            return end > today
         }.sorted { $0.start < $1.start }
     }
 
     private var scheduledRestDates: [Date] {
         let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.dateFormat = "yyyy-MM-dd"
+        let formatter = Self.dayKeyFormatter
+        if formatter.calendar != calendar { formatter.calendar = calendar }
+        if formatter.timeZone != calendar.timeZone { formatter.timeZone = calendar.timeZone }
         return (store.data.restDays ?? []).compactMap { key in
             guard let date = formatter.date(from: key), WorkspaceData.dayKey(date) == key else { return nil }
             return date >= today ? date : nil
@@ -83,7 +88,7 @@ struct LeaveSheet: View {
                                     Text(leave.reason).font(.system(size: 12)).foregroundStyle(DQStyle.secondary).lineLimit(2)
                                 }
                                 Spacer(minLength: 0)
-                                Button(leave.contains(Calendar.current.startOfDay(for: Date())) && leave.days > 1
+                                Button(leave.contains(today) && leave.days > 1
                                        ? store.text("撤销剩余", "Cancel remaining") : store.text("撤销请假", "Cancel leave")) {
                                     if store.cancelRemainingLeave(leave.id) { overlapping = false }
                                 }.buttonStyle(DQButtonStyle())
@@ -108,9 +113,15 @@ struct LeaveSheet: View {
                             DatePicker(store.text("开始日期", "Start date"), selection: $start, displayedComponents: .date)
                                 .labelsHidden().datePickerStyle(.field).controlSize(.large)
                             HStack(spacing: 8) {
-                                Button(store.text("昨天", "Yesterday")) { start = QuotaStore.yesterday() }
+                                Button(store.text("昨天", "Yesterday")) {
+                                    start = Calendar.current.date(byAdding: .day, value: -1, to: today) ?? QuotaStore.yesterday()
+                                }
                                     .buttonStyle(DQButtonStyle())
-                                Button(store.text("今天", "Today")) { start = Calendar.current.startOfDay(for: Date()) }
+                                Button(store.text("今天", "Today")) { start = today }
+                                    .buttonStyle(DQButtonStyle())
+                                Button(store.text("明天", "Tomorrow")) {
+                                    start = Calendar.current.date(byAdding: .day, value: 1, to: today) ?? today
+                                }
                                     .buttonStyle(DQButtonStyle())
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading)

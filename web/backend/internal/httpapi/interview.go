@@ -528,13 +528,179 @@ func cleanTimelineEntries(in []interview.JobApplicationTimelineEntry) []intervie
 			PersonalInterviewID: strings.TrimSpace(e.PersonalInterviewID),
 		})
 	}
-	slices.SortStableFunc(out, func(a, b interview.JobApplicationTimelineEntry) int {
-		return strings.Compare(a.Date, b.Date)
-	})
+	out = sortTimelineEntries(out)
 	if len(out) == 0 {
 		return nil
 	}
 	return out
+}
+
+func timelineEntryRank(e interview.JobApplicationTimelineEntry) (int, bool) {
+	sid := strings.TrimSpace(e.StatusID)
+	l := strings.ToLower(strings.TrimSpace(e.Label))
+	switch {
+	case sid == "planned" || strings.Contains(l, "待投递"):
+		return 0, true
+	case sid == "applied" || strings.Contains(l, "投递"):
+		return 10, true
+	case sid == "written_test" || strings.Contains(l, "笔试") || strings.Contains(l, "测评") || strings.Contains(l, "机试"):
+		return 25, true
+	case strings.Contains(l, "初筛") || strings.Contains(l, "评估"):
+		return 20, true
+	case sid == "interview_1" || strings.Contains(l, "一面"):
+		return 31, true
+	case sid == "interview_2" || strings.Contains(l, "二面") || strings.Contains(l, "复试"):
+		return 32, true
+	case sid == "interview_3" || strings.Contains(l, "三面") || strings.Contains(l, "终面"):
+		return 33, true
+	case sid == "hr" || strings.Contains(l, "hr"):
+		return 34, true
+	case strings.Contains(l, "面试") || strings.Contains(l, "技术面") || strings.Contains(l, "主管面") || strings.Contains(l, "加面"):
+		return 35, true
+	case sid == "offer" || strings.Contains(l, "offer") || strings.Contains(l, "录用") || strings.Contains(l, "意向"):
+		return 50, true
+	case sid == "rejected" || strings.Contains(l, "已结束") || strings.Contains(l, "未通过") || strings.Contains(l, "淘汰"):
+		return 60, true
+	default:
+		return 0, false
+	}
+}
+
+func sortTimelineEntries(in []interview.JobApplicationTimelineEntry) []interview.JobApplicationTimelineEntry {
+	if len(in) <= 1 {
+		return in
+	}
+	type meta struct {
+		entry interview.JobApplicationTimelineEntry
+		day   string
+		mins  float64
+		timed bool
+		rank  int
+		known bool
+	}
+	metas := make([]meta, len(in))
+	daySet := make(map[string]struct{}, len(in))
+	for i, e := range in {
+		s := strings.TrimSpace(e.Date)
+		day := s
+		if len(s) >= 10 {
+			day = s[:10]
+		}
+		var mins float64
+		var timed bool
+		if len(s) > 10 {
+			if idx := strings.IndexByte(s, ' '); idx >= 0 {
+				var h, m int
+				if n, err := fmt.Sscanf(strings.TrimSpace(s[idx+1:]), "%d:%d", &h, &m); err == nil && n == 2 && h >= 0 && h <= 23 && m >= 0 && m <= 59 {
+					mins = float64(h*60 + m)
+					timed = true
+				}
+			}
+		}
+		rk, ok := timelineEntryRank(e)
+		metas[i] = meta{entry: e, day: day, mins: mins, timed: timed, rank: rk, known: ok}
+		daySet[day] = struct{}{}
+	}
+	days := make([]string, 0, len(daySet))
+	for d := range daySet {
+		days = append(days, d)
+	}
+	slices.Sort(days)
+	res := make([]interview.JobApplicationTimelineEntry, 0, len(in))
+	for _, d := range days {
+		var group []meta
+		hasTimed := false
+		for _, m := range metas {
+			if m.day == d {
+				group = append(group, m)
+				if m.timed {
+					hasTimed = true
+				}
+			}
+		}
+		if len(group) <= 1 || !hasTimed {
+			for _, m := range group {
+				res = append(res, m.entry)
+			}
+			continue
+		}
+		v := make([]float64, len(group))
+		for i, m := range group {
+			if m.timed {
+				v[i] = m.mins
+				continue
+			}
+			if m.known && m.rank <= 20 {
+				v[i] = -100 + float64(m.rank)
+				continue
+			}
+			if m.known && m.rank >= 50 {
+				v[i] = 1500 + float64(m.rank)
+				continue
+			}
+			var hasAfter, hasBefore bool
+			var afterMax, beforeMin float64
+			if m.known {
+				for _, t := range group {
+					if !t.timed || !t.known {
+						continue
+					}
+					if t.rank < m.rank && (!hasAfter || t.mins > afterMax) {
+						hasAfter, afterMax = true, t.mins
+					}
+					if t.rank > m.rank && (!hasBefore || t.mins < beforeMin) {
+						hasBefore, beforeMin = true, t.mins
+					}
+				}
+			}
+			switch {
+			case hasAfter && hasBefore && afterMax < beforeMin:
+				v[i] = (afterMax + beforeMin) / 2
+			case hasAfter:
+				v[i] = afterMax + 0.5
+			case hasBefore:
+				v[i] = beforeMin - 0.5
+			default:
+				placed := false
+				for p := i - 1; p >= 0; p-- {
+					if group[p].timed {
+						v[i] = group[p].mins + 0.5
+						placed = true
+						break
+					}
+				}
+				if !placed {
+					for f := i + 1; f < len(group); f++ {
+						if group[f].timed {
+							v[i] = group[f].mins - 0.5
+							placed = true
+							break
+						}
+					}
+				}
+				if !placed {
+					v[i] = 720
+				}
+			}
+		}
+		idxs := make([]int, len(group))
+		for i := range idxs {
+			idxs[i] = i
+		}
+		slices.SortStableFunc(idxs, func(a, b int) int {
+			if v[a] < v[b] {
+				return -1
+			}
+			if v[a] > v[b] {
+				return 1
+			}
+			return 0
+		})
+		for _, idx := range idxs {
+			res = append(res, group[idx].entry)
+		}
+	}
+	return res
 }
 
 func (s *Server) handleCreateJobApplication(w http.ResponseWriter, r *http.Request) {

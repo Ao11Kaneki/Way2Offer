@@ -22,10 +22,15 @@ export function BankSessionView({ session }: { session: BankSession }) {
   const setActiveBankSessionId = useInterviewStore((s) => s.setActiveBankSessionId)
   const openHistoryItem = useInterviewStore((s) => s.openHistoryItem)
 
-  const draftKey = 'interview:' + session.session_id + ':' + session.events?.find((e) => !e.disposition)?.event_id
-  const [answer, setAnswer] = useState(() => sessionStorage.getItem(draftKey) ?? '')
+  const pendingId = session.events?.find((e) => !e.disposition)?.event_id
+  const draftKey = pendingId ? `interview:${session.session_id}:${pendingId}` : ''
+  const [answer, setAnswer] = useState(() => (draftKey ? sessionStorage.getItem(draftKey) ?? '' : ''))
+  useEffect(() => {
+    setAnswer(draftKey ? sessionStorage.getItem(draftKey) ?? '' : '')
+  }, [draftKey])
   function updateAnswer(value: string) {
     setAnswer(value)
+    if (!draftKey) return
     if (value) sessionStorage.setItem(draftKey, value)
     else sessionStorage.removeItem(draftKey)
   }

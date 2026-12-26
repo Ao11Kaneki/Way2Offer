@@ -23,6 +23,7 @@ struct GoalPhasesBar: View {
                     }
                 }
                 .padding(.vertical, 1)
+                .dqHorizontalMouseScroll()
             }
         }
     }
@@ -30,7 +31,7 @@ struct GoalPhasesBar: View {
     @ViewBuilder
     private func phaseItem(_ phase: GoalPhase) -> some View {
         let isActive = phase.id == store.activePhase?.id
-        let studied = store.data.studiedDayCount(for: phase.id)
+        let studied = store.cachedStudiedDayCount(for: phase.id)
         if phase.isEnded {
             endedChip(phase, studied: studied)
         } else if isActive {
@@ -71,29 +72,12 @@ struct GoalPhasesBar: View {
     }
 
     private func pausedCard(_ phase: GoalPhase, studied: Int) -> some View {
-        Button { store.activateGoalPhase(phase.id) } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    Text(phase.name)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(DQStyle.ink)
-                    if let note = phase.trimmedNote {
-                        Text(note)
-                            .font(.system(size: 10))
-                            .foregroundStyle(DQStyle.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                Text(activeSubtitle(phase, studied: studied))
-                    .font(.system(size: 10))
-                    .foregroundStyle(DQStyle.secondary)
-                    .monospacedDigit()
-            }
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(DQStyle.line, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
+        PausedPhaseCard(
+            name: phase.name,
+            note: phase.trimmedNote,
+            subtitle: activeSubtitle(phase, studied: studied),
+            action: { store.activateGoalPhase(phase.id) }
+        )
         .contextMenu { phaseMenu(phase, isActive: false) }
         .popover(isPresented: notePopoverBinding(for: phase), arrowEdge: .bottom) {
             noteEditorPopover(for: phase)
@@ -226,5 +210,41 @@ struct GoalPhasesBar: View {
             return date.formatted(.dateTime.month(.defaultDigits).day(.defaultDigits).locale(store.language.locale))
         }
         return date.formatted(.dateTime.year().month(.defaultDigits).day(.defaultDigits).locale(store.language.locale))
+    }
+}
+
+private struct PausedPhaseCard: View {
+    let name: String
+    let note: String?
+    let subtitle: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(name)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(DQStyle.ink)
+                    if let note {
+                        Text(note)
+                            .font(.system(size: 10))
+                            .foregroundStyle(DQStyle.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Text(subtitle)
+                    .font(.system(size: 10))
+                    .foregroundStyle(DQStyle.secondary)
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(hovering ? DQStyle.hover : DQStyle.surface, in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(hovering ? DQStyle.accent.opacity(0.3) : DQStyle.line, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }

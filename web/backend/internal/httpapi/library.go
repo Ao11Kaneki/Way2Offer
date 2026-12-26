@@ -86,6 +86,10 @@ func (s *Server) buildLibrarySnapshot() (map[string]any, error) {
 }
 
 func (s *Server) respondLibrary(w http.ResponseWriter) {
+	s.respondLibraryWithExtra(w, nil)
+}
+
+func (s *Server) respondLibraryWithExtra(w http.ResponseWriter, extra map[string]any) {
 	rev := s.notifyLibraryMutated()
 	snap, err := s.buildLibrarySnapshot()
 	if err != nil {
@@ -93,6 +97,9 @@ func (s *Server) respondLibrary(w http.ResponseWriter) {
 		return
 	}
 	snap["revision"] = strconv.FormatUint(rev, 10)
+	for k, v := range extra {
+		snap[k] = v
+	}
 	writeJSON(w, http.StatusOK, snap)
 }
 
@@ -222,13 +229,7 @@ func (s *Server) handleCreateQuestion(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	snap, err := s.buildLibrarySnapshot()
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
-		return
-	}
-	snap["createdId"] = createdID
-	writeJSON(w, http.StatusOK, snap)
+	s.respondLibraryWithExtra(w, map[string]any{"createdId": createdID})
 }
 
 func (s *Server) handleUpdateQuestion(w http.ResponseWriter, r *http.Request) {
@@ -243,6 +244,7 @@ func (s *Server) handleUpdateQuestion(w http.ResponseWriter, r *http.Request) {
 		questions := bank.Records("questions")
 		for i, q := range questions {
 			if q.Str("id") == id {
+				prevSec, prevProj, prevExp := q.Str("section"), q.Str("project_id"), q.Str("experience_id")
 				merged := q.Clone()
 				for k, v := range req.Question {
 					if k == "id" {
@@ -252,6 +254,34 @@ func (s *Server) handleUpdateQuestion(w http.ResponseWriter, r *http.Request) {
 						delete(merged, k)
 					} else {
 						merged[k] = v
+					}
+				}
+				title := strings.TrimSpace(merged.Str("title"))
+				if title == "" {
+					return errMsg("题干不能为空")
+				}
+				merged["title"] = title
+				nextSec, nextProj, nextExp := merged.Str("section"), merged.Str("project_id"), merged.Str("experience_id")
+				if (nextSec == "项目" || nextSec == "实习/正职") &&
+					(nextSec != prevSec || nextProj != prevProj || nextExp != prevExp) {
+					if _, explicitNum := req.Question["display_number"]; !explicitNum {
+						maxNum := 0
+						entityKey := "project_id"
+						if nextSec == "实习/正职" {
+							entityKey = "experience_id"
+						}
+						entID := merged.Str(entityKey)
+						for _, existing := range questions {
+							if existing.Str("id") == id || library.IsDeprecated(existing) {
+								continue
+							}
+							if existing.Str("section") == nextSec && existing.Str(entityKey) == entID {
+								if n, ok := existing.Int("display_number"); ok && n > maxNum {
+									maxNum = n
+								}
+							}
+						}
+						merged["display_number"] = float64(maxNum + 1)
 					}
 				}
 				merged["user_edited"] = true
@@ -347,6 +377,9 @@ func (s *Server) handleToggleStarred(w http.ResponseWriter, r *http.Request) {
 	_, err := s.store.MutateBank(func(bank library.Record) error {
 		knownIDs := map[string]bool{}
 		for _, q := range bank.Records("questions") {
+			if library.IsDeprecated(q) {
+				continue
+			}
 			if qid := q.Str("id"); qid != "" {
 				knownIDs[qid] = true
 			}
@@ -394,6 +427,9 @@ func (s *Server) handleUpdateOrder(w http.ResponseWriter, r *http.Request) {
 	_, err := s.store.MutateBank(func(bank library.Record) error {
 		knownIDs := map[string]bool{}
 		for _, q := range bank.Records("questions") {
+			if library.IsDeprecated(q) {
+				continue
+			}
 			if qid := q.Str("id"); qid != "" {
 				knownIDs[qid] = true
 			}
@@ -591,13 +627,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	snap, err := s.buildLibrarySnapshot()
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	snap["createdId"] = id
-	writeJSON(w, http.StatusOK, snap)
+	s.respondLibraryWithExtra(w, map[string]any{"createdId": id})
 }
 
 func (s *Server) handleCreateExperience(w http.ResponseWriter, r *http.Request) {
@@ -660,41 +690,41 @@ func (s *Server) handleCreateExperience(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	snap, err := s.buildLibrarySnapshot()
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	snap["createdId"] = id
-	writeJSON(w, http.StatusOK, snap)
+	s.respondLibraryWithExtra(w, map[string]any{"createdId": id})
 }
 
 // Personal Interviews CRUD inside data/bank.json ("personal_interviews")
 func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Request) {
 	pathID := r.PathValue("id")
 	var req struct {
-		Company             string           `json:"company"`
-		Role                string           `json:"role"`
-		Round               string           `json:"round"`
-		Date                string           `json:"date"`
-		Result              string           `json:"result"`
+		Company             *string          `json:"company"`
+		Role                *string          `json:"role"`
+		Round               *string          `json:"round"`
+		Date                *string          `json:"date"`
+		Result              *string          `json:"result"`
 		JDID                *string          `json:"jdId"`
 		PreviousInterviewID *string          `json:"previousInterviewId"`
-		Notes               string           `json:"notes"`
-		RawText             string           `json:"rawText"`
+		Notes               *string          `json:"notes"`
+		RawText             *string          `json:"rawText"`
 		ProjectReviewStatus string           `json:"projectReviewStatus"`
 		Items               []library.Record `json:"items"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	company := strings.TrimSpace(req.Company)
-	round := strings.TrimSpace(req.Round)
+	strVal := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return strings.TrimSpace(*p)
+	}
+	company := strVal(req.Company)
+	round := strVal(req.Round)
 	if pathID == "" && company == "" && round == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请填写企业名称或面试轮次"})
 		return
 	}
-	result := strings.TrimSpace(req.Result)
+	result := strVal(req.Result)
 	if result == "" {
 		result = "待结果"
 	}
@@ -704,13 +734,38 @@ func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Re
 		if pathID != "" {
 			for i, rec := range list {
 				if rec.Str("id") == pathID || rec.Str("source_name") == pathID {
-					if company != "" || round != "" {
-						rec["company"] = company
-						rec["role"] = strings.TrimSpace(req.Role)
-						rec["round"] = round
-						rec["date"] = strings.TrimSpace(req.Date)
-						rec["result"] = result
-						rec["notes"] = req.Notes
+					nextCompany := rec.Str("company")
+					if req.Company != nil {
+						nextCompany = strings.TrimSpace(*req.Company)
+					}
+					nextRound := rec.Str("round")
+					if req.Round != nil {
+						nextRound = strings.TrimSpace(*req.Round)
+					}
+					if (req.Company != nil || req.Round != nil) && nextCompany == "" && nextRound == "" {
+						return errMsg("企业名称与面试轮次不能同时为空")
+					}
+					if req.Company != nil {
+						rec["company"] = nextCompany
+					}
+					if req.Role != nil {
+						rec["role"] = strings.TrimSpace(*req.Role)
+					}
+					if req.Round != nil {
+						rec["round"] = nextRound
+					}
+					if req.Date != nil {
+						rec["date"] = strings.TrimSpace(*req.Date)
+					}
+					if req.Result != nil {
+						rVal := strings.TrimSpace(*req.Result)
+						if rVal == "" {
+							rVal = "待结果"
+						}
+						rec["result"] = rVal
+					}
+					if req.Notes != nil {
+						rec["notes"] = *req.Notes
 					}
 					if req.JDID != nil {
 						rec["jd_id"] = strings.TrimSpace(*req.JDID)
@@ -731,8 +786,8 @@ func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Re
 						}
 						rec["previous_interview_id"] = prevID
 					}
-					if req.RawText != "" {
-						rec["raw_text"] = req.RawText
+					if req.RawText != nil {
+						rec["raw_text"] = *req.RawText
 					}
 					if req.ProjectReviewStatus == "pending" || req.ProjectReviewStatus == "confirmed" {
 						rec["project_review_status"] = req.ProjectReviewStatus
@@ -754,7 +809,8 @@ func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Re
 		}
 
 		normItems, allProj, allExp := normalizePersonalInterviewItems(bank, req.Items)
-		sourceName := strings.TrimSpace(strings.Join([]string{strings.TrimSpace(req.Date), company, round}, " "))
+		dateVal := strVal(req.Date)
+		sourceName := strings.TrimSpace(strings.Join([]string{dateVal, company, round}, " "))
 		if sourceName == "" {
 			sourceName = "个人面经"
 		}
@@ -768,39 +824,41 @@ func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Re
 		if req.ProjectReviewStatus == "pending" {
 			reviewStatus = "pending"
 		}
-		jdID := ""
-		if req.JDID != nil {
-			jdID = strings.TrimSpace(*req.JDID)
-		}
-		prevID := ""
-		if req.PreviousInterviewID != nil {
-			prevID = strings.TrimSpace(*req.PreviousInterviewID)
-			if prevID != "" {
-				parent := findPersonalInterviewByID(list, prevID)
-				if parent == nil {
-					return errMsg("所选上一轮面试不存在")
-				}
-				if jdID == "" && strings.TrimSpace(parent.Str("jd_id")) != "" {
-					jdID = strings.TrimSpace(parent.Str("jd_id"))
-				}
+		jdID := strVal(req.JDID)
+		prevID := strVal(req.PreviousInterviewID)
+		if prevID != "" {
+			parent := findPersonalInterviewByID(list, prevID)
+			if parent == nil {
+				return errMsg("所选上一轮面试不存在")
 			}
+			if jdID == "" && strings.TrimSpace(parent.Str("jd_id")) != "" {
+				jdID = strings.TrimSpace(parent.Str("jd_id"))
+			}
+		}
+		notesVal := ""
+		if req.Notes != nil {
+			notesVal = *req.Notes
+		}
+		rawVal := ""
+		if req.RawText != nil {
+			rawVal = *req.RawText
 		}
 		savedID = "PI-" + strings.ToLower(quota.NewUUID()[:8])
 		newRec := library.Record{
 			"id":                    savedID,
 			"source_name":           sourceName,
 			"company":               company,
-			"role":                  strings.TrimSpace(req.Role),
+			"role":                  strVal(req.Role),
 			"round":                 round,
-			"date":                  strings.TrimSpace(req.Date),
+			"date":                  dateVal,
 			"result":                result,
 			"jd_id":                 jdID,
 			"previous_interview_id": prevID,
 			"project_ids":           toStrAnySlice(allProj),
 			"experience_ids":        toStrAnySlice(allExp),
 			"project_review_status": reviewStatus,
-			"notes":                 req.Notes,
-			"raw_text":              req.RawText,
+			"notes":                 notesVal,
+			"raw_text":              rawVal,
 			"created_at":            time.Now().Format(time.RFC3339),
 			"items":                 toAnySlice(normItems),
 		}
@@ -813,13 +871,7 @@ func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Re
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	snap, err := s.buildLibrarySnapshot()
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
-		return
-	}
-	snap["savedId"] = savedID
-	writeJSON(w, http.StatusOK, snap)
+	s.respondLibraryWithExtra(w, map[string]any{"savedId": savedID})
 }
 
 func (s *Server) handleDeletePersonalInterview(w http.ResponseWriter, r *http.Request) {

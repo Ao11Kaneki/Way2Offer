@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   BadgeCheck,
   BookText,
@@ -15,9 +15,10 @@ import {
   X,
 } from 'lucide-react'
 import { DQButton, DQCard, DQDialog, DQIconButton, DQInput, DQSegmented, EmptyState, PageHeader } from '@/components/dq'
+import { AnchoredPopover } from '@/components/dq/AnchoredPopover'
 import { QuickNoteEntryButton } from '@/features/notes/QuickNoteEntryButton'
 import { quotaApi } from '@/lib/quotaApi'
-import { appleTimeToDate, formatLocalDayKey, type GoalSummary } from '@/lib/quotaTypes'
+import { appleTimeToDate, formatLocalDayKey, type GoalPhase, type GoalSummary } from '@/lib/quotaTypes'
 import { useAppStore, useT } from '@/stores/useAppStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
 
@@ -30,7 +31,6 @@ export function GoalsView() {
 
   const [tab, setTab] = useState<'active' | 'completed'>('active')
   const [inspectedGoalID, setInspectedGoalID] = useState<string | null>(null)
-  const [menuGoalID, setMenuGoalID] = useState<string | null>(null)
   const [confirmComplete, setConfirmComplete] = useState<GoalSummary | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<GoalSummary | null>(null)
 
@@ -46,7 +46,7 @@ export function GoalsView() {
     null
 
   return (
-    <div className="h-full overflow-y-auto bg-dq-canvas" onClick={() => setMenuGoalID(null)}>
+    <div className="h-full overflow-y-auto bg-dq-canvas">
       <div className="mx-auto flex max-w-[1080px] flex-col gap-[18px] p-[22px]">
         <PageHeader
           title={t('学习目标', 'Learning goals')}
@@ -74,8 +74,8 @@ export function GoalsView() {
             <EmptyState
               icon={<Crosshair className="h-[22px] w-[22px] stroke-[1.6]" />}
               title={tab === 'completed' ? t('暂无已完成目标', 'No completed goals') : t('设定下一个学习目标', 'Set your next learning goal')}
-              button={t('新建目标', 'New goal')}
-              onAction={() => setSheet({ kind: 'newGoal' })}
+              button={tab === 'completed' ? undefined : t('新建目标', 'New goal')}
+              onAction={tab === 'completed' ? undefined : () => setSheet({ kind: 'newGoal' })}
             />
           </DQCard>
         ) : (
@@ -91,10 +91,9 @@ export function GoalsView() {
                     className={[
                       'relative flex min-h-[164px] flex-col justify-between gap-4 rounded-[14px] border p-4 shadow-[var(--dq-card-shadow)] transition-colors cursor-pointer',
                       selected
-                        ? 'bg-[color-mix(in_srgb,var(--dq-soft)_50%,var(--dq-surface))] border-[color-mix(in_srgb,var(--dq-accent)_32%,var(--dq-line))]'
-                        : inspected
-                          ? 'bg-dq-surface border-[color-mix(in_srgb,var(--dq-accent)_40%,var(--dq-line))]'
-                          : 'bg-dq-surface border-dq-line hover:bg-dq-hover/35',
+                        ? 'bg-[color-mix(in_srgb,var(--dq-soft)_55%,var(--dq-surface))] border-[color-mix(in_srgb,var(--dq-accent)_32%,var(--dq-line))]'
+                        : 'bg-dq-surface border-dq-line hover:bg-dq-hover/35',
+                      inspected ? 'ring-1 ring-[color-mix(in_srgb,var(--dq-accent)_48%,transparent)]' : '',
                     ].join(' ')}
                   >
                     <div className="flex items-start gap-2.5">
@@ -105,75 +104,32 @@ export function GoalsView() {
                       >
                         {goal.isComplete ? <BadgeCheck className="h-5 w-5" /> : <Crosshair className="h-5 w-5" />}
                       </div>
-                      <div className="min-w-0 flex-1 pt-1 text-[16px] font-semibold leading-snug text-dq-ink line-clamp-2">
-                        {goal.title}
-                      </div>
-                      <div className="relative" onClick={(e) => e.stopPropagation()}>
-                        <DQIconButton
-                          onClick={() => setMenuGoalID(menuGoalID === goal.id ? null : goal.id)}
-                          title={t('目标操作', 'Goal actions')}
-                        >
-                          <MoreHorizontal className="h-4 w-4" />
-                        </DQIconButton>
-                        {menuGoalID === goal.id && (
-                          <div className="absolute right-0 top-full z-20 mt-1 w-36 rounded-[10px] border border-dq-line bg-dq-surface p-1 shadow-xl">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setMenuGoalID(null)
-                                setSheet({ kind: 'editGoal', goalId: goal.id })
-                              }}
-                              className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-dq-ink hover:bg-dq-hover cursor-pointer"
-                            >
-                              <Pencil className="h-3.5 w-3.5 text-dq-secondary" />
-                              {t('编辑', 'Edit')}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setMenuGoalID(null)
-                                setSheet({
-                                  kind: 'learningRecords',
-                                  goalId: goal.id,
-                                  anchorDay: goal.completedAt
-                                    ? formatLocalDayKey(appleTimeToDate(goal.completedAt))
-                                    : workspace?.currentDayKey,
-                                  selectedDay: null,
-                                })
-                              }}
-                              className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-dq-ink hover:bg-dq-hover cursor-pointer"
-                            >
-                              <Calendar className="h-3.5 w-3.5 text-dq-secondary" />
-                              {t('学习记录', 'Learning records')}
-                            </button>
-                            {!goal.isComplete && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setMenuGoalID(null)
-                                  setConfirmComplete(goal)
-                                }}
-                                className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-dq-ink hover:bg-dq-hover cursor-pointer"
-                              >
-                                <BadgeCheck className="h-3.5 w-3.5 text-dq-success" />
-                                {t('完成目标', 'Complete goal')}
-                              </button>
-                            )}
-                            <div className="my-1 h-px bg-dq-line" />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setMenuGoalID(null)
-                                setConfirmDelete(goal)
-                              }}
-                              className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-dq-danger hover:bg-dq-hover cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                              {t('删除', 'Delete')}
-                            </button>
-                          </div>
+                      <div className="min-w-0 flex-1 pt-0.5 space-y-1">
+                        <div className="text-[16px] font-semibold leading-snug text-dq-ink line-clamp-2">
+                          {goal.title}
+                        </div>
+                        {selected && !goal.isComplete && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--dq-accent)_14%,transparent)] px-2 py-[1px] text-[10px] font-semibold text-dq-accent">
+                            <span className="h-1.5 w-1.5 rounded-full bg-dq-accent" />
+                            {t('当前目标', 'Active goal')}
+                          </span>
                         )}
                       </div>
+                      <GoalCardMenu
+                        goal={goal}
+                        currentDayKey={workspace?.currentDayKey}
+                        onEdit={() => setSheet({ kind: 'editGoal', goalId: goal.id })}
+                        onRecords={(anchorDay) =>
+                          setSheet({
+                            kind: 'learningRecords',
+                            goalId: goal.id,
+                            anchorDay,
+                            selectedDay: null,
+                          })
+                        }
+                        onComplete={() => setConfirmComplete(goal)}
+                        onDelete={() => setConfirmDelete(goal)}
+                      />
                     </div>
 
                     <div className="flex flex-wrap items-center gap-3 text-[12px] text-dq-secondary">
@@ -200,14 +156,16 @@ export function GoalsView() {
                         <span>{t('目标日志', 'Goal journal')}</span>
                       </DQIconButton>
                       {!goal.isComplete ? (
-                        <DQButton
-                          onClick={async () => {
-                            await run(() => quotaApi.selectGoal(goal.id))
-                            setRoute({ kind: 'workspace' })
-                          }}
-                        >
-                          {selected ? t('当前目标', 'Current goal') : t('进入目标', 'Open goal')}
-                        </DQButton>
+                        !selected && (
+                          <DQButton
+                            onClick={async () => {
+                              await run(() => quotaApi.selectGoal(goal.id))
+                              setRoute({ kind: 'workspace' })
+                            }}
+                          >
+                            {t('切换进入', 'Switch & open')}
+                          </DQButton>
+                        )
                       ) : (
                         <span className="text-[12px] font-medium text-dq-success">{t('已完成', 'Completed')}</span>
                       )}
@@ -303,7 +261,7 @@ function GoalPhaseDashboardCard({ goal, isSelectedGoal }: { goal: GoalSummary; i
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editName, setEditName] = useState('')
   const [editNote, setEditNote] = useState('')
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null)
+  const [confirmDeletePhase, setConfirmDeletePhase] = useState<GoalPhase | null>(null)
 
   const isEditable = isSelectedGoal && !goal.isComplete
   const activePhases = goal.phases
@@ -356,7 +314,6 @@ function GoalPhaseDashboardCard({ goal, isSelectedGoal }: { goal: GoalSummary; i
         </div>
         {isEditable && (
           <DQButton
-            prominent={!adding}
             icon={adding ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
             onClick={() => setAdding((v) => !v)}
           >
@@ -469,55 +426,21 @@ function GoalPhaseDashboardCard({ goal, isSelectedGoal }: { goal: GoalSummary; i
                         )}
                         <span className="flex-1" />
                         {isEditable && (
-                          <div className="relative flex items-center gap-1">
+                          <div className="flex items-center gap-1">
                             {!isCurrent && (
-                              <DQButton prominent onClick={() => void run(() => quotaApi.activatePhase(p.id))}>
+                              <DQButton onClick={() => void run(() => quotaApi.activatePhase(p.id))}>
                                 {t('切换', 'Switch')}
                               </DQButton>
                             )}
-                            <DQIconButton onClick={() => setOpenMenuId(openMenuId === p.id ? null : p.id)}>
-                              <MoreHorizontal className="h-3.5 w-3.5" />
-                            </DQIconButton>
-                            {openMenuId === p.id && (
-                              <div className="absolute right-0 top-full z-20 mt-1 w-36 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] shadow-xl">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMenuId(null)
-                                    setEditingId(p.id)
-                                    setEditName(p.name)
-                                    setEditNote(p.note ?? '')
-                                  }}
-                                  className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-dq-ink hover:bg-dq-hover cursor-pointer"
-                                >
-                                  <Pencil className="h-3.5 w-3.5 text-dq-secondary" />
-                                  {t('编辑名称与备注', 'Edit')}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMenuId(null)
-                                    void run(() => quotaApi.endPhase(p.id))
-                                  }}
-                                  className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-dq-ink hover:bg-dq-hover cursor-pointer"
-                                >
-                                  <CheckCircle2 className="h-3.5 w-3.5 text-dq-secondary" />
-                                  {t('标记为已结束', 'End phase')}
-                                </button>
-                                <div className="my-1 h-px bg-dq-line" />
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMenuId(null)
-                                    void run(() => quotaApi.deletePhase(p.id))
-                                  }}
-                                  className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-dq-danger hover:bg-dq-hover cursor-pointer"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                  {t('删除状态', 'Delete')}
-                                </button>
-                              </div>
-                            )}
+                            <PhaseCardMenu
+                              onEdit={() => {
+                                setEditingId(p.id)
+                                setEditName(p.name)
+                                setEditNote(p.note ?? '')
+                              }}
+                              onEnd={() => void run(() => quotaApi.endPhase(p.id))}
+                              onDelete={() => setConfirmDeletePhase(p)}
+                            />
                           </div>
                         )}
                       </div>
@@ -590,6 +513,181 @@ function GoalPhaseDashboardCard({ goal, isSelectedGoal }: { goal: GoalSummary; i
           )}
         </div>
       )}
+
+      <DQDialog
+        open={confirmDeletePhase !== null}
+        title={t(`删除阶段「${confirmDeletePhase?.name ?? ''}」？`, `Delete phase "${confirmDeletePhase?.name ?? ''}"?`)}
+        onClose={() => setConfirmDeletePhase(null)}
+        width={380}
+        footer={
+          <>
+            <DQButton onClick={() => setConfirmDeletePhase(null)}>{t('取消', 'Cancel')}</DQButton>
+            <DQButton
+              prominent
+              destructive
+              onClick={async () => {
+                if (!confirmDeletePhase) return
+                const id = confirmDeletePhase.id
+                setConfirmDeletePhase(null)
+                await run(() => quotaApi.deletePhase(id), t('已删除阶段状态', 'Phase deleted'))
+              }}
+            >
+              {t('删除状态', 'Delete phase')}
+            </DQButton>
+          </>
+        }
+      >
+        <p className="text-[13px] text-dq-secondary">
+          {t('删除后该阶段的专属任务将转为通用任务，历史学习记录保留。', 'Tasks bound to this phase become general tasks; past learning records are kept.')}
+        </p>
+      </DQDialog>
+    </div>
+  )
+}
+
+function GoalCardMenu({
+  goal,
+  currentDayKey,
+  onEdit,
+  onRecords,
+  onComplete,
+  onDelete,
+}: {
+  goal: GoalSummary
+  currentDayKey?: string
+  onEdit: () => void
+  onRecords: (anchorDay?: string) => void
+  onComplete: () => void
+  onDelete: () => void
+}) {
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  const anchorRef = useRef<HTMLDivElement>(null)
+  return (
+    <div ref={anchorRef} className="relative" onClick={(e) => e.stopPropagation()}>
+      <DQIconButton onClick={() => setOpen((v) => !v)} title={t('目标操作', 'Goal actions')}>
+        <MoreHorizontal className="h-4 w-4" />
+      </DQIconButton>
+      <AnchoredPopover
+        open={open}
+        anchorRef={anchorRef}
+        onClose={() => setOpen(false)}
+        align="right"
+        className="w-36 rounded-[10px] border border-dq-line bg-dq-surface p-1 shadow-xl"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false)
+            onEdit()
+          }}
+          className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-dq-ink hover:bg-dq-hover cursor-pointer"
+        >
+          <Pencil className="h-3.5 w-3.5 text-dq-secondary" />
+          {t('编辑', 'Edit')}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false)
+            onRecords(
+              goal.completedAt ? formatLocalDayKey(appleTimeToDate(goal.completedAt)) : currentDayKey,
+            )
+          }}
+          className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-dq-ink hover:bg-dq-hover cursor-pointer"
+        >
+          <Calendar className="h-3.5 w-3.5 text-dq-secondary" />
+          {t('学习记录', 'Learning records')}
+        </button>
+        {!goal.isComplete && (
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false)
+              onComplete()
+            }}
+            className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-dq-ink hover:bg-dq-hover cursor-pointer"
+          >
+            <BadgeCheck className="h-3.5 w-3.5 text-dq-success" />
+            {t('完成目标', 'Complete goal')}
+          </button>
+        )}
+        <div className="my-1 h-px bg-dq-line" />
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false)
+            onDelete()
+          }}
+          className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-dq-danger hover:bg-dq-hover cursor-pointer"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          {t('删除', 'Delete')}
+        </button>
+      </AnchoredPopover>
+    </div>
+  )
+}
+
+function PhaseCardMenu({
+  onEdit,
+  onEnd,
+  onDelete,
+}: {
+  onEdit: () => void
+  onEnd: () => void
+  onDelete: () => void
+}) {
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  const anchorRef = useRef<HTMLDivElement>(null)
+  return (
+    <div ref={anchorRef} className="relative">
+      <DQIconButton onClick={() => setOpen((v) => !v)} title={t('阶段操作', 'Phase actions')}>
+        <MoreHorizontal className="h-3.5 w-3.5" />
+      </DQIconButton>
+      <AnchoredPopover
+        open={open}
+        anchorRef={anchorRef}
+        onClose={() => setOpen(false)}
+        align="right"
+        className="w-36 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] shadow-xl"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false)
+            onEdit()
+          }}
+          className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-dq-ink hover:bg-dq-hover cursor-pointer"
+        >
+          <Pencil className="h-3.5 w-3.5 text-dq-secondary" />
+          {t('编辑名称与备注', 'Edit')}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false)
+            onEnd()
+          }}
+          className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-dq-ink hover:bg-dq-hover cursor-pointer"
+        >
+          <CheckCircle2 className="h-3.5 w-3.5 text-dq-secondary" />
+          {t('标记为已结束', 'End phase')}
+        </button>
+        <div className="my-1 h-px bg-dq-line" />
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false)
+            onDelete()
+          }}
+          className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-dq-danger hover:bg-dq-hover cursor-pointer"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          {t('删除状态', 'Delete')}
+        </button>
+      </AnchoredPopover>
     </div>
   )
 }

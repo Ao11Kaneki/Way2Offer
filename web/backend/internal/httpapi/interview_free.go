@@ -17,18 +17,20 @@ import (
 )
 
 type freePromptBuildReq struct {
-	ProfileID        string   `json:"profileId"`
-	Company          string   `json:"company"`
-	Role             string   `json:"role"`
-	Round            string   `json:"round"`
-	Topics           []string `json:"topics"`
-	QuestionCount    int      `json:"questionCount"`
-	FollowupDepth    string   `json:"followupDepth"`
-	FeedbackMode     string   `json:"feedbackMode"`
-	PressureVerify   bool     `json:"pressureVerify"`
-	ResumeID         string   `json:"resumeId"`
-	JobDescriptionID string   `json:"jobDescriptionId"`
-	JobDescription   string   `json:"jobDescription"`
+	ProfileID           string   `json:"profileId"`
+	ModelOverride       string   `json:"modelOverride"`
+	Company             string   `json:"company"`
+	Role                string   `json:"role"`
+	Round               string   `json:"round"`
+	Topics              []string `json:"topics"`
+	QuestionCount       int      `json:"questionCount"`
+	FollowupDepth       string   `json:"followupDepth"`
+	FeedbackMode        string   `json:"feedbackMode"`
+	ExtraFocus          string   `json:"extraFocus"`
+	PressureVerify      bool     `json:"pressureVerify"`
+	ResumeID            string   `json:"resumeId"`
+	JobDescriptionID    string   `json:"jobDescriptionId"`
+	JobDescription      string   `json:"jobDescription"`
 	ProjectIDs          []string `json:"projectIds"`
 	ExperienceIDs       []string `json:"experienceIds"`
 	PreviousSessionID   string   `json:"previousSessionId"`
@@ -174,6 +176,7 @@ func (s *Server) buildPromptFromReq(req freePromptBuildReq) (prompt string, resu
 		QuestionCount:        req.QuestionCount,
 		FollowupDepth:        req.FollowupDepth,
 		FeedbackMode:         req.FeedbackMode,
+		ExtraFocus:           req.ExtraFocus,
 		PressureVerify:       req.PressureVerify,
 		ResumeText:           resumeText,
 		ResumeTitle:          resumeTitle,
@@ -239,6 +242,10 @@ func (s *Server) handleCreateFreeSession(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
+	modelName := strings.TrimSpace(req.ModelOverride)
+	if modelName == "" {
+		modelName = prof.Model
+	}
 	now := time.Now()
 	fs := interview.FreeSession{
 		ID:               newSessionID("free", now),
@@ -250,7 +257,7 @@ func (s *Server) handleCreateFreeSession(w http.ResponseWriter, r *http.Request)
 		ResumeTitle:      resumeTitle,
 		ProfileID:        prof.ID,
 		ProviderName:     prof.Name,
-		ModelName:        prof.Model,
+		ModelName:        modelName,
 		SystemPrompt:     prompt,
 		Messages:         []interview.FreeTurn{},
 		Active:           true,
@@ -415,6 +422,37 @@ func (s *Server) handleSetFreeQuestionMastered(w http.ResponseWriter, r *http.Re
 		return
 	}
 	s.respondInterviewMutated(w, r, nil)
+}
+
+func (s *Server) handleFinishFreeSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	fs, err := s.store.LoadFreeSession(id)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "会话不存在"})
+		return
+	}
+	if fs.Active {
+		fs.Active = false
+		if fs.FinishedAt == "" {
+			fs.FinishedAt = time.Now().Format(time.RFC3339)
+		}
+		if fs.ResultSummary == nil {
+			for i := len(fs.Messages) - 1; i >= 0; i-- {
+				if fs.Messages[i].Role == "assistant" {
+					parsed := interview.ParseReceipt(fs.Messages[i].Content)
+					if parsed.Format != "rawTranscript" {
+						fs.ResultSummary = &parsed.Summary
+					}
+					break
+				}
+			}
+		}
+		if err := s.store.SaveFreeSession(fs); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
+	}
+	s.respondInterviewMutated(w, r, map[string]any{"freeSession": fs})
 }
 
 func (s *Server) handleDeleteFreeSession(w http.ResponseWriter, r *http.Request) {

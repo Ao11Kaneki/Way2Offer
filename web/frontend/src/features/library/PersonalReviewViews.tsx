@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   ExternalLink,
   Link2,
   Maximize2,
@@ -20,6 +21,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { DQButton, DQCard, DQIconButton, DQInput, DQTextarea } from '@/components/dq'
+import { copyText } from '@/features/interview/interviewExport'
 import { libraryApi } from '@/lib/libraryApi'
 import {
   extractImageFilesFromClipboard,
@@ -64,54 +66,104 @@ export function PersonalInterviewListColumn({ onCollapse }: { onCollapse: () => 
   const openTab = useLibraryStore((s) => s.openTab)
   const setModal = useLibraryStore((s) => s.setModal)
 
+  const [companyFilter, setCompanyFilter] = useState('')
+  const [resultFilter, setResultFilter] = useState('')
+
+  const rawInterviews = snapshot?.bank.personal_interviews ?? []
+  const companies = useMemo(() => {
+    const s = new Set<string>()
+    for (const pi of rawInterviews) {
+      if (pi.company?.trim()) s.add(pi.company.trim())
+    }
+    return Array.from(s).sort()
+  }, [rawInterviews])
+
   const list = useMemo(() => {
-    const raw = snapshot?.bank.personal_interviews ?? []
     const qMap = new Map((snapshot?.bank.questions ?? []).map((q) => [q.id, q]))
     const needle = search.trim().toLowerCase()
-    const filtered = needle
-      ? raw.filter((pi) => {
-          const fields = [
-            pi.company ?? '',
-            pi.role ?? '',
-            pi.round ?? '',
-            personalInterviewDate(pi),
-            pi.result ?? '',
-            pi.notes ?? '',
-            pi.source_name ?? '',
-            ...(pi.items ?? []).flatMap((it) => [
-              it.raw_question ?? '',
-              it.question_id ? qMap.get(it.question_id)?.title ?? '' : '',
-            ]),
+    const filtered = rawInterviews.filter((pi) => {
+      if (companyFilter && (pi.company?.trim() ?? '') !== companyFilter) return false
+      if (resultFilter && (pi.result?.trim() || '待结果') !== resultFilter) return false
+      if (!needle) return true
+      const fields = [
+        pi.company ?? '',
+        pi.role ?? '',
+        pi.round ?? '',
+        personalInterviewDate(pi),
+        pi.result ?? '',
+        pi.notes ?? '',
+        pi.source_name ?? '',
+        ...(pi.items ?? []).flatMap((it) => {
+          const linked = personalItemLinkedIds(it)
+            .map((id) => qMap.get(id))
+            .filter((q): q is BankQuestion => Boolean(q))
+          return [
+            it.raw_question ?? '',
+            it.note ?? '',
+            ...linked.flatMap((q) => [q.id, questionDisplayID(q), q.title]),
           ]
-          return fields.some((s) => s.toLowerCase().includes(needle))
-        })
-      : raw
+        }),
+      ]
+      return fields.some((s) => s.toLowerCase().includes(needle))
+    })
     return [...filtered].sort((a, b) => {
       const ka = `${personalInterviewDate(a) || '0000-00-00'}|${a.created_at ?? ''}|${a.id}`
       const kb = `${personalInterviewDate(b) || '0000-00-00'}|${b.created_at ?? ''}|${b.id}`
       return kb.localeCompare(ka)
     })
-  }, [snapshot, search])
+  }, [rawInterviews, snapshot?.bank.questions, search, companyFilter, resultFilter])
 
   return (
     <div className="flex h-full flex-col bg-dq-canvas/60">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dq-line bg-dq-canvas px-3 py-2">
-        <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-          <h2 className="text-[13px] font-semibold text-dq-ink">个人面经</h2>
-          <span className="dq-tabular text-[11px] text-dq-secondary">{list.length} 场</span>
+      <div className="space-y-1.5 border-b border-dq-line bg-dq-canvas px-3 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+            <h2 className="text-[13px] font-semibold text-dq-ink">个人面经</h2>
+            <span className="dq-tabular text-[11px] text-dq-secondary">{list.length} 场</span>
+          </div>
+          <div className="flex items-center gap-1">
+            <DQButton
+              icon={<Plus className="h-3.5 w-3.5" />}
+              onClick={() => setModal({ kind: 'newPersonalInterview' })}
+              className="!px-2.5 !py-1 !text-[12px]"
+            >
+              导入面经
+            </DQButton>
+            <DQIconButton onClick={onCollapse} title="折叠面经列表">
+              <CollapseIcon className="size-3" />
+            </DQIconButton>
+          </div>
         </div>
-        <div className="flex items-center gap-1">
-          <DQButton
-            icon={<Plus className="h-3.5 w-3.5" />}
-            onClick={() => setModal({ kind: 'newPersonalInterview' })}
-            className="!px-2.5 !py-1 !text-[12px]"
-          >
-            导入面经
-          </DQButton>
-          <DQIconButton onClick={onCollapse} title="折叠面经列表">
-            <CollapseIcon className="size-3" />
-          </DQIconButton>
-        </div>
+        {rawInterviews.length > 0 && (
+          <div className="flex items-center gap-1.5">
+            <select
+              aria-label="按公司筛选个人面经"
+              value={companyFilter}
+              onChange={(e) => setCompanyFilter(e.target.value)}
+              className="min-w-0 flex-1 rounded-[7px] border border-dq-line bg-dq-surface px-2 py-1 text-[11.5px] text-dq-ink outline-none"
+            >
+              <option value="">全部公司</option>
+              {companies.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="按结果筛选个人面经"
+              value={resultFilter}
+              onChange={(e) => setResultFilter(e.target.value)}
+              className="w-[84px] shrink-0 rounded-[7px] border border-dq-line bg-dq-surface px-2 py-1 text-[11.5px] text-dq-ink outline-none"
+            >
+              <option value="">全部结果</option>
+              {['待结果', '通过', '挂', 'Offer'].map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2.5 space-y-1.5">
@@ -275,6 +327,17 @@ export function PersonalInterviewDetailColumn({
     setPreviousInterviewId(pi.previous_interview_id ?? '')
     setNotes(pi.notes ?? '')
   }, [pi?.id])
+
+  const setDirtyTabKey = useLibraryStore((s) => s.setDirtyTabKey)
+  const piTabKey = pi ? `personalInterview:${pi.id}` : ''
+  const piDirty = editing || editingItems || editingNoteIdx !== null
+  useEffect(() => {
+    if (!piTabKey) return
+    setDirtyTabKey(piDirty ? piTabKey : null)
+    return () => {
+      if (useLibraryStore.getState().dirtyTabKey === piTabKey) setDirtyTabKey(null)
+    }
+  }, [piDirty, piTabKey, setDirtyTabKey])
 
   if (!snapshot || !pi) {
     return (
@@ -449,6 +512,22 @@ export function PersonalInterviewDetailColumn({
                           <Pencil className="h-3.5 w-3.5 text-dq-secondary" />
                           <span>{editing ? '取消编辑场次' : '编辑场次与复盘'}</span>
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHeaderMenuOpen(false)
+                            const rootDir = snapshot.libraryDir || 'Way2Offer 资料库'
+                            const prompt = [
+                              `在 Way2Offer 资料库目录「${rootDir}」内，请读取 data/bank.json 中个人面经 id=${pi.id}（${personalInterviewTitle(pi)}），逐题结合原问、涉及项目/经历文档与源码、个人简历及已关联八股，为缺失或待完善的题项补写第一人称口述版参考回答（写入对应 item.note）。`,
+                              '要求：第一人称口述直答风（250-600 字，忌大纲体），每段用 **加粗** 标出核心结论与量化指标，类名/配置用反引号，严禁编造不存在的项目事实。',
+                            ].join('\n\n')
+                            void copyText(prompt, '已复制 Agent 写整场口述回答指令')
+                          }}
+                          className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-dq-ink hover:bg-dq-hover cursor-pointer"
+                        >
+                          <Copy className="h-3.5 w-3.5 text-dq-secondary" />
+                          <span>复制 Agent 写整场口述指令</span>
+                        </button>
                         {series.length <= 1 && (
                           <button
                             type="button"
@@ -467,6 +546,9 @@ export function PersonalInterviewDetailColumn({
                           type="button"
                           onClick={() => {
                             setHeaderMenuOpen(false)
+                            if (!window.confirm(`确定删除个人面经「${personalInterviewTitle(pi)}」？此操作无法撤销。`)) {
+                              return
+                            }
                             const delId = pi.id
                             closeTab(`personalInterview:${delId}`)
                             void run(() => libraryApi.deletePersonalInterview(delId), '已删除个人面经')
@@ -707,6 +789,24 @@ export function PersonalInterviewDetailColumn({
               {editingItems && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <DQButton
+                    icon={<Plus className="h-3.5 w-3.5" />}
+                    onClick={() =>
+                      setDraftItems((prev) => [
+                        ...prev,
+                        {
+                          id: `item-${Date.now()}`,
+                          raw_question: '',
+                          question_id: '',
+                          linked_question_ids: [],
+                          project_ids: [],
+                          experience_ids: [],
+                        },
+                      ])
+                    }
+                  >
+                    补录遗漏题
+                  </DQButton>
+                  <DQButton
                     disabled={rematching}
                     icon={<RefreshCw className="h-3.5 w-3.5" />}
                     onClick={() => void handleRematch()}
@@ -736,15 +836,38 @@ export function PersonalInterviewDetailColumn({
                 return (
                   <DQCard key={item.id || idx} radius={10} className="space-y-2.5 p-4">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex min-w-0 items-baseline gap-2">
+                      <div className="flex min-w-0 flex-1 items-baseline gap-2">
                         <span className="dq-tabular shrink-0 rounded-full bg-dq-accent-fill px-2 py-0.5 text-[11px] font-semibold text-white">
                           {String(idx + 1).padStart(2, '0')}
                         </span>
-                        <div className="text-[15px] font-semibold text-dq-ink">
-                          {item.raw_question || linkedQs[0]?.title || '未命名问题'}
-                        </div>
+                        {editingItems ? (
+                          <DQInput
+                            value={item.raw_question}
+                            onChange={(e) =>
+                              setDraftItems((prev) =>
+                                prev.map((it, i) => (i === idx ? { ...it, raw_question: e.target.value } : it)),
+                              )
+                            }
+                            placeholder="输入或修改面试官原问…"
+                            className="!py-1 text-[13.5px] font-medium"
+                          />
+                        ) : (
+                          <div className="text-[15px] font-semibold text-dq-ink">
+                            {item.raw_question || linkedQs[0]?.title || '未命名问题'}
+                          </div>
+                        )}
                       </div>
-                      <div className="relative shrink-0">
+                      <div className="relative flex shrink-0 items-center gap-1">
+                        {editingItems && (
+                          <button
+                            type="button"
+                            title="删除本题"
+                            onClick={() => setDraftItems((prev) => prev.filter((_, i) => i !== idx))}
+                            className="inline-flex h-[24px] w-[26px] items-center justify-center rounded-[6px] border border-dq-line bg-dq-canvas text-dq-danger hover:bg-dq-hover cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           title="本题操作"
@@ -854,6 +977,22 @@ export function PersonalInterviewDetailColumn({
                               >
                                 <Plus className="h-3 w-3 text-dq-secondary" />
                                 <span>转为题库题</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuIdx(null)
+                                  const rootDir = snapshot.libraryDir || 'Way2Offer 资料库'
+                                  const prompt = [
+                                    `在 Way2Offer 资料库目录「${rootDir}」内，请读取 data/bank.json 中个人面经 id=${pi.id}（${personalInterviewTitle(pi)}）的第 ${idx + 1} 题（原问：${item.raw_question}），结合涉及项目/经历文档与源码、个人简历和已关联八股，为本题撰写第一人称口述版参考回答并写入该 item.note（或直接输出供粘贴）。`,
+                                    '要求：第一人称自然口述直答（250-550 字），每段用 **加粗** 标出核心结论与量化指标，类名/配置用反引号。',
+                                  ].join('\n\n')
+                                  void copyText(prompt, '已复制 Agent 写本题口述回答指令')
+                                }}
+                                className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-dq-ink hover:bg-dq-hover cursor-pointer"
+                              >
+                                <Copy className="h-3 w-3 text-dq-secondary" />
+                                <span>复制 Agent 写口述指令</span>
                               </button>
                               <button
                                 type="button"
@@ -1188,7 +1327,11 @@ export function PersonalInterviewDetailColumn({
                                               </span>
                                             )}
                                           </div>
-                                          {f.a && <p className="mt-1 text-dq-ink whitespace-pre-wrap">{f.a}</p>}
+                                          {f.a && (
+                                            <div className="mt-1">
+                                              <MarkdownRenderer markdown={f.a} compact />
+                                            </div>
+                                          )}
                                         </div>
                                       )
                                     })}
@@ -1234,6 +1377,7 @@ export function PersonalInterviewDetailColumn({
           initialSelectedIds={personalItemLinkedIds(activeItems[linkingIdx])}
           onClose={() => setLinkingIdx(null)}
           onSave={(picked) => {
+            const pickedSet = new Set(picked)
             const next = activeItems.map((it, i) => {
               if (i !== linkingIdx) return it
               const nextProj = new Set(it.project_ids ?? [])
@@ -1243,10 +1387,12 @@ export function PersonalInterviewDetailColumn({
                 if (q?.section === '项目' && q.project_id) nextProj.add(q.project_id)
                 if (q?.section === '实习/正职' && q.experience_id) nextExp.add(q.experience_id)
               }
+              const keptFollowups = (it.linked_followups ?? []).filter((lf) => pickedSet.has(lf.question_id))
               return {
                 ...it,
                 question_id: picked[0] ?? '',
                 linked_question_ids: picked,
+                linked_followups: keptFollowups,
                 project_ids: Array.from(nextProj),
                 experience_ids: Array.from(nextExp),
               }

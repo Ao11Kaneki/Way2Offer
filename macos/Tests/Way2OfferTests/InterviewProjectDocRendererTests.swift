@@ -279,4 +279,60 @@ final class InterviewProjectDocRendererTests: XCTestCase {
         XCTAssertTrue(extPrompt.contains("QuotaHub"))
         XCTAssertTrue(extPrompt.contains("QH-018"))
     }
+
+    @MainActor
+    func testDocRendererNoNestedAnchorMarkdownBlocksAndExperienceSkillPrompt() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Way2OfferDocAnchorTest-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let md = """
+        参考 [[OF-001]] 和 [架构概览](#系统架构) 以及 OF-001
+        """
+        let processed = InterviewProjectDocRenderer.preprocessMarkdown(
+            md,
+            sourceDirectory: dir,
+            questionDisplayIDs: ["OF-001"]
+        )
+        XCTAssertFalse(processed.contains("<a class=\"q-link\" href=\"way2offer://question/OF-001\"><a "), "Must not nest anchor tags around [[OF-001]]")
+        let html = InterviewProjectDocRenderer.buildHTML(preprocessedMarkdown: processed, isDark: false)
+        XCTAssertTrue(html.contains("window.__jumpToHeading"), "Rendered HTML should expose TOC jump helper")
+        XCTAssertTrue(html.contains("window.__findInDoc"), "Rendered HTML should expose find-in-doc helper")
+        XCTAssertTrue(html.contains("href.startsWith('#')"), "Rendered HTML should handle standard markdown #heading anchors")
+
+        let blocks = InterviewMarkdownView.parseBlocks("""
+        ## 核心结论
+        > 这是重点提示
+        ---
+        | 字段 | 说明 |
+        | --- | --- |
+        | id | 主键 |
+        """)
+        XCTAssertTrue(blocks.contains(.heading(level: 2, body: "核心结论")))
+        XCTAssertTrue(blocks.contains(.blockquote("这是重点提示")))
+        XCTAssertTrue(blocks.contains(.divider))
+        XCTAssertTrue(blocks.contains(.table(headers: ["字段", "说明"], rows: [["id", "主键"]])))
+
+        let nioRes = try XCTUnwrap(InterviewCompanyCatalog.resolve("蔚来"))
+        XCTAssertTrue(nioRes.keywords.contains("nio"))
+        let nioQ = InterviewQuestion(raw: [
+            "id": .string("BG-NIO"),
+            "section": .string("八股"),
+            "topic": .string("Go"),
+            "title": .string("GMP 调度"),
+            "seen_in": .strings(["2026-nio-后端一面.md"])
+        ])
+        let nioHit = InterviewCompanyCatalog.query("蔚来", questions: [nioQ])
+        XCTAssertEqual(nioHit?.matches.map(\.question.id), ["BG-NIO"])
+
+        let expDraft = InterviewQuestionDraft(section: "实习/正职", experience: "exp-1", topic: "稳定性", title: "线上限流降级怎么做的？")
+        let expPrompt = InterviewQuestionAnswerGenerator.externalSkillPrompt(
+            draft: expDraft,
+            libraryRoot: dir,
+            projects: [["id": .string("p1"), "name": .string("OrderFlow")]],
+            experiences: [["id": .string("exp-1"), "name": .string("字节后端实习")]]
+        )
+        XCTAssertTrue(expPrompt.contains("字节后端实习"))
+        XCTAssertFalse(expPrompt.contains("项目联动"))
+    }
 }

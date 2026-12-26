@@ -64,7 +64,7 @@ export function SyncOpsDetails({ status: _status, busy, onBusyAction, onStatusCh
         <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-dq-line bg-dq-canvas p-2">
           {history.length === 0 ? <div className="text-dq-secondary">{t('暂无同步历史', 'No sync history')}</div> : history.map((h) => (
             <div key={h.id} className="flex items-center justify-between gap-2 text-[10px]">
-              <span className={h.ok ? 'text-dq-ink' : 'text-red-500'}>
+              <span className={h.ok ? 'text-dq-ink' : 'text-dq-danger'}>
                 {new Date(h.timestampMs).toLocaleTimeString()} · {h.ok ? `↑${h.pushedTxs} ↓${h.pulledTxs} (${h.durationMs}ms)` : (h.errorCode || 'ERR')}
               </span>
               <span className="font-mono text-dq-secondary">

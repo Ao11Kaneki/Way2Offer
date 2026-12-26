@@ -38,9 +38,12 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
     kind === 'project'
       ? snapshot?.projectDocs.find((d) => d.id === docId)
       : snapshot?.experienceDocs.find((d) => d.id === docId)
+  const linkQuestions =
+    (kind === 'project' ? snapshot?.projectDocsLinkQuestions : snapshot?.experienceDocsLinkQuestions) !== false
 
   const [content, setContent] = useState('')
   const [assetBase, setAssetBase] = useState('')
+  const [serverAssetBaseUrl, setServerAssetBaseUrl] = useState('')
   const [missing, setMissing] = useState(false)
   const [loading, setLoading] = useState(true)
   const [mode, setMode] = useState<'read' | 'split' | 'edit'>('read')
@@ -51,9 +54,12 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
   const [headings, setHeadings] = useState<TocHeading[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const editorRef = useRef<HTMLTextAreaElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
   const loadSeqRef = useRef(0)
   const loadedDocKeyRef = useRef<string | null>(null)
   const docKey = `${kind}:${docId}`
+  const tabKey = detailTabKey({ kind: kind === 'project' ? 'projectDoc' : 'experienceDoc', id: docId })
+  const setDirtyTabKey = useLibraryStore((s) => s.setDirtyTabKey)
 
   const knownIDs = useMemo(() => {
     const s = new Set<string>()
@@ -64,15 +70,18 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
     return s
   }, [snapshot?.bank.questions])
 
-  const loadDoc = useCallback(async () => {
+  const loadDoc = useCallback(async (silent = false) => {
     const seq = ++loadSeqRef.current
     const targetKey = `${kind}:${docId}`
-    loadedDocKeyRef.current = null
-    setLoading(true)
-    setContent('')
-    setDraftContent('')
-    setAssetBase('')
-    setMissing(false)
+    if (!silent) {
+      loadedDocKeyRef.current = null
+      setLoading(true)
+      setContent('')
+      setDraftContent('')
+      setAssetBase('')
+      setServerAssetBaseUrl('')
+      setMissing(false)
+    }
     try {
       const res = await libraryApi.getDoc(kind, docId)
       if (loadSeqRef.current !== seq) return
@@ -80,6 +89,7 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
       setContent(res.content || '')
       setDraftContent(res.content || '')
       setAssetBase(res.assetBase || '')
+      setServerAssetBaseUrl(res.assetBaseUrl || '')
       setMissing(res.missing)
     } catch {
       if (loadSeqRef.current !== seq) return
@@ -96,16 +106,49 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
     setMode('read')
     setTocPos(null)
     setDraftTitle(docMeta?.title ?? '')
-    void loadDoc()
+    void loadDoc(false)
   }, [kind, docId, loadDoc])
+
+  // Refresh doc content silently when SSE snapshot updates while reading
+  const docUpdatedAt = docMeta?.updated_at
+  const firstSnapRef = useRef(true)
+  useEffect(() => {
+    if (firstSnapRef.current) {
+      firstSnapRef.current = false
+      return
+    }
+    if (mode === 'read' && loadedDocKeyRef.current === docKey) {
+      void loadDoc(true)
+    }
+  }, [snapshot, docUpdatedAt])
+
+  // Restore scroll position after doc content finishes loading
+  useEffect(() => {
+    if (loading || mode !== 'read') return
+    const saved = useLibraryStore.getState().tabScrollPositions[tabKey]
+    if (typeof saved === 'number' && saved > 0) {
+      requestAnimationFrame(() => {
+        if (scrollRef.current) scrollRef.current.scrollTop = saved
+      })
+    }
+  }, [loading, mode, tabKey])
+
+  // Track unsaved dirty state
+  const isDirty = mode !== 'read' && (draftContent !== content || draftTitle.trim() !== (docMeta?.title ?? '').trim())
+  useEffect(() => {
+    setDirtyTabKey(isDirty ? tabKey : null)
+    return () => {
+      if (useLibraryStore.getState().dirtyTabKey === tabKey) setDirtyTabKey(null)
+    }
+  }, [isDirty, tabKey, setDirtyTabKey])
 
   useEffect(() => {
     if (docMeta?.title) setDraftTitle(docMeta.title)
   }, [docMeta?.title])
 
-  const assetBaseUrl = assetBase
-    ? `/api/library/doc-assets/${kind}/${assetBase}`
-    : `/api/library/doc-assets/${kind}`
+  const assetBaseUrl =
+    serverAssetBaseUrl ||
+    (assetBase ? `/api/library/doc-assets/${kind}/${assetBase}` : `/api/library/doc-assets/${kind}`)
 
   const handleSave = async () => {
     if (saving || loading || loadedDocKeyRef.current !== docKey) return
@@ -158,11 +201,27 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
   }
 
   const handleDelete = async () => {
+    if (!window.confirm(`确定删除文档「${docMeta?.title ?? '全景文档'}」？本地托管副本将同时从磁盘移除，无法撤销。`)) {
+      return
+    }
     const ok = await run(() => libraryApi.deleteDoc(kind, docId), '已删除文档')
     if (ok) {
-      closeTab(detailTabKey({ kind: kind === 'project' ? 'projectDoc' : 'experienceDoc', id: docId }))
+      closeTab(tabKey)
     }
   }
+
+  // ⌘/Ctrl+S saves when editing
+  useEffect(() => {
+    if (mode === 'read') return
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        void handleSave()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
 
   return (
     <div className="flex h-full flex-col bg-dq-canvas">
@@ -268,6 +327,7 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
               </DQIconButton>
               <DQButton
                 onClick={() => {
+                  setDraftTitle(docMeta?.title ?? '')
                   setDraftContent(content)
                   setMode('read')
                 }}
@@ -307,7 +367,11 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
             正在加载文档…
           </div>
         ) : mode === 'read' ? (
-          <div className="h-full overflow-y-auto px-7 py-5">
+          <div
+            ref={scrollRef}
+            onScroll={(e) => useLibraryStore.getState().setTabScrollPosition(tabKey, e.currentTarget.scrollTop)}
+            className="h-full overflow-y-auto px-7 py-5"
+          >
             {missing && !content ? (
               <div className="flex flex-col items-center gap-3 py-16 text-[13px] text-dq-secondary">
                 <span>文档源文件缺失或内容为空。</span>
@@ -320,7 +384,7 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
                 <MarkdownRenderer
                   markdown={content}
                   assetBaseUrl={assetBaseUrl}
-                  knownQuestionIDs={knownIDs}
+                  knownQuestionIDs={linkQuestions ? knownIDs : undefined}
                   onOpenQuestion={openQuestionByDisplayID}
                   onHeadingsChange={setHeadings}
                 />
@@ -356,7 +420,7 @@ export function PanoramicDocPane({ kind, docId, onCollapse }: PanoramicDocPanePr
                 <MarkdownRenderer
                   markdown={draftContent}
                   assetBaseUrl={assetBaseUrl}
-                  knownQuestionIDs={knownIDs}
+                  knownQuestionIDs={linkQuestions ? knownIDs : undefined}
                   onOpenQuestion={openQuestionByDisplayID}
                 />
               </div>

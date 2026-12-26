@@ -9,6 +9,9 @@ struct FreeAIInterviewSessionView: View {
     @State private var draft = ""
     @State private var copied = false
     @State private var showJDPopover = false
+    @State private var confirmEarlyFinish = false
+    @State private var confirmFinishDirect = false
+    @State private var confirmDiscard = false
     @FocusState private var inputFocused: Bool
 
     var body: some View {
@@ -32,6 +35,30 @@ struct FreeAIInterviewSessionView: View {
                 completedBar
             }
         }
+        .onAppear {
+            draft = store.draft(session: session.id, event: "free")
+        }
+        .onChange(of: draft) { _, value in
+            if session.active {
+                store.saveDraft(value, session: session.id, event: "free")
+            }
+        }
+        .confirmationDialog("提前结束并生成复盘？", isPresented: $confirmEarlyFinish, titleVisibility: .visible) {
+            Button("结束并让 AI 生成复盘") {
+                store.sendFreeInterviewMessage("提前结束", markFinishedAfterReply: true)
+            }
+        } message: { Text("面试官将立即停止提问并输出综合评估、逐题复盘与结构化回执。") }
+        .confirmationDialog("不等待 AI 总结，直接结束并保存？", isPresented: $confirmFinishDirect, titleVisibility: .visible) {
+            Button("直接结束并归档") {
+                store.finishFreeInterview(session.id)
+                openHistory()
+            }
+        } message: { Text("将保留已发生的全部对话并归档到历史复盘。") }
+        .confirmationDialog("放弃并删除这场自由面试？", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("删除本场面试", role: .destructive) {
+                store.perform { try store.deleteFreeSession(session) }
+            }
+        } message: { Text("将直接退出并移除本场本地记录，此操作不可撤销。") }
     }
 
     private var headerBar: some View {
@@ -81,17 +108,26 @@ struct FreeAIInterviewSessionView: View {
             }
             Spacer()
             if session.active {
-                Button("提前结束并复盘") {
-                    store.sendFreeInterviewMessage("提前结束", markFinishedAfterReply: true)
-                }
-                .buttonStyle(DQButtonStyle())
-                .disabled(store.freeStreaming)
                 Button("暂存退出") {
                     store.cancelFreeInterviewStream()
                     store.activeFreeSessionID = nil
                 }
-                .buttonStyle(DQIconButtonStyle())
-                .help("保留当前进度，稍后可在历史复盘中继续")
+                .buttonStyle(DQButtonStyle())
+                .help("保留当前进度与输入草稿，稍后可继续")
+                Button("提前结束并复盘") {
+                    confirmEarlyFinish = true
+                }
+                .buttonStyle(DQButtonStyle())
+                .disabled(store.freeStreaming)
+                Menu {
+                    Button("直接结束并保存（不等待 AI 复盘）…") { confirmFinishDirect = true }
+                    Divider()
+                    Button("放弃并删除本场…", role: .destructive) { confirmDiscard = true }
+                } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("本场更多操作")
             }
         }
     }
@@ -154,7 +190,8 @@ private extension FreeAIInterviewSessionView {
     }
 
     var streamingBubble: some View {
-        HStack(alignment: .top, spacing: 10) {
+        let stripped = FreeAIInterviewReceiptParser.stripStreamingReceipt(from: store.freeStreamingText)
+        return HStack(alignment: .top, spacing: 10) {
             ProgressView().controlSize(.small)
                 .frame(width: 28, height: 28)
                 .background(DQStyle.accent.opacity(0.08), in: Circle())
@@ -162,10 +199,22 @@ private extension FreeAIInterviewSessionView {
                 if store.freeStreamingText.isEmpty {
                     Text("面试官正在思考…").font(.system(size: 13)).foregroundStyle(DQStyle.secondary)
                 } else {
-                    Text(store.freeStreamingText)
-                        .font(.system(size: 14)).lineSpacing(5)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if !stripped.text.isEmpty {
+                        Text(stripped.text)
+                            .font(.system(size: 14)).lineSpacing(5)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if stripped.generatingReceipt {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini)
+                            Text("正在整理结构化复盘回执…")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(DQStyle.accent)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(DQStyle.soft.opacity(0.75), in: Capsule())
+                    }
                 }
             }
             .padding(14)
@@ -204,6 +253,7 @@ private extension FreeAIInterviewSessionView {
                     Button {
                         let text = draft
                         draft = ""
+                        store.clearDraft(session: session.id, event: "free")
                         store.sendFreeInterviewMessage(text)
                     } label: {
                         Image(systemName: "arrow.up")
@@ -233,6 +283,7 @@ private extension FreeAIInterviewSessionView {
                 copied = NSPasteboard.general.setString(session.transcriptMarkdown, forType: .string)
             }.buttonStyle(DQButtonStyle())
             Button("查看历史复盘") {
+                store.pendingHistoryItemID = "free:" + session.id
                 store.activeFreeSessionID = nil
                 openHistory()
             }.buttonStyle(DQButtonStyle())

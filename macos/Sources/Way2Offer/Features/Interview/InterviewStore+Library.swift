@@ -49,7 +49,12 @@ extension InterviewStore {
         if selected == Set(original.strings("memorization_bank_ids")) { return }
         var bank = original; bank["memorization_bank_ids"] = .strings(selected.sorted())
         try saveBank(bank, reason: .memorization, repository: repo)
-        bankDidChange(message: included ? "已加入背诵题库，分类目录已更新。" : "已从背诵题库移出，原题仍保留。")
+        applyLightweightBankMutation(
+            bank: bank,
+            repo: repo,
+            message: included ? "已加入背诵题库，分类目录已更新。" : "已从背诵题库移出，原题仍保留。",
+            recomputeMemorization: true
+        )
     }
     @discardableResult
     func createQuestion(draft: InterviewQuestionDraft, addToMemorization: Bool = false) throws -> String {
@@ -159,7 +164,12 @@ extension InterviewStore {
         else { bank["pinned_question_ids"] = .strings(next) }
         if bank == original { return }
         try saveBank(bank, reason: .edit, repository: repo)
-        bankDidChange(message: pinned ? "已置顶题目。" : "已取消置顶。")
+        applyLightweightBankMutation(
+            bank: bank,
+            repo: repo,
+            message: pinned ? "已置顶题目。" : "已取消置顶。",
+            recomputeOrder: true
+        )
     }
     func reorderPinnedQuestions(_ orderedSubsetIDs: [String]) throws {
         let (repo, original) = try editableBank()
@@ -171,7 +181,7 @@ extension InterviewStore {
         var bank = original
         bank["pinned_question_ids"] = .strings(next)
         try saveBank(bank, reason: .edit, repository: repo)
-        bankDidChange(message: "置顶顺序已更新。")
+        applyLightweightBankMutation(bank: bank, repo: repo, message: "置顶顺序已更新。", recomputeOrder: true)
     }
     func toggleStarred(_ question: InterviewQuestion) throws {
         try setQuestionStarred(question, starred: !starredQuestionIDs.contains(question.id))
@@ -191,7 +201,7 @@ extension InterviewStore {
         else { bank["starred_question_ids"] = .strings(next.sorted()) }
         if bank == original { return }
         try saveBank(bank, reason: .edit, repository: repo)
-        bankDidChange(message: starred ? "已标记题目。" : "已取消标记。")
+        applyLightweightBankMutation(bank: bank, repo: repo, message: starred ? "已标记题目。" : "已取消标记。")
     }
     static func reconcilePersonalSeenIn(for sourceName: String, in bank: inout InterviewRecord) {
         let cleanSource = sourceName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -555,7 +565,9 @@ extension InterviewStore {
         try saveBank(bank, reason: .edit, repository: repo)
         bankDidChange(message: "解题笔记已保存。")
     }
-    var codetopCatalogCount: Int { InterviewLibrary.loadCodeTopCatalog(libraryRoot: root).count }
+    var codetopCatalogCount: Int {
+        cachedCodeTopCatalogCount > 0 ? cachedCodeTopCatalogCount : InterviewLibrary.loadCodeTopCatalog().count
+    }
     var activeCodeTopUpdatedAt: String {
         selectedCodeTopCompany == nil ? codetopUpdatedAt : (codetopCompanyCatalog?.updatedAt ?? "")
     }

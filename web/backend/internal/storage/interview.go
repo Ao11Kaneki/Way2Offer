@@ -191,6 +191,12 @@ func normalizeJobBoard(b interview.JobBoard) interview.JobBoard {
 	}
 	if len(b.StatusOptions) == 0 {
 		b.StatusOptions = def.StatusOptions
+	} else {
+		for i := range b.StatusOptions {
+			if b.StatusOptions[i].ID == "rejected" && b.StatusOptions[i].Label == "已结束" {
+				b.StatusOptions[i].Label = "未通过"
+			}
+		}
 	}
 	if len(b.ChannelOptions) == 0 {
 		b.ChannelOptions = def.ChannelOptions

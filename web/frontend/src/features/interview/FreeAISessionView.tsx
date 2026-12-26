@@ -1,25 +1,39 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, Briefcase, CheckCircle2, Copy, Send, Sparkles, Square } from 'lucide-react'
+import { ArrowRight, Briefcase, CheckCircle2, Copy, MoreHorizontal, Send, Sparkles, Square, Trash2 } from 'lucide-react'
 import { DQButton, DQCard, DQIconButton } from '@/components/dq'
 import { MarkdownRenderer } from '@/features/library/MarkdownRenderer'
 import { interviewApi } from '@/lib/interviewApi'
-import { extractProgressTag, nextRoundButtonTitle, stripReceiptFence, type FreeSession } from '@/lib/interviewTypes'
+import {
+  extractProgressTag,
+  nextRoundButtonTitle,
+  stripReceiptFence,
+  stripStreamingReceipt,
+  type FreeSession,
+} from '@/lib/interviewTypes'
 import { useAppStore } from '@/stores/useAppStore'
 import { useInterviewStore } from '@/stores/useInterviewStore'
 
 export function FreeAISessionView({ initialSession }: { initialSession: FreeSession }) {
   const loadOverview = useInterviewStore((s) => s.load)
+  const run = useInterviewStore((s) => s.run)
   const setActiveFreeSessionId = useInterviewStore((s) => s.setActiveFreeSessionId)
   const openHistoryItem = useInterviewStore((s) => s.openHistoryItem)
   const setModal = useInterviewStore((s) => s.setModal)
   const showToast = useAppStore((s) => s.showToast)
 
   const [session, setSession] = useState<FreeSession>(initialSession)
-  const [input, setInput] = useState('')
+  const draftKey = `free-interview:${initialSession.id}`
+  const [input, setInput] = useState(() => sessionStorage.getItem(draftKey) ?? '')
+  const updateInput = (value: string) => {
+    setInput(value)
+    if (value) sessionStorage.setItem(draftKey, value)
+    else sessionStorage.removeItem(draftKey)
+  }
   const [streaming, setStreaming] = useState(false)
   const [streamDraft, setStreamDraft] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const [jdOpen, setJdOpen] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
 
   const pendingSendRef = useRef<{ message: string; messageId: string; markFinishedAfterReply: boolean } | null>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -106,6 +120,13 @@ export function FreeAISessionView({ initialSession }: { initialSession: FreeSess
   }, [session.id, session.active, session.messages.length])
 
   useEffect(() => {
+    if (!menuOpen) return
+    const close = () => setMenuOpen(false)
+    window.addEventListener('click', close)
+    return () => window.removeEventListener('click', close)
+  }, [menuOpen])
+
+  useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })
   }, [session.messages.length, streamDraft])
 
@@ -147,20 +168,71 @@ export function FreeAISessionView({ initialSession }: { initialSession: FreeSess
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          {session.active && (
-            <DQButton
-              disabled={streaming}
-              icon={<Sparkles className="h-3.5 w-3.5 text-dq-accent" />}
-              onClick={() => {
-                if (window.confirm('确定提前结束并生成复盘？')) void sendStream('提前结束', true)
-              }}
-            >
-              提前结束并复盘
-            </DQButton>
-          )}
-          <DQButton onClick={() => setActiveFreeSessionId(null)}>
+          <DQButton
+            onClick={() => {
+              abortRef.current?.abort()
+              setActiveFreeSessionId(null)
+            }}
+          >
             {session.active ? '暂存退出' : '返回首页'}
           </DQButton>
+          {session.active && (
+            <>
+              <DQButton
+                disabled={streaming}
+                icon={<Sparkles className="h-3.5 w-3.5 text-dq-accent" />}
+                onClick={() => {
+                  if (window.confirm('确定提前结束并让 AI 生成复盘？')) void sendStream('提前结束', true)
+                }}
+              >
+                提前结束并复盘
+              </DQButton>
+              <div className="relative" onClick={(e) => e.stopPropagation()}>
+                <DQIconButton onClick={() => setMenuOpen((v) => !v)} title="本场更多操作">
+                  <MoreHorizontal className="h-4 w-4" />
+                </DQIconButton>
+                {menuOpen && (
+                  <div className="absolute right-0 top-full z-40 mt-1 w-52 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] text-dq-ink shadow-xl">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setMenuOpen(false)
+                        if (!window.confirm('不等待 AI 总结，直接结束并保存到历史复盘？')) return
+                        abortRef.current?.abort()
+                        const ov = await run(() => interviewApi.finishFreeSession(session.id), '自由 AI 面试已保存到历史复盘')
+                        if (ov) {
+                          updateInput('')
+                          setActiveFreeSessionId(null)
+                          openHistoryItem(`free:${session.id}`)
+                        }
+                      }}
+                      className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
+                    >
+                      直接结束并保存（不等待复盘）
+                    </button>
+                    <div className="my-1 h-px bg-dq-line" />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setMenuOpen(false)
+                        if (!window.confirm('放弃并删除本场自由 AI 面试？此操作无法撤销。')) return
+                        abortRef.current?.abort()
+                        const ov = await run(() => interviewApi.deleteFreeSession(session.id), '已放弃并删除本场面试')
+                        if (ov) {
+                          updateInput('')
+                          setActiveFreeSessionId(null)
+                        }
+                      }}
+                      className="flex w-full items-center gap-1.5 rounded-[6px] px-2.5 py-1.5 text-left text-dq-danger hover:bg-dq-hover cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>放弃并删除本场</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
         </div>
 
         {jdOpen && session.jobDescription && (
@@ -195,20 +267,31 @@ export function FreeAISessionView({ initialSession }: { initialSession: FreeSess
             ),
           )}
 
-          {streaming && (
-            <div className="flex items-start gap-3">
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-dq-soft text-dq-accent">
-                <Sparkles className="h-3.5 w-3.5 animate-pulse" />
+          {streaming && (() => {
+            const stripped = stripStreamingReceipt(streamDraft)
+            return (
+              <div className="flex items-start gap-3">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-dq-soft text-dq-accent">
+                  <Sparkles className="h-3.5 w-3.5 animate-pulse" />
+                </div>
+                <div className="min-w-0 flex-1 space-y-2 rounded-[14px] border border-dq-accent/35 bg-dq-surface px-4 py-3 shadow-[var(--dq-card-shadow)]">
+                  {!streamDraft ? (
+                    <span className="text-[12.5px] text-dq-secondary">面试官正在思考…</span>
+                  ) : (
+                    <>
+                      {stripped.text && <MarkdownRenderer markdown={stripped.text} compact />}
+                      {stripped.generatingReceipt && (
+                        <div className="inline-flex items-center gap-1.5 rounded-full bg-dq-soft px-2.5 py-1 text-[11.5px] font-medium text-dq-accent">
+                          <Sparkles className="h-3 w-3 animate-pulse" />
+                          <span>正在整理结构化复盘回执…</span>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
-              <div className="min-w-0 flex-1 rounded-[14px] border border-dq-accent/35 bg-dq-surface px-4 py-3 shadow-[var(--dq-card-shadow)]">
-                {streamDraft ? (
-                  <MarkdownRenderer markdown={stripReceiptFence(streamDraft)} compact />
-                ) : (
-                  <span className="text-[12.5px] text-dq-secondary">面试官正在思考…</span>
-                )}
-              </div>
-            </div>
-          )}
+            )
+          })()}
 
           {err && (
             <div className="flex items-center justify-between gap-2 rounded-[10px] border border-dq-warning/40 bg-dq-warning/10 px-3.5 py-2.5 text-[12.5px] text-dq-warning">
@@ -234,12 +317,12 @@ export function FreeAISessionView({ initialSession }: { initialSession: FreeSess
               <textarea
                 rows={3}
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                onChange={(e) => updateInput(e.target.value)}
                 onKeyDown={(e) => {
                   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && input.trim() && !streaming) {
                     e.preventDefault()
                     const msg = input
-                    setInput('')
+                    updateInput('')
                     void sendStream(msg, false)
                   }
                 }}
@@ -269,7 +352,7 @@ export function FreeAISessionView({ initialSession }: { initialSession: FreeSess
                     disabled={!input.trim()}
                     onClick={() => {
                       const msg = input
-                      setInput('')
+                      updateInput('')
                       void sendStream(msg, false)
                     }}
                     title="发送 (⌘/Ctrl + Enter)"

@@ -135,6 +135,13 @@ extension View {
             self
                 .opacity(draggingSection.wrappedValue == section && draggingID.wrappedValue == id && dropTargetID.wrappedValue != nil ? 0.45 : 1)
                 .overlay(RowDropIndicatorOverlay(edge: dropEdge))
+                .onHover { _ in
+                    if draggingID.wrappedValue != nil && NSEvent.pressedMouseButtons == 0 {
+                        draggingID.wrappedValue = nil
+                        draggingSection.wrappedValue = nil
+                        dropTargetID.wrappedValue = nil
+                    }
+                }
                 .onDrag {
                     draggingID.wrappedValue = id
                     draggingSection.wrappedValue = section

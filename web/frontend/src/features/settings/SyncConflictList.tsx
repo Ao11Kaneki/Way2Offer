@@ -46,7 +46,7 @@ export function SyncConflictList({ conflicts, busy, onResolve }: Props) {
   const t = useT()
   if (conflicts.length === 0) return null
   return (
-    <div className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-2.5 text-[11px]">
+    <div className="space-y-2 rounded-lg border border-[color-mix(in_srgb,var(--dq-warning)_45%,transparent)] bg-[color-mix(in_srgb,var(--dq-warning)_8%,transparent)] p-2.5 text-[11px]">
       <div className="font-semibold text-dq-ink">
         {t(`待解决冲突（${conflicts.length}）`, `Unresolved Conflicts (${conflicts.length})`)}
       </div>
@@ -63,14 +63,14 @@ export function SyncConflictList({ conflicts, busy, onResolve }: Props) {
               <span className="truncate font-mono text-[10px] text-dq-secondary">{c.uid}</span>
             </div>
             {baseSummary && (
-              <div className="rounded bg-dq-hover px-2 py-1 text-[10px] text-dq-secondary">
+              <div className="break-words rounded bg-dq-hover px-2 py-1 text-[10px] text-dq-secondary">
                 {t('共同基线：', 'Base: ')}{baseSummary}
               </div>
             )}
             {isDelete ? (
               <div className="space-y-1.5">
                 {vars.edited !== undefined && (
-                  <div className="rounded bg-dq-hover px-2 py-1 text-[10px] text-dq-ink">
+                  <div className="break-words rounded bg-dq-hover px-2 py-1 text-[10px] text-dq-ink">
                     {t('保留的编辑副本：', 'Edited copy: ')}{summarize(vars.edited)}
                   </div>
                 )}

@@ -11,6 +11,7 @@ struct GoalPhaseDashboard: View {
     @State private var renamingID: UUID?
     @State private var renameText = ""
     @State private var renameNote = ""
+    @State private var renameError = false
     @State private var pendingDelete: GoalPhase?
 
     private var isEditable: Bool { goal.id == store.activeGoal?.id && !goal.isComplete }
@@ -27,7 +28,7 @@ struct GoalPhaseDashboard: View {
     var body: some View {
         if let workspace {
             let period = workspace.learningPeriod(createdAt: goal.createdAt)
-            let totals = workspace.statusCounts()
+            let totals = goal.id == store.activeGoal?.id ? store.cachedStatusCounts() : workspace.statusCounts()
             VStack(alignment: .leading, spacing: 14) {
                 header(period: period, totals: totals)
                 if adding && isEditable { addBar }
@@ -84,7 +85,7 @@ struct GoalPhaseDashboard: View {
                             .background(DQStyle.soft, in: Capsule())
                     }
                 }
-                HStack(spacing: 10) {
+                DQFlowLayout(spacing: 8, lineSpacing: 4) {
                     let startStr = period.start.formatted(.dateTime.year().month(.defaultDigits).day(.defaultDigits).locale(store.language.locale))
                     Text(store.text("自 \(startStr) 起 · 共 \(period.days) 天", "Since \(startStr) · \(period.days)d"))
                     Text("·")
@@ -93,7 +94,7 @@ struct GoalPhaseDashboard: View {
                     Text(store.text("达标 \(totals.met) · 优秀 \(totals.excellent) · 未达标 \(totals.missed)",
                                     "Met \(totals.met) · Exc \(totals.excellent) · Missed \(totals.missed)"))
                 }
-                .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary).monospacedDigit().lineLimit(1)
+                .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary).monospacedDigit()
             }
             Spacer(minLength: 8)
             if isEditable {
@@ -103,23 +104,26 @@ struct GoalPhaseDashboard: View {
                     Label(adding ? store.text("收起", "Close") : store.text("新建状态", "New phase"),
                           systemImage: adding ? "xmark" : "plus")
                 }
-                .buttonStyle(DQButtonStyle(prominent: !adding))
+                .buttonStyle(DQButtonStyle())
             }
         }
     }
 
     private var addBar: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 TextField(store.text("输入自定义状态名（如：实习中、秋招冲刺）", "Custom phase name (e.g. Internship)"), text: $newName)
                     .dqInput()
                     .onSubmit { createPhase() }
                 TextField(store.text("备注", "Note"), text: $newNote)
                     .dqInput()
-                    .frame(maxWidth: 220)
+                    .frame(maxWidth: 200)
                     .onSubmit { createPhase() }
-                Toggle(store.text("立即切换", "Activate now"), isOn: $activateNew)
-                    .toggleStyle(.checkbox).font(.system(size: 12)).foregroundStyle(DQStyle.secondary).fixedSize()
+            }
+            HStack(spacing: 8) {
+                Toggle(store.text("立即切换为当前状态", "Activate immediately"), isOn: $activateNew)
+                    .toggleStyle(.checkbox).font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                Spacer(minLength: 8)
                 Button(store.text("添加", "Add")) { createPhase() }
                     .buttonStyle(DQButtonStyle(prominent: true))
                     .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -159,14 +163,17 @@ struct GoalPhaseDashboard: View {
                             TextField(store.text("状态名称", "Phase name"), text: $renameText).dqInput()
                                 .onSubmit { commitRename(phase.id) }
                             Button(store.text("保存", "Save")) { commitRename(phase.id) }.buttonStyle(DQButtonStyle(prominent: true))
-                            Button(store.text("取消", "Cancel")) { renamingID = nil }.buttonStyle(DQButtonStyle())
+                            Button(store.text("取消", "Cancel")) { renamingID = nil; renameError = false }.buttonStyle(DQButtonStyle())
                         }
                         TextField(store.text("备注", "Note"), text: $renameNote).dqInput()
                             .onSubmit { commitRename(phase.id) }
+                        if renameError {
+                            FieldError(message: store.text("名称不能为空、超过 30 字或重复；备注最多 60 字。", "Name must be 1–30 unique chars; note up to 60 chars."))
+                        }
                     }
                 } else {
                     Circle().fill(isActive ? DQStyle.accent : DQStyle.secondary.opacity(0.45)).frame(width: 8, height: 8)
-                    Text(phase.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(DQStyle.ink)
+                    Text(phase.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(DQStyle.ink).lineLimit(1)
                     if let note = phase.trimmedNote {
                         Text(note).font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary).lineLimit(1)
                     }
@@ -175,15 +182,16 @@ struct GoalPhaseDashboard: View {
                             .font(.system(size: 10, weight: .semibold)).foregroundStyle(DQStyle.accent)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(DQStyle.accent.opacity(0.14), in: Capsule())
+                            .fixedSize()
                     }
                     Spacer(minLength: 4)
                     if isEditable {
                         if !isActive {
                             Button(store.text("切换", "Switch")) { store.activateGoalPhase(phase.id) }
-                                .buttonStyle(DQButtonStyle(prominent: true))
+                                .buttonStyle(DQButtonStyle())
                         }
                         Menu {
-                            Button { renamingID = phase.id; renameText = phase.name; renameNote = phase.note ?? "" } label: {
+                            Button { renamingID = phase.id; renameText = phase.name; renameNote = phase.note ?? ""; renameError = false } label: {
                                 Label(store.text("编辑名称与备注", "Edit name & note"), systemImage: "pencil")
                             }
                             Button { store.endGoalPhase(phase.id) } label: {
@@ -290,6 +298,11 @@ struct GoalPhaseDashboard: View {
     }
 
     private func commitRename(_ id: UUID) {
-        if store.updateGoalPhase(id, name: renameText, note: renameNote) { renamingID = nil }
+        if store.updateGoalPhase(id, name: renameText, note: renameNote) {
+            renamingID = nil
+            renameError = false
+        } else {
+            renameError = true
+        }
     }
 }

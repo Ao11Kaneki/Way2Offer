@@ -41,7 +41,7 @@ export function MonthCalendarCard({
 }: MonthCalendarCardProps) {
   const language = useAppStore((s) => s.language)
   const t = useT()
-  const [leavesExpanded, setLeavesExpanded] = useState(true)
+  const [leavesExpanded, setLeavesExpanded] = useState(() => leaves.length <= 3)
 
   const anchor = parseLocalDayKey(monthAnchorDay)
   const year = anchor.getFullYear()
@@ -96,6 +96,8 @@ export function MonthCalendarCard({
           const key = formatLocalDayKey(d)
           const isToday = key === currentDayKey
           const isFuture = key > currentDayKey
+          const dow = d.getDay()
+          const isWeekend = dow === 0 || dow === 6
           const status = statusForDay(key, currentDayKey, todayStatus, history, leaves, restDays)
           return (
             <CalendarCell
@@ -104,6 +106,7 @@ export function MonthCalendarCard({
               status={status}
               isToday={isToday}
               isFuture={isFuture}
+              isWeekend={isWeekend}
               selected={key === selectedDayKey}
               title={dayStatusLabel(status, isToday, language)}
               onClick={() => onSelectDay(key)}
@@ -133,7 +136,7 @@ export function MonthCalendarCard({
             {t('请假记录', 'Leave records')} ({sortedLeaves.length})
           </button>
           {leavesExpanded && (
-            <div className="mt-2 space-y-2">
+            <div className="mt-2 max-h-[180px] space-y-2 overflow-y-auto pr-0.5">
               {sortedLeaves.map((lv) => {
                 const startDate = appleTimeToDate(lv.start)
                 const endDate = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + lv.days)
@@ -163,7 +166,7 @@ export function MonthCalendarCard({
                         </DQIconButton>
                       )}
                     </div>
-                    <p className="text-dq-secondary">{lv.reason}</p>
+                    {lv.reason && <p className="break-words text-dq-secondary">{lv.reason}</p>}
                   </div>
                 )
               })}

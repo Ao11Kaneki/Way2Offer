@@ -244,6 +244,7 @@ struct InterviewExperienceBootstrapSection: View {
                                 }
                             }
                         }
+                        .dqHorizontalMouseScroll()
                     }
                 } else {
                     Text("请先点击右上角「登记实习/正职…」。")
@@ -252,18 +253,16 @@ struct InterviewExperienceBootstrapSection: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("领域与题型配比").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(InterviewProjectDomain.allCases) { domain in
-                                let selected = options.domain == domain
-                                Button(domain.title) { options.domain = domain }
-                                    .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
-                                    .foregroundStyle(selected ? DQStyle.accent : DQStyle.ink)
-                                    .padding(.horizontal, 9).padding(.vertical, 4)
-                                    .background(selected ? DQStyle.soft : DQStyle.canvas, in: Capsule())
-                                    .overlay(Capsule().strokeBorder(selected ? DQStyle.accent.opacity(0.45) : DQStyle.line))
-                                    .buttonStyle(.plain)
-                            }
+                    FeishuWrapLayout(spacing: 6, lineSpacing: 6) {
+                        ForEach(InterviewProjectDomain.allCases) { domain in
+                            let selected = options.domain == domain
+                            Button(domain.title) { options.domain = domain }
+                                .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? DQStyle.accent : DQStyle.ink)
+                                .padding(.horizontal, 9).padding(.vertical, 4)
+                                .background(selected ? DQStyle.soft : DQStyle.canvas, in: Capsule())
+                                .overlay(Capsule().strokeBorder(selected ? DQStyle.accent.opacity(0.45) : DQStyle.line))
+                                .buttonStyle(.plain)
                         }
                     }
                     DQSegmented(selection: $options.focusMix, options: InterviewExperienceFocusMix.allCases.map { ($0, $0.title) }, fill: true)

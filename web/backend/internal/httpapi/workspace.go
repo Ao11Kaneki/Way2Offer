@@ -234,11 +234,12 @@ func (s *Server) respondWorkspace(w http.ResponseWriter, r *http.Request, mutate
 	now := time.Now()
 	loc := clientLocation(r)
 	var data quota.WorkspaceData
+	var changed bool
 	var err error
 	if mutate == nil {
-		data, err = s.mutateWorkspaceSynced(now, loc, nil)
+		data, changed, err = s.mutateWorkspaceSyncedWithChanged(now, loc, nil)
 	} else {
-		data, err = s.mutateWorkspaceSynced(now, loc, func(ws *quota.WorkspaceData) error {
+		data, changed, err = s.mutateWorkspaceSyncedWithChanged(now, loc, func(ws *quota.WorkspaceData) error {
 			return mutate(ws, now, loc)
 		})
 	}
@@ -247,7 +248,7 @@ func (s *Server) respondWorkspace(w http.ResponseWriter, r *http.Request, mutate
 		return
 	}
 	rev := s.events.CurrentRevision()
-	if mutate != nil {
+	if mutate != nil || changed {
 		rev = s.events.Publish([]string{"tasks", "history"}, nil)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

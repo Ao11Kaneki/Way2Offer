@@ -198,6 +198,9 @@ func dedupNonEmpty(xs []string) []string {
 func normalizePersonalInterviewItems(bank library.Record, rawItems []library.Record) ([]library.Record, []string, []string) {
 	qByID := map[string]library.Record{}
 	for _, q := range bank.Records("questions") {
+		if library.IsDeprecated(q) {
+			continue
+		}
 		qByID[q.Str("id")] = q
 	}
 	validProj := map[string]bool{}
@@ -568,9 +571,14 @@ func (s *Server) handleRematchPersonalInterview(w http.ResponseWriter, r *http.R
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	questions := bank.Records("questions")
+	rawQuestions := bank.Records("questions")
+	questions := make([]library.Record, 0, len(rawQuestions))
 	qByID := map[string]library.Record{}
-	for _, q := range questions {
+	for _, q := range rawQuestions {
+		if library.IsDeprecated(q) {
+			continue
+		}
+		questions = append(questions, q)
 		qByID[q.Str("id")] = q
 	}
 	out := make([]library.Record, 0, len(req.Items))
@@ -602,6 +610,14 @@ func (s *Server) handleRematchPersonalInterview(w http.ResponseWriter, r *http.R
 				kept = []string{hit}
 			}
 		}
+		var keptFollowups []any
+		for _, lf := range it.Records("linked_followups") {
+			lfQID := strings.TrimSpace(lf.Str("question_id"))
+			lfQ := strings.TrimSpace(lf.Str("q"))
+			if lfQID != "" && lfQ != "" && slices.Contains(kept, lfQID) {
+				keptFollowups = append(keptFollowups, map[string]any{"question_id": lfQID, "q": lfQ})
+			}
+		}
 		id := strings.TrimSpace(it.Str("id"))
 		if id == "" {
 			id = fmt.Sprintf("item-%d", idx+1)
@@ -617,6 +633,9 @@ func (s *Server) handleRematchPersonalInterview(w http.ResponseWriter, r *http.R
 			"linked_question_ids": toStrAnySlice(kept),
 			"project_ids":         toStrAnySlice(pids),
 			"experience_ids":      toStrAnySlice(eids),
+		}
+		if len(keptFollowups) > 0 {
+			rec["linked_followups"] = keptFollowups
 		}
 		if note := strings.TrimSpace(it.Str("note")); note != "" {
 			rec["note"] = note
@@ -1077,4 +1096,160 @@ func (s *Server) handleGeneratePersonalAnswer(w http.ResponseWriter, r *http.Req
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"answer": ans})
+}
+
+func (s *Server) handleGenerateQuestionAnswer(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Title         string `json:"title"`
+		Section       string `json:"section"`
+		Topic         string `json:"topic"`
+		ProjectID     string `json:"projectId"`
+		ExperienceID  string `json:"experienceId"`
+		ExistingDraft string `json:"existingDraft"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请先填写题目标题，再让 AI 生成答案。"})
+		return
+	}
+	section := strings.TrimSpace(req.Section)
+	if section == "算法" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "算法题请在详情页「解题笔记」中记录代码解法。"})
+		return
+	}
+	if section == "" {
+		section = "八股"
+	}
+	prof, key, err := s.activeAIProfileAndKey()
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+
+	bank, _ := s.store.LoadBank()
+	projDocsReg, _ := s.store.LoadProjectDocs()
+	expDocsReg, _ := s.store.LoadExperienceDocs()
+	tokens := personalTokenize(title + " " + req.Topic)
+
+	var ctxParts []string
+	appendDocSnippets := func(kind, entityID string, limit int) {
+		if kind == "project" {
+			for _, doc := range projDocsReg.Documents {
+				if doc.ProjectID != entityID {
+					continue
+				}
+				stored := ""
+				if doc.StoredFile != nil {
+					stored = *doc.StoredFile
+				}
+				if p, err := s.resolveDocFilePath("project", stored, doc.SourcePath, doc.Mode); err == nil {
+					if b, err := os.ReadFile(p); err == nil && len(b) > 0 {
+						if snip := extractDocSnippetForQuestion(string(b), tokens, 2, limit); snip != "" {
+							ctxParts = append(ctxParts, fmt.Sprintf("【项目文档：%s】\n%s", doc.Title, snip))
+							break
+						}
+					}
+				}
+			}
+		} else {
+			for _, doc := range expDocsReg.Documents {
+				if doc.ExperienceID != entityID {
+					continue
+				}
+				stored := ""
+				if doc.StoredFile != nil {
+					stored = *doc.StoredFile
+				}
+				if p, err := s.resolveDocFilePath("experience", stored, doc.SourcePath, doc.Mode); err == nil {
+					if b, err := os.ReadFile(p); err == nil && len(b) > 0 {
+						if snip := extractDocSnippetForQuestion(string(b), tokens, 2, limit); snip != "" {
+							ctxParts = append(ctxParts, fmt.Sprintf("【经历文档：%s】\n%s", doc.Title, snip))
+							break
+						}
+					}
+				}
+			}
+		}
+	}
+	if section == "项目" && req.ProjectID != "" {
+		for _, p := range bank.Records("projects") {
+			if p.Str("id") == req.ProjectID {
+				ctxParts = append(ctxParts, "项目："+p.Str("name")+"；技术栈："+entityStackText(p))
+				break
+			}
+		}
+		appendDocSnippets("project", req.ProjectID, 2400)
+	} else if section == "实习/正职" && req.ExperienceID != "" {
+		for _, e := range bank.Records("experiences") {
+			if e.Str("id") == req.ExperienceID {
+				ctxParts = append(ctxParts, "经历："+e.Str("name")+"；技术栈："+entityStackText(e))
+				break
+			}
+		}
+		appendDocSnippets("experience", req.ExperienceID, 2400)
+	} else {
+		for _, p := range bank.Records("projects") {
+			appendDocSnippets("project", p.Str("id"), 900)
+		}
+	}
+
+	system := strings.TrimSpace(`
+你是 Way2Offer 资深技术面试题库作者。请严格按 JSON 格式返回以下字段（不要输出多余解释）：
+{
+  "memorization_answer": "约 220–320 字第一人称自然口述速答（约 1 分钟说完，直给结论+核心机制+关键边界，忌大纲体，用 **加粗** 标出核心词）",
+  "answer": "通俗讲透的 Markdown 详细解析（单点小题 250–450 字、综合题 600–900 字，含关键原理/对比/权衡，末尾加 1 句「**避坑**」或「**注意**」；若 project_context 有真实落点可自然联动，严禁编造）",
+  "aliases": ["常见问法别名1", "常见问法别名2"],
+  "followup1": "高频追问1",
+  "followupAnswer1": "追问1的清晰口述回答",
+  "followup2": "高频追问2",
+  "followupAnswer2": "追问2的清晰口述回答"
+}
+注意：中文引号与括号放在 ** 外面，反引号不套 **，避免 CommonMark 裸星号。`)
+	payloadObj := map[string]string{
+		"title":   title,
+		"section": section,
+		"topic":   strings.TrimSpace(req.Topic),
+	}
+	if d := strings.TrimSpace(req.ExistingDraft); d != "" {
+		payloadObj["existing_draft"] = d
+	}
+	if len(ctxParts) > 0 {
+		payloadObj["project_context"] = truncateRunes(strings.Join(ctxParts, "\n\n"), 4200)
+	}
+	payloadBytes, _ := json.Marshal(payloadObj)
+	reply, err := ai.Request(r.Context(), prof, key, system, string(payloadBytes), 2)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	raw := strings.TrimSpace(reply)
+	if strings.HasPrefix(raw, "```") {
+		lines := strings.Split(raw, "\n")
+		if len(lines) >= 2 {
+			lines = lines[1:]
+			if strings.TrimSpace(lines[len(lines)-1]) == "```" {
+				lines = lines[:len(lines)-1]
+			}
+			raw = strings.TrimSpace(strings.Join(lines, "\n"))
+		}
+	}
+	var out struct {
+		Answer             string   `json:"answer"`
+		MemorizationAnswer string   `json:"memorization_answer"`
+		Aliases            []string `json:"aliases"`
+		Followup1          string   `json:"followup1"`
+		FollowupAnswer1    string   `json:"followupAnswer1"`
+		Followup2          string   `json:"followup2"`
+		FollowupAnswer2    string   `json:"followupAnswer2"`
+	}
+	if start, end := strings.Index(raw, "{"), strings.LastIndex(raw, "}"); start >= 0 && end > start {
+		_ = json.Unmarshal([]byte(raw[start:end+1]), &out)
+	}
+	if strings.TrimSpace(out.Answer) == "" {
+		out.Answer = raw
+	}
+	writeJSON(w, http.StatusOK, out)
 }

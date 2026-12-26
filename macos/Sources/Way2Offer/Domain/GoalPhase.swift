@@ -243,11 +243,6 @@ extension WorkspaceData {
         }
         let calendar = Calendar.current
         let todayKey = Self.dayKey(currentDay)
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.dateFormat = "yyyy-MM-dd"
 
         var met = 0, excellent = 0, missed = 0, leave = 0, rest = 0
         func tally(_ status: DayStatus) {
@@ -267,7 +262,11 @@ extension WorkspaceData {
         }
 
         for (key, status) in history where key != todayKey {
-            guard let date = formatter.date(from: key), Self.dayKey(date) == key else { continue }
+            let parts = key.split(separator: "-")
+            guard parts.count == 3,
+                  let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]),
+                  let date = calendar.date(from: DateComponents(year: y, month: m, day: d)),
+                  Self.dayKey(date) == key else { continue }
             if phase.intervals.contains(where: { $0.contains(date, calendar: calendar) }) {
                 tally(status)
             }

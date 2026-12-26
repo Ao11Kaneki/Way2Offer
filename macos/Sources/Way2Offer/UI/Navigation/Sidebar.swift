@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 struct Sidebar: View {
     @EnvironmentObject private var store: QuotaStore
     @EnvironmentObject private var noteStore: QuickNoteStore
+    @EnvironmentObject private var sync: SyncCoordinator
+    @EnvironmentObject private var updates: AppUpdateStore
     @State private var pendingDelete: TaskCategory?
     @State private var draggingCategoryID: String?
     @State private var draggingCategorySection: String?
@@ -81,6 +83,7 @@ struct Sidebar: View {
                 .padding(.horizontal, 10)
                 .padding(.bottom, 6)
             SidebarItem(title: store.text("设置", "Settings"), icon: "slider.horizontal.3", route: .settings,
+                        count: (updates.hasBadge ? 1 : 0) + sync.status.attentionCount,
                         shortcutHelp: store.text("设置 (⌘,)", "Settings (⌘,)"))
                 .padding(.bottom, 16)
         }.frame(width: 180).background(DQStyle.surface.ignoresSafeArea())
@@ -103,17 +106,15 @@ struct Sidebar: View {
     private var progressCard: some View {
         let tasks = store.baseline()
         let done = tasks.filter(\.isDone).count
-        return Button { store.route = .workspace } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Text(store.text("今日进度", "Today")).font(.system(size: 12, weight: .medium))
-                    Spacer()
-                    Text("\(done)/\(tasks.count)").font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(DQStyle.secondary)
-                }
-                ProgressBar(value: store.progress(), tint: done == tasks.count ? DQStyle.success : DQStyle.accent)
-            }.padding(10).dqCard(radius: 9, fill: DQStyle.canvas)
-        }.buttonStyle(.plain).padding(.horizontal, 12).padding(.bottom, 12)
-            .help(store.text("返回工作台", "Back to workspace"))
+        let isExcellent = store.data.currentLearningRecord().status == .excellent
+        return SidebarProgressCard(
+            title: store.text("今日进度", "Today"),
+            countText: "\(done)/\(tasks.count)",
+            progress: store.progress(),
+            tint: isExcellent ? DQStyle.success : DQStyle.accent,
+            helpText: store.text("返回工作台", "Back to workspace"),
+            action: { store.route = .workspace }
+        )
     }
 }
 
@@ -206,14 +207,64 @@ private struct AppearanceToggle: View {
     }
 
     private func option(title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
+        AppearanceOptionButton(title: title, icon: icon, active: active, action: action)
+    }
+}
+
+private struct SidebarProgressCard: View {
+    let title: String
+    let countText: String
+    let progress: Double
+    let tint: Color
+    let helpText: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 4) {
+                    Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.ink)
+                    Spacer()
+                    Text(countText).font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(DQStyle.secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(hovering ? DQStyle.accent : DQStyle.secondary.opacity(0.65))
+                }
+                ProgressBar(value: progress, tint: tint)
+            }
+            .padding(10)
+            .dqCard(radius: 9, fill: hovering ? DQStyle.hover : DQStyle.canvas)
+            .overlay(
+                RoundedRectangle(cornerRadius: 9)
+                    .stroke(hovering ? DQStyle.accent.opacity(0.32) : Color.clear)
+                    .allowsHitTesting(false)
+            )
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 12).padding(.bottom, 12)
+        .help(helpText)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+private struct AppearanceOptionButton: View {
+    let title: String
+    let icon: String
+    let active: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: active ? "\(icon).fill" : icon)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(active ? DQStyle.accent : DQStyle.secondary)
+                    .foregroundStyle(active ? DQStyle.accent : (hovering ? DQStyle.ink : DQStyle.secondary))
                 Text(title)
                     .font(.system(size: 12, weight: active ? .semibold : .medium))
-                    .foregroundStyle(active ? DQStyle.ink : DQStyle.secondary)
+                    .foregroundStyle(active ? DQStyle.ink : (hovering ? DQStyle.ink : DQStyle.secondary))
             }
             .frame(maxWidth: .infinity)
             .frame(height: 24)
@@ -222,11 +273,16 @@ private struct AppearanceToggle: View {
                     RoundedRectangle(cornerRadius: 6)
                         .fill(DQStyle.surface)
                         .shadow(color: DQStyle.shadow, radius: 1.5, y: 0.5)
+                } else if hovering {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(DQStyle.hover)
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }

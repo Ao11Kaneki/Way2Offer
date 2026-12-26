@@ -61,8 +61,10 @@ struct ExternalAIInterviewSheet: View {
     }
 
     private var resumeReadyForInApp: Bool {
-        if case .embedded = activeResumePayload { return true }
-        return false
+        switch activeResumePayload {
+        case .embedded, .omitted: return true
+        case .requiresUpload: return false
+        }
     }
 
     private var canStartInApp: Bool {
@@ -145,6 +147,8 @@ struct ExternalAIInterviewSheet: View {
 
     private var activeResumePayload: ExternalInterviewResumePayload {
         switch resumeSource {
+        case .none:
+            return .omitted
         case .manualUpload:
             return .requiresUpload(title: nil, reason: "将在外部 AI 对话中自行上传或粘贴简历。")
         case .inApp:
@@ -197,7 +201,7 @@ struct ExternalAIInterviewSheet: View {
                 selectedResumeID = first.id
                 resumeSource = .inApp
             } else {
-                resumeSource = .manualUpload
+                resumeSource = .none
             }
             if let initialPrev = initialPreviousSessionID,
                completedFreeSessions.contains(where: { $0.id == initialPrev }) {
@@ -224,6 +228,7 @@ struct ExternalAIInterviewSheet: View {
                 let pid = project.text("id")
                 return projectGroundingBadge(for: pid).hasSource ? pid : nil
             })
+            selectedExperienceIDs = Set(store.experiences.map { $0.text("id") })
             reloadProjectContext()
             reloadHandoffAndCompanyHints()
         }
@@ -307,7 +312,7 @@ private extension ExternalAIInterviewSheet {
                     }
                 }
 
-                if companyHints.questionCount > 0 {
+                if activeExternalInterview == nil && companyHints.questionCount > 0 {
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("参考「\(companyHints.displayName)」题单高频考点", isOn: $useCompanyHints)
                             .toggleStyle(.checkbox)
@@ -552,6 +557,13 @@ private extension ExternalAIInterviewSheet {
                     .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        case .omitted:
+            HStack(spacing: 6) {
+                Image(systemName: "info.circle").foregroundStyle(DQStyle.secondary).font(.system(size: 11))
+                Text("本次不附带简历，将仅围绕岗位、JD 与已选项目/经历展开提问")
+                    .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         case .requiresUpload(_, let reason):
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .top, spacing: 6) {
@@ -714,7 +726,7 @@ private extension ExternalAIInterviewSheet {
             .disabled(!canStartInApp)
             .help(resumeReadyForInApp
                   ? "使用上方直连模型在软件内开始面试"
-                  : "软件内直连需要可提取文本的软件内简历；手动上传或扫描件请使用「复制给外部 AI」")
+                  : "当前简历无法直接提取文本；可切换为「不附带简历」开考，或点「复制给外部 AI」手动上传")
         }
     }
 
@@ -784,7 +796,7 @@ private extension ExternalAIInterviewSheet {
                     .font(.system(size: 11)).foregroundStyle(Color.orange)
                     .fixedSize(horizontal: false, vertical: true)
             } else if !resumeReadyForInApp {
-                Text("软件内直连需要可提取文本的软件内简历；当前为手动上传或扫描件，请先导入文本/PDF 简历，或点「复制给外部 AI」。")
+                Text("当前所选简历模式需手动上传，不支持软件内直连；可切换为「不附带简历」直接开考，或点「复制给外部 AI」。")
                     .font(.system(size: 11)).foregroundStyle(Color.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -936,6 +948,7 @@ private extension ExternalAIInterviewSheet {
         }
         let resumeTitle: String? = switch activeResumePayload {
         case .embedded(let title, _, _): title
+        case .omitted: nil
         case .requiresUpload(let title, _): title
         }
         store.rememberExternalInterviewDraft(

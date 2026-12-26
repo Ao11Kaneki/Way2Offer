@@ -1,5 +1,5 @@
 import { CollapseIcon } from '@/components/dq/NavigationIcons'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import {
   Bookmark,
   ExternalLink,
@@ -40,6 +40,19 @@ export function QuestionDetailPane({ question, position, companySources, onColla
   const setModal = useLibraryStore((s) => s.setModal)
   const openQuestionByDisplayID = useLibraryStore((s) => s.openQuestionByDisplayID)
   const run = useLibraryStore((s) => s.run)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const tabKey = `question:${question.id}`
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const saved = useLibraryStore.getState().tabScrollPositions[tabKey]
+    if (typeof saved === 'number' && saved > 0) {
+      requestAnimationFrame(() => {
+        if (scrollRef.current) scrollRef.current.scrollTop = saved
+      })
+    }
+  }, [tabKey])
 
   const knownIDs = useMemo(() => {
     const s = new Set<string>()
@@ -139,7 +152,11 @@ export function QuestionDetailPane({ question, position, companySources, onColla
                 编辑此题
               </DQButton>
               <DQIconButton
-                onClick={() => void run(() => libraryApi.deleteQuestion(question.id), '已删除题目')}
+                onClick={() => {
+                  if (window.confirm(`确定删除题目「${question.title}」？此操作无法撤销。`)) {
+                    void run(() => libraryApi.deleteQuestion(question.id), '已删除题目')
+                  }
+                }}
                 title="删除题目"
               >
                 <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
@@ -165,7 +182,11 @@ export function QuestionDetailPane({ question, position, companySources, onColla
       </div>
 
       {/* Scrollable Body */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+      <div
+        ref={scrollRef}
+        onScroll={(e) => useLibraryStore.getState().setTabScrollPosition(tabKey, e.currentTarget.scrollTop)}
+        className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6"
+      >
         <div className="mx-auto max-w-[47rem] space-y-4">
           {/* Badge Strip */}
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">

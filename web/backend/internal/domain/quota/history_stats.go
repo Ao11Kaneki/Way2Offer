@@ -2,6 +2,7 @@ package quota
 
 import (
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -234,8 +235,14 @@ func (w *WorkspaceData) LearningSummary(period HistoryPeriod, anchor time.Time, 
 				}
 				found := false
 				for oi := range amounts[idx].OptionProgress {
-					if amounts[idx].OptionProgress[oi].Title == op.Title {
-						amounts[idx].OptionProgress[oi].Completed += op.Completed
+					existing := &amounts[idx].OptionProgress[oi]
+					same := (existing.ID != "" && op.ID != "" && strings.EqualFold(existing.ID, op.ID)) ||
+						((existing.ID == "" || op.ID == "") && existing.Title == op.Title)
+					if same {
+						existing.Completed += op.Completed
+						if existing.Title == "" && op.Title != "" {
+							existing.Title = op.Title
+						}
 						found = true
 						break
 					}

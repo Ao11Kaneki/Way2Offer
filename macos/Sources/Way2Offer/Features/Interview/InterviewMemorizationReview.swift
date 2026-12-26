@@ -103,6 +103,7 @@ struct InterviewMemorizationReview: View {
                                         .help(lq.title)
                                     }
                                 }
+                                .dqHorizontalMouseScroll()
                             }
                             ForEach(linkedQuestions.filter { expandedLinked.contains("\(q.id)|\($0.id)") }) { lq in
                                 VStack(alignment: .leading, spacing: 8) {

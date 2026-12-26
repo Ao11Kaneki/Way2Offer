@@ -536,25 +536,24 @@ struct InterviewAgentWorkspaceSheet: View {
                             }
                         }
                     }
+                    .dqHorizontalMouseScroll()
                 }
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("项目领域").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(InterviewProjectDomain.allCases) { domain in
-                            let selected = bootstrapOptions.domain == domain
-                            Button(domain.title) {
-                                bootstrapOptions.domain = domain
-                            }
-                            .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? DQStyle.accent : DQStyle.ink)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(selected ? DQStyle.soft : DQStyle.canvas, in: Capsule())
-                            .overlay(Capsule().strokeBorder(selected ? DQStyle.accent.opacity(0.45) : DQStyle.line))
-                            .buttonStyle(.plain)
+                FeishuWrapLayout(spacing: 6, lineSpacing: 6) {
+                    ForEach(InterviewProjectDomain.allCases) { domain in
+                        let selected = bootstrapOptions.domain == domain
+                        Button(domain.title) {
+                            bootstrapOptions.domain = domain
                         }
+                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? DQStyle.accent : DQStyle.ink)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(selected ? DQStyle.soft : DQStyle.canvas, in: Capsule())
+                        .overlay(Capsule().strokeBorder(selected ? DQStyle.accent.opacity(0.45) : DQStyle.line))
+                        .buttonStyle(.plain)
                     }
                 }
             }

@@ -29,8 +29,12 @@ struct GoalsView: View {
             }
             ScrollView {
                 if visible.isEmpty {
-                    EmptyState(icon: "scope", title: showCompleted ? store.text("暂无已完成目标", "No completed goals") : store.text("设定下一个学习目标", "Set your next learning goal"),
-                               button: store.text("新建目标", "New goal")) { store.sheet = .newGoal }
+                    EmptyState(
+                        icon: "scope",
+                        title: showCompleted ? store.text("暂无已完成目标", "No completed goals") : store.text("设定下一个学习目标", "Set your next learning goal"),
+                        button: showCompleted ? nil : store.text("新建目标", "New goal"),
+                        action: showCompleted ? nil : { store.sheet = .newGoal }
+                    )
                 } else {
                     VStack(alignment: .leading, spacing: 18) {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 12)], spacing: 12) {
@@ -58,22 +62,55 @@ struct GoalsView: View {
     }
 
     private func goalCard(_ goal: LearningGoal) -> some View {
-        let workspace = store.data.workspace(for: goal.id)
-        let selected = goal.id == store.activeGoal?.id
-        return VStack(alignment: .leading, spacing: 16) {
+        GoalCardView(
+            goal: goal,
+            workspace: store.data.workspace(for: goal.id),
+            selected: goal.id == store.activeGoal?.id,
+            inspected: goal.id == inspectedGoal?.id,
+            onInspect: { inspectedGoalID = goal.id },
+            onComplete: { pendingComplete = goal },
+            onDelete: { pendingDelete = goal }
+        )
+    }
+}
+
+private struct GoalCardView: View {
+    @EnvironmentObject private var store: QuotaStore
+    let goal: LearningGoal
+    let workspace: WorkspaceData?
+    let selected: Bool
+    let inspected: Bool
+    let onInspect: () -> Void
+    let onComplete: () -> Void
+    let onDelete: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: goal.isComplete ? "checkmark.seal.fill" : "scope")
                     .font(.system(size: 19, weight: .medium)).foregroundStyle(goal.isComplete ? DQStyle.success : DQStyle.accent)
                     .frame(width: 36, height: 36).background(DQStyle.soft, in: RoundedRectangle(cornerRadius: 11))
-                Text(goal.title).font(.system(size: 16, weight: .semibold)).lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(goal.title).font(.system(size: 16, weight: .semibold)).lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if selected && !goal.isComplete {
+                        HStack(spacing: 4) {
+                            Circle().fill(DQStyle.accent).frame(width: 5, height: 5)
+                            Text(store.text("当前目标", "Active goal"))
+                                .font(.system(size: 10, weight: .semibold)).foregroundStyle(DQStyle.accent)
+                        }
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(DQStyle.accent.opacity(0.14), in: Capsule())
+                    }
+                }.padding(.top, 2)
                 Menu {
                     Button { store.sheet = .editGoal(goal.id) } label: { Label(store.text("编辑", "Edit"), systemImage: "pencil") }
                     if !goal.isComplete {
-                        Button { pendingComplete = goal } label: { Label(store.text("完成目标", "Complete goal"), systemImage: "checkmark.seal") }
+                        Button(action: onComplete) { Label(store.text("完成目标", "Complete goal"), systemImage: "checkmark.seal") }
                     }
                     Divider()
-                    Button(role: .destructive) { pendingDelete = goal } label: { Label(store.text("删除", "Delete"), systemImage: "trash") }
+                    Button(role: .destructive, action: onDelete) { Label(store.text("删除", "Delete"), systemImage: "trash") }
                 } label: { Image(systemName: "ellipsis").frame(width: 20, height: 24) }
                     .menuStyle(.borderlessButton).fixedSize().help(store.text("目标操作", "Goal actions"))
             }
@@ -95,14 +132,27 @@ struct GoalsView: View {
                 }.buttonStyle(DQIconButtonStyle())
                 Spacer(minLength: 2)
                 if !goal.isComplete {
-                    Button(selected ? store.text("当前目标", "Current goal") : store.text("进入目标", "Open goal")) { store.selectGoal(goal.id) }
+                    if !selected {
+                        Button(store.text("切换进入", "Switch & open")) {
+                            store.selectGoal(goal.id)
+                        }
                         .buttonStyle(DQButtonStyle())
+                    }
                 } else {
                     Text(store.text("已完成", "Completed")).font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.success)
                 }
             }
-        }.padding(16).dqCard(radius: 14, fill: selected ? DQStyle.soft.opacity(0.5) : DQStyle.surface)
-            .contentShape(RoundedRectangle(cornerRadius: 14))
-            .onTapGesture { inspectedGoalID = goal.id }
+        }
+        .padding(16)
+        .dqCard(radius: 14, fill: selected ? DQStyle.soft.opacity(0.5) : (hovering ? DQStyle.hover.opacity(0.45) : DQStyle.surface))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(inspected ? DQStyle.accent.opacity(0.55) : (hovering ? DQStyle.accent.opacity(0.22) : Color.clear), lineWidth: inspected ? 1.4 : 1)
+                .allowsHitTesting(false)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .onTapGesture(perform: onInspect)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.14), value: hovering)
     }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import {
@@ -11,12 +11,14 @@ import {
   BarChart3,
   Calendar,
   Check,
+  ChevronRight,
   Crosshair,
   FastForward,
   FilePenLine,
   Folder,
   GitMerge,
   GripVertical,
+  Minus,
   MinusCircle,
   MoreHorizontal,
   PauseCircle,
@@ -27,8 +29,10 @@ import {
   Trash2,
 } from 'lucide-react'
 import { DQButton, DQDialog, DQIconButton, ProgressBar } from '@/components/dq'
+import { AnchoredPopover } from '@/components/dq/AnchoredPopover'
+import { LinkifiedText } from '@/lib/linkify'
 import { quotaApi } from '@/lib/quotaApi'
-import { appleTimeToDate, formatUnitLabel, type TaskView } from '@/lib/quotaTypes'
+import { appleTimeToDate, formatUnitLabel, type TaskView, type WorkspaceSnapshot } from '@/lib/quotaTypes'
 import { useAppStore, useT } from '@/stores/useAppStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
 import { ProgressPopover, TaskOptionAccumulatedStrip, TaskOptionsBar } from './TaskRowWidgets'
@@ -56,6 +60,7 @@ export function TaskRow({
 
   const [editingProgress, setEditingProgress] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [moveMenuOpen, setMoveMenuOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
@@ -65,18 +70,6 @@ export function TaskRow({
     disabled: !sortable,
   })
 
-  useEffect(() => {
-    if (!menuOpen && !editingProgress) return
-    const onDoc = (e: MouseEvent) => {
-      if (menuOpen && menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false)
-      if (editingProgress && popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
-        setEditingProgress(false)
-      }
-    }
-    document.addEventListener('mousedown', onDoc)
-    return () => document.removeEventListener('mousedown', onDoc)
-  }, [menuOpen, editingProgress])
-
   const unit = formatUnitLabel(task.unit, task.countUnit, language)
   const step = task.unit === 'minutes' ? 5 : 1
   const catName =
@@ -85,7 +78,7 @@ export function TaskRow({
     .map((pid) => workspace?.phases.find((p) => p.id === pid)?.name)
     .filter(Boolean)
     .join(' / ')
-  const hasNote = Boolean(task.todayNote)
+  const hasNote = Boolean(task.todayNote?.content?.trim())
   const isSubdued = isOffPhase && task.completed === 0
   const barTint = isSubdued
     ? 'var(--dq-secondary)'
@@ -105,10 +98,66 @@ export function TaskRow({
   const optionProgress = (task.options ?? [])
     .map((o) => ({ title: o.title, count: task.optionCompleted?.[o.id] ?? 0 }))
     .filter((o) => o.count > 0)
+  const selectedOpt = (task.options ?? []).find((o) => o.id === task.selectedOptionID) ?? task.options?.[0]
 
   const otherActiveTasks = (workspace?.tasks ?? []).filter((other) => other.id !== task.id)
   const idxInVisible = visibleIds.indexOf(task.id)
   const quickAddLabel = task.unit === 'count' ? '+1' : t('+5 分钟', '+5 min')
+
+  const applyOptimisticDelta = (ws: WorkspaceSnapshot, delta: number): WorkspaceSnapshot => ({
+    ...ws,
+    tasks: ws.tasks.map((item) => {
+      if (item.id !== task.id) return item
+      const nextCompleted = Math.max(0, Math.min(1_000_000, item.completed + delta))
+      const nextDone = item.totalTarget > 0 ? nextCompleted >= item.totalTarget : item.isDone
+      const nextProg = item.totalTarget > 0 ? Math.min(1, nextCompleted / item.totalTarget) : nextCompleted > 0 ? 1 : 0
+      const nextGoalMet = item.totalGoalTarget != null ? nextCompleted >= item.totalGoalTarget : false
+      let nextOpts = item.optionCompleted
+      if ((item.options ?? []).length > 0 && selectedOpt) {
+        const curMap = { ...(item.optionCompleted ?? {}) }
+        const curVal = curMap[selectedOpt.id] ?? 0
+        const nextVal = Math.max(0, curVal + delta)
+        if (nextVal > 0) curMap[selectedOpt.id] = nextVal
+        else delete curMap[selectedOpt.id]
+        nextOpts = Object.keys(curMap).length > 0 ? curMap : undefined
+      }
+      return {
+        ...item,
+        completed: nextCompleted,
+        isDone: nextDone,
+        progress: nextProg,
+        goalMet: nextGoalMet,
+        optionCompleted: nextOpts,
+      }
+    }),
+  })
+
+  const handleToggleComplete = () => {
+    if (task.isDone) {
+      const prevCompleted = task.completed
+      const prevOpts = task.optionCompleted ? { ...task.optionCompleted } : null
+      const hasOptMap = Boolean(prevOpts && Object.keys(prevOpts).length > 0 && (task.options ?? []).length > 0)
+      void run(
+        () => quotaApi.toggleComplete(task.id),
+        t(`已清除「${task.title}」今日进度`, `Cleared progress for "${task.title}"`),
+        {
+          queueKey: task.id,
+          toastAction: {
+            label: t('撤销', 'Undo'),
+            onClick: () => {
+              if (hasOptMap && prevOpts) {
+                void run(() => quotaApi.setOptionProgress(task.id, prevOpts), t('已恢复进度', 'Progress restored'), { queueKey: task.id })
+              } else {
+                void run(() => quotaApi.setProgress(task.id, prevCompleted), t('已恢复进度', 'Progress restored'), { queueKey: task.id })
+              }
+            },
+          },
+        },
+      )
+    } else {
+      void run(() => quotaApi.toggleComplete(task.id), undefined, { queueKey: task.id })
+    }
+  }
 
   // Partial progress gauge ring math inside 20x20 checkbox (radius 6.5, padding 3px)
   const ringR = 6.2
@@ -127,8 +176,10 @@ export function TaskRow({
         className={[
           'group relative flex flex-col gap-2 rounded-[12px] px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3 sm:px-[14px] transition-all duration-150',
           isOffPhase
-            ? 'min-h-[54px] sm:py-[4px] border border-dashed border-dq-line bg-dq-surface/55 hover:border-solid hover:border-[color-mix(in_srgb,var(--dq-accent)_22%,transparent)] hover:bg-dq-surface/92'
-            : 'min-h-[62px] sm:py-[5px] border border-dq-line bg-dq-surface shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-[color-mix(in_srgb,var(--dq-accent)_22%,transparent)] hover:shadow-[0_2px_6px_rgba(0,0,0,0.07)]',
+            ? 'min-h-[54px] sm:py-[4px] border border-dashed border-dq-line bg-dq-surface/55 hover:border-solid hover:border-[color-mix(in_srgb,var(--dq-accent)_38%,transparent)] hover:bg-dq-surface/92'
+            : task.isDone
+              ? 'min-h-[62px] sm:py-[6px] border border-dq-line/80 bg-dq-surface/75 shadow-[var(--dq-card-shadow)] hover:border-[color-mix(in_srgb,var(--dq-accent)_38%,transparent)] hover:bg-dq-surface'
+              : 'min-h-[62px] sm:py-[6px] border border-dq-line bg-dq-surface shadow-[var(--dq-card-shadow)] hover:border-[color-mix(in_srgb,var(--dq-accent)_38%,transparent)] hover:shadow-[0_2px_8px_rgba(0,0,0,0.08)]',
         ].join(' ')}
       >
         {/* Left 3px accent edge marking completed rows */}
@@ -145,7 +196,7 @@ export function TaskRow({
             {...attributes}
             {...listeners}
             aria-label={t('拖动排序', 'Drag to reorder')}
-            className="hidden sm:flex -ml-2 h-6 w-3.5 shrink-0 items-center justify-center text-dq-secondary/40 opacity-0 transition-opacity group-hover:opacity-100 cursor-grab active:cursor-grabbing"
+            className="hidden sm:flex -ml-2 h-6 w-3.5 shrink-0 items-center justify-center text-dq-secondary/45 opacity-0 transition-opacity group-hover:opacity-100 cursor-grab active:cursor-grabbing"
           >
             <GripVertical className="h-3.5 w-3.5" />
           </button>
@@ -157,7 +208,7 @@ export function TaskRow({
         <button
           type="button"
           disabled={!task.isActionable}
-          onClick={() => void run(() => quotaApi.toggleComplete(task.id))}
+          onClick={handleToggleComplete}
           title={task.isDone ? t('撤销完成', 'Mark incomplete') : t('一键完成', 'Mark complete')}
           className="relative flex h-[28px] w-[28px] -mx-1 shrink-0 items-center justify-center cursor-pointer disabled:opacity-40"
         >
@@ -230,6 +281,11 @@ export function TaskRow({
                     day: 'numeric',
                   })}
             </span>
+            {!task.isActionable && !task.daily && (
+              <span className="rounded-full border border-dq-line/80 bg-dq-canvas px-[5px] py-[1px] text-[10.5px]">
+                {t('未到计划日期', 'Scheduled later')}
+              </span>
+            )}
             {isOffPhase ? (
               <span className="rounded-full bg-dq-soft/80 px-[5px] py-[1px] text-[10.5px]">
                 {assignedPhaseNames
@@ -237,7 +293,7 @@ export function TaskRow({
                   : t('其他阶段 · 免结转', 'Other phase · No carryover')}
               </span>
             ) : !task.isRequired ? (
-              <span className="rounded-full bg-dq-canvas px-[5px] py-[1px] text-[10.5px]">
+              <span className="rounded-full border border-dq-line/80 bg-dq-canvas px-[5px] py-[1px] text-[10.5px]">
                 {t('按需完成', 'Optional')}
               </span>
             ) : null}
@@ -264,6 +320,12 @@ export function TaskRow({
               </span>
             )}
           </div>
+
+          {hasNote && task.todayNote && (
+            <p className="line-clamp-2 text-[11.5px] leading-snug text-dq-secondary/90">
+              <LinkifiedText text={task.todayNote.content} />
+            </p>
+          )}
         </div>
         </div>
 
@@ -321,42 +383,102 @@ export function TaskRow({
             </div>
           )}
 
-          {editingProgress && <ProgressPopover task={task} onClose={() => setEditingProgress(false)} />}
+          {editingProgress && (
+            <ProgressPopover task={task} anchorRef={popoverRef} onClose={() => setEditingProgress(false)} />
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:contents">
-        {/* Exact macOS Signature QuickAddButton: 58x30 rounded-8 soft fill -> solid accent hover */}
-        <button
-          type="button"
-          disabled={!task.isActionable}
-          onClick={() => void run(() => quotaApi.incrementTask(task.id))}
-          title={t('快速增加完成量', 'Quickly add progress')}
-          className="dq-tabular flex h-[30px] w-[58px] shrink-0 items-center justify-center rounded-[8px] bg-dq-soft text-[11px] font-semibold text-dq-accent transition-all duration-120 hover:bg-dq-accent hover:text-white active:scale-[0.92] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-        >
-          {quickAddLabel}
-        </button>
+        {/* Quick -step on hover/mobile when completed > 0 + Signature QuickAddButton */}
+        <div className="flex shrink-0 items-center gap-1">
+          {task.isActionable && (
+            <button
+              type="button"
+              disabled={task.completed <= 0}
+              aria-hidden={task.completed <= 0}
+              tabIndex={task.completed > 0 ? undefined : -1}
+              onClick={() =>
+                void run(() => quotaApi.adjustProgress(task.id, -step), undefined, {
+                  queueKey: task.id,
+                  optimistic: (ws) => applyOptimisticDelta(ws, -step),
+                })
+              }
+              title={
+                selectedOpt
+                  ? t(`减 ${step} ${unit}（${selectedOpt.title}）`, `-${step} ${unit} (${selectedOpt.title})`)
+                  : t(`减 ${step} ${unit}`, `-${step} ${unit}`)
+              }
+              aria-label={t(`减少 ${step}`, `Decrease by ${step}`)}
+              className={`flex h-[28px] w-[24px] shrink-0 items-center justify-center rounded-[7px] border border-dq-line bg-dq-surface text-dq-secondary transition-all duration-120 hover:border-dq-accent/40 hover:bg-dq-hover hover:text-dq-ink active:scale-[0.92] cursor-pointer ${task.completed > 0 ? 'sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100' : 'invisible'}`}
+            >
+              <Minus className="h-3 w-3 stroke-[2.4]" />
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={!task.isActionable}
+            onClick={(e) => {
+              if (e.altKey) {
+                if (task.completed <= 0) return
+                void run(() => quotaApi.adjustProgress(task.id, -step), undefined, {
+                  queueKey: task.id,
+                  optimistic: (ws) => applyOptimisticDelta(ws, -step),
+                })
+                return
+              }
+              void run(() => quotaApi.incrementTask(task.id), undefined, {
+                queueKey: task.id,
+                optimistic: (ws) => applyOptimisticDelta(ws, step),
+              })
+            }}
+            title={
+              selectedOpt
+                ? t(`${quickAddLabel} → ${selectedOpt.title}（按住 ⌥ 点击减量）`, `${quickAddLabel} → ${selectedOpt.title} (Alt-click to undo)`)
+                : t('快速增加完成量（按住 ⌥ 点击减量）', 'Quickly add progress (Alt-click to undo)')
+            }
+            className="dq-tabular flex h-[30px] w-[58px] shrink-0 items-center justify-center rounded-[8px] bg-dq-soft text-[11px] font-semibold text-dq-accent transition-all duration-120 hover:bg-dq-accent hover:text-white active:scale-[0.92] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {quickAddLabel}
+          </button>
+        </div>
 
         {/* Note & Ellipsis Actions */}
         <div className="flex shrink-0 items-center gap-0">
           <DQIconButton
             active={hasNote}
             onClick={() => setSheet({ kind: 'taskNote', taskId: task.id })}
-            title={hasNote ? t('查看今日备注', "View today's note") : t('添加学习备注', 'Add a learning note')}
+            title={
+              hasNote && task.todayNote
+                ? task.todayNote.content.slice(0, 120)
+                : t('添加学习备注', 'Add a learning note')
+            }
           >
             {hasNote ? <StickyNote className="h-[13px] w-[13px]" /> : <FilePenLine className="h-[13px] w-[13px]" />}
           </DQIconButton>
 
           <div ref={menuRef} className="relative">
             <DQIconButton
-              onClick={() => setMenuOpen((v) => !v)}
+              onClick={() => {
+                setMoveMenuOpen(false)
+                setMenuOpen((v) => !v)
+              }}
               title={t('更多操作', 'More actions')}
               aria-label={t('更多操作', 'More actions')}
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
             </DQIconButton>
 
-            {menuOpen && (
-              <div className="absolute right-0 top-full z-30 mt-1 w-48 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] shadow-xl">
+            <AnchoredPopover
+              open={menuOpen}
+              anchorRef={menuRef}
+              onClose={() => {
+                setMenuOpen(false)
+                setMoveMenuOpen(false)
+              }}
+              align="right"
+              minWidth={196}
+            >
+              <div className="w-[200px] rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] shadow-xl">
                 <MenuBtn
                   icon={<Pencil className="h-3.5 w-3.5" />}
                   label={t('编辑待办', 'Edit task')}
@@ -388,7 +510,10 @@ export function TaskRow({
                     disabled={task.completed === 0}
                     onClick={() => {
                       setMenuOpen(false)
-                      void run(() => quotaApi.adjustProgress(task.id, -step))
+                      void run(() => quotaApi.adjustProgress(task.id, -step), undefined, {
+                        queueKey: task.id,
+                        optimistic: (ws) => applyOptimisticDelta(ws, -step),
+                      })
                     }}
                   />
                 )}
@@ -429,40 +554,55 @@ export function TaskRow({
                 )}
                 {(workspace?.categories ?? []).length > 0 && (
                   <div className="my-1 border-t border-dq-line pt-1">
-                    <div className="px-2.5 py-1 text-[10.5px] text-dq-secondary">
-                      {t('移动到集合', 'Move to collection')}
-                    </div>
-                    {[
-                      { id: null as string | null, name: t('未分类', 'Uncategorized') },
-                      ...(workspace?.categories ?? []).map((c) => ({ id: c.id as string | null, name: c.name })),
-                    ].map((cat) => {
-                      const active = (task.categoryID ?? null) === cat.id
-                      return (
-                        <MenuBtn
-                          key={cat.id ?? '__none__'}
-                          icon={<Folder className="h-3.5 w-3.5" />}
-                          label={active ? `${cat.name} ✓` : cat.name}
-                          disabled={active}
-                          onClick={() => {
-                            setMenuOpen(false)
-                            void run(() =>
-                              quotaApi.updateTask(task.id, {
-                                title: task.title,
-                                categoryID: cat.id,
-                                unit: task.unit,
-                                countUnit: task.countUnit,
-                                target: task.target,
-                                goalTarget: task.recommendedTarget,
-                                daily: task.daily,
-                                completionRequired: task.isRequired,
-                                options: task.options,
-                                phaseIDs: task.phaseIDs,
-                              }),
-                            )
-                          }}
-                        />
-                      )
-                    })}
+                    <button
+                      type="button"
+                      onClick={() => setMoveMenuOpen((v) => !v)}
+                      className="flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12px] text-dq-ink hover:bg-dq-hover cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Folder className="h-3.5 w-3.5 text-dq-secondary" />
+                        <span>{t('移动到集合', 'Move to collection')}</span>
+                      </span>
+                      <ChevronRight
+                        className={`h-3.5 w-3.5 text-dq-secondary transition-transform ${moveMenuOpen ? 'rotate-90' : ''}`}
+                      />
+                    </button>
+                    {moveMenuOpen && (
+                      <div className="mt-0.5 max-h-[160px] overflow-y-auto pl-2">
+                        {[
+                          { id: null as string | null, name: t('未分类', 'Uncategorized') },
+                          ...(workspace?.categories ?? []).map((c) => ({ id: c.id as string | null, name: c.name })),
+                        ].map((cat) => {
+                          const active = (task.categoryID ?? null) === cat.id
+                          return (
+                            <MenuBtn
+                              key={cat.id ?? '__none__'}
+                              icon={<Folder className="h-3 w-3" />}
+                              label={active ? `${cat.name} ✓` : cat.name}
+                              disabled={active}
+                              onClick={() => {
+                                setMenuOpen(false)
+                                setMoveMenuOpen(false)
+                                void run(() =>
+                                  quotaApi.updateTask(task.id, {
+                                    title: task.title,
+                                    categoryID: cat.id,
+                                    unit: task.unit,
+                                    countUnit: task.countUnit,
+                                    target: task.target,
+                                    goalTarget: task.recommendedTarget,
+                                    daily: task.daily,
+                                    completionRequired: task.isRequired,
+                                    options: task.options,
+                                    phaseIDs: task.phaseIDs,
+                                  }),
+                                )
+                              }}
+                            />
+                          )
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
                 {visibleIds.length > 1 && idxInVisible >= 0 && (
@@ -517,7 +657,7 @@ export function TaskRow({
                   }}
                 />
               </div>
-            )}
+            </AnchoredPopover>
           </div>
         </div>
         </div>

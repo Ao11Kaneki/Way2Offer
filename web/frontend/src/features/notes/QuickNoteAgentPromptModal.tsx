@@ -183,7 +183,26 @@ export function QuickNoteAgentPromptModal() {
   }
 
   const copyPrompt = async () => {
-    await navigator.clipboard.writeText(promptText)
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(promptText)
+      } else {
+        throw new Error('clipboard unavailable')
+      }
+    } catch {
+      const ta = document.createElement('textarea')
+      ta.value = promptText
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      const ok = document.execCommand('copy')
+      document.body.removeChild(ta)
+      if (!ok) {
+        showToast('复制失败，请手动选中预览区文本复制', 'failure')
+        return
+      }
+    }
     setCopied(true)
     showToast('已复制 Agent 提示词到剪贴板', 'success')
     window.setTimeout(() => setCopied(false), 1800)
@@ -222,6 +241,7 @@ export function QuickNoteAgentPromptModal() {
               fill
               value={scope}
               onChange={setScope}
+              className="[&>button]:!px-1.5 [&>button]:!text-[11.5px]"
               options={[
                 { value: 'single', title: '单个' },
                 { value: 'selected', title: `已勾选(${selectedIds.length})` },
@@ -421,7 +441,7 @@ export function QuickNoteAgentPromptModal() {
         </div>
 
         {/* Right Live Preview Column */}
-        <div className="flex min-h-[420px] flex-col rounded-[10px] border border-dq-line bg-dq-surface p-3">
+        <div className="flex max-h-[360px] flex-col rounded-[10px] border border-dq-line bg-dq-surface p-3 md:sticky md:top-0 md:max-h-[calc(86vh-140px)]">
           <div className="mb-2 flex items-center justify-between text-[12px] font-semibold text-dq-secondary">
             <span>实时提示词预览（Markdown）</span>
             <span className="dq-tabular text-[11px]">{promptText.length} 字</span>

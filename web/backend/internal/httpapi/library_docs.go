@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -113,16 +114,26 @@ func (s *Server) handleGetDoc(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"doc": docObj, "content": "", "missing": true, "assetBase": ""})
 		return
 	}
-	// Compute assetBase relative to DocStorageDir so frontend can resolve relative ./images/foo.svg cleanly
+	// Compute assetBase relative to DocStorageDir, or expose a per-doc asset proxy URL for linked docs
 	assetBase := ""
-	if rel, err := filepath.Rel(s.store.DocStorageDir(kind), filepath.Dir(filePath)); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
-		assetBase = filepath.ToSlash(rel)
+	assetBaseURL := ""
+	if mode == "linked" {
+		assetBaseURL = "/api/library/docs/" + kind + "/" + id + "/asset"
+	} else {
+		if rel, err := filepath.Rel(s.store.DocStorageDir(kind), filepath.Dir(filePath)); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+			assetBase = filepath.ToSlash(rel)
+		}
+		assetBaseURL = "/api/library/doc-assets/" + kind
+		if assetBase != "" {
+			assetBaseURL += "/" + assetBase
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"doc":       docObj,
-		"content":   string(raw),
-		"missing":   false,
-		"assetBase": assetBase,
+		"doc":          docObj,
+		"content":      string(raw),
+		"missing":      false,
+		"assetBase":    assetBase,
+		"assetBaseUrl": assetBaseURL,
 	})
 }
 
@@ -143,9 +154,13 @@ func (s *Server) handleCreateDoc(w http.ResponseWriter, r *http.Request) {
 		content = r.FormValue("content")
 		if file, header, err := r.FormFile("file"); err == nil {
 			defer file.Close()
-			b, err := io.ReadAll(io.LimitReader(file, 16<<20))
+			b, err := io.ReadAll(io.LimitReader(file, (16<<20)+1))
 			if err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "读取文件失败"})
+				return
+			}
+			if len(b) > 16<<20 {
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "文档文件不能超过 16 MB"})
 				return
 			}
 			content = string(b)
@@ -212,13 +227,7 @@ func (s *Server) handleCreateDoc(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	snap, err := s.buildLibrarySnapshot()
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
-		return
-	}
-	snap["createdDocId"] = docID
-	writeJSON(w, http.StatusOK, snap)
+	s.respondLibraryWithExtra(w, map[string]any{"createdDocId": docID})
 }
 
 func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
@@ -240,6 +249,7 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 	var sourcePath *string
 	var mode string
 	var err error
+	nowStr := time.Now().Format(time.RFC3339)
 	if kind == "project" {
 		_, err = s.store.MutateProjectDocs(func(reg *library.ProjectDocsRegistry) error {
 			for i := range reg.Documents {
@@ -247,6 +257,7 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 					if req.Title != nil && strings.TrimSpace(*req.Title) != "" {
 						reg.Documents[i].Title = strings.TrimSpace(*req.Title)
 					}
+					reg.Documents[i].UpdatedAt = nowStr
 					mode = reg.Documents[i].Mode
 					sourcePath = reg.Documents[i].SourcePath
 					if reg.Documents[i].StoredFile != nil {
@@ -268,6 +279,7 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 					if req.Title != nil && strings.TrimSpace(*req.Title) != "" {
 						reg.Documents[i].Title = strings.TrimSpace(*req.Title)
 					}
+					reg.Documents[i].UpdatedAt = nowStr
 					mode = reg.Documents[i].Mode
 					sourcePath = reg.Documents[i].SourcePath
 					if reg.Documents[i].StoredFile != nil {
@@ -360,17 +372,30 @@ func (s *Server) handleUploadDocAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(header.Filename), "."))
-	if !allowedDocImageExts[ext] {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "仅支持 svg/png/jpg/webp/gif 图片"})
-		return
-	}
-	raw, err := io.ReadAll(io.LimitReader(file, 16<<20))
+	raw, err := io.ReadAll(io.LimitReader(file, (16<<20)+1))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "读取图片失败"})
 		return
 	}
-	safeName := sanitizeBaseFilename(header.Filename)
+	if len(raw) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "图片内容为空"})
+		return
+	}
+	if len(raw) > 16<<20 {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "单张图片不能超过 16 MB"})
+		return
+	}
+	ext := imageExtFromNameOrContent(header.Filename, header.Header.Get("Content-Type"), raw)
+	if !allowedDocImageExts[ext] {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "仅支持 svg/png/jpg/webp/gif 图片"})
+		return
+	}
+	origBase := sanitizeBaseFilename(header.Filename)
+	stem := strings.TrimSuffix(origBase, filepath.Ext(origBase))
+	if stem == "" {
+		stem = "image"
+	}
+	safeName := fmt.Sprintf("%s-%s.%s", stem, strings.ToLower(quota.NewUUID()[:8]), ext)
 	relPath := filepath.ToSlash(filepath.Join("_assets", sanitizeBaseFilename(id), safeName))
 	target, err := storage.SafeJoin(s.store.DocStorageDir(kind), relPath)
 	if err != nil {
@@ -388,18 +413,7 @@ func (s *Server) handleUploadDocAsset(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleServeDocAsset(w http.ResponseWriter, r *http.Request) {
-	kind := r.PathValue("kind")
-	rel := r.PathValue("filepath")
-	if kind != "project" && kind != "experience" {
-		http.NotFound(w, r)
-		return
-	}
-	target, err := storage.SafeJoin(s.store.DocStorageDir(kind), rel)
-	if err != nil {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
+func serveSafeDocImageFile(w http.ResponseWriter, r *http.Request, target string) {
 	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(target), "."))
 	if !allowedDocImageExts[ext] {
 		http.Error(w, "unsupported asset type", http.StatusForbidden)
@@ -413,6 +427,77 @@ func (s *Server) handleServeDocAsset(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", ct)
 	}
 	http.ServeFile(w, r, target)
+}
+
+func (s *Server) handleServeDocAsset(w http.ResponseWriter, r *http.Request) {
+	kind := r.PathValue("kind")
+	rel := r.PathValue("filepath")
+	if kind != "project" && kind != "experience" {
+		http.NotFound(w, r)
+		return
+	}
+	target, err := storage.SafeJoin(s.store.DocStorageDir(kind), rel)
+	if err != nil {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	serveSafeDocImageFile(w, r, target)
+}
+
+func (s *Server) handleServeLinkedDocAsset(w http.ResponseWriter, r *http.Request) {
+	kind := r.PathValue("kind")
+	id := r.PathValue("id")
+	rel := r.PathValue("filepath")
+	if kind != "project" && kind != "experience" {
+		http.NotFound(w, r)
+		return
+	}
+	var (
+		storedFile string
+		sourcePath *string
+		mode       string
+		found      bool
+	)
+	if kind == "project" {
+		if reg, err := s.store.LoadProjectDocs(); err == nil {
+			for _, d := range reg.Documents {
+				if d.ID == id {
+					mode, sourcePath, found = d.Mode, d.SourcePath, true
+					if d.StoredFile != nil {
+						storedFile = *d.StoredFile
+					}
+					break
+				}
+			}
+		}
+	} else {
+		if reg, err := s.store.LoadExperienceDocs(); err == nil {
+			for _, d := range reg.Documents {
+				if d.ID == id {
+					mode, sourcePath, found = d.Mode, d.SourcePath, true
+					if d.StoredFile != nil {
+						storedFile = *d.StoredFile
+					}
+					break
+				}
+			}
+		}
+	}
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+	docPath, err := s.resolveDocFilePath(kind, storedFile, sourcePath, mode)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	target, err := storage.SafeJoin(filepath.Dir(docPath), rel)
+	if err != nil {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	serveSafeDocImageFile(w, r, target)
 }
 
 func imageExtFromNameOrContent(filename, headerCT string, raw []byte) string {
@@ -597,9 +682,13 @@ func (s *Server) handleUploadResume(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "仅支持 PDF / Markdown / TXT / 图片格式"})
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(file, 32<<20))
+	raw, err := io.ReadAll(io.LimitReader(file, (32<<20)+1))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "读取文件失败"})
+		return
+	}
+	if len(raw) > 32<<20 {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "简历文件不能超过 32 MB"})
 		return
 	}
 	id := strings.ToLower(quota.NewUUID())
@@ -633,13 +722,7 @@ func (s *Server) handleUploadResume(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	snap, err := s.buildLibrarySnapshot()
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
-		return
-	}
-	snap["createdResumeId"] = id
-	writeJSON(w, http.StatusOK, snap)
+	s.respondLibraryWithExtra(w, map[string]any{"createdResumeId": id})
 }
 
 func (s *Server) handleRenameResume(w http.ResponseWriter, r *http.Request) {

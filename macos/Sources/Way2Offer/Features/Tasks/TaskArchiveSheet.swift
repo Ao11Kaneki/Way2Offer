@@ -5,10 +5,33 @@ struct TaskArchiveSheet: View {
     @Environment(\.dismissSubwindow) private var dismiss
     @State private var pendingDelete: ArchiveDeletion?
     @State private var pendingRecordDelete: ArchiveDeletion?
+    @State private var inspectingWorkTask: LearningTask?
     private var archived: [LearningTask] { store.tasks.filter { !$0.isLearningActive } }
     private var records: [TaskLifecycleRecord] { store.taskLifecycleRecords.reversed() }
 
     var body: some View {
+        Group {
+            if let workTask = inspectingWorkTask {
+                VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        Button { inspectingWorkTask = nil } label: {
+                            Label(store.text("返回任务归档", "Back to archive"), systemImage: "chevron.left")
+                                .font(.system(size: 12, weight: .medium))
+                        }.buttonStyle(DQButtonStyle())
+                        Spacer()
+                    }
+                    .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 6)
+                    .background(DQStyle.canvas)
+                    TaskAccumulatedWorkSheet(task: workTask)
+                        .environment(\.dismissSubwindow, { inspectingWorkTask = nil })
+                }
+            } else {
+                archiveList
+            }
+        }
+    }
+
+    private var archiveList: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .center, spacing: 10) {
                 FormHeading(title: store.text("任务归档", "Task archive"))
@@ -30,7 +53,7 @@ struct TaskArchiveSheet: View {
                                     .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                             }
                             Spacer(minLength: 8)
-                            Button { store.sheet = .taskWork(task.id) } label: {
+                            Button { inspectingWorkTask = task } label: {
                                 Image(systemName: "sum").frame(width: 26, height: 26)
                             }.buttonStyle(DQIconButtonStyle())
                                 .help(store.text("查看累积工作量", "View accumulated work"))

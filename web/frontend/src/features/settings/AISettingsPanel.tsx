@@ -177,7 +177,7 @@ export function AISettingsPanel() {
             <span className="truncate">{p.name}</span>
           </button>
         ))}
-        <label className="relative ml-auto flex items-center gap-1 text-dq-accent">
+        <label className="relative ml-auto flex cursor-pointer items-center gap-1 rounded-[7px] border border-dq-line bg-dq-surface px-2.5 py-1 text-[12px] font-medium text-dq-accent transition-colors hover:bg-dq-soft focus-within:ring-1 focus-within:ring-dq-accent has-[:disabled]:opacity-50">
           <Plus className="size-3.5" />
           添加配置
           <ChevronDown className="size-3" />
@@ -256,14 +256,14 @@ export function AISettingsPanel() {
               模型名称
               {!!models.length && <span>已缓存 {models.length} 个可选模型</span>}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <DQInput
                 aria-label="模型名称"
-                className="min-w-0 flex-1"
+                className="min-w-[160px] flex-1"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
               />
-              <label className="relative flex shrink-0 items-center gap-1 text-dq-accent has-[:disabled]:opacity-50">
+              <label className="relative flex h-[36px] shrink-0 cursor-pointer items-center gap-1 rounded-[8px] border border-dq-line bg-dq-surface px-2.5 text-[12px] font-medium text-dq-accent transition-colors hover:bg-dq-soft focus-within:ring-1 focus-within:ring-dq-accent has-[:disabled]:opacity-50">
                 <CircleChevronDown className="size-3.5" />
                 选模型
                 <ChevronDown className="size-3" />
@@ -318,7 +318,7 @@ export function AISettingsPanel() {
             {profiles.length > 1 && (
               confirmDelete ? (
                 <div className="ml-auto flex items-center gap-1.5">
-                  <DQButton prominent onClick={() => void changeProfile(currentProfile.id, true)}>
+                  <DQButton prominent destructive onClick={() => void changeProfile(currentProfile.id, true)}>
                     确认删除
                   </DQButton>
                   <DQButton onClick={() => setConfirmDelete(false)}>取消</DQButton>

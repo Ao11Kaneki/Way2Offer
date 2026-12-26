@@ -83,6 +83,16 @@ export function ExternalInterviewListColumn({ onCollapse }: { onCollapse?: () =>
       })
   }, [interviews])
 
+  const qTitleById = useMemo(() => {
+    const m = new Map<string, string>()
+    const qs = useLibraryStore.getState().snapshot?.bank.questions ?? []
+    for (const q of qs) {
+      m.set(q.id, q.title)
+      m.set(questionDisplayID(q), q.title)
+    }
+    return m
+  }, [interviews])
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
     return interviews.filter((iv) => {
@@ -96,10 +106,11 @@ export function ExternalInterviewListColumn({ onCollapse }: { onCollapse?: () =>
       }
       if (!q) return true
       const title = externalInterviewDisplayTitle(iv)
-      const hay = `${title} ${iv.name} ${iv.company} ${iv.role} ${iv.round} ${iv.searchText} ${iv.linkedQuestionIds.join(' ')}`.toLowerCase()
+      const linkedTitles = iv.linkedQuestionIds.map((id) => qTitleById.get(id) ?? '').join(' ')
+      const hay = `${title} ${iv.name} ${iv.company} ${iv.role} ${iv.round} ${iv.searchText} ${iv.linkedQuestionIds.join(' ')} ${linkedTitles}`.toLowerCase()
       return hay.includes(q)
     })
-  }, [interviews, companyFilter, roundFilter, search])
+  }, [interviews, companyFilter, roundFilter, search, qTitleById])
 
   const pickRandom = () => {
     if (filtered.length === 0) return
@@ -500,7 +511,9 @@ function LinkedBankQuestionCard({
   onToggle: () => void
   onJump: () => void
 }) {
+  const [showAllFollowups, setShowAllFollowups] = useState(false)
   const followups = questionFollowups(q)
+  const visibleFollowups = showAllFollowups ? followups : followups.slice(0, 4)
   return (
     <DQCard radius={10} className="space-y-2 px-3.5 py-2.5">
       <div className="flex items-center gap-2">
@@ -543,8 +556,19 @@ function LinkedBankQuestionCard({
           {q.answer?.trim() && <MarkdownRenderer markdown={q.answer} />}
           {followups.length > 0 && (
             <div className="space-y-1.5 pt-1">
-              <div className="text-[11px] font-semibold text-dq-secondary">常见追问（{followups.length}）</div>
-              {followups.slice(0, 4).map((fu, i) => (
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[11px] font-semibold text-dq-secondary">常见追问（{followups.length}）</div>
+                {followups.length > 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllFollowups((v) => !v)}
+                    className="text-[11px] font-medium text-dq-accent hover:underline cursor-pointer"
+                  >
+                    {showAllFollowups ? '收起' : `展开全部 ${followups.length} 条`}
+                  </button>
+                )}
+              </div>
+              {visibleFollowups.map((fu, i) => (
                 <div key={i} className="space-y-1 text-[12px]">
                   <div className="font-medium text-dq-ink">• {fu.q}</div>
                   {fu.a && <MarkdownRenderer markdown={fu.a} />}

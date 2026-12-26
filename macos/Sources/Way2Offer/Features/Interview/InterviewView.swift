@@ -37,6 +37,18 @@ struct InterviewView: View {
     @State private var guide = false
     @State private var agentWorkspace = false
     @State private var handledWidgetStartID: UUID?
+    private var reviewAttentionCount: Int {
+        let passScore = interview.config.integer("pass_score", 60)
+        let dueIDs = Set(interview.engine.due().map(\.id))
+        let allowed = interview.memorizationBankIDs
+        let extraBankWeak = interview.questions.filter { q in
+            guard !q.isDeprecated, q.prepared, !q.isAlgorithm else { return false }
+            if !allowed.isEmpty, !allowed.contains(q.id) { return false }
+            guard !dueIDs.contains(q.id), let avg = interview.engine.history[q.id]?.average else { return false }
+            return avg < Double(passScore)
+        }.count
+        return dueIDs.count + extraBankWeak + interview.freeWeakQuestions(passScore: passScore).count
+    }
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
@@ -44,14 +56,6 @@ struct InterviewView: View {
                             options: [("practice", "练习"), ("history", "复盘")], animateSelection: false)
                 Spacer(minLength: 8)
                 QuickNoteEntryButton()
-                if tab == "practice" {
-                    Button { openMemorizationSetup() } label: {
-                        Label("直接背诵", systemImage: "text.book.closed")
-                    }.buttonStyle(DQButtonStyle())
-                    Button { bankInterviewSheet = true } label: {
-                        Label("知识库面试", systemImage: "bubble.left.and.bubble.right")
-                    }.buttonStyle(DQButtonStyle())
-                }
                 Button { interview.refresh() } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
                 }.help("刷新资料库").buttonStyle(DQIconButtonStyle())
@@ -214,10 +218,7 @@ struct InterviewView: View {
         tab = "history"
     }
     private var reviewHub: some View {
-        let dueCount = interview.engine.due().count
-        let passScore = interview.config.integer("pass_score", 60)
-        let freeWeakCount = interview.freeWeakQuestions(passScore: passScore).count
-        let reviewBadgeCount = dueCount + freeWeakCount
+        let reviewBadgeCount = reviewAttentionCount
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 DQSegmented(
@@ -303,10 +304,7 @@ struct InterviewView: View {
             } else if let session = interview.current, session.active, !interview.viewingWelcome {
                 InterviewSessionView(store: interview, session: session).id(session.id)
             } else {
-                let dueCount = interview.engine.due().count
-                let passScore = interview.config.integer("pass_score", 60)
-                let freeWeakCount = interview.freeWeakQuestions(passScore: passScore).count
-                let attentionCount = dueCount + freeWeakCount
+                let attentionCount = reviewAttentionCount
                 GeometryReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
@@ -354,7 +352,7 @@ struct InterviewView: View {
                                     tab = "history"
                                 } label: {
                                     statPill(
-                                        attentionCount > 0 ? "\(attentionCount) 道待巩固" : "\(dueCount) 道到期复述",
+                                        attentionCount > 0 ? "\(attentionCount) 道待巩固" : "0 道到期复述",
                                         icon: "clock.arrow.circlepath",
                                         highlight: attentionCount > 0
                                     )
@@ -642,7 +640,8 @@ private struct InterviewOverviewPanel: View {
     }
 
     var body: some View {
-        let memQuestions = interview.memorizationBank
+        let usingMemBank = !interview.memorizationBank.isEmpty
+        let memQuestions = usingMemBank ? interview.memorizationBank : interview.questions.filter { !$0.isDeprecated }
         let total = memQuestions.count
         let validIDs = Set(memQuestions.map(\.id))
         let practicedIDs = Set(interview.engine.history.keys)
@@ -667,7 +666,7 @@ private struct InterviewOverviewPanel: View {
         HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("背诵题库进度").font(.system(size: 12.5, weight: .semibold))
+                    Text(usingMemBank ? "背诵题库进度" : "总题库练习进度").font(.system(size: 12.5, weight: .semibold))
                     Spacer()
                     Button(action: openLibrary) {
                         HStack(spacing: 3) {
@@ -797,7 +796,8 @@ private struct InterviewOverviewPanel: View {
             Text(title)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(DQStyle.secondary)
-                .frame(width: 40, alignment: .leading)
+                .lineLimit(1)
+                .frame(width: 56, alignment: .leading)
             ProgressBar(value: ratio, tint: DQStyle.accent, height: 4)
             Text("\(practiced)/\(total)")
                 .font(.system(size: 10.5, weight: .medium))
@@ -908,9 +908,22 @@ private struct InterviewSessionView: View {
             }
             ScrollViewReader { proxy in
                 ScrollView {
+                    let mainNumbers: [String: Int] = {
+                        var map: [String: Int] = [:]
+                        var n = 0
+                        for ev in session.events where !ev.isFollowup {
+                            n += 1
+                            map[ev.id] = n
+                        }
+                        return map
+                    }()
                     VStack(alignment: .leading, spacing: 24) {
-                        ForEach(Array(session.events.enumerated()), id: \.element.id) { index, event in
-                            InterviewConversationTurn(event: event, number: index + 1, review: session.plan?.reviews.contains(event.questionID) == true)
+                        ForEach(session.events) { event in
+                            InterviewConversationTurn(
+                                event: event,
+                                number: mainNumbers[event.id] ?? 0,
+                                review: session.plan?.reviews.contains(event.questionID) == true
+                            )
                         }
                         Color.clear.frame(height: 1).id("conversation-bottom")
                     }.padding(.vertical, 12).padding(.horizontal, 2)
@@ -928,12 +941,21 @@ private struct InterviewSessionView: View {
                 InterviewAnswerEditor(store: store, session: session, event: event).id(session.id + event.id)
             } else {
                 HStack(spacing: 12) {
-                    if let last = session.events.last(where: { !$0.isFollowup }), let q = store.questions.first(where: { $0.id == last.questionID }), !q.followups.isEmpty {
-                        Menu("题卡追问") {
-                            ForEach(Array(q.followups.enumerated()), id: \.offset) { _, f in
-                                Button(f.question) { store.perform { try store.addFollowup(f.question, reference: f.answer, parentID: q.id) } }
-                            }
-                        }.fixedSize()
+                    if let last = session.events.last(where: { !$0.isFollowup }),
+                       let q = store.questions.first(where: { $0.id == last.questionID }) {
+                        let askedFollowups = Set(
+                            session.events
+                                .filter { $0.isFollowup && $0.raw.text("parent_question_id") == last.questionID }
+                                .map(\.title)
+                        )
+                        let remainingFollowups = q.followups.filter { !askedFollowups.contains($0.question) }
+                        if !remainingFollowups.isEmpty {
+                            Menu("题卡追问（\(remainingFollowups.count)）") {
+                                ForEach(Array(remainingFollowups.enumerated()), id: \.offset) { _, f in
+                                    Button(f.question) { store.perform { try store.addFollowup(f.question, reference: f.answer, parentID: q.id) } }
+                                }
+                            }.fixedSize()
+                        }
                     }
                     Spacer()
                     if canContinue {
@@ -945,7 +967,13 @@ private struct InterviewSessionView: View {
             }
         }
         .confirmationDialog("不评分直接结束？", isPresented: $endUngraded, titleVisibility: .visible) {
-            Button("结束并保存未评分复盘") { store.perform { try store.finish(allowUngraded: true, dropPending: true) } }
+            Button("结束并保存未评分复盘") {
+                let sid = session.id
+                store.perform { try store.finish(allowUngraded: true, dropPending: true) }
+                if store.sessions.contains(where: { $0.id == sid && !$0.active }) {
+                    store.pendingHistoryItemID = sid
+                }
+            }
         } message: { Text(session.pending != nil ? "当前未作答的题目将被忽略；若整场尚未作答，将直接退出并移除空场次。" : "若准备稍后评分，点「暂存退出」保留进行中状态即可。") }
         .confirmationDialog("放弃并删除这场面试？", isPresented: $discardSession, titleVisibility: .visible) {
             Button("删除本场面试", role: .destructive) {

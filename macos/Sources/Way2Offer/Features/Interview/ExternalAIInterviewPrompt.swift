@@ -137,6 +137,7 @@ enum ExternalInterviewFeedbackMode: String, CaseIterable, Identifiable, Sendable
 
 enum ExternalInterviewResumeSource: String, CaseIterable, Identifiable, Sendable {
     case inApp
+    case none
     case manualUpload
 
     var id: Self { self }
@@ -144,13 +145,15 @@ enum ExternalInterviewResumeSource: String, CaseIterable, Identifiable, Sendable
     var title: String {
         switch self {
         case .inApp: "软件内简历"
-        case .manualUpload: "自行上传给外部 AI"
+        case .none: "不附带简历"
+        case .manualUpload: "自行上传（外部）"
         }
     }
 }
 
 enum ExternalInterviewResumePayload: Equatable, Sendable {
     case embedded(title: String, text: String, truncated: Bool)
+    case omitted
     case requiresUpload(title: String?, reason: String)
 }
 
@@ -380,6 +383,9 @@ extension ExternalAIInterviewPrompt {
             \(text)
             </resume>
             """
+        case .omitted:
+            startRule = "本场不附带简历，请直接依据目标岗位、岗位 JD、项目/经历依据或考题剧本开始面试：无需冗长开场白，直接输出进度标签并提出第 1 题。"
+            resumeSection = ""
         case .requiresUpload(let title, _):
             let nameHint = title.map { "（\($0)）" } ?? ""
             startRule = "若本轮消息中尚未附带候选人简历附件或简历正文，**严禁编造经历或直接出题**，请只回复一句：「请上传或粘贴你的简历，收到后我们立刻开始第 1 题。」若本轮已附带简历，请直接输出进度标签并提出第 1 题。"

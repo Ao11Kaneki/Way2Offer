@@ -31,6 +31,7 @@ func (s *Server) handlePacket(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
+	s.notifyLibraryMutated()
 	writeJSON(w, 200, result)
 }
 

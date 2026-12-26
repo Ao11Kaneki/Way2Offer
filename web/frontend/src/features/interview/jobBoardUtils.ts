@@ -11,6 +11,123 @@ import type {
 } from '@/lib/interviewTypes'
 
 export const TODAY_TOKEN = '@today'
+export const OFFER_DECLINED_STATUS_TOKEN = '__offer_declined__'
+
+export function statusMenuOptions(board: JobBoard): JobBoardOption[] {
+  const hasCustom = board.statusOptions.some((o) => {
+    const l = o.label.toLowerCase()
+    return (l.includes('offer') || l.includes('录用')) && l.includes('拒')
+  })
+  if (hasCustom) return board.statusOptions
+  const out: JobBoardOption[] = []
+  let inserted = false
+  for (const opt of board.statusOptions) {
+    out.push(opt)
+    if (!inserted && resolveOptionStage(opt) === 'offer') {
+      out.push({ id: OFFER_DECLINED_STATUS_TOKEN, label: `${opt.label}·已拒绝`, color: 'gray', stage: 'offer' })
+      inserted = true
+    }
+  }
+  if (!inserted) {
+    out.push({ id: OFFER_DECLINED_STATUS_TOKEN, label: 'Offer·已拒绝', color: 'gray', stage: 'offer' })
+  }
+  return out
+}
+
+export function sortTimelineEntries<T extends { date: string; label: string; statusId?: string; outcome?: string }>(
+  board: JobBoard | undefined,
+  timeline: T[],
+): T[] {
+  if (timeline.length <= 1) return [...timeline]
+  const entryRank = (e: T): number | null => {
+    const opt = board ? resolveEntryStatusOption(board, e) : undefined
+    if (opt) {
+      const st = resolveOptionStage(opt)
+      if (st === 'planned') return 0
+      if (st === 'applied') return 10
+      if (st === 'in_progress') return board && isWrittenTestEntry(board, e, opt) ? 25 : 20
+      if (st === 'interview') {
+        if (opt.id === 'interview_1') return 31
+        if (opt.id === 'interview_2') return 32
+        if (opt.id === 'interview_3') return 33
+        if (opt.id === 'hr') return 34
+        return 35
+      }
+      if (st === 'offer') return 50
+      if (st === 'closed') return 60
+    }
+    const sid = (e.statusId ?? '').trim()
+    const l = e.label.trim().toLowerCase()
+    if (sid === 'planned' || l.includes('待投递')) return 0
+    if (sid === 'applied' || l.includes('投递')) return 10
+    if (sid === 'written_test' || l.includes('笔试') || l.includes('测评') || l.includes('机试')) return 25
+    if (l.includes('初筛') || l.includes('评估')) return 20
+    if (sid === 'interview_1' || l.includes('一面')) return 31
+    if (sid === 'interview_2' || l.includes('二面') || l.includes('复试')) return 32
+    if (sid === 'interview_3' || l.includes('三面') || l.includes('终面')) return 33
+    if (sid === 'hr' || l.includes('hr')) return 34
+    if (l.includes('面试') || l.includes('技术面') || l.includes('主管面') || l.includes('加面')) return 35
+    if (sid === 'offer' || l.includes('offer') || l.includes('录用') || l.includes('意向')) return 50
+    if (sid === 'rejected' || l.includes('已结束') || l.includes('未通过') || l.includes('淘汰')) return 60
+    return null
+  }
+  const metas = timeline.map((entry) => {
+    const s = entry.date.trim()
+    const dayKey = s.length >= 10 ? s.slice(0, 10) : s
+    let timeMinutes: number | null = null
+    if (s.length > 10) {
+      const sp = s.indexOf(' ')
+      if (sp >= 0) {
+        const [hs, ms] = s.slice(sp + 1).trim().split(':')
+        const h = Number(hs)
+        const m = Number(ms)
+        if (Number.isInteger(h) && Number.isInteger(m) && h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+          timeMinutes = h * 60 + m
+        }
+      }
+    }
+    return { entry, dayKey, timeMinutes, rank: entryRank(entry) }
+  })
+  const days = Array.from(new Set(metas.map((m) => m.dayKey))).sort()
+  const out: T[] = []
+  for (const day of days) {
+    const group = metas.filter((m) => m.dayKey === day)
+    if (group.length <= 1 || !group.some((m) => m.timeMinutes !== null)) {
+      for (const m of group) out.push(m.entry)
+      continue
+    }
+    const virtuals = group.map((m, idx) => {
+      if (m.timeMinutes !== null) return m.timeMinutes
+      if (m.rank !== null && m.rank <= 20) return -100 + m.rank
+      if (m.rank !== null && m.rank >= 50) return 1500 + m.rank
+      const afterCandidates =
+        m.rank !== null
+          ? group.filter((t) => t.timeMinutes !== null && t.rank !== null && t.rank < m.rank!).map((t) => t.timeMinutes!)
+          : []
+      const beforeCandidates =
+        m.rank !== null
+          ? group.filter((t) => t.timeMinutes !== null && t.rank !== null && t.rank > m.rank!).map((t) => t.timeMinutes!)
+          : []
+      const afterTimed = afterCandidates.length ? Math.max(...afterCandidates) : undefined
+      const beforeTimed = beforeCandidates.length ? Math.min(...beforeCandidates) : undefined
+      if (afterTimed !== undefined && beforeTimed !== undefined && afterTimed < beforeTimed) {
+        return (afterTimed + beforeTimed) / 2
+      }
+      if (afterTimed !== undefined) return afterTimed + 0.5
+      if (beforeTimed !== undefined) return beforeTimed - 0.5
+      for (let p = idx - 1; p >= 0; p--) {
+        if (group[p].timeMinutes !== null) return group[p].timeMinutes! + 0.5
+      }
+      for (let f = idx + 1; f < group.length; f++) {
+        if (group[f].timeMinutes !== null) return group[f].timeMinutes! - 0.5
+      }
+      return 720
+    })
+    const orderedIdx = group.map((_, i) => i).sort((a, b) => (virtuals[a] !== virtuals[b] ? virtuals[a] - virtuals[b] : a - b))
+    for (const i of orderedIdx) out.push(group[i].entry)
+  }
+  return out
+}
 
 export const FEISHU_COLORS: Array<{
   id: JobBoardColor
@@ -94,10 +211,10 @@ export const FEISHU_COLORS: Array<{
 export const STAGE_LABELS: Array<{ id: JobBoardStage; label: string }> = [
   { id: 'planned', label: '待投递' },
   { id: 'applied', label: '已投递' },
-  { id: 'in_progress', label: '笔试/测评' },
+  { id: 'in_progress', label: '筛评 / 笔试' },
   { id: 'interview', label: '面试中' },
   { id: 'offer', label: 'Offer' },
-  { id: 'closed', label: '已结束' },
+  { id: 'closed', label: '未通过' },
 ]
 
 export const FIELD_KIND_LABELS: Array<{ id: JobBoardFieldKind; label: string }> = [
@@ -185,7 +302,7 @@ export function defaultJobBoard(): JobBoard {
       { id: 'interview_3', label: '三面', color: 'orange', stage: 'interview' },
       { id: 'hr', label: 'HR面', color: 'amber', stage: 'interview' },
       { id: 'offer', label: 'Offer', color: 'green', stage: 'offer' },
-      { id: 'rejected', label: '已结束', color: 'red', stage: 'closed' },
+      { id: 'rejected', label: '未通过', color: 'red', stage: 'closed' },
     ],
     channelOptions: [
       { id: '官网', label: '官网', color: 'blue' },
@@ -215,7 +332,9 @@ export function normalizeBoard(raw?: JobBoard): JobBoard {
   const out: JobBoard = {
     schemaVersion: raw.schemaVersion || 1,
     sheets: raw.sheets?.length ? raw.sheets : def.sheets,
-    statusOptions: raw.statusOptions?.length ? raw.statusOptions : def.statusOptions,
+    statusOptions: (raw.statusOptions?.length ? raw.statusOptions : def.statusOptions).map((opt) =>
+      opt.id === 'rejected' && opt.label === '已结束' ? { ...opt, label: '未通过' } : opt,
+    ),
     channelOptions: raw.channelOptions?.length ? raw.channelOptions : def.channelOptions,
     locationOptions: raw.locationOptions?.length ? raw.locationOptions : def.locationOptions,
     jobTypeOptions: raw.jobTypeOptions?.length ? raw.jobTypeOptions : def.jobTypeOptions,
@@ -231,13 +350,32 @@ export function normalizeBoard(raw?: JobBoard): JobBoard {
     filters: raw.filters,
     updatedAt: raw.updatedAt,
   }
-  // Reconcile records whose latest timeline node previously failed to infer a statusId.
+  // Reconcile same-day timeline inversions, declined-offer stage, and unbound custom labels.
   out.records = (out.records ?? []).map((rec) => {
     if (!rec.timeline?.length) return rec
-    const sorted = [...rec.timeline].sort((a, b) => a.date.localeCompare(b.date))
+    const sorted = sortTimelineEntries(out, rec.timeline)
+    const orderChanged = sorted.some((e, i) => e.id !== rec.timeline![i].id)
+    if (orderChanged) {
+      const healed = autoPassPrecedingTimelineNodes(out, sorted)
+      const nextStatus = deriveStatusIdFromTimeline(out, healed, rec.status ?? 'applied')
+      const nextStage = resolveOptionStage(resolveStatusOption(out, nextStatus))
+      return {
+        ...rec,
+        timeline: healed,
+        status: nextStatus,
+        nextInterviewDate: nextStage === 'offer' || nextStage === 'closed' ? '' : rec.nextInterviewDate,
+      }
+    }
     const last = sorted[sorted.length - 1]
-    if (!last || (last.statusId ?? '').trim()) return rec
+    if (!last) return rec
     const curStage = resolveOptionStage(resolveStatusOption(out, rec.status))
+    if (last.outcome === 'declined') {
+      const lastOpt = resolveEntryStatusOption(out, last)
+      if (lastOpt && resolveOptionStage(lastOpt) === 'offer' && curStage === 'closed') {
+        return { ...rec, status: lastOpt.id }
+      }
+    }
+    if ((last.statusId ?? '').trim()) return rec
     if (curStage === 'closed' || curStage === 'offer') return rec
     if (inferStatusIdFromTimeline(out, last.label, last.outcome)) {
       const nextStatus = deriveStatusIdFromTimeline(out, sorted, rec.status ?? 'applied')
@@ -293,16 +431,19 @@ export function deriveStatusIdFromTimeline(
   timeline: Array<{ date: string; label: string; statusId?: string; outcome?: string }>,
   fallback: string,
 ): string {
-  const sorted = [...timeline].sort((a, b) => a.date.localeCompare(b.date))
+  const sorted = sortTimelineEntries(board, timeline)
   if (!sorted.length) return fallback
-  const last = sorted[sorted.length - 1]
-  const lastOpt = resolveEntryStatusOption(board, last)
-  if (lastOpt && resolveOptionStage(lastOpt) === 'closed') return lastOpt.id
-  if (sorted.some((e) => e.outcome === 'fail' || e.outcome === 'declined')) {
-    return board.statusOptions.find((o) => resolveOptionStage(o) === 'closed')?.id ?? 'rejected'
-  }
+  const closedId = board.statusOptions.find((o) => resolveOptionStage(o) === 'closed')?.id ?? 'rejected'
   for (let i = sorted.length - 1; i >= 0; i--) {
-    const opt = resolveEntryStatusOption(board, sorted[i])
+    const e = sorted[i]
+    const opt = resolveEntryStatusOption(board, e)
+    const st = opt ? resolveOptionStage(opt) : undefined
+    if (opt && st === 'closed') return opt.id
+    if (e.outcome === 'fail') return closedId
+    if (e.outcome === 'declined') {
+      if (opt && st === 'offer') return opt.id
+      return closedId
+    }
     if (opt) return opt.id
   }
   return fallback
@@ -356,6 +497,10 @@ export function resolveTimelineEntryBadge(
   }
   const color = resolveTimelineColor(board, entry)
   if (entry.outcome === 'pass') {
+    const opt = resolveEntryStatusOption(board, entry)
+    if (opt && resolveOptionStage(opt) === 'offer') {
+      return { label: base.includes('接受') ? base : `${base}·已接受`, color, dotColor: 'green' }
+    }
     return { label: base.endsWith('通过') ? base : `${base}通过`, color, dotColor: 'green' }
   }
   if (isTimelineEntryAwaitingResult(board, entry, undefined, now)) {
@@ -371,7 +516,7 @@ export function resolveDisplayStatus(
 ): { option: JobBoardOption; dotColor?: string } {
   const base = resolveStatusOption(board, item.status)
   const stage = resolveOptionStage(base)
-  const tl = [...(item.timeline ?? [])].sort((a, b) => a.date.localeCompare(b.date))
+  const tl = sortTimelineEntries(board, item.timeline ?? [])
   if (stage === 'closed') {
     const declined = [...tl].reverse().find((e) => e.outcome === 'declined')
     if (declined) {
@@ -404,10 +549,20 @@ export function resolveDisplayStatus(
     }
   } else if (stage === 'offer') {
     const last = tl[tl.length - 1]
-    if (last?.outcome === 'pending') {
-      const lbl = last.label.trim()
-      const text = !lbl ? `${base.label}·待结果` : lbl.includes('待结果') ? lbl : `${lbl}·待结果`
-      return { option: { ...base, label: text }, dotColor: 'amber' }
+    if (last) {
+      const lbl = last.label.trim() || base.label
+      if (last.outcome === 'declined') {
+        const text = lbl.includes('拒绝') ? lbl : `${lbl}·已拒绝`
+        return { option: { ...base, id: OFFER_DECLINED_STATUS_TOKEN, label: text, color: 'gray' } }
+      }
+      if (last.outcome === 'pass') {
+        const text = lbl.includes('接受') ? lbl : `${lbl}·已接受`
+        return { option: { ...base, label: text }, dotColor: 'green' }
+      }
+      if (last.outcome === 'pending') {
+        const text = lbl.includes('待结果') ? lbl : `${lbl}·待结果`
+        return { option: { ...base, label: text }, dotColor: 'amber' }
+      }
     }
   } else {
     const last = tl[tl.length - 1]
@@ -452,6 +607,79 @@ export function resolveDisplayStatus(
   return { option: base }
 }
 
+export interface SummaryStatusPill {
+  id: string
+  label: string
+  color: string
+  count: number
+  filterValues: string[]
+}
+
+export function isWrittenTestOption(opt: JobBoardOption): boolean {
+  if (opt.id === 'written_test') return true
+  return opt.label.includes('笔试') || opt.label.includes('测评') || opt.label.includes('机试')
+}
+
+export function isScreeningStatusOption(opt: JobBoardOption): boolean {
+  return resolveOptionStage(opt) === 'in_progress' && !isWrittenTestOption(opt)
+}
+
+export function buildSummaryStatusPills(board: JobBoard, rows: JobApplication[]): SummaryStatusPill[] {
+  const allScreeningOpts = board.statusOptions.filter(isScreeningStatusOption)
+  const allScreeningIds = allScreeningOpts.map((o) => o.id)
+  const countsById = new Map<string, number>()
+  for (const r of rows) {
+    const sid = resolveStatusOption(board, r.status).id
+    countsById.set(sid, (countsById.get(sid) ?? 0) + 1)
+  }
+  const activeScreening = allScreeningOpts.filter((o) => (countsById.get(o.id) ?? 0) > 0)
+  const screeningTotal = activeScreening.reduce((acc, o) => acc + (countsById.get(o.id) ?? 0), 0)
+
+  const out: SummaryStatusPill[] = []
+  let emittedScreening = false
+  for (const opt of board.statusOptions) {
+    if (isScreeningStatusOption(opt)) {
+      if (emittedScreening) continue
+      emittedScreening = true
+      if (screeningTotal <= 0 || !activeScreening.length) continue
+      const firstActive = activeScreening[0]
+      let label: string
+      if (activeScreening.length === 1) {
+        label = firstActive.label
+      } else if (
+        activeScreening.length === 2 &&
+        activeScreening[0].label.length <= 3 &&
+        activeScreening[1].label.length <= 3
+      ) {
+        label = `${activeScreening[0].label}/${activeScreening[1].label}`
+      } else {
+        const hasEval = activeScreening.some((o) => o.label.includes('评'))
+        const hasScreen = activeScreening.some((o) => o.label.includes('筛'))
+        label = hasEval && hasScreen ? '初筛/评估' : hasScreen ? '简历筛选' : `${firstActive.label}/筛评`
+      }
+      out.push({
+        id: 'group:screening',
+        label,
+        color: firstActive.color,
+        count: screeningTotal,
+        filterValues: allScreeningIds,
+      })
+    } else {
+      const count = countsById.get(opt.id) ?? 0
+      if (count > 0) {
+        out.push({ id: opt.id, label: opt.label, color: opt.color, count, filterValues: [opt.id] })
+      }
+    }
+  }
+  return out
+}
+
+export function isDeclinedOfferRecord(board: JobBoard, item: JobApplication): boolean {
+  if (resolveOptionStage(resolveStatusOption(board, item.status)) !== 'offer') return false
+  const tl = sortTimelineEntries(board, item.timeline ?? [])
+  return tl[tl.length - 1]?.outcome === 'declined'
+}
+
 export function resolveDisplayStatusOption(board: JobBoard, item: JobApplication): JobBoardOption {
   return resolveDisplayStatus(board, item).option
 }
@@ -460,7 +688,10 @@ export function autoPassPrecedingTimelineNodes(
   board: JobBoard,
   timeline: JobApplicationTimelineEntry[],
 ): JobApplicationTimelineEntry[] {
-  const tl = timeline.map((e) => ({ ...e })).sort((a, b) => a.date.localeCompare(b.date))
+  const tl = sortTimelineEntries(
+    board,
+    timeline.map((e) => ({ ...e })),
+  )
   if (tl.length < 2) return tl
   let hasActiveSuccessor = false
   for (let i = tl.length - 1; i >= 0; i--) {
@@ -475,11 +706,87 @@ export function autoPassPrecedingTimelineNodes(
     ) {
       tl[i] = { ...tl[i], outcome: 'pass' }
     }
-    if (stage !== 'closed' && stage !== 'planned' && tl[i].outcome !== 'declined') {
+    if (stage === 'offer' || (stage !== 'closed' && stage !== 'planned' && tl[i].outcome !== 'declined')) {
       hasActiveSuccessor = true
     }
   }
   return tl
+}
+
+export function applyStatusSelection(
+  board: JobBoard,
+  item: JobApplication,
+  statusToken: string,
+  today: string,
+): Pick<JobApplication, 'status' | 'appliedDate' | 'nextInterviewDate' | 'timeline'> & { displayLabel: string } {
+  if (statusToken === OFFER_DECLINED_STATUS_TOKEN) {
+    const offerOpt =
+      board.statusOptions.find((o) => resolveOptionStage(o) === 'offer') ?? {
+        id: 'offer',
+        label: 'Offer',
+        color: 'green',
+        stage: 'offer',
+      }
+    const nextApplied = !(item.appliedDate ?? '').trim() ? today : item.appliedDate
+    const tl = sortTimelineEntries(board, item.timeline ?? [])
+    const last = tl[tl.length - 1]
+    const lastOpt = last ? resolveEntryStatusOption(board, last) : undefined
+    let nextTimeline: JobApplicationTimelineEntry[]
+    if (last && lastOpt && resolveOptionStage(lastOpt) === 'offer') {
+      const copy = [...tl]
+      copy[copy.length - 1] = { ...last, outcome: 'declined' }
+      nextTimeline = autoPassPrecedingTimelineNodes(board, copy)
+    } else {
+      const lastDay = last?.date.trim().slice(0, 10) ?? ''
+      const effDay = lastDay > today ? lastDay : today
+      nextTimeline = autoPassPrecedingTimelineNodes(board, [
+        ...tl,
+        {
+          id: `tl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+          date: effDay,
+          label: offerOpt.label,
+          statusId: offerOpt.id,
+          outcome: 'declined',
+        },
+      ])
+    }
+    return {
+      status: offerOpt.id,
+      appliedDate: nextApplied,
+      nextInterviewDate: '',
+      timeline: nextTimeline,
+      displayLabel: `${offerOpt.label}·已拒绝`,
+    }
+  }
+  const opt = resolveStatusOption(board, statusToken)
+  const stage = resolveOptionStage(opt)
+  const nextApplied = stage !== 'planned' && !(item.appliedDate ?? '').trim() ? today : item.appliedDate
+  const nextInterviewDate = stage === 'offer' || stage === 'closed' ? '' : item.nextInterviewDate
+  if (stage === 'offer' && item.timeline?.length) {
+    const tl = sortTimelineEntries(board, item.timeline)
+    const last = tl[tl.length - 1]
+    const lastOpt = last ? resolveEntryStatusOption(board, last) : undefined
+    if (last && lastOpt && resolveOptionStage(lastOpt) === 'offer' && last.outcome === 'declined') {
+      const copy = [...tl]
+      copy[copy.length - 1] = { ...last, outcome: undefined }
+      return {
+        status: opt.id,
+        appliedDate: nextApplied,
+        nextInterviewDate,
+        timeline: copy,
+        displayLabel: opt.label,
+      }
+    }
+  }
+  const nextTimeline =
+    item.status !== opt.id ? syncTimelineForStatusChange(board, item.timeline, opt, today) : item.timeline
+  return {
+    status: opt.id,
+    appliedDate: nextApplied,
+    nextInterviewDate,
+    timeline: nextTimeline,
+    displayLabel: opt.label,
+  }
 }
 
 export function syncTimelineForStatusChange(
@@ -488,9 +795,16 @@ export function syncTimelineForStatusChange(
   opt: JobBoardOption,
   today: string,
 ): JobApplicationTimelineEntry[] {
-  const tl = [...(timeline ?? [])].sort((a, b) => a.date.localeCompare(b.date))
+  const tl = sortTimelineEntries(board, timeline ?? [])
   const last = tl[tl.length - 1]
-  if (last && last.date.startsWith(today) && (last.statusId === opt.id || last.label === opt.label)) {
+  const lastDay = last?.date.trim().slice(0, 10) ?? ''
+  const effDay = lastDay > today ? lastDay : today
+  if (last && last.date.startsWith(effDay) && (last.statusId === opt.id || last.label === opt.label)) {
+    if (resolveOptionStage(opt) === 'offer' && last.outcome === 'declined') {
+      const copy = [...tl]
+      copy[copy.length - 1] = { ...last, outcome: undefined }
+      return autoPassPrecedingTimelineNodes(board, copy)
+    }
     return autoPassPrecedingTimelineNodes(board, tl)
   }
   const optIdx = board.statusOptions.findIndex((o) => o.id === opt.id)
@@ -519,7 +833,7 @@ export function syncTimelineForStatusChange(
     ...tl,
     {
       id: `tl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
-      date: today,
+      date: effDay,
       label: opt.label,
       statusId: opt.id,
     },
@@ -538,7 +852,7 @@ export function resolveTimelineColumnDisplay(board: JobBoard, item: JobApplicati
   const now = new Date()
   const today = todayDateKey()
   const nowFull = `${today} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-  const tl = [...(item.timeline ?? [])].sort((a, b) => a.date.localeCompare(b.date))
+  const tl = sortTimelineEntries(board, item.timeline ?? [])
   const tooltip = tl
     .map((e) => {
       const s =
@@ -618,9 +932,10 @@ export function applyInlineDateEdit(
   if (targetTimelineEntryId && item.timeline?.some((e) => e.id === targetTimelineEntryId)) {
     if (!trimmed) return {}
     const normalized = normalizeTimelineDate(trimmed)
-    const nextTimeline = item.timeline
-      .map((e) => (e.id === targetTimelineEntryId ? { ...e, date: normalized } : e))
-      .sort((a, b) => a.date.localeCompare(b.date))
+    const nextTimeline = sortTimelineEntries(
+      board,
+      item.timeline.map((e) => (e.id === targetTimelineEntryId ? { ...e, date: normalized } : e)),
+    )
     const derivedStatus = deriveStatusIdFromTimeline(board, nextTimeline, item.status ?? 'applied')
     const appliedNode =
       nextTimeline.find((e) => e.statusId === 'applied' || e.label.includes('投递')) ?? nextTimeline[0]
@@ -638,14 +953,25 @@ export function inferStatusIdFromTimeline(
   label: string,
   outcome?: string,
 ): string | undefined {
-  if (outcome === 'fail' || outcome === 'declined') {
-    return board.statusOptions.find((o) => resolveOptionStage(o) === 'closed')?.id ?? 'rejected'
-  }
+  const closedId = board.statusOptions.find((o) => resolveOptionStage(o) === 'closed')?.id ?? 'rejected'
+  const offerId = board.statusOptions.find((o) => resolveOptionStage(o) === 'offer')?.id ?? 'offer'
+  if (outcome === 'fail') return closedId
   const clean = label.trim()
+  const lower = clean.toLowerCase()
+  const isOfferWord =
+    lower.includes('offer') || lower.includes('oc') || lower.includes('录用') || lower.includes('意向')
+  if (outcome === 'declined') {
+    return isOfferWord ? offerId : closedId
+  }
   if (!clean) return undefined
   const exact = board.statusOptions.find((o) => o.label === clean || o.id === clean)
   if (exact) return exact.id
-  const lower = clean.toLowerCase()
+  if (clean.endsWith('挂') || lower.includes('淘汰') || lower.includes('未通过') || lower.includes('不匹配')) {
+    return closedId
+  }
+  if (lower.includes('拒绝') || lower.startsWith('拒')) {
+    return isOfferWord ? offerId : closedId
+  }
   // Match custom/built-in option labels contained in the node label (longest wins; ties favor later stage).
   let bestSub: { id: string; length: number } | undefined
   for (const opt of board.statusOptions) {
@@ -656,8 +982,8 @@ export function inferStatusIdFromTimeline(
     }
   }
   if (bestSub) return bestSub.id
-  if (lower.includes('offer') || lower.includes('oc')) {
-    return board.statusOptions.find((o) => resolveOptionStage(o) === 'offer')?.id ?? 'offer'
+  if (isOfferWord) {
+    return offerId
   }
   if (lower.includes('hr')) return board.statusOptions.find((o) => o.id === 'hr')?.id
   if (lower.includes('三面') || lower.includes('终面')) {
@@ -877,7 +1203,7 @@ export function resolveTimelineColor(
   const byLabel = board.statusOptions.find((o) => o.label === entry.label || o.id === entry.label)
   if (byLabel) return byLabel.color
   const l = entry.label.toLowerCase()
-  if (l.includes('挂') || l.includes('拒') || l.includes('结束') || l.includes('淘汰')) return 'red'
+  if (l.includes('挂') || l.includes('拒') || l.includes('结束') || l.includes('未通过') || l.includes('淘汰')) return 'red'
   const inferred = resolveEntryStatusOption(board, entry)
   if (inferred) return inferred.color
   if (l.includes('offer') || l.includes('oc') || l.includes('录用')) return 'green'
@@ -1024,10 +1350,22 @@ export function exportJobBoardCSV(
         cols.push('')
       }
     }
-    const tl = [...(item.timeline ?? [])]
-      .sort((a, b) => a.date.localeCompare(b.date))
+    const tl = sortTimelineEntries(board, item.timeline ?? [])
       .map((e) => {
-        const suffix = e.outcome === 'pass' ? '(通过)' : e.outcome === 'fail' ? '(挂)' : ''
+        const opt = resolveEntryStatusOption(board, e)
+        const isOffer = opt ? resolveOptionStage(opt) === 'offer' : false
+        const suffix =
+          e.outcome === 'pending'
+            ? '(待结果)'
+            : e.outcome === 'pass'
+              ? isOffer
+                ? '(已接受)'
+                : '(通过)'
+              : e.outcome === 'fail'
+                ? '(挂)'
+                : e.outcome === 'declined'
+                  ? '(已拒绝)'
+                  : ''
         return `${shortTimelineDate(e.date)} ${e.label}${suffix}`
       })
       .join(' → ')

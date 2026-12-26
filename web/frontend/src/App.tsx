@@ -14,6 +14,7 @@ import { LibraryView } from '@/features/library/LibraryView'
 import { QuickNoteAgentPromptModal } from '@/features/notes/QuickNoteAgentPromptModal'
 import { QuickNoteFloatingHost } from '@/features/notes/QuickNoteFloatingHost'
 import { QuickNotesView } from '@/features/notes/QuickNotesView'
+import { AppUpdateModal } from '@/features/settings/AppUpdateModal'
 import { SettingsPage } from '@/features/settings/SettingsPage'
 import { TaskActionModals } from '@/features/tasks/TaskActionModals'
 import { TaskEditorModal } from '@/features/tasks/TaskEditorModal'
@@ -23,6 +24,7 @@ import { startRealtimeSyncBridge } from '@/lib/syncEvents'
 import { useAppStore } from '@/stores/useAppStore'
 import { useQuickNotesStore } from '@/stores/useQuickNotesStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
+import { useUpdateStore } from '@/stores/useUpdateStore'
 
 export function App() {
   const ready = useAppStore((s) => s.ready)
@@ -41,6 +43,8 @@ export function App() {
   const hasActiveGoal = useQuotaStore((s) => Boolean(s.workspace?.selectedGoalID))
 
   const loadQuickNotes = useQuickNotesStore((s) => s.load)
+  const checkForUpdates = useUpdateStore((s) => s.checkForUpdates)
+  const refreshSyncAttention = useUpdateStore((s) => s.refreshSyncAttention)
 
   useEffect(() => {
     void init()
@@ -50,8 +54,16 @@ export function App() {
     if (!ready || (authRequired && !authenticated)) return
     void loadWorkspace()
     void loadQuickNotes()
-    return startRealtimeSyncBridge()
-  }, [ready, authRequired, authenticated, loadWorkspace, loadQuickNotes])
+    void refreshSyncAttention()
+    const updateTimer = window.setTimeout(() => {
+      void checkForUpdates(false)
+    }, 2000)
+    const stopBridge = startRealtimeSyncBridge()
+    return () => {
+      window.clearTimeout(updateTimer)
+      stopBridge()
+    }
+  }, [ready, authRequired, authenticated, loadWorkspace, loadQuickNotes, refreshSyncAttention, checkForUpdates])
 
   // Zero-polling day boundary monitor: single timer to next local midnight + visibilitychange/focus check
   useEffect(() => {
@@ -72,7 +84,11 @@ export function App() {
       }, delay)
     }
     const onWake = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState !== 'visible') return
+      const ws = useQuotaStore.getState().workspace
+      const now = new Date()
+      const localDayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+      if (!ws || ws.currentDayKey !== localDayKey) {
         void quotaApi.settleDay().then(applyWorkspace).catch(() => {})
       }
     }
@@ -228,6 +244,7 @@ export function App() {
       <InterviewModals />
       <QuickNoteAgentPromptModal />
       <QuickNoteFloatingHost />
+      <AppUpdateModal />
       <DQToastHost />
     </div>
   )

@@ -38,6 +38,7 @@ export function LeaveModal() {
   const [reason, setReason] = useState('')
   const [carryForward, setCarryForward] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
     if (!isOpen) return
@@ -47,12 +48,13 @@ export function LeaveModal() {
     setReason('')
     setCarryForward(true)
     setError(null)
+    setSubmitting(false)
   }, [isOpen, sheet, todayKey])
 
   if (!workspace) return null
 
   const isBackdated = startDay < todayKey
-  const parsedDays = parseInt(days, 10)
+  const parsedDays = /^\d+$/.test(days.trim()) ? Number(days.trim()) : NaN
   const validDays = !Number.isNaN(parsedDays) && parsedDays >= 1 && parsedDays <= 365
   const valid = validDays && (mode === 'rest' || reason.trim().length > 0)
 
@@ -85,23 +87,32 @@ export function LeaveModal() {
   const scheduledRestDays = workspace.restDays.filter((k) => k >= todayKey).sort()
 
   const handleConfirm = async () => {
-    if (!valid) return
+    if (!valid || submitting) return
     setError(null)
-    const ok =
-      mode === 'leave'
-        ? await run(
-            () => quotaApi.addLeave(startDay, parsedDays, reason.trim(), carryForward),
-            t('已保存请假记录', 'Leave saved'),
-          )
-        : await run(() => quotaApi.addRest(startDay, parsedDays), t('已安排休息日', 'Rest scheduled'))
-    if (ok) {
-      setSheet(null)
-    } else {
-      setError(
+    setSubmitting(true)
+    try {
+      const ws =
         mode === 'leave'
-          ? t('请假日期与已有记录重叠。', 'These dates overlap an existing leave.')
-          : t('所选日期包含已有请假或休息记录。', 'Selected dates overlap existing leave or rest days.'),
+          ? await quotaApi.addLeave(startDay, parsedDays, reason.trim(), carryForward)
+          : await quotaApi.addRest(startDay, parsedDays)
+      useQuotaStore.getState().applyWorkspace(ws)
+      useAppStore
+        .getState()
+        .showToast(
+          mode === 'leave' ? t('已保存请假记录', 'Leave saved') : t('已安排休息日', 'Rest scheduled'),
+          'success',
+        )
+      setSheet(null)
+    } catch (e) {
+      setError(
+        e instanceof Error && e.message
+          ? e.message
+          : mode === 'leave'
+            ? t('请假日期与已有记录重叠。', 'These dates overlap an existing leave.')
+            : t('所选日期包含已有请假或休息记录。', 'Selected dates overlap existing leave or rest days.'),
       )
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -116,8 +127,8 @@ export function LeaveModal() {
       footer={
         <>
           <DQButton onClick={() => setSheet(null)}>{t('取消', 'Cancel')}</DQButton>
-          <DQButton prominent disabled={!valid} onClick={() => void handleConfirm()}>
-            {confirmTitle}
+          <DQButton prominent disabled={!valid || submitting} onClick={() => void handleConfirm()}>
+            {submitting ? t('保存中…', 'Saving…') : confirmTitle}
           </DQButton>
         </>
       }
@@ -215,11 +226,14 @@ export function LeaveModal() {
                 setError(null)
               }}
             />
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <DQButton onClick={() => setStartDay(addDaysLocal(todayKey, -1))}>
                 {t('昨天', 'Yesterday')}
               </DQButton>
               <DQButton onClick={() => setStartDay(todayKey)}>{t('今天', 'Today')}</DQButton>
+              <DQButton onClick={() => setStartDay(addDaysLocal(todayKey, 1))}>
+                {t('明天', 'Tomorrow')}
+              </DQButton>
             </div>
           </div>
 

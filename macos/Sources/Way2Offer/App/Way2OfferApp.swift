@@ -7,6 +7,7 @@ struct Way2OfferApp: App {
     @StateObject private var noteStore: QuickNoteStore
     @StateObject private var interview: InterviewStore
     @StateObject private var sync: SyncCoordinator
+    @StateObject private var updates: AppUpdateStore
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -14,11 +15,17 @@ struct Way2OfferApp: App {
         _noteStore = StateObject(wrappedValue: AppWorkspace.noteStore)
         _interview = StateObject(wrappedValue: AppWorkspace.interview)
         _sync = StateObject(wrappedValue: AppWorkspace.sync)
+        _updates = StateObject(wrappedValue: AppWorkspace.updates)
     }
 
     var body: some Scene {
         Window("Way2Offer", id: MainWindowScene.id) {
-            ContentView().environmentObject(store).environmentObject(noteStore).environmentObject(interview).environmentObject(sync)
+            ContentView()
+                .environmentObject(store)
+                .environmentObject(noteStore)
+                .environmentObject(interview)
+                .environmentObject(sync)
+                .environmentObject(updates)
                 .modifier(MainWindowLifecycle(delegate: appDelegate))
                 .frame(minWidth: 760, minHeight: 560)
                 .tint(DQStyle.accent)

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"way2offer-web/internal/domain/quota"
 	"way2offer-web/internal/syncproto"
@@ -96,6 +97,13 @@ func (e *Engine) applyProgressOp(ws *quota.WorkspaceData, origin opOrigin, op Op
 
 	newCompleted, optMap, conflict := ledger.evaluate(e.repoID, uid, task.TotalTarget())
 	applyEvaluatedProgress(task, newCompleted, optMap)
+	loc := time.Local
+	if op.TimeZone != "" {
+		if parsed, err := time.LoadLocation(op.TimeZone); err == nil {
+			loc = parsed
+		}
+	}
+	task.ReconcilePendingAdvance(ws.CurrentDay.Time, loc)
 
 	fvBytes, _ := json.Marshal(ledger)
 	baseBytes, _ := json.Marshal(map[string]any{"completed": ledger.BaseCompleted})

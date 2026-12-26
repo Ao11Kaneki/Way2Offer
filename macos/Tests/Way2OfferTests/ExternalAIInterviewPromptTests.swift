@@ -787,4 +787,25 @@ struct ExternalAIReceiptImportTests {
         #expect(prompt.contains("续面交接与去重策略"))
         #expect(prompt.contains("<company_high_freq_hints>"))
     }
+
+    @Test func streamingReceiptStrippingAndOmittedResumePrompt() {
+        let streaming = "## 模拟面试复盘报告\n\n整体表现良好。\n\n### 导入回执\n```way2offer-receipt\n{\"overall_score\": 82"
+        let stripped = FreeAIInterviewReceiptParser.stripStreamingReceipt(from: streaming)
+        #expect(stripped.generatingReceipt)
+        #expect(stripped.text.contains("整体表现良好"))
+        #expect(!stripped.text.contains("way2offer-receipt"))
+        #expect(!stripped.text.contains("导入回执"))
+
+        let finished = "## 复盘\n\n```way2offer-receipt\n{\"overall_score\": 82}\n```"
+        let strippedDone = FreeAIInterviewReceiptParser.stripStreamingReceipt(from: finished)
+        #expect(!strippedDone.generatingReceipt)
+        #expect(strippedDone.text == "## 复盘")
+
+        let prompt = ExternalAIInterviewPrompt.build(
+            config: ExternalInterviewConfig(role: "后端工程师", round: .firstRound),
+            resume: .omitted
+        )
+        #expect(prompt.contains("本场不附带简历"))
+        #expect(!prompt.contains("<resume>"))
+    }
 }

@@ -337,11 +337,17 @@ extension InterviewProjectDocRenderer {
 
         var result = line
         for match in matches.reversed() {
-            // Skip matches that appear inside an existing HTML tag (e.g. data-qid="OF-001")
+            // Skip matches inside an existing HTML tag (e.g. data-qid="OF-001") OR inside an existing <a ...>...</a> link
             let before = ns.substring(to: match.range.location)
             if let lastOpen = before.lastIndex(of: "<"),
                (before.lastIndex(of: ">").map { $0 < lastOpen } ?? true) {
                 continue
+            }
+            if let lastA = before.range(of: "<a", options: [.backwards, .caseInsensitive]) {
+                let lastCloseA = before.range(of: "</a>", options: [.backwards, .caseInsensitive])
+                if lastCloseA == nil || lastCloseA!.lowerBound < lastA.lowerBound {
+                    continue
+                }
             }
             let tokenRange = match.range(at: 1).location != NSNotFound ? match.range(at: 1) : match.range(at: 2)
             let token = ns.substring(with: tokenRange)
@@ -717,9 +723,57 @@ extension InterviewProjectDocRenderer {
         });
       }
 
-      // Heading anchor jumps: [[#Heading|Alias]]
+      // Heading anchor jumps: [[#Heading|Alias]], standard Markdown [text](#heading), and TOC jump API
       const headings = Array.from(root.querySelectorAll('h1,h2,h3,h4,h5,h6'));
       let anchorJumpSeq = 0;
+      const jumpToElement = (found) => {
+        if (!found) return;
+        const seq = ++anchorJumpSeq;
+        const snap = () => {
+          found.scrollIntoView({ behavior: 'auto', block: 'start' });
+          found.classList.remove('heading-flash');
+          void found.offsetWidth;
+          found.classList.add('heading-flash');
+          found.addEventListener('animationend', () => found.classList.remove('heading-flash'), { once: true });
+        };
+        snap();
+        const pendingBefore = mermaidWraps.filter(w =>
+          !w.dataset.rendered && (w.compareDocumentPosition(found) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+        );
+        if (pendingBefore.length > 0) {
+          mermaidReady.then(async () => {
+            for (const w of pendingBefore) {
+              if (seq !== anchorJumpSeq) return;
+              await renderOne(w);
+            }
+            if (seq === anchorJumpSeq) {
+              requestAnimationFrame(snap);
+            }
+          });
+        }
+      };
+      const jumpToHeadingName = (rawName) => {
+        const target = normalizeHeading(rawName);
+        if (!target) return;
+        const found = headings.find(h => normalizeHeading(h.textContent) === target)
+          || headings.find(h => normalizeHeading(h.textContent).includes(target));
+        jumpToElement(found);
+      };
+      window.__jumpToHeading = (index) => {
+        if (typeof index === 'number' && index >= 0 && index < headings.length) {
+          jumpToElement(headings[index]);
+        }
+      };
+      window.__findInDoc = (query, backwards) => {
+        if (!query) return false;
+        return window.find(query, false, Boolean(backwards), true, false, false, false);
+      };
+      if (window.webkit?.messageHandlers?.way2offer) {
+        const toc = headings
+          .map((h, i) => ({ index: i, level: Number(h.tagName.slice(1)) || 2, text: (h.textContent || '').trim() }))
+          .filter(item => item.level <= 4 && item.text.length > 0);
+        window.webkit.messageHandlers.way2offer.postMessage({ type: 'headings', items: toc });
+      }
       root.addEventListener('click', (e) => {
         const qLink = e.target.closest('a.q-link');
         if (qLink) {
@@ -733,39 +787,19 @@ extension InterviewProjectDocRenderer {
         const anchor = e.target.closest('a.doc-anchor');
         if (anchor) {
           e.preventDefault();
-          const target = normalizeHeading(anchor.getAttribute('data-heading'));
-          const found = headings.find(h => normalizeHeading(h.textContent) === target)
-            || headings.find(h => normalizeHeading(h.textContent).includes(target));
-          if (found) {
-            const seq = ++anchorJumpSeq;
-            const snap = () => {
-              found.scrollIntoView({ behavior: 'auto', block: 'start' });
-              found.classList.remove('heading-flash');
-              void found.offsetWidth;
-              found.classList.add('heading-flash');
-              found.addEventListener('animationend', () => found.classList.remove('heading-flash'), { once: true });
-            };
-            snap();
-            const pendingBefore = mermaidWraps.filter(w =>
-              !w.dataset.rendered && (w.compareDocumentPosition(found) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
-            );
-            if (pendingBefore.length > 0) {
-              mermaidReady.then(async () => {
-                for (const w of pendingBefore) {
-                  if (seq !== anchorJumpSeq) return;
-                  await renderOne(w);
-                }
-                if (seq === anchorJumpSeq) {
-                  requestAnimationFrame(snap);
-                }
-              });
-            }
-          }
+          jumpToHeadingName(anchor.getAttribute('data-heading'));
           return;
         }
         const relLink = e.target.closest('a[href]');
         if (relLink) {
           const href = relLink.getAttribute('href') || '';
+          if (href.startsWith('#') && href.length > 1) {
+            e.preventDefault();
+            let decoded = href.slice(1);
+            try { decoded = decodeURIComponent(decoded); } catch {}
+            jumpToHeadingName(decoded);
+            return;
+          }
           if (href && !href.startsWith('http://') && !href.startsWith('https://') && !href.startsWith('#') && !href.startsWith('way2offer://')) {
             e.preventDefault();
             if (window.webkit?.messageHandlers?.way2offer) {

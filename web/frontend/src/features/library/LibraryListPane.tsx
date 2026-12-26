@@ -45,15 +45,28 @@ interface LibraryListPaneProps {
   visibleQuestions: BankQuestion[]
   scopeTitle: string
   companyResult: CompanyQueryResult | null
+  availableCompanies?: ReturnType<typeof discoverAvailableCompanies>
   onCollapse: () => void
 }
 
 const MEMO_SECTIONS = ['全部', '实习/正职', '项目', '八股', '算法']
 const CODETOP_PRESETS = [50, 100, 150, 200, 300, 500]
 
-export function LibraryListPane({ visibleQuestions, scopeTitle, companyResult, onCollapse }: LibraryListPaneProps) {
+export function LibraryListPane({
+  visibleQuestions,
+  scopeTitle,
+  companyResult,
+  availableCompanies: sharedCompanies,
+  onCollapse,
+}: LibraryListPaneProps) {
   const snapshot = useLibraryStore((s) => s.snapshot)
   const scope = useLibraryStore((s) => s.scope)
+  const memorizationOnly = useLibraryStore((s) => s.memorizationOnly)
+  const setMemorizationOnly = useLibraryStore((s) => s.setMemorizationOnly)
+  const starredOnly = useLibraryStore((s) => s.starredOnly)
+  const setStarredOnly = useLibraryStore((s) => s.setStarredOnly)
+  const algoSolvedFilter = useLibraryStore((s) => s.algoSolvedFilter)
+  const setAlgoSolvedFilter = useLibraryStore((s) => s.setAlgoSolvedFilter)
   const memoSectionFilter = useLibraryStore((s) => s.memoSectionFilter)
   const setMemoSectionFilter = useLibraryStore((s) => s.setMemoSectionFilter)
   const search = useLibraryStore((s) => s.search)
@@ -103,8 +116,9 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, companyResult, o
   const starredSet = useMemo(() => new Set(bank?.starred_question_ids ?? []), [bank?.starred_question_ids])
   const availableCompanies = useMemo(
     () =>
-      bank ? discoverAvailableCompanies(bank.questions ?? [], bank.personal_interviews ?? []) : [],
-    [bank],
+      sharedCompanies ??
+      (bank ? discoverAvailableCompanies(bank.questions ?? [], bank.personal_interviews ?? []) : []),
+    [sharedCompanies, bank],
   )
   const companyMatchById = useMemo(
     () => new Map((companyResult?.matches ?? []).map((m) => [m.question.id, m])),
@@ -502,6 +516,67 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, companyResult, o
             <CollapseIcon className="size-3" />
           </DQIconButton>
         </div>
+
+        {/* Quick Filters: Memorization-only exit, Starred filter, Algorithm solved filter */}
+        {(starredSet.size > 0 ||
+          starredOnly ||
+          (memorizationOnly && scope.kind === 'group') ||
+          scope.kind === 'algorithms' ||
+          scope.kind === 'hot100') && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {memorizationOnly && scope.kind === 'group' && (
+              <button
+                type="button"
+                onClick={() => setMemorizationOnly(false)}
+                className="inline-flex items-center gap-1 rounded-full bg-dq-soft px-2 py-0.5 text-[11px] font-medium text-dq-accent hover:bg-dq-accent/20 cursor-pointer"
+                title="点击切回全部题库范围"
+              >
+                <Bookmark className="h-2.5 w-2.5 fill-dq-accent" />
+                <span>仅看背诵库</span>
+                <X className="h-2.5 w-2.5" />
+              </button>
+            )}
+            {(starredSet.size > 0 || starredOnly) && (
+              <button
+                type="button"
+                onClick={() => setStarredOnly(!starredOnly)}
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                  starredOnly
+                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                    : 'bg-dq-surface text-dq-secondary hover:bg-dq-hover hover:text-dq-ink'
+                }`}
+                title="仅查看已标星题目"
+              >
+                <Star className={`h-2.5 w-2.5 ${starredOnly ? 'fill-current' : ''}`} />
+                <span>已标记</span>
+              </button>
+            )}
+            {(scope.kind === 'algorithms' || scope.kind === 'hot100') && (
+              <div className="inline-flex items-center rounded-full bg-dq-surface p-0.5 text-[11px]">
+                {(
+                  [
+                    ['all', '全部'],
+                    ['solved', '已有解法'],
+                    ['unsolved', '未做'],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setAlgoSolvedFilter(k)}
+                    className={`rounded-full px-2 py-[1px] transition-colors cursor-pointer ${
+                      algoSolvedFilter === k
+                        ? 'bg-dq-soft font-semibold text-dq-accent'
+                        : 'text-dq-secondary hover:text-dq-ink'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Company Query Picker + Free-text Search */}
         {scope.kind === 'company' && (
@@ -1054,7 +1129,7 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, companyResult, o
         ) : groupedQuestions.length > 0 ? (
           <div className="space-y-2">
             {groupedQuestions.map((grp) => {
-              const collapsed = Boolean(collapsedGroups[grp.key])
+              const collapsed = !search.trim() && Boolean(collapsedGroups[grp.key])
               const grpIds = grp.items.map((q) => q.id)
               const grpAllMemo = grpIds.every((id) => memoSet.has(id))
               return (
@@ -1114,7 +1189,10 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, companyResult, o
 
       {ctxMenu && (
         <div
-          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          style={{
+            left: Math.max(8, Math.min(ctxMenu.x, window.innerWidth - 172)),
+            top: Math.max(8, Math.min(ctxMenu.y, window.innerHeight - 245)),
+          }}
           className="fixed z-50 w-40 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] text-dq-ink shadow-xl"
         >
           <button
@@ -1173,7 +1251,11 @@ export function LibraryListPane({ visibleQuestions, scopeTitle, companyResult, o
               </button>
               <button
                 type="button"
-                onClick={() => void run(() => libraryApi.deleteQuestion(ctxMenu.q.id), '已删除题目')}
+                onClick={() => {
+                  if (window.confirm(`确定删除题目「${ctxMenu.q.title}」？此操作无法撤销。`)) {
+                    void run(() => libraryApi.deleteQuestion(ctxMenu.q.id), '已删除题目')
+                  }
+                }}
                 className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left text-dq-danger hover:bg-dq-hover cursor-pointer"
               >
                 删除题目
@@ -1197,9 +1279,12 @@ export function computeScopedQuestions(
   companyTopN: Record<number, number>,
   companyQuery = '',
   companyGroupFilter: string | null = null,
+  starredOnly = false,
+  algoSolvedFilter: 'all' | 'solved' | 'unsolved' = 'all',
 ): { questions: BankQuestion[]; title: string; companyResult: CompanyQueryResult | null } {
   const { bank, groups, codetopCompanies } = snapshot
   const memoSet = new Set(bank.memorization_bank_ids ?? [])
+  const starredSet = new Set(bank.starred_question_ids ?? [])
   const pinnedIDs = bank.pinned_question_ids ?? []
   const catalog = bank.topic_catalog ?? {}
   const base = memorizationOnly ? bank.questions.filter((q) => memoSet.has(q.id)) : bank.questions
@@ -1298,7 +1383,14 @@ export function computeScopedQuestions(
     (scope.kind === 'algorithms' && activeCompanyId != null)
       ? scoped
       : rankQuestions(scoped, customOrder, pinnedIDs)
-  const searched = search.trim() ? ranked.filter((q) => matchesQuestionSearch(q, search)) : ranked
+  const starFiltered = starredOnly ? ranked.filter((q) => starredSet.has(q.id)) : ranked
+  const algoFiltered =
+    (scope.kind === 'algorithms' || scope.kind === 'hot100') && algoSolvedFilter !== 'all'
+      ? starFiltered.filter((q) =>
+          algoSolvedFilter === 'solved' ? (q.solutions?.length ?? 0) > 0 : (q.solutions?.length ?? 0) === 0,
+        )
+      : starFiltered
+  const searched = search.trim() ? algoFiltered.filter((q) => matchesQuestionSearch(q, search)) : algoFiltered
   return { questions: searched, title, companyResult }
 }
 

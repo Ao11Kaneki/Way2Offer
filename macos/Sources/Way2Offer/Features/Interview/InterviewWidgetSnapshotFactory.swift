@@ -115,7 +115,7 @@ enum InterviewWidgetSnapshotFactory {
             let sheetName = board.sheet(for: sid)?.name ?? ""
             let statusOpt = board.resolveStatusOption(for: record.status)
             let stage = statusOpt.resolvedStage
-            let tl = record.sortedTimeline
+            let tl = board.sortTimeline(record.timeline ?? [])
             // Count cumulative records that have reached any interview round (including rejected/offered after interview).
             let reachedInterview = stage == .interview || tl.contains { entry in
                 board.statusOption(for: entry)?.resolvedStage == .interview

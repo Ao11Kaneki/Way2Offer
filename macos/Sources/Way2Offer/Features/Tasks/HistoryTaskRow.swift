@@ -44,7 +44,7 @@ struct HistoryTaskRow: View {
                 }
                 metadataLine
                 if let firstNote = notes.first {
-                    Text(firstNote.content)
+                    Text(DQLinkified.attributed(firstNote.content))
                         .font(.system(size: 11))
                         .foregroundStyle(DQStyle.secondary)
                         .lineLimit(2)
@@ -63,7 +63,7 @@ struct HistoryTaskRow: View {
             }
         }
         .overlay(RoundedRectangle(cornerRadius: 12)
-            .stroke(hovering ? DQStyle.accent.opacity(0.22) : DQStyle.line).allowsHitTesting(false))
+            .stroke(hovering ? DQStyle.accent.opacity(0.45) : DQStyle.line).allowsHitTesting(false))
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: hovering)
@@ -103,7 +103,9 @@ struct HistoryTaskRow: View {
             }
             if !row.isRequired {
                 Text(store.text("按需完成", "Optional"))
-                    .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(DQStyle.canvas))
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Capsule().fill(DQStyle.canvas))
+                    .overlay(Capsule().stroke(DQStyle.line))
             }
             if row.carryOver > 0 {
                 Text(store.text("结转 +\(row.carryOver) \(unit)", "+\(row.carryOver) \(unit) carried"))
@@ -157,7 +159,7 @@ struct HistoryTaskRow: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(store.text("学习备注", "Learning note")).font(.headline)
                             ForEach(notes) { note in
-                                Text(note.content).font(.system(size: 12)).lineSpacing(3)
+                                Text(DQLinkified.attributed(note.content)).font(.system(size: 12)).lineSpacing(3)
                                     .foregroundStyle(DQStyle.secondary).textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
                             }

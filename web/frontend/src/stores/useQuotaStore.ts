@@ -1,7 +1,13 @@
 import { create } from 'zustand'
 import { quotaApi } from '@/lib/quotaApi'
 import type { WorkspaceSnapshot } from '@/lib/quotaTypes'
-import { useAppStore } from './useAppStore'
+import { useAppStore, type ToastAction } from './useAppStore'
+
+export interface QuotaRunOptions {
+  queueKey?: string
+  toastAction?: ToastAction
+  optimistic?: (ws: WorkspaceSnapshot) => WorkspaceSnapshot
+}
 
 export type QuotaSheet =
   | { kind: 'newGoal' }
@@ -28,8 +34,11 @@ interface QuotaStoreState {
   setSheet: (sheet: QuotaSheet | null) => void
   applyWorkspace: (ws: WorkspaceSnapshot) => void
   load: () => Promise<void>
-  run: (op: () => Promise<WorkspaceSnapshot>, successMsg?: string) => Promise<boolean>
+  run: (op: () => Promise<WorkspaceSnapshot>, successMsg?: string, options?: QuotaRunOptions) => Promise<boolean>
 }
+
+const taskQueues = new Map<string, Promise<unknown>>()
+const taskPendingCounts = new Map<string, number>()
 
 function syncSidebarFromWorkspace(ws: WorkspaceSnapshot) {
   const counts: Record<string, number> = {}
@@ -68,15 +77,46 @@ export const useQuotaStore = create<QuotaStoreState>((set, get) => ({
     }
   },
 
-  run: async (op, successMsg) => {
-    try {
-      const ws = await op()
-      get().applyWorkspace(ws)
-      if (successMsg) useAppStore.getState().showToast(successMsg, 'success')
-      return true
-    } catch (err) {
-      useAppStore.getState().showToast(err instanceof Error ? err.message : '操作失败', 'failure')
-      return false
+  run: async (op, successMsg, options) => {
+    const qKey = options?.queueKey
+    if (options?.optimistic) {
+      const cur = get().workspace
+      if (cur) get().applyWorkspace(options.optimistic(cur))
     }
+    const exec = async (): Promise<boolean> => {
+      try {
+        const ws = await op()
+        // Only apply response when no newer queued op for the same key is still in flight
+        if (!qKey || (taskPendingCounts.get(qKey) ?? 0) <= 1) {
+          get().applyWorkspace(ws)
+        }
+        if (successMsg) useAppStore.getState().showToast(successMsg, 'success', options?.toastAction)
+        return true
+      } catch (err) {
+        if (options?.optimistic) {
+          void quotaApi.getWorkspace().then((fresh) => get().applyWorkspace(fresh)).catch(() => {})
+        }
+        useAppStore.getState().showToast(err instanceof Error ? err.message : '操作失败', 'failure')
+        return false
+      }
+    }
+    if (!qKey) return exec()
+    taskPendingCounts.set(qKey, (taskPendingCounts.get(qKey) ?? 0) + 1)
+    const prev = taskQueues.get(qKey) ?? Promise.resolve()
+    const next = prev.catch(() => {}).then(async () => {
+      try {
+        return await exec()
+      } finally {
+        const rem = (taskPendingCounts.get(qKey) ?? 1) - 1
+        if (rem <= 0) {
+          taskPendingCounts.delete(qKey)
+          if (taskQueues.get(qKey) === next) taskQueues.delete(qKey)
+        } else {
+          taskPendingCounts.set(qKey, rem)
+        }
+      }
+    })
+    taskQueues.set(qKey, next)
+    return next
   },
 }))

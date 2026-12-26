@@ -1,8 +1,9 @@
 import { CollapseIcon } from '@/components/dq/NavigationIcons'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronDown,
   ChevronUp,
+  Download,
   ExternalLink,
   FileImage,
   FileText,
@@ -26,6 +27,7 @@ const IMG_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp'])
 
 export function ResumeListColumn({ onCollapse }: { onCollapse: () => void }) {
   const snapshot = useLibraryStore((s) => s.snapshot)
+  const search = useLibraryStore((s) => s.search)
   const activeTabKey = useLibraryStore((s) => s.activeTabKey)
   const openTab = useLibraryStore((s) => s.openTab)
   const run = useLibraryStore((s) => s.run)
@@ -36,7 +38,14 @@ export function ResumeListColumn({ onCollapse }: { onCollapse: () => void }) {
   const [renameTitle, setRenameTitle] = useState('')
   const [deleting, setDeleting] = useState<ResumeItem | null>(null)
 
-  const resumes = snapshot?.resumes ?? []
+  const allResumes = snapshot?.resumes ?? []
+  const resumes = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return allResumes
+    return allResumes.filter((r) =>
+      `${r.title} ${r.file_extension} ${r.added_at ?? ''}`.toLowerCase().includes(q),
+    )
+  }, [allResumes, search])
 
   const uploadFiles = async (files: FileList | File[]) => {
     for (const file of Array.from(files)) {
@@ -264,21 +273,35 @@ export function ResumeDetailColumn({
   const targetId = resumeId ?? selectedId
   const resume = snapshot?.resumes.find((r) => r.id === targetId) ?? null
   const [textContent, setTextContent] = useState('')
+  const [textError, setTextError] = useState<string | null>(null)
+  const [textLoading, setTextLoading] = useState(false)
   const ext = resume?.file_extension.toLowerCase() ?? ''
   const fileUrl = resume ? `/api/library/resumes/${encodeURIComponent(resume.id)}/file` : ''
 
   useEffect(() => {
     if (!resume || !TEXT_EXTS.has(ext)) {
       setTextContent('')
+      setTextError(null)
+      setTextLoading(false)
       return
     }
     let cancelled = false
+    setTextLoading(true)
+    setTextError(null)
     fetch(fileUrl, { credentials: 'same-origin' })
-      .then((r) => r.text())
+      .then(async (r) => {
+        if (!r.ok) throw new Error('简历文件缺失或无法读取')
+        return r.text()
+      })
       .then((t) => {
         if (!cancelled) setTextContent(t)
       })
-      .catch(() => {})
+      .catch((e: Error) => {
+        if (!cancelled) setTextError(e.message || '无法读取简历内容')
+      })
+      .finally(() => {
+        if (!cancelled) setTextLoading(false)
+      })
     return () => {
       cancelled = true
     }
@@ -303,6 +326,14 @@ export function ResumeDetailColumn({
           </span>
         </div>
         <div className="flex items-center gap-1">
+          <a
+            href={fileUrl}
+            download={`${resume.title}.${ext}`}
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] border border-dq-line bg-dq-surface px-2.5 py-1 text-[12px] text-dq-ink hover:bg-dq-hover"
+          >
+            <Download className="h-3 w-3 shrink-0 text-dq-secondary" />
+            <span>下载</span>
+          </a>
           <a
             href={fileUrl}
             target="_blank"
@@ -341,6 +372,14 @@ export function ResumeDetailColumn({
               alt={resume.title}
               className="h-fit max-w-[880px] rounded-[10px] border border-dq-line bg-white shadow-md"
             />
+          </div>
+        ) : textLoading ? (
+          <div className="flex h-full items-center justify-center text-[12.5px] text-dq-secondary">
+            正在读取简历内容…
+          </div>
+        ) : textError ? (
+          <div className="flex h-full items-center justify-center text-[13px] text-dq-danger">
+            {textError}
           </div>
         ) : (
           <div className="h-full overflow-y-auto p-6">

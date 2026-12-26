@@ -334,4 +334,69 @@ struct QuotaStoreTests {
         #expect(QuotaStore(storageURL: url, preferences: nil, now: now).data.version == 2)
     }
 
+    @Test func inlineBackfillTrimsWhitespaceInput() throws {
+        let folder = workspace()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let day1 = Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: Date()))!
+        let day2 = Calendar.current.startOfDay(for: Date())
+        let store = QuotaStore(storageURL: folder.appendingPathComponent("DailyQuota.json"), preferences: nil, now: day1)
+        var taskDraft = TaskDraft()
+        taskDraft.title = "LeetCode"
+        taskDraft.amount = "5"
+        store.addTask(taskDraft, now: day1)
+        let taskID = try #require(store.tasks.first?.id)
+        store.advanceDay(to: day2)
+
+        var backfill = InlineBackfillDraft.load(on: day1, from: store)
+        let row = try #require(backfill.record.tasks.first(where: { $0.id == taskID }))
+        backfill.setTask(row, value: " 5 ")
+        #expect(backfill.valid)
+        #expect(backfill.save(to: store))
+        #expect(store.learningRecord(on: day1).tasks.first(where: { $0.id == taskID })?.completed == 5)
+    }
+
+    @Test func setOptionProgressNoOpAndToggleCompleteUndoRestoresAttribution() throws {
+        let folder = workspace()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let now = Date()
+        let store = QuotaStore(storageURL: folder.appendingPathComponent("DailyQuota.json"), preferences: nil, now: now)
+        let optA = TaskOption(title: "刷题")
+        let optB = TaskOption(title: "复盘")
+        var draft = TaskDraft()
+        draft.title = "算法"
+        draft.amount = "3"
+        draft.optionsEnabled = true
+        draft.options = [optA, optB]
+        store.addTask(draft, now: now)
+        let taskID = try #require(store.tasks.first?.id)
+
+        store.setOptionProgress(taskID, optionValues: [optA.id: 2, optB.id: 1])
+        #expect(store.tasks[0].completed == 3)
+        #expect(store.tasks[0].optionCompleted?[optA.id] == 2)
+        // No-op write should keep exact state intact
+        let beforeNoOp = store.data
+        store.setOptionProgress(taskID, optionValues: [optA.id: 2, optB.id: 1])
+        #expect(store.data == beforeNoOp)
+
+        // Unchecking completed task posts an Undo toast; performUndo restores completed & optionCompleted
+        store.toggleComplete(store.tasks[0])
+        #expect(store.tasks[0].completed == 0)
+        #expect(store.toast?.actionTitle != nil)
+        #expect(store.performUndo())
+        #expect(store.tasks[0].completed == 3)
+        #expect(store.tasks[0].optionCompleted?[optA.id] == 2)
+        #expect(store.tasks[0].optionCompleted?[optB.id] == 1)
+    }
+
+    @Test func linkifiedAttributedAttachesURLForHTTPS() {
+        let attributed = DQLinkified.attributed("参考 https://example.com/path 复习")
+        var foundURLs: [URL] = []
+        for run in attributed.runs {
+            if let link = run.link {
+                foundURLs.append(link)
+            }
+        }
+        #expect(foundURLs.map(\.absoluteString) == ["https://example.com/path"])
+    }
+
 }

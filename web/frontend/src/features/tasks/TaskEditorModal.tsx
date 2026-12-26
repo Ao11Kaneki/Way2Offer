@@ -31,6 +31,14 @@ function toDateInputValue(d: Date): string {
   return `${y}-${m}-${day}`
 }
 
+function safeOptionUUID(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID().toUpperCase()
+  }
+  const seg = () => Math.floor((1 + Math.random()) * 0x10000).toString(16).slice(1).toUpperCase()
+  return `${seg()}${seg()}-${seg()}-4${seg().slice(1)}-8${seg().slice(1)}-${seg()}${seg()}${seg()}`
+}
+
 export function TaskEditorModal() {
   const sheet = useQuotaStore((s) => s.sheet)
   const setSheet = useQuotaStore((s) => s.setSheet)
@@ -130,16 +138,18 @@ export function TaskEditorModal() {
       setError(t('请输入待办名称', 'Please enter a task name'))
       return null
     }
-    const parsedTarget = parseInt(target.trim(), 10)
+    const rawTarget = target.trim()
+    const parsedTarget = /^\d+$/.test(rawTarget) ? Number(rawTarget) : NaN
     if (Number.isNaN(parsedTarget) || parsedTarget < 1 || parsedTarget > 100000) {
-      setError(t('基本量须大于 0，目标量不能低于基本量。', 'Baseline must be positive; goal must be at least the baseline.'))
+      setError(t('基本量须为 1–100000 的整数，目标量不能低于基本量。', 'Baseline must be an integer 1–100,000; goal must be at least baseline.'))
       return null
     }
     let parsedGoal: number | null = null
-    if (goalTarget.trim()) {
-      const g = parseInt(goalTarget.trim(), 10)
+    const rawGoal = goalTarget.trim()
+    if (rawGoal) {
+      const g = /^\d+$/.test(rawGoal) ? Number(rawGoal) : NaN
       if (Number.isNaN(g) || g < parsedTarget || g > 100000) {
-        setError(t('基本量须大于 0，目标量不能低于基本量。', 'Baseline must be positive; goal must be at least the baseline.'))
+        setError(t('目标量须为不小于基本量的整数（上限 100000）。', 'Goal must be an integer >= baseline (max 100,000).'))
         return null
       }
       parsedGoal = g
@@ -149,8 +159,17 @@ export function TaskEditorModal() {
       const cleaned = options
         .map((o) => ({ ...o, title: o.title.trim() }))
         .filter((o) => o.title.length > 0)
+      const seenNames = new Set(cleaned.map((o) => o.title.toLowerCase()))
       if (cleaned.length < 2 || cleaned.length > 8) {
         setError(t('开启内部选项后需填写 2–8 个选项。', 'Provide 2–8 options when enabled.'))
+        return null
+      }
+      if (seenNames.size !== cleaned.length) {
+        setError(t('内部选项名称不能重复。', 'Option names must be unique.'))
+        return null
+      }
+      if (cleaned.some((o) => o.title.length > 30)) {
+        setError(t('单个选项名称不超过 30 字。', 'Option names must be <= 30 characters.'))
         return null
       }
       normalizedOpts = cleaned
@@ -228,26 +247,42 @@ export function TaskEditorModal() {
     <DQDialog
       open={isOpen}
       title={editingTask ? t('编辑待办', 'Edit task') : t('新建待办', 'New task')}
-      onClose={() => setSheet(null)}
+      onClose={() => {
+        const isDirty = editingTask
+          ? title !== editingTask.title ||
+            target !== String(editingTask.target) ||
+            goalTarget !== (editingTask.recommendedTarget ? String(editingTask.recommendedTarget) : '') ||
+            unit !== editingTask.unit ||
+            countUnit !== (editingTask.countUnit ?? '') ||
+            categoryID !== (editingTask.categoryID ?? '')
+          : title.trim().length > 0 || options.some((o) => o.title.trim().length > 0)
+        if (isDirty && !window.confirm(t('有未保存的编辑内容，确认关闭？', 'Discard unsaved task changes?'))) return
+        setSheet(null)
+      }}
       width={600}
       canvasBody
       hideTitleBar
       footer={
-        pendingConversions ? (
-          <>
-            <DQButton disabled={submitting} onClick={() => setPendingConversions(null)}>{t('返回修改', 'Back')}</DQButton>
-            <DQButton prominent disabled={submitting} onClick={() => void handleSave()}>
-              {t('确认换算并保存', 'Confirm & Save')}
-            </DQButton>
-          </>
-        ) : (
-          <>
-            <DQButton disabled={submitting} onClick={() => setSheet(null)}>{t('取消', 'Cancel')}</DQButton>
-            <DQButton prominent disabled={submitting} onClick={() => void handleSave()}>
-              {editingTask ? t('保存', 'Save') : t('创建', 'Create')}
-            </DQButton>
-          </>
-        )
+        <div className="flex w-full flex-col gap-2">
+          {error && <FieldError message={error} />}
+          <div className="flex items-center justify-end gap-2">
+            {pendingConversions ? (
+              <>
+                <DQButton disabled={submitting} onClick={() => setPendingConversions(null)}>{t('返回修改', 'Back')}</DQButton>
+                <DQButton prominent disabled={submitting} onClick={() => void handleSave()}>
+                  {t('确认换算并保存', 'Confirm & Save')}
+                </DQButton>
+              </>
+            ) : (
+              <>
+                <DQButton disabled={submitting} onClick={() => setSheet(null)}>{t('取消', 'Cancel')}</DQButton>
+                <DQButton prominent disabled={submitting} onClick={() => void handleSave()}>
+                  {editingTask ? t('保存', 'Save') : t('创建', 'Create')}
+                </DQButton>
+              </>
+            )}
+          </div>
+        </div>
       }
     >
       {pendingConversions ? (
@@ -293,26 +328,34 @@ export function TaskEditorModal() {
             autoFocus
             value={title}
             onChange={(e) => setTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                void handleSave()
+              }
+            }}
             placeholder={t('任务名称', 'Task name')}
           />
 
           {/* Row 1: Measure & Schedule (exact fill: true side-by-side) */}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-[7px]">
-              <FieldLabel title={t('计量', 'Measure')} />
-              <DQSegmented<TaskUnit>
-                fill
-                value={unit}
-                onChange={(u) => {
-                  if (unitLocked) return
-                  setUnit(u)
-                  if (!editingTask) setTarget(u === 'minutes' ? '30' : '3')
-                }}
-                options={[
-                  { value: 'count', title: t('数量', 'Count') },
-                  { value: 'minutes', title: t('时长', 'Time') },
-                ]}
-              />
+              <FieldLabel title={unitLocked ? t('计量（已有进度/结转/预付，已锁定）', 'Measure (locked)') : t('计量', 'Measure')} />
+              <div className={unitLocked ? 'pointer-events-none opacity-55' : ''}>
+                <DQSegmented<TaskUnit>
+                  fill
+                  value={unit}
+                  onChange={(u) => {
+                    if (unitLocked) return
+                    setUnit(u)
+                    if (!editingTask) setTarget(u === 'minutes' ? '30' : '3')
+                  }}
+                  options={[
+                    { value: 'count', title: t('数量', 'Count') },
+                    { value: 'minutes', title: t('时长', 'Time') },
+                  ]}
+                />
+              </div>
             </div>
             <div className="space-y-[7px]">
               <FieldLabel title={t('安排', 'Schedule')} />
@@ -339,15 +382,22 @@ export function TaskEditorModal() {
                   max={100000}
                   value={target}
                   onChange={(e) => setTarget(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      void handleSave()
+                    }
+                  }}
                   className="dq-tabular flex-1"
                 />
                 {unit === 'count' ? (
                   <DQInput
                     value={countUnit}
+                    disabled={unitLocked}
                     onChange={(e) => setCountUnit(e.target.value)}
                     placeholder={t('个', 'unit')}
                     maxLength={12}
-                    className="!w-[64px] shrink-0 text-center text-[12px]"
+                    className="!w-[64px] shrink-0 text-center text-[12px] disabled:opacity-55"
                   />
                 ) : (
                   <span className="shrink-0 px-1 text-[12px] text-dq-secondary">{t('分钟', 'min')}</span>
@@ -363,6 +413,12 @@ export function TaskEditorModal() {
                   max={100000}
                   value={goalTarget}
                   onChange={(e) => setGoalTarget(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      void handleSave()
+                    }
+                  }}
                   placeholder={t('选填', 'Optional')}
                   className="dq-tabular flex-1"
                 />
@@ -372,8 +428,6 @@ export function TaskEditorModal() {
               </div>
             </div>
           </div>
-
-          {error && <FieldError message={error} />}
 
           {/* Row 3: Collection picker + inline quick add + date picker */}
           <div className="flex flex-wrap items-center gap-2.5">
@@ -413,6 +467,20 @@ export function TaskEditorModal() {
               <DQInput
                 value={newCategoryName}
                 onChange={(e) => setNewCategoryName(e.target.value)}
+                onKeyDown={async (e) => {
+                  if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+                  e.preventDefault()
+                  e.stopPropagation()
+                  const name = newCategoryName.trim()
+                  if (!name) return
+                  const ok = await run(() => quotaApi.addCategory(name))
+                  if (ok) {
+                    const created = useQuotaStore.getState().workspace?.categories.find((c) => c.name === name)
+                    if (created) setCategoryID(created.id)
+                    setNewCategoryName('')
+                    setCreatingCategory(false)
+                  }
+                }}
                 placeholder={t('集合名称', 'Collection name')}
                 className="!py-[6px]"
               />
@@ -501,8 +569,8 @@ export function TaskEditorModal() {
                     setUseOptions(next)
                     if (next && options.length < 2) {
                       setOptions([
-                        { id: crypto.randomUUID().toUpperCase(), title: '', action: 'none' },
-                        { id: crypto.randomUUID().toUpperCase(), title: '', action: 'none' },
+                        { id: safeOptionUUID(), title: '', action: 'none' },
+                        { id: safeOptionUUID(), title: '', action: 'none' },
                       ])
                     }
                   }}
@@ -542,7 +610,7 @@ export function TaskEditorModal() {
                       onClick={() =>
                         setOptions((list) => [
                           ...list,
-                          { id: crypto.randomUUID().toUpperCase(), title: '', action: 'none' },
+                          { id: safeOptionUUID(), title: '', action: 'none' },
                         ])
                       }
                     >

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -12,6 +12,8 @@ import {
   Trash2,
 } from 'lucide-react'
 import { DQButton, DQDialog, DQIconButton, ProgressBar } from '@/components/dq'
+import { AnchoredPopover } from '@/components/dq/AnchoredPopover'
+import { LinkifiedText } from '@/lib/linkify'
 import { quotaApi } from '@/lib/quotaApi'
 import {
   dayRecordHasProgress,
@@ -53,19 +55,8 @@ export function HistoryTaskRow({
   const [menuOpen, setMenuOpen] = useState(false)
   const [noteOpen, setNoteOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const actionsRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!menuOpen && !noteOpen) return
-    const onDoc = (e: MouseEvent) => {
-      if (actionsRef.current && !actionsRef.current.contains(e.target as Node)) {
-        setMenuOpen(false)
-        setNoteOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', onDoc)
-    return () => document.removeEventListener('mousedown', onDoc)
-  }, [menuOpen, noteOpen])
+  const noteBtnRef = useRef<HTMLDivElement>(null)
+  const menuBtnRef = useRef<HTMLDivElement>(null)
 
   const hasProgress = dayRecordHasProgress(record, row)
   const totalTarget = dayTaskTotalTarget(row)
@@ -93,7 +84,7 @@ export function HistoryTaskRow({
 
   return (
     <>
-      <div className="relative flex min-h-[62px] items-center gap-3 rounded-[12px] border border-dq-line bg-dq-surface px-[14px] py-2 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-[color-mix(in_srgb,var(--dq-accent)_22%,transparent)]">
+      <div className="relative flex min-h-[62px] flex-col gap-2 rounded-[12px] border border-dq-line bg-dq-surface px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3 sm:px-[14px] sm:py-2 shadow-[var(--dq-card-shadow)] transition-all hover:border-[color-mix(in_srgb,var(--dq-accent)_38%,transparent)]">
         {isDone && (
           <span
             className="absolute left-[1px] top-[14px] bottom-[14px] w-[3px] rounded-full"
@@ -101,167 +92,175 @@ export function HistoryTaskRow({
           />
         )}
 
-        {/* Status badge matching HistoryTaskRow.swift */}
-        <span
-          className="relative flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full border-[1.5px]"
-          style={{
-            borderColor: isDone ? barTint : 'color-mix(in srgb, var(--dq-secondary) 45%, transparent)',
-            backgroundColor: isDone ? barTint : 'transparent',
-          }}
-        >
-          {isDone ? (
-            <Check className="h-[11px] w-[11px] text-white stroke-[3]" />
-          ) : progress > 0 ? (
-            <svg className="h-[18px] w-[18px] -rotate-90" viewBox="0 0 18 18">
-              <circle
-                cx="9"
-                cy="9"
-                r={ringR}
-                fill="none"
-                stroke="var(--dq-accent)"
-                strokeOpacity={0.7}
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeDasharray={ringCirc}
-                strokeDashoffset={ringOffset}
-              />
-            </svg>
-          ) : null}
-        </span>
+        <div className="flex min-w-0 items-start gap-2.5 sm:contents">
+          {/* Status badge matching HistoryTaskRow.swift */}
+          <span
+            className="relative mt-0.5 sm:mt-0 flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full border-[1.5px]"
+            style={{
+              borderColor: isDone ? barTint : 'color-mix(in srgb, var(--dq-secondary) 45%, transparent)',
+              backgroundColor: isDone ? barTint : 'transparent',
+            }}
+          >
+            {isDone ? (
+              <Check className="h-[11px] w-[11px] text-white stroke-[3]" />
+            ) : progress > 0 ? (
+              <svg className="h-[18px] w-[18px] -rotate-90" viewBox="0 0 18 18">
+                <circle
+                  cx="9"
+                  cy="9"
+                  r={ringR}
+                  fill="none"
+                  stroke="var(--dq-accent)"
+                  strokeOpacity={0.7}
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeDasharray={ringCirc}
+                  strokeDashoffset={ringOffset}
+                />
+              </svg>
+            ) : null}
+          </span>
 
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex items-center gap-1.5">
-            <span className="truncate text-[14px] font-semibold text-dq-ink">{row.title}</span>
-            {goalMet && <Star className="h-3.5 w-3.5 shrink-0 fill-dq-success text-dq-success" />}
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-[14px] font-semibold text-dq-ink">{row.title}</span>
+              {goalMet && <Star className="h-3.5 w-3.5 shrink-0 fill-dq-success text-dq-success" />}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-dq-secondary">
+              {catName && (
+                <span className="inline-flex items-center gap-[3px]">
+                  <Folder className="h-[10px] w-[10px]" />
+                  {catName}
+                </span>
+              )}
+              {row.completionRequired === false && (
+                <span className="rounded-full border border-dq-line/80 bg-dq-canvas px-[5px] py-[1px] text-[10.5px]">
+                  {t('按需完成', 'Optional')}
+                </span>
+              )}
+              {row.carryOver > 0 && (
+                <span className="dq-tabular rounded-full bg-dq-soft px-[5px] py-[1px] text-dq-accent">
+                  {t(`结转 +${row.carryOver} ${unit}`, `+${row.carryOver} ${unit} carried`)}
+                </span>
+              )}
+              {(row.advanceReceived ?? 0) > 0 && (
+                <span className="dq-tabular inline-flex items-center gap-0.5 text-dq-success">
+                  <ArrowDownRight className="h-3 w-3" />
+                  {t(`昨日预付 ${row.advanceReceived} ${unit}`, `Prepaid ${row.advanceReceived} ${unit}`)}
+                </span>
+              )}
+              {(row.advanceSent ?? 0) > 0 && (
+                <span className="dq-tabular inline-flex items-center gap-0.5 text-dq-success">
+                  <ArrowUpRight className="h-3 w-3" />
+                  {t(`已延顺 ${row.advanceSent} ${unit}`, `Advanced ${row.advanceSent} ${unit}`)}
+                </span>
+              )}
+              {row.optionProgress && row.optionProgress.length > 0 && (
+                <span className="dq-tabular rounded-full bg-dq-soft px-[5px] py-[1px] text-dq-accent">
+                  {row.optionProgress.map((o) => `${o.title} ${o.completed}`).join(' · ')}
+                </span>
+              )}
+            </div>
+            {notes[0] && (
+              <p className="line-clamp-2 text-[11px] text-dq-secondary">
+                <LinkifiedText text={notes[0].content} />
+              </p>
+            )}
           </div>
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-dq-secondary">
-            {catName && (
-              <span className="inline-flex items-center gap-[3px]">
-                <Folder className="h-[10px] w-[10px]" />
-                {catName}
-              </span>
-            )}
-            {row.completionRequired === false && (
-              <span className="rounded-full bg-dq-canvas px-[5px] py-[1px] text-[10.5px]">
-                {t('按需完成', 'Optional')}
-              </span>
-            )}
-            {row.carryOver > 0 && (
-              <span className="dq-tabular rounded-full bg-dq-soft px-[5px] py-[1px] text-dq-accent">
-                {t(`结转 +${row.carryOver} ${unit}`, `+${row.carryOver} ${unit} carried`)}
-              </span>
-            )}
-            {(row.advanceReceived ?? 0) > 0 && (
-              <span className="dq-tabular inline-flex items-center gap-0.5 text-dq-success">
-                <ArrowDownRight className="h-3 w-3" />
-                {t(`昨日预付 ${row.advanceReceived} ${unit}`, `Prepaid ${row.advanceReceived} ${unit}`)}
-              </span>
-            )}
-            {(row.advanceSent ?? 0) > 0 && (
-              <span className="dq-tabular inline-flex items-center gap-0.5 text-dq-success">
-                <ArrowUpRight className="h-3 w-3" />
-                {t(`已延顺 ${row.advanceSent} ${unit}`, `Advanced ${row.advanceSent} ${unit}`)}
-              </span>
-            )}
-            {row.optionProgress && row.optionProgress.length > 0 && (
-              <span className="dq-tabular rounded-full bg-dq-soft px-[5px] py-[1px] text-dq-accent">
-                {row.optionProgress.map((o) => `${o.title} ${o.completed}`).join(' · ')}
-              </span>
-            )}
-          </div>
-          {notes[0] && (
-            <p className="line-clamp-2 text-[11px] text-dq-secondary">{notes[0].content}</p>
-          )}
         </div>
 
-        <div className="flex w-[110px] shrink-0 flex-col items-end gap-[2px]">
-          <div className="dq-tabular text-right">
-            <span className="text-[13px] font-semibold text-dq-ink">{hasProgress ? row.completed : '—'}</span>
-            <span className="text-[11px] text-dq-secondary">
-              {' / '}
-              {totalTarget} {unit}
-            </span>
-          </div>
-          <ProgressBar value={progress} tint={barTint} />
-          {totalGoal != null && (
-            <div
-              className={`dq-tabular inline-flex items-center gap-[3px] text-[10px] font-medium ${
-                goalMet ? 'text-dq-success' : 'text-dq-secondary'
-              }`}
-            >
-              <Crosshair className="h-[9.5px] w-[9.5px]" />
-              <span>
-                {t('目标', 'Goal')} {totalGoal} {unit}
+        <div className="flex items-center justify-between gap-2 pl-[30px] sm:contents">
+          <div className="flex min-w-[110px] sm:w-[110px] shrink-0 flex-col items-start sm:items-end gap-[2px]">
+            <div className="dq-tabular text-left sm:text-right">
+              <span className="text-[13px] font-semibold text-dq-ink">{hasProgress ? row.completed : '—'}</span>
+              <span className="text-[11px] text-dq-secondary">
+                {' / '}
+                {totalTarget} {unit}
               </span>
             </div>
-          )}
-        </div>
+            <ProgressBar value={progress} tint={barTint} />
+            {totalGoal != null && (
+              <div
+                className={`dq-tabular inline-flex items-center gap-[3px] text-[10px] font-medium ${
+                  goalMet ? 'text-dq-success' : 'text-dq-secondary'
+                }`}
+              >
+                <Crosshair className="h-[9.5px] w-[9.5px]" />
+                <span>
+                  {t('目标', 'Goal')} {totalGoal} {unit}
+                </span>
+              </div>
+            )}
+          </div>
 
-        <div ref={actionsRef} className="relative flex shrink-0 items-center gap-0.5">
-          {notes.length > 0 && (
-            <>
-              <DQIconButton
-                active
-                onClick={() => {
-                  setMenuOpen(false)
-                  setNoteOpen((v) => !v)
-                }}
-                title={t('查看当天备注', 'View day note')}
-              >
-                <StickyNote className="h-3.5 w-3.5" />
-              </DQIconButton>
-              {noteOpen && (
-                <div className="absolute right-0 top-full z-30 mt-1 w-72 space-y-2 rounded-[10px] border border-dq-line bg-dq-surface p-3 shadow-xl">
-                  <div className="text-[12px] font-semibold text-dq-ink">{t('当天备注', 'Day note')}</div>
-                  <div className="max-h-48 space-y-1.5 overflow-y-auto text-[12px] text-dq-secondary select-text whitespace-pre-wrap">
-                    {notes.map((n) => (
-                      <div key={n.id}>{n.content}</div>
-                    ))}
+          <div className="flex shrink-0 items-center gap-0.5">
+            {notes.length > 0 && (
+              <div ref={noteBtnRef} className="relative">
+                <DQIconButton
+                  active
+                  onClick={() => {
+                    setMenuOpen(false)
+                    setNoteOpen((v) => !v)
+                  }}
+                  title={t('查看当天备注', 'View day note')}
+                >
+                  <StickyNote className="h-3.5 w-3.5" />
+                </DQIconButton>
+                <AnchoredPopover open={noteOpen} anchorRef={noteBtnRef} onClose={() => setNoteOpen(false)} align="right" minWidth={272}>
+                  <div className="w-72 space-y-2 rounded-[10px] border border-dq-line bg-dq-surface p-3 shadow-xl">
+                    <div className="text-[12px] font-semibold text-dq-ink">{t('当天备注', 'Day note')}</div>
+                    <div className="max-h-48 space-y-1.5 overflow-y-auto text-[12px] text-dq-secondary select-text whitespace-pre-wrap">
+                      {notes.map((n) => (
+                        <div key={n.id}>
+                          <LinkifiedText text={n.content} />
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
-            </>
-          )}
-          {canEdit && (
-            <>
-              <DQIconButton
-                onClick={() => {
-                  setNoteOpen(false)
-                  setMenuOpen((v) => !v)
-                }}
-                title={t('更多操作', 'More actions')}
-              >
-                <MoreHorizontal className="h-3.5 w-3.5" />
-              </DQIconButton>
-              {menuOpen && (
-                <div className="absolute right-0 top-full z-30 mt-1 w-40 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] shadow-xl">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      onBackfill()
-                    }}
-                    className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-dq-ink hover:bg-dq-hover cursor-pointer"
-                  >
-                    <CalendarClock className="h-3.5 w-3.5 text-dq-secondary" />
-                    {t('补记这一天…', 'Backfill this day…')}
-                  </button>
-                  <div className="my-1 h-px bg-dq-line" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      setConfirmDelete(true)
-                    }}
-                    className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-dq-danger hover:bg-dq-hover cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    {t('删除当天记录', 'Delete day record')}
-                  </button>
-                </div>
-              )}
-            </>
-          )}
+                </AnchoredPopover>
+              </div>
+            )}
+            {canEdit && (
+              <div ref={menuBtnRef} className="relative">
+                <DQIconButton
+                  onClick={() => {
+                    setNoteOpen(false)
+                    setMenuOpen((v) => !v)
+                  }}
+                  title={t('更多操作', 'More actions')}
+                >
+                  <MoreHorizontal className="h-3.5 w-3.5" />
+                </DQIconButton>
+                <AnchoredPopover open={menuOpen} anchorRef={menuBtnRef} onClose={() => setMenuOpen(false)} align="right" minWidth={160}>
+                  <div className="w-40 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] shadow-xl">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onBackfill()
+                      }}
+                      className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-dq-ink hover:bg-dq-hover cursor-pointer"
+                    >
+                      <CalendarClock className="h-3.5 w-3.5 text-dq-secondary" />
+                      {t('补记这一天…', 'Backfill this day…')}
+                    </button>
+                    <div className="my-1 h-px bg-dq-line" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        setConfirmDelete(true)
+                      }}
+                      className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-dq-danger hover:bg-dq-hover cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {t('删除当天记录', 'Delete day record')}
+                    </button>
+                  </div>
+                </AnchoredPopover>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

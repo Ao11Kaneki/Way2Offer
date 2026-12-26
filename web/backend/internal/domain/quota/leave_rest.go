@@ -41,6 +41,11 @@ func (w *WorkspaceData) AddLeave(start time.Time, days int, reason string, carry
 			rec.OnRest = nil
 			rec.SkipFreshQuota = !carryForward
 			w.CorrectLearningRecord(rec, false, loc)
+		} else {
+			if w.History == nil {
+				w.History = make(map[string]DayStatus)
+			}
+			w.History[key] = DayStatusLeave
 		}
 	}
 	if len(w.RestDays) > 0 {

@@ -9,7 +9,7 @@ struct DayLearningRecordsView: View {
     @State private var isDeleting = false
     @State private var pendingDelete: DailyRecordDeletion?
     private var day: LearningHistoryDay { (workspace ?? store.data).recordedLearningDay(on: date) }
-    private var canEdit: Bool { workspace == nil && onBackfill != nil && date < Calendar.current.startOfDay(for: Date()) }
+    private var canEdit: Bool { workspace == nil && onBackfill != nil && date < Calendar.current.startOfDay(for: store.data.currentDay) }
 
     var body: some View {
         let day = day
@@ -148,7 +148,7 @@ struct DayLearningRecordsView: View {
     }
 
     private func noteContent(_ note: TaskNote) -> some View {
-        Text(note.content).font(.system(size: 12)).lineSpacing(3).foregroundStyle(DQStyle.secondary)
+        Text(DQLinkified.attributed(note.content)).font(.system(size: 12)).lineSpacing(3).foregroundStyle(DQStyle.secondary)
             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
     }
 }

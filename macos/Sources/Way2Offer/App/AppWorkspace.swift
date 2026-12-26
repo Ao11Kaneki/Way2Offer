@@ -11,6 +11,7 @@ enum AppWorkspace {
 
     static let noteStore: QuickNoteStore = QuickNoteStore()
     static let interview: InterviewStore = InterviewStore()
+    static let updates: AppUpdateStore = AppUpdateStore()
 
     static let sync: SyncCoordinator = {
         let coordinator = SyncCoordinator()

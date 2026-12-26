@@ -17,7 +17,7 @@ import {
 import { DQButton, DQCard, DQIconButton, DQSegmented, ProgressBar } from '@/components/dq'
 import { ImportWorkbenchModal } from '@/features/library/ImportWorkbenchModal'
 import { QuickNoteEntryButton } from '@/features/notes/QuickNoteEntryButton'
-import { bankSessionAverage } from '@/lib/interviewTypes'
+import { bankSessionAverage, interviewAttentionCount } from '@/lib/interviewTypes'
 import { useAppStore } from '@/stores/useAppStore'
 import { useInterviewStore } from '@/stores/useInterviewStore'
 import { useLibraryStore } from '@/stores/useLibraryStore'
@@ -123,8 +123,7 @@ export function InterviewView() {
   }, [overview])
 
   const questionCount = libSnapshot?.bank.questions.length ?? 0
-  const freeWeakCount = (overview?.weak ?? []).filter((w) => w.source !== 'bank').length
-  const attentionCount = (overview?.due.length ?? 0) + freeWeakCount
+  const attentionCount = interviewAttentionCount(overview)
   const sections = (overview?.progress.sections ?? [])
     .filter((s) => s.total > 0 || s.section !== '实习/正职')
     .map((s) => ({ ...s, label: s.section === '实习/正职' ? s.section : s.section + '题' }))
@@ -150,22 +149,6 @@ export function InterviewView() {
 
         <div className="flex items-center flex-wrap gap-2">
           <QuickNoteEntryButton />
-          {mainTab === 'practice' && (
-            <>
-              <DQButton
-                icon={<BookText className="h-3.5 w-3.5" />}
-                onClick={() => setModal({ kind: 'setup', initialMode: 'memorization' })}
-              >
-                直接背诵
-              </DQButton>
-              <DQButton
-                icon={<MessagesSquare className="h-3.5 w-3.5" />}
-                onClick={() => setModal({ kind: 'setup', initialMode: 'interview' })}
-              >
-                知识库面试
-              </DQButton>
-            </>
-          )}
           <DQIconButton
             disabled={loading}
             onClick={() => {

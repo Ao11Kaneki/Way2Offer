@@ -17,6 +17,7 @@ import { DQButton, DQCard, DQDialog, DQIconButton, DQPager, DQSegmented } from '
 import { CalendarCell, dayStatusColor, dayStatusLabel } from '@/features/calendar/CalendarCell'
 import { MonthCalendarCard } from '@/features/calendar/MonthCalendarCard'
 import { quotaApi } from '@/lib/quotaApi'
+import { LinkifiedText } from '@/lib/linkify'
 import {
   addDaysLocal,
   dayRecordHasProgress,
@@ -213,7 +214,11 @@ export function LearningRecordsModal() {
           </div>
 
           {/* Body: Backfill / Day Details / Calendar & Stats */}
-          {backfilling && selectedDay && dayData && dayData.day.dayKey === selectedDay ? (
+          {selectedDay && (!dayData || dayData.day.dayKey !== selectedDay) ? (
+            <div className="py-12 text-center text-[12.5px] text-dq-secondary">
+              {t('正在加载当天记录…', 'Loading day details…')}
+            </div>
+          ) : backfilling && selectedDay && dayData ? (
             <BackfillEditor
               dayKey={selectedDay}
               currentDayKey={currentDayKey}
@@ -226,7 +231,7 @@ export function LearningRecordsModal() {
                 setRefreshTick((n) => n + 1)
               }}
             />
-          ) : selectedDay && dayData && dayData.day.dayKey === selectedDay ? (
+          ) : selectedDay && dayData ? (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -368,7 +373,7 @@ export function LearningRecordsModal() {
                       )}
                       {rowNotes.map((n) => (
                         <p key={n.id} className="text-[12px] leading-relaxed text-dq-secondary whitespace-pre-wrap">
-                          {n.content}
+                          <LinkifiedText text={n.content} />
                         </p>
                       ))}
                     </DQCard>
@@ -388,7 +393,9 @@ export function LearningRecordsModal() {
                           </DQIconButton>
                         )}
                       </div>
-                      <p className="text-[12px] leading-relaxed text-dq-secondary whitespace-pre-wrap">{n.content}</p>
+                      <p className="text-[12px] leading-relaxed text-dq-secondary whitespace-pre-wrap">
+                        <LinkifiedText text={n.content} />
+                      </p>
                     </DQCard>
                   ))}
 
@@ -455,7 +462,7 @@ export function LearningRecordsModal() {
                   </div>
 
                   {/* 5 Metric Cards matching LearningStatisticsView.swift */}
-                  <div className="grid grid-cols-5 gap-2">
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                     {(
                       [
                         [summaryData.summary.met, t('达标', 'Met'), 'complete'],

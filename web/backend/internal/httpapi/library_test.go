@@ -695,3 +695,114 @@ func TestDeprecatedQuestionsExcludedFromSnapshotGroupsAndDuplicates(t *testing.T
 		t.Fatalf("expected disk bank.json to preserve deprecated record, got %d questions", len(diskBank.Records("questions")))
 	}
 }
+
+func TestLibraryQuestionValidationDisplayNumberRematchFollowupsAndAssetCollision(t *testing.T) {
+	store, err := storage.New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(store, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Ensure demo seeded
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/library", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/library: %d", rec.Code)
+	}
+
+	// Empty title update rejected with 400
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/library/questions/BG-001", strings.NewReader(`{"question":{"title":"   "}}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on empty title, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Create second project and move a project question into it -> display_number recomputed
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/projects", strings.NewReader(`{"name":"PayCore","prefix":"PC"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create project: %d %s", rec.Code, rec.Body.String())
+	}
+	var projResp struct {
+		CreatedID string `json:"createdId"`
+		Revision  string `json:"revision"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &projResp)
+	if projResp.CreatedID == "" || projResp.Revision == "" {
+		t.Fatalf("expected createdId & revision, got %+v", projResp)
+	}
+
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/library/questions/OF-001", strings.NewReader(
+		`{"question":{"section":"项目","project_id":"`+projResp.CreatedID+`"}}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("move project question: %d %s", rec.Code, rec.Body.String())
+	}
+	bank, _ := store.LoadBank()
+	var moved library.Record
+	for _, q := range bank.Records("questions") {
+		if q.Str("id") == "OF-001" {
+			moved = q
+		}
+	}
+	if dn, ok := moved.Int("display_number"); !ok || dn != 1 {
+		t.Fatalf("expected moved question display_number=1 in new project, got %d (ok=%v)", dn, ok)
+	}
+
+	// Rematch preserves linked_followups for kept linked questions
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/personal-interviews/rematch", strings.NewReader(
+		`{"items":[{"raw_question":"缓存穿透击穿雪崩怎么解决","linked_question_ids":["BG-001"],"linked_followups":[{"question_id":"BG-001","q":"布隆过滤器误判怎么办"}]}]}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rematch personal interview: %d %s", rec.Code, rec.Body.String())
+	}
+	var rematchResp struct {
+		Items []struct {
+			LinkedQuestionIDs []string         `json:"linked_question_ids"`
+			LinkedFollowups   []map[string]any `json:"linked_followups"`
+		} `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &rematchResp)
+	if len(rematchResp.Items) == 0 || !slices.Contains(rematchResp.Items[0].LinkedQuestionIDs, "BG-001") {
+		t.Fatalf("expected BG-001 matched in rematch, got %+v", rematchResp.Items)
+	}
+	if len(rematchResp.Items[0].LinkedFollowups) != 1 {
+		t.Fatalf("expected linked_followups preserved for kept BG-001, got %+v", rematchResp.Items[0].LinkedFollowups)
+	}
+
+	// Repeated clipboard image.png upload produces distinct URLs (no overwrite)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/docs/project", strings.NewReader(
+		`{"entityId":"demo-orderflow","title":"图床防覆盖测试","content":"# Test"}`)))
+	var docResp struct {
+		CreatedDocID string `json:"createdDocId"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &docResp)
+
+	uploadPNG := func() string {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		fw, _ := mw.CreateFormFile("file", "image.png")
+		_, _ = fw.Write([]byte("\x89PNG\r\n\x1a\nfake"))
+		mw.Close()
+		req := httptest.NewRequest(http.MethodPost, "/api/library/docs/project/"+docResp.CreatedDocID+"/assets", &buf)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		r := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(r, req)
+		if r.Code != http.StatusOK {
+			t.Fatalf("upload image.png failed: %d %s", r.Code, r.Body.String())
+		}
+		var out struct {
+			URL string `json:"url"`
+		}
+		_ = json.Unmarshal(r.Body.Bytes(), &out)
+		return out.URL
+	}
+	u1, u2 := uploadPNG(), uploadPNG()
+	if u1 == u2 || u1 == "" || u2 == "" {
+		t.Fatalf("expected distinct URLs for repeated image.png uploads, got %q and %q", u1, u2)
+	}
+}

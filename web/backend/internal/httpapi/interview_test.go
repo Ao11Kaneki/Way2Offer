@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"way2offer-web/internal/domain/interview"
 	"way2offer-web/internal/domain/library"
 	"way2offer-web/internal/storage"
 )
@@ -378,5 +379,19 @@ func TestCustomMemorizationPromptImportAndStarredPool(t *testing.T) {
 	reopenBody := rec.Body.String()
 	if rec.Code != http.StatusOK || !strings.Contains(reopenBody, `"source_mode":"ai_generate"`) || !strings.Contains(reopenBody, `"AI-01"`) || !strings.Contains(reopenBody, `"AI-02"`) {
 		t.Fatalf("reopened external json import failed (%d): %s", rec.Code, reopenBody)
+	}
+}
+
+func TestCleanTimelineEntriesSameDayTimedAndDateOnlyOrder(t *testing.T) {
+	cleaned := cleanTimelineEntries([]interview.JobApplicationTimelineEntry{
+		{ID: "t-offer", Date: "2026-12-26", Label: "Offer", StatusID: "offer"},
+		{ID: "t-iv1", Date: "2026-12-26 21:00", Label: "一面", StatusID: "interview_1", Outcome: "pass"},
+		{ID: "t-apply", Date: "2026-12-26", Label: "已投递", StatusID: "applied", Outcome: "pass"},
+	})
+	if len(cleaned) != 3 {
+		t.Fatalf("expected 3 entries, got %d", len(cleaned))
+	}
+	if cleaned[0].ID != "t-apply" || cleaned[1].ID != "t-iv1" || cleaned[2].ID != "t-offer" {
+		t.Fatalf("unexpected same-day order: %+v", cleaned)
 	}
 }

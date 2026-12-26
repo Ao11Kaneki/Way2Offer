@@ -14,7 +14,7 @@ export function DQToastHost() {
     if (!toast) return
     const timer = window.setTimeout(() => {
       dismissToast()
-    }, 3000)
+    }, toast.action ? 4200 : 3000)
     return () => window.clearTimeout(timer)
   }, [toast, dismissToast])
 
@@ -30,7 +30,7 @@ export function DQToastHost() {
             transition={DQ_SPRING}
             onClick={dismissToast}
             role="status"
-            className="pointer-events-auto flex max-w-[480px] cursor-pointer items-center gap-2.5 rounded-[10px] border border-dq-line bg-dq-surface px-4 py-[11px] text-dq-ink shadow-[var(--dq-toast-shadow)]"
+            className="pointer-events-auto flex max-w-[520px] cursor-pointer items-center gap-2.5 rounded-[10px] border border-dq-line bg-dq-surface px-4 py-[11px] text-dq-ink shadow-[var(--dq-toast-shadow)]"
           >
             {toast.kind === 'success' ? (
               <CheckCircle2 className="h-[15px] w-[15px] shrink-0 text-dq-success" />
@@ -38,6 +38,20 @@ export function DQToastHost() {
               <AlertTriangle className="h-[15px] w-[15px] shrink-0 text-dq-danger" />
             )}
             <span className="line-clamp-3 text-[13px] font-medium">{toast.text}</span>
+            {toast.action && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  const fn = toast.action?.onClick
+                  dismissToast()
+                  fn?.()
+                }}
+                className="shrink-0 rounded-[6px] bg-dq-soft px-2.5 py-1 text-[12px] font-semibold text-dq-accent hover:bg-dq-accent/15 cursor-pointer"
+              >
+                {toast.action.label}
+              </button>
+            )}
             <DQIconButton
               onClick={(e) => {
                 e.stopPropagation()

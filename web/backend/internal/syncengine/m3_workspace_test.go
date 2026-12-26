@@ -96,3 +96,64 @@ func TestM3CrossDaySettleAndLateWidgetProgressT05(t *testing.T) {
 			wsA.Tasks[0].CarryOver, wsA.Tasks[0].Completed, wsB.Tasks[0].CarryOver, wsB.Tasks[0].Completed)
 	}
 }
+
+func TestM3TaskProgressOptionAttributionAndZeroTargetComplete(t *testing.T) {
+	rem := syncengine.NewMemoryRemote()
+	a := newPeerWithRemote(t, rem, "devA", "zh", testGoal1, 0)
+	b := newPeerWithRemote(t, rem, "devB", "en", testGoal1, 0)
+
+	const optA = "11111111-1111-4111-8111-111111111111"
+	const optB = "22222222-2222-4222-8222-222222222222"
+
+	// Add two options to testTask1 on A and sync to B.
+	wsA, _ := a.eng.LoadWorkspace()
+	wsA.Tasks[0].Options = []quota.TaskOption{
+		{ID: optA, Title: "刷题"},
+		{ID: optB, Title: "复盘"},
+	}
+	sel := optA
+	wsA.Tasks[0].SelectedOptionID = &sel
+	rawA, _ := json.Marshal(wsA)
+	if _, committed, err := a.eng.CommitWorkspaceDiff(rawA, testTZ); err != nil || !committed {
+		t.Fatalf("CommitWorkspaceDiff options failed: committed=%v err=%v", committed, err)
+	}
+	syncAll(t, a, b)
+
+	// Device A adds +2 under optA, then marks complete -> option attribution must be preserved across sync.
+	if _, err := a.eng.AddTaskProgress(testGoal1, testTask1, "2026-12-14", testTZ, 2, optA, "op-add-opt"); err != nil {
+		t.Fatalf("AddTaskProgress failed: %v", err)
+	}
+	if _, err := a.eng.SetTaskComplete(testGoal1, testTask1, "2026-12-14", testTZ, true, "op-complete-1"); err != nil {
+		t.Fatalf("SetTaskComplete failed: %v", err)
+	}
+	syncAll(t, a, b)
+
+	wsB, _ := b.eng.LoadWorkspace()
+	if wsB.Tasks[0].Completed != 10 {
+		t.Fatalf("expected B completed=10, got %d", wsB.Tasks[0].Completed)
+	}
+	if wsB.Tasks[0].OptionCompleted[optA] < 2 {
+		t.Fatalf("expected B OptionCompleted[optA] preserved (>=2), got %+v", wsB.Tasks[0].OptionCompleted)
+	}
+
+	// Zero-target (fully prepaid via activeAdvance == target) complete must NOT overshoot to 1.
+	wsA, _ = a.eng.LoadWorkspace()
+	wsA.Tasks[0].Completed = 0
+	wsA.Tasks[0].OptionCompleted = nil
+	adv := wsA.Tasks[0].Target
+	wsA.Tasks[0].ActiveAdvance = &adv
+	rawA, _ = json.Marshal(wsA)
+	if _, committed, err := a.eng.CommitWorkspaceDiff(rawA, testTZ); err != nil || !committed {
+		t.Fatalf("CommitWorkspaceDiff prepaid failed: committed=%v err=%v", committed, err)
+	}
+	syncAll(t, a, b)
+
+	if _, err := a.eng.SetTaskComplete(testGoal1, testTask1, "2026-12-14", testTZ, true, "op-complete-zero"); err != nil {
+		t.Fatalf("SetTaskComplete zero-target failed: %v", err)
+	}
+	syncAll(t, a, b)
+	wsB, _ = b.eng.LoadWorkspace()
+	if wsB.Tasks[0].Completed != 0 {
+		t.Fatalf("expected zero-target complete to stay 0 (not 1), got %d", wsB.Tasks[0].Completed)
+	}
+}

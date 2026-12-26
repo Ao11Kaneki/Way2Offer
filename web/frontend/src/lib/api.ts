@@ -20,6 +20,17 @@ export interface AuthStatusResponse {
   authenticated: boolean
 }
 
+export interface AppUpdateInfo {
+  currentVersion: string
+  latestVersion: string
+  hasUpdate: boolean
+  releaseUrl: string
+  dmgDownloadUrl?: string
+  releaseNotes?: string
+  publishedAt?: string
+  checkedAt: string
+}
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -53,6 +64,8 @@ export const api = {
       body: JSON.stringify({ token }),
     }),
   bootstrap: () => request<BootstrapResponse>('/api/bootstrap'),
+  checkUpdate: (force = false) =>
+    request<AppUpdateInfo>(force ? '/api/app/update-check?force=1' : '/api/app/update-check'),
   updatePreferences: (patch: Partial<Preferences>) =>
     request<{ preferences: Preferences }>('/api/preferences', {
       method: 'PATCH',

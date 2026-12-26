@@ -97,3 +97,68 @@ func TestBackfillCarryChainAndDeletePastRecord(t *testing.T) {
 		t.Fatalf("unexpected week summary: %+v", sum)
 	}
 }
+
+func TestAddLeaveMarksPastDayWithoutDayRecords(t *testing.T) {
+	loc := time.UTC
+	d1 := testDay(2026, 12, 1)
+	d3 := testDay(2026, 12, 3)
+
+	w := NewDefaultWorkspace(d3, loc)
+	if !w.AddLeave(d1, 1, "历史请假", false, loc) {
+		t.Fatal("AddLeave failed")
+	}
+	if w.History["2026-12-01"] != DayStatusLeave {
+		t.Fatalf("expected History[2026-12-01]=leave for past day without DayRecords, got %q", w.History["2026-12-01"])
+	}
+	if st := w.StatusOn(d1, loc); st != DayStatusLeave {
+		t.Fatalf("expected StatusOn(d1)=leave, got %q", st)
+	}
+}
+
+func TestHistoryStatsMergesRenamedOptionByID(t *testing.T) {
+	loc := time.UTC
+	d1 := testDay(2026, 12, 1)
+	d2 := testDay(2026, 12, 2)
+
+	w := NewDefaultWorkspace(d1, loc)
+	optA := TaskOption{ID: "OPT-A-1", Title: "刷题"}
+	optB := TaskOption{ID: "OPT-B-2", Title: "复习"}
+	task, err := w.AddTask(TaskDraft{
+		Title:              "算法",
+		Unit:               TaskUnitCount,
+		Target:             3,
+		Daily:              true,
+		CompletionRequired: true,
+		Options:            []TaskOption{optA, optB},
+	}, d1, loc)
+	if err != nil {
+		t.Fatalf("AddTask failed: %v", err)
+	}
+	if !w.SetOptionProgress(task.ID, map[string]int{optA.ID: 2}, loc) {
+		t.Fatal("SetOptionProgress on d1 failed")
+	}
+	w.AdvanceDay(d2, true, loc)
+	// Rename optA on day 2
+	if err := w.UpdateTask(task.ID, TaskDraft{
+		Title:              "算法",
+		Unit:               TaskUnitCount,
+		Target:             3,
+		Daily:              true,
+		CompletionRequired: true,
+		Options:            []TaskOption{{ID: optA.ID, Title: "手撕刷题"}, optB},
+	}, nil, d2, loc); err != nil {
+		t.Fatalf("UpdateTask rename failed: %v", err)
+	}
+	if !w.SetOptionProgress(task.ID, map[string]int{optA.ID: 3}, loc) {
+		t.Fatal("SetOptionProgress on d2 failed")
+	}
+
+	sum := w.LearningSummary(PeriodMonth, d2, loc)
+	if len(sum.LearningAmounts) != 1 {
+		t.Fatalf("expected 1 task learning amount, got %d", len(sum.LearningAmounts))
+	}
+	opts := sum.LearningAmounts[0].OptionProgress
+	if len(opts) != 1 || opts[0].Completed != 5 || opts[0].Title != "手撕刷题" {
+		t.Fatalf("expected renamed option merged by ID into single 5/'手撕刷题' entry, got %+v", opts)
+	}
+}

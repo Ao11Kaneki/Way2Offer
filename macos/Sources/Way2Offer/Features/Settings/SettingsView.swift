@@ -34,6 +34,8 @@ struct SettingsView: View {
     @EnvironmentObject private var store: QuotaStore
     @EnvironmentObject private var interview: InterviewStore
     @EnvironmentObject private var noteStore: QuickNoteStore
+    @EnvironmentObject private var sync: SyncCoordinator
+    @EnvironmentObject private var updates: AppUpdateStore
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var loginItem = LoginItemSettings()
     @State private var selectedCategory: SettingsCategory = .general
@@ -53,6 +55,7 @@ struct SettingsView: View {
                         switch selectedCategory {
                         case .general:
                             generalSection
+                            versionSection
                         case .library:
                             InterviewPreferencesView(section: .library)
                         case .interview:
@@ -123,27 +126,13 @@ struct SettingsView: View {
                 .padding(.top, 18)
                 .padding(.bottom, 8)
             ForEach(SettingsCategory.allCases) { category in
-                let active = selectedCategory == category
-                Button {
-                    selectedCategory = category
-                } label: {
-                    HStack(spacing: 9) {
-                        Image(systemName: category.icon)
-                            .font(.system(size: 13, weight: active ? .semibold : .regular))
-                            .foregroundStyle(active ? DQStyle.accent : DQStyle.secondary)
-                            .frame(width: 18)
-                        Text(category.title(in: store))
-                            .font(.system(size: 13, weight: active ? .semibold : .regular))
-                            .foregroundStyle(active ? DQStyle.accent : DQStyle.ink)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(active ? DQStyle.soft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                SettingsSidebarRow(
+                    icon: category.icon,
+                    title: category.title(in: store),
+                    badge: categoryBadge(category),
+                    active: selectedCategory == category,
+                    action: { selectedCategory = category }
+                )
             }
             Spacer(minLength: 0)
         }
@@ -196,10 +185,10 @@ struct SettingsView: View {
                     Spacer(minLength: 0)
                     Button { store.revealStorage() } label: {
                         Image(systemName: "arrow.up.forward.square")
-                    }.buttonStyle(.plain).foregroundStyle(DQStyle.secondary)
+                    }.buttonStyle(DQIconButtonStyle())
                         .help(store.text("在 Finder 中显示", "Show in Finder"))
                 }
-                HStack(spacing: 8) {
+                DQFlowLayout(spacing: 8, lineSpacing: 8) {
                     Button(store.text("导出统一备份…", "Export Full Backup…")) { showExportSheet = true }
                         .buttonStyle(DQButtonStyle())
                     Button(store.text("导入 / 恢复备份…", "Import / Restore…")) { pickBackupToImport() }
@@ -242,6 +231,78 @@ struct SettingsView: View {
         }
     }
 
+    private func categoryBadge(_ category: SettingsCategory) -> Int {
+        switch category {
+        case .general: updates.hasBadge ? 1 : 0
+        case .sync: sync.status.attentionCount
+        case .library, .interview: 0
+        }
+    }
+
+    private var versionSection: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Text("Way2Offer v\(updates.currentVersion)")
+                        .font(.system(size: 13, weight: .semibold))
+                    if updates.hasUpdate, let latest = updates.info?.latestVersion {
+                        Text("v\(latest)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(DQStyle.accent)
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(DQStyle.soft, in: Capsule())
+                    }
+                    Spacer()
+                }
+                DQFlowLayout(spacing: 8, lineSpacing: 8) {
+                    Button {
+                        Task {
+                            let res = await updates.checkForUpdates(manual: true, language: store.language)
+                            if let msg = res.message {
+                                store.postToast(msg, kind: res.ok ? .success : .failure)
+                            }
+                        }
+                    } label: {
+                        Label(updates.checking ? store.text("检查中…", "Checking…") : store.text("检查更新", "Check updates"),
+                              systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(DQButtonStyle())
+                    .disabled(updates.checking)
+
+                    if updates.hasUpdate {
+                        Button(store.text("查看更新", "View update")) {
+                            updates.showModal = true
+                        }
+                        .buttonStyle(DQButtonStyle())
+                    }
+
+                    if updates.hasBadge {
+                        Button(store.text("忽略此版本", "Ignore")) {
+                            updates.ignoreCurrentUpdate()
+                        }
+                        .buttonStyle(DQButtonStyle())
+                    }
+                }
+            }
+            .padding(18)
+            Divider().padding(.horizontal, 18)
+            HStack {
+                Text(store.text("新版本弹窗提醒", "Update pop-up"))
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { !updates.suppressPopup },
+                    set: { updates.suppressPopup = !$0 }
+                ))
+                .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                .accessibilityLabel(store.text("新版本弹窗提醒", "Update pop-up"))
+            }
+            .padding(.horizontal, 18).padding(.vertical, 14)
+        }
+        .font(.system(size: 13))
+        .dqCard(radius: 12)
+    }
+
     private func scrollToAIModelIfRequested(_ proxy: ScrollViewProxy) {
         guard interview.scrollToAIModelSettings else { return }
         selectedCategory = .interview
@@ -251,5 +312,45 @@ struct SettingsView: View {
             }
             interview.scrollToAIModelSettings = false
         }
+    }
+}
+
+private struct SettingsSidebarRow: View {
+    let icon: String
+    let title: String
+    var badge: Int = 0
+    let active: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: active ? .semibold : .regular))
+                    .foregroundStyle(active ? DQStyle.accent : DQStyle.secondary)
+                    .frame(width: 18)
+                Text(title)
+                    .font(.system(size: 13, weight: active ? .semibold : .regular))
+                    .foregroundStyle(active ? DQStyle.accent : DQStyle.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if badge > 0 {
+                    Text("\(badge)")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(DQStyle.accent)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(DQStyle.accent.opacity(0.14), in: Capsule())
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(active ? DQStyle.soft : (hovering ? DQStyle.hover : Color.clear), in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }

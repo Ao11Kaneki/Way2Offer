@@ -5,6 +5,7 @@ struct ContentView: View {
     @EnvironmentObject private var store: QuotaStore
     @EnvironmentObject private var noteStore: QuickNoteStore
     @EnvironmentObject private var interview: InterviewStore
+    @EnvironmentObject private var updates: AppUpdateStore
     @StateObject private var noteWindows = QuickNoteWindowManager()
     @State private var dayMonitor = DayBoundaryMonitor()
     @State private var toast: DQToast?
@@ -124,6 +125,11 @@ struct ContentView: View {
         // Window-level toast: pinned to the top of the window so pages with
         // scrollable content (settings) never carry the notice along while scrolling.
         .dqToast($toast)
+        .onChange(of: store.toast) { _, value in
+            guard let value else { return }
+            toast = value
+            store.toast = nil
+        }
         .onChange(of: interview.notice) { _, value in
             guard let value, !value.isEmpty else { return }
             toast = DQToast(text: value)
@@ -148,6 +154,21 @@ struct ContentView: View {
             .environment(\.locale, store.language.locale)
             .tint(DQStyle.accent)
             .foregroundStyle(DQStyle.ink)
+        }
+        .sheet(isPresented: $updates.showModal) {
+            AppUpdateSheet()
+                .environment(\.locale, store.language.locale)
+                .tint(DQStyle.accent)
+                .foregroundStyle(DQStyle.ink)
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(2.5))
+            _ = await updates.checkForUpdates(manual: false, language: store.language)
+            let inInterview = interview.activeFreeSessionID != nil ||
+                interview.sessions.contains(where: { $0.id == interview.selectedSessionID && $0.active })
+            if updates.shouldAutoPrompt && store.sheet == nil && noteWindows.agentPromptRequest == nil && !inInterview {
+                updates.showModal = true
+            }
         }
         .modifier(SubwindowPresenter(store: store))
         .background(RouteFocusReset(route: store.route).frame(width: 0, height: 0))

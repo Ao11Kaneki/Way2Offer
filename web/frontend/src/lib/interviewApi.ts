@@ -31,6 +31,7 @@ async function req<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
 
 export interface FreePromptInput {
   profileId?: string
+  modelOverride?: string
   company?: string
   role?: string
   round?: string
@@ -38,6 +39,7 @@ export interface FreePromptInput {
   questionCount?: number
   followupDepth?: string
   feedbackMode?: string
+  extraFocus?: string
   pressureVerify?: boolean
   resumeId?: string
   jobDescriptionId?: string
@@ -80,10 +82,11 @@ export const interviewApi = {
     req<AIProfilesResponse>(`/api/ai/profiles/${encodeURIComponent(id)}`, 'DELETE'),
   fetchAIModels: (id: string) =>
     req<{ models: string[] }>(`/api/ai/profiles/${encodeURIComponent(id)}/models`, 'POST'),
-  testAIProfile: (id: string) =>
+  testAIProfile: (id: string, modelOverride?: string) =>
     req<{ ok: boolean; reply: string; latencyMs: number }>(
       `/api/ai/profiles/${encodeURIComponent(id)}/test`,
       'POST',
+      modelOverride?.trim() ? { modelOverride: modelOverride.trim() } : undefined,
     ),
   generateACMCode: (payload: {
     title: string
@@ -318,6 +321,8 @@ export const interviewApi = {
     ),
   createFreeSession: (payload: FreePromptInput) =>
     req<InterviewOverview>('/api/interview/free/sessions', 'POST', payload),
+  finishFreeSession: (id: string) =>
+    req<InterviewOverview>(`/api/interview/free/sessions/${encodeURIComponent(id)}/finish`, 'POST'),
   setFreeQuestionMastered: (id: string, questionId: string, mastered: boolean) =>
     req<InterviewOverview>(`/api/interview/free/sessions/${encodeURIComponent(id)}/mastered`, 'POST', {
       questionId,
