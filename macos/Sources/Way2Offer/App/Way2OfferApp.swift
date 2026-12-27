@@ -11,6 +11,7 @@ struct Way2OfferApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        OverlayScrollbarEnforcer.install()
         _store = StateObject(wrappedValue: AppWorkspace.store)
         _noteStore = StateObject(wrappedValue: AppWorkspace.noteStore)
         _interview = StateObject(wrappedValue: AppWorkspace.interview)

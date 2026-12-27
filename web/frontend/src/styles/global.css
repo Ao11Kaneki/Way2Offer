@@ -82,10 +82,19 @@
   color: color-mix(in srgb, var(--dq-secondary) 72%, transparent);
 }
 
-/* Subtle macOS-style overlay scrollbar */
+/* Auto-hiding macOS-style overlay scrollbar: invisible while idle, shown while scrolling */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.dq-scrolling {
+  scrollbar-color: color-mix(in srgb, var(--dq-secondary) 32%, transparent) transparent;
+}
+
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -93,10 +102,14 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--dq-secondary) 28%, transparent);
+  background: transparent;
   border-radius: 999px;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--dq-secondary) 48%, transparent);
+.dq-scrolling::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--dq-secondary) 32%, transparent);
+}
+
+.dq-scrolling::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--dq-secondary) 52%, transparent);
 }

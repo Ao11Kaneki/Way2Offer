@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastHandledURL: (url: URL, at: Date)?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        OverlayScrollbarEnforcer.install()
         NSApplication.shared.setActivationPolicy(.regular)
         DQAppearance.applyStored()
         if let url = Bundle.main.url(forResource: "Way2Offer", withExtension: "icns"),
@@ -160,6 +161,102 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         reopenMainWindow?()
         NSApp.activate()
+    }
+}
+
+/// Enforces macOS overlay (auto-hiding) scrollbars across all SwiftUI ScrollView/List and AppKit
+/// NSScrollView instances, even when an external mouse switches system defaults to `.legacy`.
+@MainActor
+enum OverlayScrollbarEnforcer {
+    private static var installed = false
+    private static var styleObserver: NSObjectProtocol?
+
+    static func install() {
+        UserDefaults.standard.set("WhenScrolling", forKey: "AppleShowScrollBars")
+        guard !installed else {
+            applyToAllWindows()
+            return
+        }
+        installed = true
+        NSScrollView.w2o_installOverlayScrollbars()
+        styleObserver = NotificationCenter.default.addObserver(
+            forName: NSScroller.preferredScrollerStyleDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                OverlayScrollbarEnforcer.applyToAllWindows()
+            }
+        }
+        applyToAllWindows()
+    }
+
+    static func applyToAllWindows() {
+        guard let app = NSApp else { return }
+        for window in app.windows {
+            if let root = window.contentView {
+                apply(in: root)
+            }
+        }
+    }
+
+    static func apply(in view: NSView) {
+        if let scroll = view as? NSScrollView {
+            scroll.scrollerStyle = .overlay
+            if !scroll.autohidesScrollers {
+                scroll.autohidesScrollers = true
+            }
+        }
+        for sub in view.subviews {
+            apply(in: sub)
+        }
+    }
+}
+
+private extension NSScrollView {
+    static func w2o_installOverlayScrollbars() {
+        w2o_swizzle(#selector(setter: NSScrollView.scrollerStyle), with: #selector(NSScrollView.w2o_setScrollerStyle(_:)))
+        w2o_swizzle(#selector(NSView.viewDidMoveToWindow), with: #selector(NSScrollView.w2o_viewDidMoveToWindow))
+    }
+
+    private static func w2o_swizzle(_ originalSelector: Selector, with swizzledSelector: Selector) {
+        guard let originalMethod = class_getInstanceMethod(NSScrollView.self, originalSelector),
+              let swizzledMethod = class_getInstanceMethod(NSScrollView.self, swizzledSelector) else { return }
+        let didAdd = class_addMethod(
+            NSScrollView.self,
+            originalSelector,
+            method_getImplementation(swizzledMethod),
+            method_getTypeEncoding(swizzledMethod)
+        )
+        if didAdd {
+            class_replaceMethod(
+                NSScrollView.self,
+                swizzledSelector,
+                method_getImplementation(originalMethod),
+                method_getTypeEncoding(originalMethod)
+            )
+        } else {
+            method_exchangeImplementations(originalMethod, swizzledMethod)
+        }
+    }
+
+    @objc dynamic func w2o_setScrollerStyle(_ style: NSScroller.Style) {
+        w2o_setScrollerStyle(.overlay)
+        if !autohidesScrollers {
+            autohidesScrollers = true
+        }
+    }
+
+    @objc dynamic func w2o_viewDidMoveToWindow() {
+        w2o_viewDidMoveToWindow()
+        if window != nil {
+            if scrollerStyle != .overlay {
+                scrollerStyle = .overlay
+            }
+            if !autohidesScrollers {
+                autohidesScrollers = true
+            }
+        }
     }
 }
 

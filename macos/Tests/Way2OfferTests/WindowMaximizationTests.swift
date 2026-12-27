@@ -320,4 +320,23 @@ struct SecondaryWindowLevelTests {
         #expect(row26View != nil)
         #expect(row26View.flatMap { QuestionListTableBridge.Coordinator.questionID(in: $0) } == "BG-26")
     }
+
+    @Test func overlayScrollbarEnforcerForcesOverlayAndAutoHideEvenWhenLegacyRequested() {
+        OverlayScrollbarEnforcer.install()
+        OverlayScrollbarEnforcer.install() // idempotent
+
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 240, height: 240))
+        scroll.autohidesScrollers = false
+        scroll.scrollerStyle = .legacy
+        #expect(scroll.scrollerStyle == .overlay)
+        #expect(scroll.autohidesScrollers == true)
+
+        let win = makeTestWindow(width: 300, height: 300)
+        defer { win.close() }
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        container.addSubview(scroll)
+        win.contentView = container
+        #expect(scroll.scrollerStyle == .overlay)
+        #expect(scroll.autohidesScrollers == true)
+    }
 }
