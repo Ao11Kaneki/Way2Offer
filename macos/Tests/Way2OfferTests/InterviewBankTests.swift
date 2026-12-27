@@ -891,4 +891,44 @@ struct InterviewBankTests {
         #expect(savedQ.rawFollowups[1].seenIn == ["S1", "S2", "S3"])
         #expect(savedQ.rawFollowups[2].personalSeenIn == ["S4"])
     }
+
+    @MainActor @Test func moveQuestionClassificationPreservesDetailAndResetsScopedNumbers() throws {
+        #expect(InterviewStore.retargetedTopic(from: "Java 并发/ThreadLocal", toBaseTopic: "Java 基础") == "Java 基础/ThreadLocal")
+        #expect(InterviewStore.retargetedTopic(from: "Redis/Redis", toBaseTopic: "Redis") == "Redis")
+        #expect(InterviewStore.retargetedTopic(from: "MySQL", toBaseTopic: "Redis") == "Redis")
+
+        let f = try BankFixture()
+        defer { f.remove() }
+        let repo = f.repo
+        var bank = try repo.read("data/bank.json")
+        var p1 = BankFixture.question("PA-001", section: "项目", project: "p", topic: "核心链路").raw
+        p1["interview_rank"] = .number(1)
+        p1["display_number"] = .number(1)
+        let g1 = BankFixture.question("G1", section: "八股", project: "", topic: "Java 并发/线程池").raw
+        bank["projects"] = .array([
+            .object(["id": .string("p"), "name": .string("项目甲"), "prefix": .string("PA")]),
+            .object(["id": .string("p2"), "name": .string("项目乙"), "prefix": .string("PB")])
+        ])
+        bank["questions"] = .array([.object(p1), .object(g1)])
+        try repo.write(bank, path: "data/bank.json")
+
+        let store = f.store()
+        #expect(store.error == nil)
+
+        let knowledgeQ = try #require(store.questions.first { $0.id == "G1" })
+        try store.moveQuestionClassification(knowledgeQ, toTopic: "Redis")
+        let movedKnowledge = try #require(store.questions.first { $0.id == "G1" })
+        #expect(movedKnowledge.topic == "Redis/线程池")
+
+        #expect(throws: InterviewError.self) {
+            try store.moveQuestionClassification(movedKnowledge, toTopic: "不存在的主题")
+        }
+
+        let projectQ = try #require(store.questions.first { $0.id == "PA-001" })
+        try store.moveQuestionClassification(projectQ, toProject: "p2")
+        let movedProject = try #require(store.questions.first { $0.id == "PA-001" })
+        #expect(movedProject.project == "p2")
+        #expect(movedProject.raw["interview_rank"] == nil)
+        #expect(movedProject.raw["display_number"] == nil)
+    }
 }

@@ -281,7 +281,9 @@ struct InterviewBankView: View {
     @State private var categoryCollapsed = false
     @State private var listCollapsed = false
     @State private var detailCollapsed = false
+    private typealias QuestionDraftDefaults = (section: String, project: String, experience: String, family: String?, topic: String)
     @State private var creatingQuestion = false
+    @State private var createQuestionSeed: QuestionDraftDefaults? = nil
     @State private var editor: InterviewQuestion?
     @State private var deleting: InterviewQuestion?
     @State private var openTabs: [InterviewDetailTab] = []
@@ -639,8 +641,8 @@ struct InterviewBankView: View {
         }
         .sheet(isPresented: $agentWorkspace) { InterviewAgentWorkspaceSheet(store: store) }
         .sheet(isPresented: $managingTopics) { InterviewTopicManager(store: store) }
-        .sheet(isPresented: $creatingQuestion) {
-            let defaults = newQuestionDefaults
+        .sheet(isPresented: $creatingQuestion, onDismiss: { createQuestionSeed = nil }) {
+            let defaults = createQuestionSeed ?? newQuestionDefaults
             InterviewQuestionEditor(
                 store: store,
                 initialSection: defaults.section,
@@ -1938,24 +1940,176 @@ struct InterviewBankView: View {
         .transaction { $0.animation = nil }
     }
 
+    private func orderedTopicFamilies() -> [(family: String, topics: [String])] {
+        let rankMap = Dictionary(store.groupOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        return store.topicCatalog
+            .filter { !$0.value.isEmpty }
+            .sorted { a, b in
+                let la = rankMap["八股:" + a.key] ?? Int.max
+                let lb = rankMap["八股:" + b.key] ?? Int.max
+                return la != lb ? la < lb : a.key < b.key
+            }
+            .map { (family: $0.key, topics: $0.value) }
+    }
+
+    private func questionDefaults(from q: InterviewQuestion) -> QuestionDraftDefaults {
+        if q.section == "八股" {
+            let family = InterviewDocuments.topicFamily(q.topic, catalog: store.topicCatalog)
+            let baseTopic = q.topic.components(separatedBy: "/")[0].trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedFamily = store.topicCatalog[family] != nil ? family : nil
+            return ("八股", "", "", resolvedFamily, baseTopic)
+        }
+        if q.section == "项目" {
+            return ("项目", q.project, "", nil, q.topic)
+        }
+        if q.section == "实习/正职" {
+            return ("实习/正职", "", q.experience, nil, q.topic)
+        }
+        return ("算法", "", "", nil, q.topic)
+    }
+
+    private func reorderTargetForMenu(of q: InterviewQuestion) -> (ids: [String], index: Int, isPinned: Bool, group: InterviewBankGroup?, onMove: ([String]) -> Void)? {
+        let hasQuickFilter = starredOnly || ((scope == .algorithms || scope == .hot100) && algoSolvedFilter != "all")
+        guard search.isEmpty, !hasQuickFilter else { return nil }
+        let rankedLookup = memorizationOnly ? store.cachedMemorizationRankedByGroup : store.cachedRankedByGroup
+        let targetGroup: InterviewBankGroup?
+        let ranked: [InterviewQuestion]
+        switch scope {
+        case .company, .hot100, .personalInterviews, .externalInterviews, .resumes:
+            return nil
+        case .algorithms:
+            guard store.selectedCodeTopCompany == nil,
+                  let algoGroup = store.cachedBankGroups.first(where: { $0.section == "算法" }) else { return nil }
+            targetGroup = algoGroup
+            ranked = InterviewBankCatalog.ranked(rows, customOrder: store.questionOrder[algoGroup.id] ?? [], pinnedIDs: store.pinnedQuestionIDs)
+        case .group(let gid):
+            guard let g = allGroups.first(where: { $0.id == gid }) else { return nil }
+            targetGroup = g
+            ranked = rankedLookup[gid] ?? []
+        case .all:
+            let g = group(q)
+            targetGroup = g
+            ranked = rankedLookup[g.id] ?? []
+        case .memorization:
+            guard memorizationSection == "全部" else { return nil }
+            let g = group(q)
+            targetGroup = g
+            ranked = rankedLookup[g.id] ?? []
+        }
+        let isPinned = store.pinnedQuestionIDSet.contains(q.id)
+        let slice = ranked.filter { store.pinnedQuestionIDSet.contains($0.id) == isPinned }.map(\.id)
+        guard slice.count > 1, let idx = slice.firstIndex(of: q.id) else { return nil }
+        if isPinned {
+            return (slice, idx, true, targetGroup, { next in
+                store.perform { try store.reorderPinnedQuestions(next) }
+            })
+        }
+        guard let g = targetGroup else { return nil }
+        return (slice, idx, false, g, { next in
+            let existing = store.questionOrder[g.id] ?? []
+            let baseline = existing.isEmpty ? store.bankQuestions(in: g).map(\.id) : existing
+            let merged = InterviewBankCatalog.reorderSubset(next, in: baseline)
+            store.perform { try store.saveQuestionOrder(merged, in: g) }
+        })
+    }
+
     private func buildQuestionContextMenu(for id: String) -> QuestionListBuiltMenu? {
         guard let q = store.questions.first(where: { $0.id == id }) else { return nil }
+        let canMutate = !store.syncing && !store.busy
         var entries: [QuestionListMenuEntry] = [
             .item("在新标签页中打开") { openInNewTab(.question(q.id)) },
-            .item(store.pinnedQuestionIDSet.contains(q.id) ? "取消置顶" : "置顶此题") {
+            .item(store.pinnedQuestionIDSet.contains(q.id) ? "取消置顶" : "置顶此题", enabled: canMutate) {
                 store.perform { try store.togglePinned(q) }
             },
-            .item(store.starredQuestionIDs.contains(q.id) ? "取消标记" : "标记此题") {
+            .item(store.starredQuestionIDs.contains(q.id) ? "取消标记" : "标记此题", enabled: canMutate) {
                 store.perform { try store.toggleStarred(q) }
             },
-            .item(store.memorizationBankIDs.contains(q.id) ? "移出背诵题库" : "加入背诵题库") {
+            .item(store.memorizationBankIDs.contains(q.id) ? "移出背诵题库" : "加入背诵题库", enabled: !store.syncing) {
                 toggle(q)
             }
         ]
         if editing {
             entries.append(.separator)
-            entries.append(.item("编辑此题…") { editor = q })
-            entries.append(.item("删除题目…") { deleting = q })
+            entries.append(.item("编辑此题…", enabled: !store.syncing) { editor = q })
+            if q.section == "八股" {
+                let currentFamily = InterviewDocuments.topicFamily(q.topic, catalog: store.topicCatalog)
+                let currentBaseKey = InterviewBankCatalog.topicKey(q.topic.components(separatedBy: "/")[0])
+                var familyEntries: [QuestionListMenuEntry] = orderedTopicFamilies().map { item in
+                    let topicItems: [QuestionListMenuEntry] = item.topics.map { topic in
+                        let isCurrent = InterviewBankCatalog.topicKey(topic) == currentBaseKey
+                        return .item(topic, checked: isCurrent, enabled: canMutate && !isCurrent) {
+                            store.perform { try store.moveQuestionClassification(q, toTopic: topic) }
+                        }
+                    }
+                    return .submenu(item.family, topicItems, checked: item.family == currentFamily)
+                }
+                if !familyEntries.isEmpty { familyEntries.append(.separator) }
+                familyEntries.append(.item("管理八股分类…", enabled: canMutate) { managingTopics = true })
+                entries.append(.submenu("移动分类", familyEntries))
+            } else if q.section == "项目", store.projects.count > 1 {
+                let projectEntries: [QuestionListMenuEntry] = store.projects.map { proj in
+                    let pid = proj.text("id")
+                    let isCurrent = pid == q.project
+                    return .item(proj.text("name", pid), checked: isCurrent, enabled: canMutate && !isCurrent) {
+                        store.perform { try store.moveQuestionClassification(q, toProject: pid) }
+                    }
+                }
+                entries.append(.submenu("移动到项目", projectEntries))
+            } else if q.section == "实习/正职", store.experiences.count > 1 {
+                let expEntries: [QuestionListMenuEntry] = store.experiences.map { exp in
+                    let eid = exp.text("id")
+                    let isCurrent = eid == q.experience
+                    let kind = (InterviewExperienceKind(rawValue: exp.text("kind")) ?? .internship).title
+                    return .item("[\(kind)] \(exp.text("name", eid))", checked: isCurrent, enabled: canMutate && !isCurrent) {
+                        store.perform { try store.moveQuestionClassification(q, toExperience: eid) }
+                    }
+                }
+                entries.append(.submenu("移动到实习/正职", expEntries))
+            }
+            if let reorder = reorderTargetForMenu(of: q) {
+                var orderEntries: [QuestionListMenuEntry] = [
+                    .item("移到顶部", enabled: canMutate && reorder.index > 0) {
+                        var next = reorder.ids
+                        let moved = next.remove(at: reorder.index)
+                        next.insert(moved, at: 0)
+                        reorder.onMove(next)
+                    },
+                    .item("上移一位", enabled: canMutate && reorder.index > 0) {
+                        var next = reorder.ids
+                        next.swapAt(reorder.index, reorder.index - 1)
+                        reorder.onMove(next)
+                    },
+                    .item("下移一位", enabled: canMutate && reorder.index < reorder.ids.count - 1) {
+                        var next = reorder.ids
+                        next.swapAt(reorder.index, reorder.index + 1)
+                        reorder.onMove(next)
+                    },
+                    .item("移到底部", enabled: canMutate && reorder.index < reorder.ids.count - 1) {
+                        var next = reorder.ids
+                        let moved = next.remove(at: reorder.index)
+                        next.append(moved)
+                        reorder.onMove(next)
+                    }
+                ]
+                if !reorder.isPinned, let g = reorder.group, store.questionOrder[g.id] != nil {
+                    orderEntries.append(.separator)
+                    orderEntries.append(.item("恢复本组默认顺序", enabled: canMutate) {
+                        store.perform { try store.resetQuestionOrder(in: g) }
+                    })
+                }
+                entries.append(.submenu("调整顺序", orderEntries))
+            }
+            entries.append(.item("在此分类新建题目…", enabled: canMutate) {
+                createQuestionSeed = questionDefaults(from: q)
+                creatingQuestion = true
+            })
+            entries.append(.item("复制题干") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(q.title, forType: .string)
+                store.notice = "已复制题干。"
+            })
+            entries.append(.separator)
+            entries.append(.item("删除题目…", enabled: !store.syncing) { deleting = q })
         }
         return QuestionListBuiltMenu.build(entries)
     }
@@ -3779,7 +3933,8 @@ struct InterviewStatsView: View {
 }
 
 enum QuestionListMenuEntry {
-    case item(String, @MainActor () -> Void)
+    case item(String, checked: Bool = false, enabled: Bool = true, action: @MainActor () -> Void)
+    case submenu(String, [QuestionListMenuEntry], checked: Bool = false)
     case separator
 }
 
@@ -3797,20 +3952,45 @@ struct QuestionListBuiltMenu {
 
     static func build(_ entries: [QuestionListMenuEntry]) -> QuestionListBuiltMenu {
         let menu = NSMenu()
+        menu.autoenablesItems = false
         var targets: [QuestionListMenuTarget] = []
+        populate(menu, with: entries, targets: &targets)
+        return QuestionListBuiltMenu(menu: menu, targets: targets)
+    }
+
+    private static func populate(_ menu: NSMenu, with entries: [QuestionListMenuEntry], targets: inout [QuestionListMenuTarget]) {
         for entry in entries {
             switch entry {
             case .separator:
                 menu.addItem(.separator())
-            case .item(let title, let action):
-                let target = QuestionListMenuTarget(action)
-                let item = NSMenuItem(title: title, action: #selector(QuestionListMenuTarget.invoke(_:)), keyEquivalent: "")
-                item.target = target
+            case .item(let title, let checked, let enabled, let action):
+                let item = NSMenuItem(
+                    title: title,
+                    action: enabled ? #selector(QuestionListMenuTarget.invoke(_:)) : nil,
+                    keyEquivalent: ""
+                )
+                item.state = checked ? .on : .off
+                item.isEnabled = enabled
+                if enabled {
+                    let target = QuestionListMenuTarget(action)
+                    item.target = target
+                    targets.append(target)
+                }
                 menu.addItem(item)
-                targets.append(target)
+            case .submenu(let title, let children, let checked):
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                item.state = checked ? .on : .off
+                if children.isEmpty {
+                    item.isEnabled = false
+                } else {
+                    let sub = NSMenu(title: title)
+                    sub.autoenablesItems = false
+                    populate(sub, with: children, targets: &targets)
+                    item.submenu = sub
+                }
+                menu.addItem(item)
             }
         }
-        return QuestionListBuiltMenu(menu: menu, targets: targets)
     }
 }
 

@@ -264,6 +264,9 @@ func (s *Server) handleUpdateQuestion(w http.ResponseWriter, r *http.Request) {
 				nextSec, nextProj, nextExp := merged.Str("section"), merged.Str("project_id"), merged.Str("experience_id")
 				if (nextSec == "项目" || nextSec == "实习/正职") &&
 					(nextSec != prevSec || nextProj != prevProj || nextExp != prevExp) {
+					if _, explicitRank := req.Question["interview_rank"]; !explicitRank {
+						delete(merged, "interview_rank")
+					}
 					if _, explicitNum := req.Question["display_number"]; !explicitNum {
 						maxNum := 0
 						entityKey := "project_id"

@@ -101,6 +101,73 @@ extension InterviewStore {
         try saveBank(bank, reason: .edit, repository: repo)
         bankDidChange(message: "题目已保存，关联题库与背诵题库已更新。")
     }
+    static func retargetedTopic(from currentTopic: String, toBaseTopic targetBase: String) -> String {
+        let base = targetBase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !base.isEmpty else { return currentTopic }
+        let parts = currentTopic.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return base }
+        let suffix = String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !suffix.isEmpty, InterviewBankCatalog.topicKey(suffix) != InterviewBankCatalog.topicKey(base) else { return base }
+        return "\(base)/\(suffix)"
+    }
+    func moveQuestionClassification(
+        _ originalQuestion: InterviewQuestion,
+        toTopic targetTopic: String? = nil,
+        toProject targetProjectID: String? = nil,
+        toExperience targetExperienceID: String? = nil
+    ) throws {
+        let (repo, original) = try editableBank()
+        var records = original.records("questions")
+        guard let index = records.firstIndex(where: { $0.text("id") == originalQuestion.id }),
+              records[index] == originalQuestion.raw else {
+            throw InterviewError.message("题目已被修改，请刷新后再移动。")
+        }
+        guard !sessions.contains(where: { $0.active && ($0.events.contains { $0.questionID == originalQuestion.id } || $0.plan?.items.contains(originalQuestion.id) == true) }) else {
+            throw InterviewError.message("这道题正在面试中使用，请结束本场后再移动分类。")
+        }
+        var record = records[index]
+        let destinationLabel: String
+        if let targetTopic {
+            guard originalQuestion.section == "八股" else { throw InterviewError.message("仅八股题支持快捷移动技术主题。") }
+            let catalog = InterviewBankCatalog.catalog(in: original)
+            let wantedKey = InterviewBankCatalog.topicKey(targetTopic)
+            guard let match = catalog.first(where: { $0.value.contains(where: { InterviewBankCatalog.topicKey($0) == wantedKey }) }),
+                  let canonicalTopic = match.value.first(where: { InterviewBankCatalog.topicKey($0) == wantedKey }) else {
+                throw InterviewError.message("目标技术主题不存在，请刷新分类后重试。")
+            }
+            let resolved = Self.retargetedTopic(from: originalQuestion.topic, toBaseTopic: canonicalTopic)
+            if record.text("topic") == resolved { return }
+            record["topic"] = .string(resolved)
+            destinationLabel = "\(match.key) / \(canonicalTopic)"
+        } else if let targetProjectID {
+            guard originalQuestion.section == "项目" else { throw InterviewError.message("仅项目题支持快捷切换所属项目。") }
+            guard let project = original.records("projects").first(where: { $0.text("id") == targetProjectID }) else {
+                throw InterviewError.message("目标项目不存在，请刷新后重试。")
+            }
+            if record.text("project_id") == targetProjectID { return }
+            record["project_id"] = .string(targetProjectID)
+            record.removeValue(forKey: "interview_rank")
+            record.removeValue(forKey: "display_number")
+            destinationLabel = project.text("name", targetProjectID)
+        } else if let targetExperienceID {
+            guard originalQuestion.section == "实习/正职" else { throw InterviewError.message("仅实习/正职题支持快捷切换所属经历。") }
+            guard let exp = original.records("experiences").first(where: { $0.text("id") == targetExperienceID }) else {
+                throw InterviewError.message("目标经历不存在，请刷新后重试。")
+            }
+            if record.text("experience_id") == targetExperienceID { return }
+            record["experience_id"] = .string(targetExperienceID)
+            record.removeValue(forKey: "interview_rank")
+            record.removeValue(forKey: "display_number")
+            destinationLabel = exp.text("name", targetExperienceID)
+        } else {
+            return
+        }
+        records[index] = record
+        var bank = original
+        bank["questions"] = .array(records.map(InterviewValue.object))
+        try saveBank(bank, reason: .edit, repository: repo)
+        bankDidChange(message: "已移至「\(destinationLabel)」。")
+    }
     func moveGroup(_ group: InterviewBankGroup, direction: Int, within sectionGroups: [InterviewBankGroup]) throws {
         var ids = sectionGroups.map(\.id)
         guard let idx = ids.firstIndex(of: group.id) else { return }

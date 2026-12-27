@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Bookmark,
   Building2,
+  Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -37,8 +38,10 @@ import {
   questionSeenCount,
   rankQuestions,
   reorderSubset,
+  topicFamilyFor,
   type BankQuestion,
 } from '@/lib/libraryTypes'
+import { useAppStore } from '@/stores/useAppStore'
 import { detailTabKey, useLibraryStore } from '@/stores/useLibraryStore'
 
 interface LibraryListPaneProps {
@@ -95,11 +98,15 @@ export function LibraryListPane({
   const [refreshing, setRefreshing] = useState(false)
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; q: BankQuestion } | null>(null)
+  const [ctxSubmenu, setCtxSubmenu] = useState<'move' | 'reorder' | null>(null)
+  const [ctxMoveFamily, setCtxMoveFamily] = useState<string | null>(null)
 
   useEffect(() => {
     if (!ctxMenu && !companyMenuOpen && !companyPickerOpen && !companyCategoryOpen && !hotMenuOpen) return
     const close = () => {
       setCtxMenu(null)
+      setCtxSubmenu(null)
+      setCtxMoveFamily(null)
       setCompanyMenuOpen(false)
       setCompanyPickerOpen(false)
       setCompanyCategoryOpen(false)
@@ -306,6 +313,8 @@ export function LibraryListPane({
         onDoubleClick={() => openTab({ kind: 'question', id: q.id }, { newTab: true })}
         onContextMenu={(e) => {
           e.preventDefault()
+          setCtxSubmenu(null)
+          setCtxMoveFamily(null)
           setCtxMenu({ x: e.clientX, y: e.clientY, q })
         }}
         className={[
@@ -1187,83 +1196,469 @@ export function LibraryListPane({
         )}
       </div>
 
-      {ctxMenu && (
-        <div
-          style={{
-            left: Math.max(8, Math.min(ctxMenu.x, window.innerWidth - 172)),
-            top: Math.max(8, Math.min(ctxMenu.y, window.innerHeight - 245)),
-          }}
-          className="fixed z-50 w-40 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] text-dq-ink shadow-xl"
-        >
-          <button
-            type="button"
-            onClick={() => openTab({ kind: 'question', id: ctxMenu.q.id }, { newTab: true })}
-            className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
+      {ctxMenu && (() => {
+        const q = ctxMenu.q
+        const catalog = bank.topic_catalog ?? {}
+        const currentFamily = q.section === '八股' ? topicFamilyFor(q.topic ?? '', catalog) : ''
+        const currentBaseTopic = (q.topic ?? '').split('/')[0].trim()
+        const orderRank = new Map((bank.group_order ?? []).map((id, i) => [id, i]))
+        const orderedFamilies = Object.entries(catalog)
+          .filter(([, topics]) => topics.length > 0)
+          .sort(([a], [b]) => {
+            const ra = orderRank.get(`八股:${a}`) ?? 99999
+            const rb = orderRank.get(`八股:${b}`) ?? 99999
+            return ra !== rb ? ra - rb : a.localeCompare(b)
+          })
+        const activeFamily =
+          ctxMoveFamily && catalog[ctxMoveFamily]?.length
+            ? ctxMoveFamily
+            : currentFamily && catalog[currentFamily]?.length
+              ? currentFamily
+              : orderedFamilies[0]?.[0] ?? null
+        const canMove =
+          q.section === '八股' ||
+          (q.section === '项目' && (bank.projects ?? []).length > 1) ||
+          (q.section === '实习/正职' && (bank.experiences ?? []).length > 1)
+        const flipSubmenuLeft = ctxMenu.x > window.innerWidth - 360
+        const subPosClass = flipSubmenuLeft ? 'right-full mr-1' : 'left-full ml-1'
+
+        const reorderTarget = (() => {
+          if (!editMode || search.trim() || starredOnly) return null
+          if (scope.kind === 'company' || scope.kind === 'hot100') return null
+          if (scope.kind === 'algorithms' && activeCompanyId != null) return null
+          const isPinned = pinnedSet.has(q.id)
+          let groupId: string | null = null
+          let pool: BankQuestion[] = []
+          if (scope.kind === 'group') {
+            groupId = scope.id
+            pool = visibleQuestions
+          } else if (scope.kind === 'algorithms') {
+            groupId = '算法:算法'
+            pool = visibleQuestions
+          } else if (scope.kind === 'all') {
+            groupId = groupIDOfQuestion(q, catalog)
+            pool = visibleQuestions.filter((item) => groupIDOfQuestion(item, catalog) === groupId)
+          } else {
+            return null
+          }
+          const slice = pool.filter((item) => pinnedSet.has(item.id) === isPinned).map((item) => item.id)
+          const idx = slice.indexOf(q.id)
+          if (slice.length <= 1 || idx < 0) return null
+          return {
+            ids: slice,
+            idx,
+            isPinned,
+            groupId,
+            save: (next: string[]) => {
+              if (isPinned) void run(() => libraryApi.reorderPinned(next), '置顶顺序已更新')
+              else if (groupId) saveUnpinnedGroupOrder(groupId, next)
+            },
+          }
+        })()
+
+        const retargetTopic = (base: string) => {
+          const slash = (q.topic ?? '').indexOf('/')
+          const suffix = slash >= 0 ? (q.topic ?? '').slice(slash + 1).trim() : ''
+          return suffix && suffix.toLowerCase() !== base.toLowerCase() ? `${base}/${suffix}` : base
+        }
+
+        const copyTitle = () => {
+          const done = () => useAppStore.getState().showToast('已复制题干')
+          if (navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(q.title).then(done).catch(() => {
+              const ta = document.createElement('textarea')
+              ta.value = q.title
+              ta.style.position = 'fixed'
+              ta.style.opacity = '0'
+              document.body.appendChild(ta)
+              ta.select()
+              document.execCommand('copy')
+              document.body.removeChild(ta)
+              done()
+            })
+          } else {
+            const ta = document.createElement('textarea')
+            ta.value = q.title
+            ta.style.position = 'fixed'
+            ta.style.opacity = '0'
+            document.body.appendChild(ta)
+            ta.select()
+            document.execCommand('copy')
+            document.body.removeChild(ta)
+            done()
+          }
+        }
+
+        const closeCtx = () => {
+          setCtxMenu(null)
+          setCtxSubmenu(null)
+          setCtxMoveFamily(null)
+        }
+
+        return (
+          <div
+            style={{
+              left: Math.max(8, Math.min(ctxMenu.x, window.innerWidth - 184)),
+              top: Math.max(8, Math.min(ctxMenu.y, window.innerHeight - (editMode ? 360 : 185))),
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed z-50 w-44 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px] text-dq-ink shadow-xl"
           >
-            在新标签页中打开
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              void run(
-                () => libraryApi.togglePinned(ctxMenu.q.id, !pinnedSet.has(ctxMenu.q.id)),
-                pinnedSet.has(ctxMenu.q.id) ? '已取消置顶' : '已置顶题目',
-              )
-            }
-            className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
-          >
-            {pinnedSet.has(ctxMenu.q.id) ? '取消置顶' : '置顶此题'}
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              void run(
-                () => libraryApi.toggleStarred(ctxMenu.q.id, !starredSet.has(ctxMenu.q.id)),
-                starredSet.has(ctxMenu.q.id) ? '已取消标记' : '已标记题目',
-              )
-            }
-            className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
-          >
-            {starredSet.has(ctxMenu.q.id) ? '取消标记' : '标记此题'}
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              void run(
-                () =>
-                  libraryApi.toggleMemorization([ctxMenu.q.id], !memoSet.has(ctxMenu.q.id)),
-                memoSet.has(ctxMenu.q.id) ? '已移出背诵题库' : '已加入背诵题库',
-              )
-            }
-            className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
-          >
-            {memoSet.has(ctxMenu.q.id) ? '移出背诵题库' : '加入背诵题库'}
-          </button>
-          {editMode && (
-            <>
-              <div className="my-1 h-px bg-dq-line" />
-              <button
-                type="button"
-                onClick={() => setModal({ kind: 'editQuestion', questionId: ctxMenu.q.id })}
-                className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
-              >
-                编辑此题…
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (window.confirm(`确定删除题目「${ctxMenu.q.title}」？此操作无法撤销。`)) {
-                    void run(() => libraryApi.deleteQuestion(ctxMenu.q.id), '已删除题目')
-                  }
-                }}
-                className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left text-dq-danger hover:bg-dq-hover cursor-pointer"
-              >
-                删除题目
-              </button>
-            </>
-          )}
-        </div>
-      )}
+            <button
+              type="button"
+              onClick={() => {
+                openTab({ kind: 'question', id: q.id }, { newTab: true })
+                closeCtx()
+              }}
+              className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
+            >
+              在新标签页中打开
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void run(
+                  () => libraryApi.togglePinned(q.id, !pinnedSet.has(q.id)),
+                  pinnedSet.has(q.id) ? '已取消置顶' : '已置顶题目',
+                )
+                closeCtx()
+              }}
+              className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
+            >
+              {pinnedSet.has(q.id) ? '取消置顶' : '置顶此题'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void run(
+                  () => libraryApi.toggleStarred(q.id, !starredSet.has(q.id)),
+                  starredSet.has(q.id) ? '已取消标记' : '已标记题目',
+                )
+                closeCtx()
+              }}
+              className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
+            >
+              {starredSet.has(q.id) ? '取消标记' : '标记此题'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void run(
+                  () => libraryApi.toggleMemorization([q.id], !memoSet.has(q.id)),
+                  memoSet.has(q.id) ? '已移出背诵题库' : '已加入背诵题库',
+                )
+                closeCtx()
+              }}
+              className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
+            >
+              {memoSet.has(q.id) ? '移出背诵题库' : '加入背诵题库'}
+            </button>
+            {editMode && (
+              <>
+                <div className="my-1 h-px bg-dq-line" />
+                <button
+                  type="button"
+                  onMouseEnter={() => setCtxSubmenu(null)}
+                  onClick={() => {
+                    setModal({ kind: 'editQuestion', questionId: q.id })
+                    closeCtx()
+                  }}
+                  className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
+                >
+                  编辑此题…
+                </button>
+                {canMove && (
+                  <div
+                    className="relative"
+                    onMouseEnter={() => setCtxSubmenu('move')}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setCtxSubmenu((cur) => (cur === 'move' ? null : 'move'))}
+                      className={`flex w-full items-center justify-between rounded-[6px] px-2.5 py-1.5 text-left cursor-pointer ${
+                        ctxSubmenu === 'move' ? 'bg-dq-hover' : 'hover:bg-dq-hover'
+                      }`}
+                    >
+                      <span>
+                        {q.section === '项目'
+                          ? '移动到项目'
+                          : q.section === '实习/正职'
+                            ? '移动到实习/正职'
+                            : '移动分类'}
+                      </span>
+                      <ChevronRight className="h-3 w-3 text-dq-secondary" />
+                    </button>
+                    {ctxSubmenu === 'move' && (
+                      <div
+                        className={`absolute top-0 ${subPosClass} z-50 flex rounded-[10px] border border-dq-line bg-dq-surface shadow-xl`}
+                      >
+                        {q.section === '八股' ? (
+                          <>
+                            <div className="max-h-72 w-40 overflow-y-auto p-1">
+                              {orderedFamilies.map(([fam]) => {
+                                const isCurFam = fam === currentFamily
+                                const isSelectedFam = fam === activeFamily
+                                return (
+                                  <button
+                                    key={fam}
+                                    type="button"
+                                    onMouseEnter={() => setCtxMoveFamily(fam)}
+                                    onClick={() => setCtxMoveFamily(fam)}
+                                    className={`flex w-full items-center justify-between gap-1 rounded-[6px] px-2 py-1.5 text-left cursor-pointer ${
+                                      isSelectedFam ? 'bg-dq-hover font-medium' : 'hover:bg-dq-hover'
+                                    }`}
+                                  >
+                                    <span className="flex min-w-0 items-center gap-1.5">
+                                      <Check
+                                        className={`h-3 w-3 shrink-0 text-dq-accent ${
+                                          isCurFam ? 'opacity-100' : 'opacity-0'
+                                        }`}
+                                      />
+                                      <span className="truncate">{fam}</span>
+                                    </span>
+                                    <ChevronRight className="h-3 w-3 shrink-0 text-dq-secondary" />
+                                  </button>
+                                )
+                              })}
+                              <div className="my-1 h-px bg-dq-line" />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setModal({ kind: 'topicManager' })
+                                  closeCtx()
+                                }}
+                                className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left text-dq-secondary hover:bg-dq-hover hover:text-dq-ink cursor-pointer"
+                              >
+                                管理八股分类…
+                              </button>
+                            </div>
+                            {activeFamily && catalog[activeFamily] && (
+                              <div className="max-h-72 w-40 overflow-y-auto border-l border-dq-line p-1">
+                                {catalog[activeFamily].map((topic) => {
+                                  const isCur = topic.toLowerCase() === currentBaseTopic.toLowerCase()
+                                  return (
+                                    <button
+                                      key={topic}
+                                      type="button"
+                                      disabled={isCur}
+                                      onClick={() => {
+                                        void run(
+                                          () => libraryApi.updateQuestion(q.id, { topic: retargetTopic(topic) }),
+                                          `已移至「${activeFamily} / ${topic}」`,
+                                        )
+                                        closeCtx()
+                                      }}
+                                      className="flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1.5 text-left hover:bg-dq-hover disabled:opacity-50 cursor-pointer disabled:cursor-default"
+                                    >
+                                      <Check
+                                        className={`h-3 w-3 shrink-0 text-dq-accent ${
+                                          isCur ? 'opacity-100' : 'opacity-0'
+                                        }`}
+                                      />
+                                      <span className="truncate">{topic}</span>
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            )}
+                          </>
+                        ) : q.section === '项目' ? (
+                          <div className="max-h-64 w-44 overflow-y-auto p-1">
+                            {(bank.projects ?? []).map((proj) => {
+                              const isCur = proj.id === q.project_id
+                              return (
+                                <button
+                                  key={proj.id}
+                                  type="button"
+                                  disabled={isCur}
+                                  onClick={() => {
+                                    void run(
+                                      () => libraryApi.updateQuestion(q.id, { project_id: proj.id }),
+                                      `已移至「${proj.name}」`,
+                                    )
+                                    closeCtx()
+                                  }}
+                                  className="flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1.5 text-left hover:bg-dq-hover disabled:opacity-50 cursor-pointer disabled:cursor-default"
+                                >
+                                  <Check className={`h-3 w-3 shrink-0 text-dq-accent ${isCur ? 'opacity-100' : 'opacity-0'}`} />
+                                  <span className="truncate">{proj.name}</span>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        ) : (
+                          <div className="max-h-64 w-44 overflow-y-auto p-1">
+                            {(bank.experiences ?? []).map((exp) => {
+                              const isCur = exp.id === q.experience_id
+                              return (
+                                <button
+                                  key={exp.id}
+                                  type="button"
+                                  disabled={isCur}
+                                  onClick={() => {
+                                    void run(
+                                      () => libraryApi.updateQuestion(q.id, { experience_id: exp.id }),
+                                      `已移至「${exp.name}」`,
+                                    )
+                                    closeCtx()
+                                  }}
+                                  className="flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1.5 text-left hover:bg-dq-hover disabled:opacity-50 cursor-pointer disabled:cursor-default"
+                                >
+                                  <Check className={`h-3 w-3 shrink-0 text-dq-accent ${isCur ? 'opacity-100' : 'opacity-0'}`} />
+                                  <span className="truncate">{exp.name}</span>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {reorderTarget && (
+                  <div
+                    className="relative"
+                    onMouseEnter={() => setCtxSubmenu('reorder')}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setCtxSubmenu((cur) => (cur === 'reorder' ? null : 'reorder'))}
+                      className={`flex w-full items-center justify-between rounded-[6px] px-2.5 py-1.5 text-left cursor-pointer ${
+                        ctxSubmenu === 'reorder' ? 'bg-dq-hover' : 'hover:bg-dq-hover'
+                      }`}
+                    >
+                      <span>调整顺序</span>
+                      <ChevronRight className="h-3 w-3 text-dq-secondary" />
+                    </button>
+                    {ctxSubmenu === 'reorder' && (
+                      <div
+                        className={`absolute top-0 ${subPosClass} z-50 w-36 rounded-[10px] border border-dq-line bg-dq-surface p-1 shadow-xl`}
+                      >
+                        <button
+                          type="button"
+                          disabled={reorderTarget.idx === 0}
+                          onClick={() => {
+                            const next = [...reorderTarget.ids]
+                            const [moved] = next.splice(reorderTarget.idx, 1)
+                            next.unshift(moved)
+                            reorderTarget.save(next)
+                            closeCtx()
+                          }}
+                          className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                        >
+                          移到顶部
+                        </button>
+                        <button
+                          type="button"
+                          disabled={reorderTarget.idx === 0}
+                          onClick={() => {
+                            swapAndSave(reorderTarget.ids, reorderTarget.idx, -1, reorderTarget.save)
+                            closeCtx()
+                          }}
+                          className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                        >
+                          上移一位
+                        </button>
+                        <button
+                          type="button"
+                          disabled={reorderTarget.idx >= reorderTarget.ids.length - 1}
+                          onClick={() => {
+                            swapAndSave(reorderTarget.ids, reorderTarget.idx, 1, reorderTarget.save)
+                            closeCtx()
+                          }}
+                          className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                        >
+                          下移一位
+                        </button>
+                        <button
+                          type="button"
+                          disabled={reorderTarget.idx >= reorderTarget.ids.length - 1}
+                          onClick={() => {
+                            const next = [...reorderTarget.ids]
+                            const [moved] = next.splice(reorderTarget.idx, 1)
+                            next.push(moved)
+                            reorderTarget.save(next)
+                            closeCtx()
+                          }}
+                          className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                        >
+                          移到底部
+                        </button>
+                        {!reorderTarget.isPinned &&
+                          reorderTarget.groupId &&
+                          bank.question_order?.[reorderTarget.groupId] && (
+                            <>
+                              <div className="my-1 h-px bg-dq-line" />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void run(
+                                    () => libraryApi.updateOrder({ resetGroup: reorderTarget.groupId! }),
+                                    '已恢复本组默认顺序',
+                                  )
+                                  closeCtx()
+                                }}
+                                className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left text-dq-secondary hover:bg-dq-hover hover:text-dq-ink cursor-pointer"
+                              >
+                                恢复本组默认顺序
+                              </button>
+                            </>
+                          )}
+                      </div>
+                    )}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onMouseEnter={() => setCtxSubmenu(null)}
+                  onClick={() => {
+                    setModal({
+                      kind: 'newQuestion',
+                      defaultSection: q.section,
+                      defaultEntityId:
+                        q.section === '项目'
+                          ? q.project_id ?? undefined
+                          : q.section === '实习/正职'
+                            ? q.experience_id ?? undefined
+                            : undefined,
+                      defaultTopic: q.section === '八股' ? currentBaseTopic : q.topic ?? undefined,
+                    })
+                    closeCtx()
+                  }}
+                  className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
+                >
+                  在此分类新建题目…
+                </button>
+                <button
+                  type="button"
+                  onMouseEnter={() => setCtxSubmenu(null)}
+                  onClick={() => {
+                    copyTitle()
+                    closeCtx()
+                  }}
+                  className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-dq-hover cursor-pointer"
+                >
+                  复制题干
+                </button>
+                <div className="my-1 h-px bg-dq-line" />
+                <button
+                  type="button"
+                  onMouseEnter={() => setCtxSubmenu(null)}
+                  onClick={() => {
+                    closeCtx()
+                    if (window.confirm(`确定删除题目「${q.title}」？此操作无法撤销。`)) {
+                      void run(() => libraryApi.deleteQuestion(q.id), '已删除题目')
+                    }
+                  }}
+                  className="flex w-full rounded-[6px] px-2.5 py-1.5 text-left text-dq-danger hover:bg-dq-hover cursor-pointer"
+                >
+                  删除题目
+                </button>
+              </>
+            )}
+          </div>
+        )
+      })()}
     </div>
   )
 }

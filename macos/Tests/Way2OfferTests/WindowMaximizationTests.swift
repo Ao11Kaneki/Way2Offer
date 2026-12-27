@@ -250,13 +250,29 @@ struct SecondaryWindowLevelTests {
         let built = QuestionListBuiltMenu.build([
             .item("在新标签页中打开") { invoked.append("open") },
             .separator,
-            .item("置顶此题") { invoked.append("pin") }
+            .item("置顶此题") { invoked.append("pin") },
+            .submenu("移动分类", [
+                .submenu("数据库", [
+                    .item("MySQL", checked: true, enabled: false) { invoked.append("noop") },
+                    .item("Redis") { invoked.append("move-redis") }
+                ], checked: true)
+            ])
         ])
-        #expect(built.menu.items.count == 3)
+        #expect(built.menu.autoenablesItems == false)
+        #expect(built.menu.items.count == 4)
         #expect(built.menu.items[1].isSeparatorItem)
         _ = built.menu.items[0].target?.perform(built.menu.items[0].action, with: built.menu.items[0])
         _ = built.menu.items[2].target?.perform(built.menu.items[2].action, with: built.menu.items[2])
-        #expect(invoked == ["open", "pin"])
+        let dbSub = try #require(built.menu.items[3].submenu?.items.first)
+        #expect(dbSub.state == .on)
+        let mysqlItem = try #require(dbSub.submenu?.items[0])
+        #expect(mysqlItem.state == .on)
+        #expect(mysqlItem.isEnabled == false)
+        #expect(mysqlItem.target == nil)
+        let redisItem = try #require(dbSub.submenu?.items[1])
+        #expect(redisItem.isEnabled == true)
+        _ = redisItem.target?.perform(redisItem.action, with: redisItem)
+        #expect(invoked == ["open", "pin", "move-redis"])
 
         let win = makeTestWindow(width: 400, height: 300)
         defer { win.close() }
