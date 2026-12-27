@@ -20,6 +20,11 @@ func CanonicalizeQuickNotes(raw []byte) (map[string]any, []byte, string, error) 
 		if s, ok := n["id"].(string); ok {
 			n["id"] = normUUID(s)
 		}
+		if v, exists := n["pinned"]; !exists || v == nil {
+			n["pinned"] = false
+		} else if _, ok := v.(bool); !ok {
+			return fmt.Errorf("%s.pinned: expected bool", p)
+		}
 		for _, k := range []string{"createdAt", "updatedAt"} {
 			if v, exists := n[k]; exists {
 				c, err := normISOField(v)
@@ -60,6 +65,11 @@ func ApplyCanonicalQuickNotes(canonical map[string]any, forSwift bool) ([]byte, 
 			cp["id"] = upperUUIDIfNeeded(cp["id"])
 		} else if s, ok := cp["id"].(string); ok {
 			cp["id"] = normUUID(s)
+		}
+		if v, ok := cp["pinned"].(bool); ok {
+			cp["pinned"] = v
+		} else {
+			cp["pinned"] = false
 		}
 		for _, tsKey := range []string{"createdAt", "updatedAt"} {
 			if v, exists := cp[tsKey]; exists && v != nil {

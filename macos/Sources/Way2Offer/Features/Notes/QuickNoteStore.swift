@@ -8,8 +8,42 @@ struct QuickNote: Codable, Identifiable, Equatable, Sendable {
     var content: String = ""
     /// Local calendar day (`yyyy-MM-dd`) used for date-based organization.
     var dayKey: String
+    var pinned: Bool = false
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, content, dayKey, pinned, createdAt, updatedAt
+    }
+
+    init(
+        id: UUID = UUID(),
+        title: String = "",
+        content: String = "",
+        dayKey: String,
+        pinned: Bool = false,
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.title = title
+        self.content = content
+        self.dayKey = dayKey
+        self.pinned = pinned
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+        dayKey = try c.decode(String.self, forKey: .dayKey)
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+    }
 
     var trimmedTitle: String {
         title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -129,14 +163,28 @@ final class QuickNoteStore: ObservableObject {
         notes.first { $0.id == id }
     }
 
-    func dayGroups(matching query: String = "", filterDayKey: String? = nil) -> [QuickNoteDayGroup] {
+    private func matches(_ note: QuickNote, query: String, filterDayKey: String? = nil) -> Bool {
+        if let filterDayKey, !filterDayKey.isEmpty, note.dayKey != filterDayKey { return false }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        return note.title.localizedCaseInsensitiveContains(trimmed)
+            || note.content.localizedCaseInsensitiveContains(trimmed)
+            || note.dayKey.localizedCaseInsensitiveContains(trimmed)
+    }
+
+    func pinnedNotes(matching query: String = "", filterDayKey: String? = nil) -> [QuickNote] {
+        notes
+            .filter { $0.pinned && matches($0, query: query, filterDayKey: filterDayKey) }
+            .sorted {
+                if $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
+                return $0.createdAt > $1.createdAt
+            }
+    }
+
+    func dayGroups(matching query: String = "", filterDayKey: String? = nil, excludePinned: Bool = false) -> [QuickNoteDayGroup] {
         let filtered = notes.filter { note in
-            if let filterDayKey, !filterDayKey.isEmpty, note.dayKey != filterDayKey { return false }
-            guard !trimmed.isEmpty else { return true }
-            return note.title.localizedCaseInsensitiveContains(trimmed)
-                || note.content.localizedCaseInsensitiveContains(trimmed)
-                || note.dayKey.localizedCaseInsensitiveContains(trimmed)
+            if excludePinned && note.pinned { return false }
+            return matches(note, query: query, filterDayKey: filterDayKey)
         }
         let grouped = Dictionary(grouping: filtered, by: \.dayKey)
         return grouped.keys.sorted(by: >).map { key in
@@ -183,6 +231,18 @@ final class QuickNoteStore: ObservableObject {
         updated.updatedAt = now
         notes[index] = updated
         scheduleSave()
+    }
+
+    func togglePinned(id: UUID) {
+        guard let current = note(id: id) else { return }
+        setPinned(id: id, pinned: !current.pinned)
+    }
+
+    func setPinned(id: UUID, pinned: Bool) {
+        guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
+        guard notes[index].pinned != pinned else { return }
+        notes[index].pinned = pinned
+        saveImmediately()
     }
 
     func deleteNote(id: UUID) {

@@ -67,12 +67,35 @@ enum InterviewDocuments {
         cache.countLimit = 2048
         return cache
     }()
+    private static let bareURLDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
     static func styledAnswer(_ text: String) -> AttributedString {
         let key = text as NSString
         if let hit = styledCache.object(forKey: key) { return hit.value }
         var parsed = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
         for run in parsed.runs where run.inlinePresentationIntent?.contains(.code) == true {
             parsed[run.range].backgroundColor = DQStyle.track
+        }
+        if let detector = bareURLDetector, text.contains("://") {
+            let plain = String(parsed.characters)
+            let matches = detector.matches(in: plain, options: [], range: NSRange(plain.startIndex..., in: plain))
+            for match in matches {
+                guard let url = match.url,
+                      let scheme = url.scheme?.lowercased(),
+                      scheme == "http" || scheme == "https",
+                      let swiftRange = Range(match.range, in: plain),
+                      let attrStart = AttributedString.Index(swiftRange.lowerBound, within: parsed),
+                      let attrEnd = AttributedString.Index(swiftRange.upperBound, within: parsed) else { continue }
+                let attrRange = attrStart..<attrEnd
+                let alreadyLinkedOrCode = parsed[attrRange].runs.contains {
+                    $0.link != nil || $0.inlinePresentationIntent?.contains(.code) == true
+                }
+                if !alreadyLinkedOrCode {
+                    parsed[attrRange].link = url
+                    parsed[attrRange].foregroundColor = DQStyle.accent
+                    parsed[attrRange].underlineStyle = .single
+                }
+            }
         }
         styledCache.setObject(StyledAnswerBox(parsed), forKey: key)
         return parsed

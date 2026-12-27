@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Calendar, CheckCircle2, Play, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { Calendar, CheckCircle2, Code2, Eye, Pencil, Play, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { DQButton, DQDialog, DQIconButton, DQInput, FieldError, FieldLabel } from '@/components/dq'
-import { LinkifiedText } from '@/lib/linkify'
+import { MarkdownRenderer } from '@/features/library/MarkdownRenderer'
+import { handleMarkdownTabKey, insertCodeFenceAtCursor } from '@/lib/markdownEditorUtils'
 import { quotaApi } from '@/lib/quotaApi'
 import { appleTimeToDate, formatAppleDate, formatLocalDayKey } from '@/lib/quotaTypes'
 import { useAppStore, useT } from '@/stores/useAppStore'
@@ -18,6 +19,8 @@ export function GoalAndCategoryModals() {
 
   const [title, setTitle] = useState('')
   const [noteInput, setNoteInput] = useState('')
+  const [notePreview, setNotePreview] = useState(false)
+  const noteTextareaRef = useRef<HTMLTextAreaElement>(null)
   const [phaseName, setPhaseName] = useState('')
   const [phaseNote, setPhaseNote] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
@@ -200,28 +203,75 @@ export function GoalAndCategoryModals() {
                 {t(`已学习 ${goalForJournal.studiedDays} 天`, `${goalForJournal.studiedDays} study days`)}
               </span>
             </div>
-            <div className="flex gap-2">
-              <DQInput
-                value={noteInput}
-                onChange={(e) => setNoteInput(e.target.value)}
-                placeholder={t('记录阶段性进展或复盘…', 'Log milestone progress or reflection…')}
-                onKeyDown={async (e) => {
-                  if (e.key === 'Enter' && noteInput.trim()) {
+            <div className="space-y-2">
+              {notePreview ? (
+                <div className="min-h-[80px] max-h-[180px] overflow-y-auto rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2">
+                  {noteInput.trim() ? (
+                    <MarkdownRenderer markdown={noteInput} compact />
+                  ) : (
+                    <p className="text-[12.5px] text-dq-secondary/50">{t('暂无内容', 'Nothing to preview')}</p>
+                  )}
+                </div>
+              ) : (
+                <textarea
+                  ref={noteTextareaRef}
+                  rows={3}
+                  value={noteInput}
+                  onChange={(e) => setNoteInput(e.target.value)}
+                  placeholder={t('支持 Markdown 与 ``` 代码块，记录阶段性进展或复盘… (⌘↩ 提交)', 'Supports Markdown & ``` code blocks… (⌘↩ to add)')}
+                  className="dq-input resize-y text-[13px]"
+                  onKeyDown={async (e) => {
+                    if (handleMarkdownTabKey(e, noteInput, setNoteInput)) return
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && noteInput.trim()) {
+                      e.preventDefault()
+                      const ok = await run(() => quotaApi.addGoalNote(goalForJournal.id, noteInput))
+                      if (ok) {
+                        setNoteInput('')
+                        setNotePreview(false)
+                      }
+                    }
+                  }}
+                />
+              )}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <DQButton
+                    icon={<Code2 className="h-3.5 w-3.5" />}
+                    className="!py-1 !text-[11.5px]"
+                    onClick={() => {
+                      if (notePreview) {
+                        setNotePreview(false)
+                        requestAnimationFrame(() => insertCodeFenceAtCursor(noteTextareaRef.current, noteInput, setNoteInput))
+                      } else {
+                        insertCodeFenceAtCursor(noteTextareaRef.current, noteInput, setNoteInput)
+                      }
+                    }}
+                  >
+                    {t('代码块', 'Code')}
+                  </DQButton>
+                  <DQButton
+                    prominent={notePreview}
+                    icon={notePreview ? <Pencil className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    className="!py-1 !text-[11.5px]"
+                    onClick={() => setNotePreview((v) => !v)}
+                  >
+                    {notePreview ? t('编辑', 'Edit') : t('预览', 'Preview')}
+                  </DQButton>
+                </div>
+                <DQButton
+                  prominent
+                  disabled={!noteInput.trim()}
+                  onClick={async () => {
                     const ok = await run(() => quotaApi.addGoalNote(goalForJournal.id, noteInput))
-                    if (ok) setNoteInput('')
-                  }
-                }}
-              />
-              <DQButton
-                prominent
-                disabled={!noteInput.trim()}
-                onClick={async () => {
-                  const ok = await run(() => quotaApi.addGoalNote(goalForJournal.id, noteInput))
-                  if (ok) setNoteInput('')
-                }}
-              >
-                {t('记录', 'Add')}
-              </DQButton>
+                    if (ok) {
+                      setNoteInput('')
+                      setNotePreview(false)
+                    }
+                  }}
+                >
+                  {t('添加记录', 'Add entry')}
+                </DQButton>
+              </div>
             </div>
             <div className="space-y-2">
               {[...goalForJournal.records].reverse().map((rec) => {
@@ -240,9 +290,9 @@ export function GoalAndCategoryModals() {
                     key={rec.id}
                     className="flex items-start justify-between gap-2 rounded-[9px] border border-dq-line bg-dq-canvas/60 px-3 py-2"
                   >
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="break-words text-[12.5px] text-dq-ink whitespace-pre-wrap">
-                        <LinkifiedText text={label} />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="break-words text-[12.5px] text-dq-ink">
+                        <MarkdownRenderer markdown={label} compact />
                       </div>
                       <div className="dq-tabular text-[10.5px] text-dq-secondary">
                         {formatAppleDate(rec.date, language, true)}

@@ -750,7 +750,7 @@ export function PersonalInterviewDetailColumn({
                 rows={4}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="整体复盘笔记…"
+                placeholder="整体复盘笔记（支持 Markdown 与 ``` 代码块）…"
               />
               <div className="flex justify-end">
                 <DQButton prominent icon={<Check className="h-3.5 w-3.5" />} onClick={() => void saveEdit()}>
@@ -759,9 +759,9 @@ export function PersonalInterviewDetailColumn({
               </div>
             </div>
           ) : pi.notes?.trim() ? (
-            <div className="rounded-[10px] border border-dq-line bg-dq-surface/65 p-3.5 space-y-1">
+            <div className="rounded-[10px] border border-dq-line bg-dq-surface/65 p-3.5 space-y-1.5">
               <div className="text-[11.5px] font-semibold text-dq-secondary">整体复盘笔记</div>
-              <p className="text-[13px] leading-relaxed text-dq-ink whitespace-pre-wrap">{pi.notes}</p>
+              <MarkdownRenderer markdown={pi.notes} compact />
             </div>
           ) : null}
 

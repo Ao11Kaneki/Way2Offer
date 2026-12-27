@@ -148,8 +148,8 @@ struct DayLearningRecordsView: View {
     }
 
     private func noteContent(_ note: TaskNote) -> some View {
-        Text(DQLinkified.attributed(note.content)).font(.system(size: 12)).lineSpacing(3).foregroundStyle(DQStyle.secondary)
-            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        InterviewMarkdownView(text: note.content, fontSize: 12)
+            .textSelection(.enabled)
     }
 }
 

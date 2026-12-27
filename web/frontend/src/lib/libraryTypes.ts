@@ -248,6 +248,7 @@ export interface QuickNote {
   title: string
   content: string
   dayKey: string
+  pinned?: boolean
   createdAt: string
   updatedAt: string
 }

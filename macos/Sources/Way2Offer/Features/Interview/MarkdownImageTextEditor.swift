@@ -16,6 +16,11 @@ final class MarkdownImageScrollView: NSScrollView {
             }
         }
     }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard !isHiddenOrHasHiddenAncestor else { return }
+        handleNestedEditorScrollWheel(event) { super.scrollWheel(with: $0) }
+    }
 }
 
 final class ImagePasteNSTextView: NSTextView {
@@ -120,6 +125,7 @@ struct MarkdownImageTextEditor: NSViewRepresentable {
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
+        scroll.verticalScrollElasticity = .none
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
 
@@ -141,6 +147,8 @@ struct MarkdownImageTextEditor: NSViewRepresentable {
         textView.drawsBackground = false
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
@@ -215,6 +223,13 @@ struct MarkdownImageTextEditor: NSViewRepresentable {
             textView.setSelectedRange(NSRange(location: clamped, length: 0))
             lastReportedText = incoming
             isApplyingExternalText = false
+        }
+        func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertTab(_:)), !textView.hasMarkedText() {
+                textView.insertText("  ", replacementRange: textView.selectedRange())
+                return true
+            }
+            return false
         }
     }
 }

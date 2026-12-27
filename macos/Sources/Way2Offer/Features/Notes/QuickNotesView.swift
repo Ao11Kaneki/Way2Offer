@@ -11,19 +11,24 @@ struct QuickNotesView: View {
     @State private var checkedNoteIDs: Set<UUID> = []
     @State private var pendingDeleteNote: QuickNote?
     @State private var confirmBatchDelete = false
+    @State private var previewMarkdown = false
     @State private var focusBridge = QuickNoteFocusBridge()
 
+    private var pinnedNotes: [QuickNote] {
+        noteStore.pinnedNotes(matching: search)
+    }
+
     private var groups: [QuickNoteDayGroup] {
-        noteStore.dayGroups(matching: search, filterDayKey: nil)
+        noteStore.dayGroups(matching: search, filterDayKey: nil, excludePinned: true)
     }
 
     private var visibleNoteIDs: [UUID] {
-        groups.flatMap { $0.notes.map(\.id) }
+        pinnedNotes.map(\.id) + groups.flatMap { $0.notes.map(\.id) }
     }
 
     private var activeNote: QuickNote? {
         if let activeNoteID, let found = noteStore.note(id: activeNoteID) { return found }
-        return groups.first?.notes.first ?? noteStore.notes.first
+        return pinnedNotes.first ?? groups.first?.notes.first ?? noteStore.notes.first
     }
 
     private var defaultAgentScope: QuickNotePromptScope {
@@ -82,7 +87,7 @@ struct QuickNotesView: View {
             let idSet = Set(ids)
             checkedNoteIDs = checkedNoteIDs.intersection(idSet)
             if let activeNoteID, !idSet.contains(activeNoteID) {
-                self.activeNoteID = groups.first?.notes.first?.id ?? ids.first
+                self.activeNoteID = pinnedNotes.first?.id ?? groups.first?.notes.first?.id ?? ids.first
             } else if activeNoteID == nil {
                 syncActiveSelection()
             }
@@ -206,11 +211,34 @@ struct QuickNotesView: View {
 
             Rectangle().fill(DQStyle.line).frame(height: 1)
 
-            if groups.isEmpty {
+            if pinnedNotes.isEmpty && groups.isEmpty {
                 InterviewEmptyState(icon: "magnifyingglass", title: "没有匹配的便签", detail: "试试调整搜索词。")
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
+                        if !pinnedNotes.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "pin.fill")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(DQStyle.accent)
+                                    Text("置顶")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(DQStyle.accent)
+                                    Text("\(pinnedNotes.count)")
+                                        .font(.system(size: 10.5))
+                                        .monospacedDigit()
+                                        .foregroundStyle(DQStyle.secondary.opacity(0.75))
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 4)
+
+                                ForEach(pinnedNotes) { note in
+                                    noteRow(note, showDate: true)
+                                }
+                            }
+                        }
+
                         ForEach(groups) { group in
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 6) {
@@ -243,25 +271,7 @@ struct QuickNotesView: View {
                                 .padding(.horizontal, 4)
 
                                 ForEach(group.notes) { note in
-                                    QuickNoteListRow(
-                                        note: note,
-                                        isSelected: activeNote?.id == note.id,
-                                        isChecked: checkedNoteIDs.contains(note.id),
-                                        isPoppedOut: noteWindows.isOpen(note.id),
-                                        onSelect: { activeNoteID = note.id },
-                                        onToggleCheck: {
-                                            if checkedNoteIDs.contains(note.id) { checkedNoteIDs.remove(note.id) }
-                                            else { checkedNoteIDs.insert(note.id) }
-                                        },
-                                        onPopOut: {
-                                            noteWindows.openWindow(
-                                                for: note.id,
-                                                noteStore: noteStore,
-                                                interview: interview,
-                                                quota: quota
-                                            )
-                                        }
-                                    )
+                                    noteRow(note, showDate: false)
                                 }
                             }
                         }
@@ -271,6 +281,45 @@ struct QuickNotesView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func noteRow(_ note: QuickNote, showDate: Bool) -> some View {
+        QuickNoteListRow(
+            note: note,
+            showDate: showDate,
+            isSelected: activeNote?.id == note.id,
+            isChecked: checkedNoteIDs.contains(note.id),
+            isPoppedOut: noteWindows.isOpen(note.id),
+            onSelect: { activeNoteID = note.id },
+            onToggleCheck: {
+                if checkedNoteIDs.contains(note.id) { checkedNoteIDs.remove(note.id) }
+                else { checkedNoteIDs.insert(note.id) }
+            },
+            onTogglePin: { noteStore.togglePinned(id: note.id) },
+            onPopOut: {
+                noteWindows.openWindow(
+                    for: note.id,
+                    noteStore: noteStore,
+                    interview: interview,
+                    quota: quota
+                )
+            }
+        )
+        .contextMenu {
+            Button(note.pinned ? "取消置顶" : "置顶便签") {
+                noteStore.togglePinned(id: note.id)
+            }
+            Button(noteWindows.isOpen(note.id) ? "前置独立窗口" : "在独立窗口中打开") {
+                noteWindows.openWindow(for: note.id, noteStore: noteStore, interview: interview, quota: quota)
+            }
+            Button("问外部 Agent") {
+                openAgentPrompt(.single(note.id))
+            }
+            Divider()
+            Button("删除便签", role: .destructive) {
+                if note.isEmpty { deleteNote(note) } else { pendingDeleteNote = note }
+            }
+        }
     }
 
     @ViewBuilder
@@ -294,6 +343,45 @@ struct QuickNotesView: View {
                     .background(DQStyle.track.opacity(0.65), in: Capsule())
 
                     Spacer(minLength: 4)
+
+                    Button {
+                        noteStore.togglePinned(id: noteID)
+                    } label: {
+                        Label(note.pinned ? "取消置顶" : "置顶", systemImage: note.pinned ? "pin.fill" : "pin")
+                            .font(.system(size: 12))
+                            .foregroundStyle(note.pinned ? DQStyle.accent : DQStyle.ink)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(DQButtonStyle())
+                    .fixedSize()
+                    .help(note.pinned ? "取消置顶此便签" : "将此便签置顶到列表最上方")
+
+                    Button {
+                        if previewMarkdown {
+                            previewMarkdown = false
+                            DispatchQueue.main.async { focusBridge.insertCodeBlock() }
+                        } else {
+                            focusBridge.insertCodeBlock()
+                        }
+                    } label: {
+                        Label("代码块", systemImage: "chevron.left.forwardslash.chevron.right")
+                            .font(.system(size: 12))
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(DQButtonStyle())
+                    .fixedSize()
+                    .help("插入 Markdown 代码块（支持 ```语言 与 Tab 缩进）")
+
+                    Button {
+                        previewMarkdown.toggle()
+                    } label: {
+                        Label(previewMarkdown ? "编辑" : "预览", systemImage: previewMarkdown ? "pencil" : "eye")
+                            .font(.system(size: 12))
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(DQButtonStyle(prominent: previewMarkdown))
+                    .fixedSize()
+                    .help(previewMarkdown ? "返回 Markdown 编辑" : "预览 Markdown 与代码块高亮效果")
 
                     Button {
                         noteWindows.openWindow(
@@ -352,7 +440,12 @@ struct QuickNotesView: View {
                         )
                     },
                     onSubmit: {
-                        focusBridge.focusBody()
+                        if previewMarkdown {
+                            previewMarkdown = false
+                            DispatchQueue.main.async { focusBridge.focusBody() }
+                        } else {
+                            focusBridge.focusBody()
+                        }
                     }
                 )
                 .padding(.horizontal, 22)
@@ -361,31 +454,50 @@ struct QuickNotesView: View {
 
                 Divider().padding(.horizontal, 22)
 
-                ZStack(alignment: .topLeading) {
-                    if note.content.isEmpty {
-                        Text("写下你的学习想法、面试复盘问题或待查知识点…")
-                            .font(.system(size: 14))
-                            .foregroundStyle(DQStyle.secondary.opacity(0.5))
-                            .padding(.horizontal, 23)
-                            .padding(.top, 12)
-                            .allowsHitTesting(false)
-                    }
-                    QuickNoteBodyEditor(
-                        text: note.content,
-                        fontSize: 14,
-                        lineSpacing: 5,
-                        contentInset: NSSize(width: 18, height: 12),
-                        focusBridge: focusBridge,
-                        onTextChange: { newValue in
-                            noteStore.updateNote(id: noteID, content: newValue)
-                            noteWindows.updateWindowTitle(
-                                for: noteID,
-                                title: noteStore.note(id: noteID)?.displayTitle ?? "便签"
-                            )
+                if previewMarkdown {
+                    ScrollView {
+                        Group {
+                            if note.trimmedContent.isEmpty {
+                                Text("暂无内容")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(DQStyle.secondary.opacity(0.6))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                InterviewMarkdownView(text: note.content, fontSize: 14, libraryRoot: interview.root)
+                                    .textSelection(.enabled)
+                            }
                         }
-                    )
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 14)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ZStack(alignment: .topLeading) {
+                        if note.content.isEmpty {
+                            Text("支持 Markdown 语法与 ``` 代码块，随手记录学习想法或待查知识点…")
+                                .font(.system(size: 14))
+                                .foregroundStyle(DQStyle.secondary.opacity(0.5))
+                                .padding(.horizontal, 23)
+                                .padding(.top, 12)
+                                .allowsHitTesting(false)
+                        }
+                        QuickNoteBodyEditor(
+                            text: note.content,
+                            fontSize: 14,
+                            lineSpacing: 5,
+                            contentInset: NSSize(width: 18, height: 12),
+                            focusBridge: focusBridge,
+                            onTextChange: { newValue in
+                                noteStore.updateNote(id: noteID, content: newValue)
+                                noteWindows.updateWindowTitle(
+                                    for: noteID,
+                                    title: noteStore.note(id: noteID)?.displayTitle ?? "便签"
+                                )
+                            }
+                        )
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 Rectangle().fill(DQStyle.line).frame(height: 1)
                 HStack {
@@ -435,20 +547,30 @@ struct QuickNotesView: View {
 
     private func syncActiveSelection() {
         if activeNoteID == nil {
-            activeNoteID = groups.first?.notes.first?.id ?? noteStore.notes.first?.id
+            activeNoteID = pinnedNotes.first?.id ?? groups.first?.notes.first?.id ?? noteStore.notes.first?.id
         }
     }
 }
 
 private struct QuickNoteListRow: View {
     let note: QuickNote
+    var showDate: Bool = false
     let isSelected: Bool
     let isChecked: Bool
     let isPoppedOut: Bool
     let onSelect: () -> Void
     let onToggleCheck: () -> Void
+    let onTogglePin: () -> Void
     let onPopOut: () -> Void
     @State private var hovering = false
+
+    private var timeLabel: String {
+        if showDate {
+            let shortDay = note.dayKey.count >= 10 ? String(note.dayKey.dropFirst(5)) : note.dayKey
+            return shortDay
+        }
+        return note.updatedAt.formatted(.dateTime.hour().minute())
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -468,7 +590,7 @@ private struct QuickNoteListRow: View {
                         .foregroundStyle(isSelected ? DQStyle.accent : DQStyle.ink)
                         .lineLimit(1)
                     Spacer(minLength: 2)
-                    Text(note.updatedAt.formatted(.dateTime.hour().minute()))
+                    Text(timeLabel)
                         .font(.system(size: 10.5))
                         .monospacedDigit()
                         .foregroundStyle(DQStyle.secondary)
@@ -480,12 +602,24 @@ private struct QuickNoteListRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button(action: onPopOut) {
-                Image(systemName: isPoppedOut ? "macwindow" : "macwindow.badge.plus")
-                    .font(.system(size: 11.5))
+            HStack(spacing: 2) {
+                if note.pinned || hovering {
+                    Button(action: onTogglePin) {
+                        Image(systemName: note.pinned ? "pin.fill" : "pin")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(note.pinned ? DQStyle.accent : DQStyle.secondary)
+                    }
+                    .buttonStyle(DQIconButtonStyle(active: note.pinned))
+                    .help(note.pinned ? "取消置顶" : "置顶此便签")
+                }
+
+                Button(action: onPopOut) {
+                    Image(systemName: isPoppedOut ? "macwindow" : "macwindow.badge.plus")
+                        .font(.system(size: 11.5))
+                }
+                .buttonStyle(DQIconButtonStyle(active: isPoppedOut))
+                .help(isPoppedOut ? "前置已打开的独立窗口" : "弹出独立可移动窗口")
             }
-            .buttonStyle(DQIconButtonStyle(active: isPoppedOut))
-            .help(isPoppedOut ? "前置已打开的独立窗口" : "弹出独立可移动窗口")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)

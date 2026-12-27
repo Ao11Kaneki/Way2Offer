@@ -79,8 +79,9 @@ interface QuickNotesStoreState {
 
   load: () => Promise<boolean>
   applyList: (res: { notes: QuickNote[]; todayKey: string; todayCount: number }) => void
-  createNote: (payload?: { title?: string; content?: string; dayKey?: string }) => Promise<QuickNote | null>
+  createNote: (payload?: { title?: string; content?: string; dayKey?: string; pinned?: boolean }) => Promise<QuickNote | null>
   updateNoteLocalAndSave: (id: string, patch: { title?: string; content?: string; dayKey?: string }) => void
+  togglePinned: (id: string) => Promise<void>
   retrySaveNote: (id: string) => Promise<void>
   deleteNote: (id: string) => Promise<void>
   batchDelete: (ids: string[]) => Promise<void>
@@ -111,6 +112,7 @@ export const useQuickNotesStore = create<QuickNotesStoreState>((set, get) => {
         title: latest.title,
         content: latest.content,
         dayKey: latest.dayKey,
+        pinned: Boolean(latest.pinned),
       })
       const current = get().notes.find((n) => n.id === id)
       if (!current || current.updatedAt === snapUpdatedAt) {
@@ -151,7 +153,7 @@ export const useQuickNotesStore = create<QuickNotesStoreState>((set, get) => {
             credentials: 'same-origin',
             keepalive: true,
             headers: { 'Content-Type': 'application/json', 'X-Client-TZ': tz },
-            body: JSON.stringify({ title: latest.title, content: latest.content, dayKey: latest.dayKey }),
+            body: JSON.stringify({ title: latest.title, content: latest.content, dayKey: latest.dayKey, pinned: Boolean(latest.pinned) }),
           })
         } catch {
           // best-effort flush on unload
@@ -242,6 +244,24 @@ export const useQuickNotesStore = create<QuickNotesStoreState>((set, get) => {
       void persistNote(id, true)
     }, 280)
     saveTimers.set(id, timer)
+  },
+
+  togglePinned: async (id) => {
+    const target = get().notes.find((n) => n.id === id)
+    if (!target) return
+    const nextPinned = !target.pinned
+    set((s) => ({
+      notes: s.notes.map((n) => (n.id === id ? { ...n, pinned: nextPinned } : n)),
+    }))
+    try {
+      const res = await quickNotesApi.update(id, { pinned: nextPinned })
+      get().applyList(res)
+    } catch (err) {
+      set((s) => ({
+        notes: s.notes.map((n) => (n.id === id ? { ...n, pinned: !nextPinned } : n)),
+      }))
+      useAppStore.getState().showToast(err instanceof Error ? err.message : '更新置顶状态失败', 'failure')
+    }
   },
 
   retrySaveNote: async (id) => {

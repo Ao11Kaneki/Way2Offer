@@ -14,7 +14,7 @@ struct SyncM0LibraryFieldAuditTests {
 
     @Test func allSwiftNoteDocInterviewAndConfigStructsClassified() throws {
         let rules = try SyncM0FieldAuditTests.loadEntityRules()
-        let note = QuickNote(id: UUID(), title: "t", content: "c", dayKey: "2026-12-14", createdAt: Date(), updatedAt: Date())
+        let note = QuickNote(id: UUID(), title: "t", content: "c", dayKey: "2026-12-14", pinned: true, createdAt: Date(), updatedAt: Date())
         try assertClassified(note, entity: "QuickNote", rules: rules)
 
         let pDoc = InterviewProjectDoc(id: "d1", projectID: "p1", title: "t", mode: .copied, sourcePath: "/a", storedFile: "a.md", addedAt: "2026-12-14T00:00:00Z", updatedAt: "2026-12-14T01:00:00Z", sourceCommit: "abc")

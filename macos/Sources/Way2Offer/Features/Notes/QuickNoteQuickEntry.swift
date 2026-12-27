@@ -12,8 +12,12 @@ struct QuickNoteEntryButton: View {
     @State private var showPopover = false
     @State private var query = ""
 
+    private var pinnedNotes: [QuickNote] {
+        noteStore.pinnedNotes(matching: query)
+    }
+
     private var groups: [QuickNoteDayGroup] {
-        noteStore.dayGroups(matching: query)
+        noteStore.dayGroups(matching: query, excludePinned: true)
     }
 
     var body: some View {
@@ -99,7 +103,7 @@ struct QuickNoteEntryButton: View {
             .padding(.horizontal, 8).padding(.vertical, 6)
             .dqCard(radius: 7)
 
-            if groups.isEmpty {
+            if pinnedNotes.isEmpty && groups.isEmpty {
                 VStack(spacing: 8) {
                     Text(query.isEmpty ? "还没有便签" : "没有匹配的便签")
                         .font(.system(size: 12.5, weight: .medium))
@@ -110,6 +114,21 @@ struct QuickNoteEntryButton: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
+                        if !pinnedNotes.isEmpty {
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "pin.fill")
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(DQStyle.accent)
+                                    Text("置顶")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(DQStyle.accent)
+                                }
+                                ForEach(pinnedNotes) { note in
+                                    popoverRow(note)
+                                }
+                            }
+                        }
                         ForEach(groups) { group in
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(QuickNoteStore.dayDisplayTitle(for: group.dayKey))
@@ -168,6 +187,9 @@ struct QuickNoteEntryButton: View {
                     )
                 }
             },
+            onTogglePin: {
+                noteStore.togglePinned(id: note.id)
+            },
             onAskAgent: {
                 showPopover = false
                 DispatchQueue.main.async {
@@ -188,11 +210,12 @@ private struct QuickNotePopoverRow: View {
     let note: QuickNote
     let isOpen: Bool
     let onOpen: () -> Void
+    let onTogglePin: () -> Void
     let onAskAgent: () -> Void
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text(note.displayTitle)
@@ -213,6 +236,16 @@ private struct QuickNotePopoverRow: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+
+            if note.pinned || hovering {
+                Button(action: onTogglePin) {
+                    Image(systemName: note.pinned ? "pin.fill" : "pin")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(note.pinned ? DQStyle.accent : DQStyle.secondary)
+                }
+                .buttonStyle(DQIconButtonStyle(active: note.pinned))
+                .help(note.pinned ? "取消置顶" : "置顶此便签")
+            }
 
             Button(action: onAskAgent) {
                 Image(systemName: "sparkles")

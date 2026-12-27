@@ -362,7 +362,7 @@ struct InterviewAlgorithmNotesSection: View {
                     .disabled(isGenerating || store?.syncing == true || store?.busy == true)
                 }
                 InterviewCodeEditor(text: $acmDraft)
-                    .frame(minHeight: 200, idealHeight: 260)
+                    .frame(height: 260)
                     .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line))
             }
@@ -513,7 +513,7 @@ struct InterviewAlgorithmNotesSection: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text("解题代码").font(.system(size: 11, weight: .medium)).foregroundStyle(DQStyle.secondary)
                 InterviewCodeEditor(text: codeBinding)
-                    .frame(minHeight: 200, idealHeight: 260)
+                    .frame(height: 260)
                     .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line))
             }

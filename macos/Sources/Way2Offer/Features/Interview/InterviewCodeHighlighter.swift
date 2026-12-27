@@ -197,10 +197,63 @@ struct HighlightedCodeBlock: View {
     }
 }
 
+extension NSScrollView {
+    /// Forwards vertical scroll-wheel events to the enclosing ScrollView when this nested editor
+    /// has no vertical overflow, is receiving unfocused trackpad momentum, or is at its top/bottom edge.
+    func handleNestedEditorScrollWheel(_ event: NSEvent, superCall: (NSEvent) -> Void) {
+        let dy = event.scrollingDeltaY
+        let dx = event.scrollingDeltaX
+        if abs(dx) > abs(dy) && abs(dx) > 0.01 {
+            superCall(event)
+            return
+        }
+        guard abs(dy) > 0.01 else {
+            superCall(event)
+            return
+        }
+        guard let docView = documentView else {
+            nextResponder?.scrollWheel(with: event)
+            return
+        }
+        let visible = contentView.bounds
+        let docHeight = docView.frame.height
+        if docHeight <= visible.height + 1.0 {
+            nextResponder?.scrollWheel(with: event)
+            return
+        }
+        let isFocused = (window?.firstResponder as? NSView).map { $0 === docView || $0.isDescendant(of: docView) } ?? false
+        if !isFocused && !event.momentumPhase.isEmpty {
+            nextResponder?.scrollWheel(with: event)
+            return
+        }
+        let atTop = visible.origin.y <= 0.5
+        let atBottom = visible.origin.y + visible.height >= docHeight - 0.5
+        if (dy > 0 && atTop) || (dy < 0 && atBottom) {
+            nextResponder?.scrollWheel(with: event)
+            return
+        }
+        superCall(event)
+    }
+}
+
 private final class VisibilityAwareScrollView: NSScrollView {
+    override func layout() {
+        super.layout()
+        guard let textView = documentView as? NSTextView else { return }
+        let size = contentSize
+        guard size.width > 0, size.height > 0 else { return }
+        if abs(textView.minSize.width - size.width) > 0.5 || abs(textView.minSize.height - size.height) > 0.5 {
+            textView.minSize = size
+            var frame = textView.frame
+            if frame.width < size.width { frame.size.width = size.width }
+            if frame.height < size.height { frame.size.height = size.height }
+            if frame != textView.frame { textView.frame = frame }
+        }
+    }
+
     override func scrollWheel(with event: NSEvent) {
         guard !isHiddenOrHasHiddenAncestor else { return }
-        super.scrollWheel(with: event)
+        handleNestedEditorScrollWheel(event) { super.scrollWheel(with: $0) }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -221,11 +274,12 @@ struct InterviewCodeEditor: NSViewRepresentable {
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
+        scroll.verticalScrollElasticity = .none
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
         AppKitVisibility.sync(scroll, isVisible: isPaneVisible)
 
-        let textView = NSTextView()
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 260))
         textView.delegate = context.coordinator
         textView.isRichText = false
         textView.importsGraphics = false
@@ -250,30 +304,44 @@ struct InterviewCodeEditor: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.parent = self
         AppKitVisibility.sync(scroll, isVisible: isPaneVisible)
         guard let textView = scroll.documentView as? NSTextView else { return }
-        if textView.string != text {
-            context.coordinator.applyText(text, to: textView)
-        }
+        context.coordinator.applyExternalText(text, to: textView)
     }
 
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: InterviewCodeEditor
         private var isUpdating = false
+        private var lastReportedText: String
+        private var pendingHighlightTask: Task<Void, Never>?
 
-        init(_ parent: InterviewCodeEditor) { self.parent = parent }
+        init(_ parent: InterviewCodeEditor) {
+            self.parent = parent
+            self.lastReportedText = parent.text
+        }
+
+        deinit {
+            pendingHighlightTask?.cancel()
+        }
+
+        func applyExternalText(_ value: String, to textView: NSTextView) {
+            guard !textView.hasMarkedText() else { return }
+            guard value != lastReportedText, textView.string != value else {
+                lastReportedText = value
+                return
+            }
+            applyText(value, to: textView)
+        }
 
         func applyText(_ value: String, to textView: NSTextView) {
+            pendingHighlightTask?.cancel()
             isUpdating = true
             defer { isUpdating = false }
             let selected = textView.selectedRanges
             textView.string = value
-            if let storage = textView.textStorage {
-                storage.beginEditing()
-                InterviewCodeHighlighter.applyHighlight(to: storage, in: NSRange(location: 0, length: storage.length))
-                storage.endEditing()
-            }
+            highlightNow(textView)
             let maxLen = (value as NSString).length
             let clamped = selected.compactMap { rangeValue -> NSValue? in
                 let r = rangeValue.rangeValue
@@ -282,23 +350,50 @@ struct InterviewCodeEditor: NSViewRepresentable {
                 return NSValue(range: NSRange(location: loc, length: len))
             }
             if !clamped.isEmpty { textView.selectedRanges = clamped }
+            lastReportedText = value
+        }
+
+        private func highlightNow(_ textView: NSTextView) {
+            guard let storage = textView.textStorage else { return }
+            let selected = textView.selectedRanges
+            storage.beginEditing()
+            InterviewCodeHighlighter.applyHighlight(to: storage, in: NSRange(location: 0, length: storage.length))
+            storage.endEditing()
+            textView.selectedRanges = selected
         }
 
         func textDidChange(_ notification: Notification) {
             guard !isUpdating, let textView = notification.object as? NSTextView else { return }
+            guard !textView.hasMarkedText() else { return }
             isUpdating = true
-            defer { isUpdating = false }
             let current = textView.string
+            lastReportedText = current
             if parent.text != current {
                 parent.text = current
             }
-            if let storage = textView.textStorage {
-                let selected = textView.selectedRanges
-                storage.beginEditing()
-                InterviewCodeHighlighter.applyHighlight(to: storage, in: NSRange(location: 0, length: storage.length))
-                storage.endEditing()
-                textView.selectedRanges = selected
+            if current.utf16.count <= 4000 {
+                pendingHighlightTask?.cancel()
+                highlightNow(textView)
+                isUpdating = false
+            } else {
+                isUpdating = false
+                pendingHighlightTask?.cancel()
+                pendingHighlightTask = Task { [weak self, weak textView] in
+                    try? await Task.sleep(for: .milliseconds(60))
+                    guard !Task.isCancelled, let self, let textView, !textView.hasMarkedText() else { return }
+                    self.isUpdating = true
+                    self.highlightNow(textView)
+                    self.isUpdating = false
+                }
             }
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertTab(_:)), !textView.hasMarkedText() {
+                textView.insertText("    ", replacementRange: textView.selectedRange())
+                return true
+            }
+            return false
         }
     }
 }

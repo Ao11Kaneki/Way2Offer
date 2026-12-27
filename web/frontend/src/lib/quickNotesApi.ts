@@ -31,9 +31,9 @@ async function reqQN(url: string, method = 'GET', body?: unknown): Promise<Quick
 
 export const quickNotesApi = {
   list: () => reqQN('/api/quick-notes'),
-  create: (payload: { title?: string; content?: string; dayKey?: string }) =>
+  create: (payload: { title?: string; content?: string; dayKey?: string; pinned?: boolean }) =>
     reqQN('/api/quick-notes', 'POST', payload),
-  update: (id: string, payload: { title?: string; content?: string; dayKey?: string }) =>
+  update: (id: string, payload: { title?: string; content?: string; dayKey?: string; pinned?: boolean }) =>
     reqQN(`/api/quick-notes/${encodeURIComponent(id)}`, 'PATCH', payload),
   remove: (id: string) => reqQN(`/api/quick-notes/${encodeURIComponent(id)}`, 'DELETE'),
   batchDelete: (ids: string[]) => reqQN('/api/quick-notes/batch-delete', 'POST', { ids }),

@@ -46,6 +46,7 @@ func (s *Server) handleCreateQuickNote(w http.ResponseWriter, r *http.Request) {
 		Title   string `json:"title"`
 		Content string `json:"content"`
 		DayKey  string `json:"dayKey"`
+		Pinned  bool   `json:"pinned"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
@@ -61,6 +62,7 @@ func (s *Server) handleCreateQuickNote(w http.ResponseWriter, r *http.Request) {
 		Title:     req.Title,
 		Content:   req.Content,
 		DayKey:    dayKey,
+		Pinned:    req.Pinned,
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
@@ -95,6 +97,7 @@ func (s *Server) handleUpdateQuickNote(w http.ResponseWriter, r *http.Request) {
 		Title   *string `json:"title"`
 		Content *string `json:"content"`
 		DayKey  *string `json:"dayKey"`
+		Pinned  *bool   `json:"pinned"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
@@ -103,20 +106,23 @@ func (s *Server) handleUpdateQuickNote(w http.ResponseWriter, r *http.Request) {
 	doc, err := s.mutateQuickNotesSynced(func(d *library.QuickNoteDocument) error {
 		for i := range d.Notes {
 			if strings.EqualFold(d.Notes[i].ID, id) {
-				changed := false
+				contentChanged := false
 				if req.Title != nil && d.Notes[i].Title != *req.Title {
 					d.Notes[i].Title = *req.Title
-					changed = true
+					contentChanged = true
 				}
 				if req.Content != nil && d.Notes[i].Content != *req.Content {
 					d.Notes[i].Content = *req.Content
-					changed = true
+					contentChanged = true
 				}
 				if req.DayKey != nil && strings.TrimSpace(*req.DayKey) != "" && d.Notes[i].DayKey != strings.TrimSpace(*req.DayKey) {
 					d.Notes[i].DayKey = strings.TrimSpace(*req.DayKey)
-					changed = true
+					contentChanged = true
 				}
-				if changed {
+				if req.Pinned != nil && d.Notes[i].Pinned != *req.Pinned {
+					d.Notes[i].Pinned = *req.Pinned
+				}
+				if contentChanged {
 					d.Notes[i].UpdatedAt = now
 				}
 				return nil

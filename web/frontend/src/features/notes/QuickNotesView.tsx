@@ -4,7 +4,11 @@ import {
   Calendar,
   CheckSquare,
   ChevronLeft,
+  Code2,
   ExternalLink,
+  Eye,
+  Pencil,
+  Pin,
   Plus,
   Search,
   Sparkles,
@@ -13,7 +17,9 @@ import {
   X,
 } from 'lucide-react'
 import { DQButton, DQDialog, DQIconButton, EmptyState } from '@/components/dq'
+import { MarkdownRenderer } from '@/features/library/MarkdownRenderer'
 import { quickNoteDisplayTitle, quickNotePreview, type QuickNote } from '@/lib/libraryTypes'
+import { handleMarkdownTabKey, insertCodeFenceAtCursor } from '@/lib/markdownEditorUtils'
 import { addDaysLocal, formatLocalDayKey, parseLocalDayKey } from '@/lib/quotaTypes'
 import { useQuickNotesStore } from '@/stores/useQuickNotesStore'
 
@@ -44,6 +50,7 @@ export function QuickNotesView() {
   const load = useQuickNotesStore((s) => s.load)
   const createNote = useQuickNotesStore((s) => s.createNote)
   const updateNote = useQuickNotesStore((s) => s.updateNoteLocalAndSave)
+  const togglePinned = useQuickNotesStore((s) => s.togglePinned)
   const retrySaveNote = useQuickNotesStore((s) => s.retrySaveNote)
   const saveStatus = useQuickNotesStore((s) => s.saveStatus)
   const deleteNote = useQuickNotesStore((s) => s.deleteNote)
@@ -55,6 +62,7 @@ export function QuickNotesView() {
   const [editingOnMobile, setEditingOnMobile] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [checkedIds, setCheckedIds] = useState<string[]>([])
+  const [previewMarkdown, setPreviewMarkdown] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<{ mode: 'single'; note: QuickNote } | { mode: 'batch'; ids: string[] } | null>(null)
   const bodyRef = useRef<HTMLTextAreaElement>(null)
 
@@ -77,9 +85,18 @@ export function QuickNotesView() {
     })
   }, [notes, search])
 
+  const pinnedNotes = useMemo(
+    () =>
+      filteredNotes
+        .filter((n) => Boolean(n.pinned))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [filteredNotes],
+  )
+
   const dayGroups = useMemo(() => {
     const map = new Map<string, QuickNote[]>()
     for (const n of filteredNotes) {
+      if (n.pinned) continue
       const list = map.get(n.dayKey) ?? []
       list.push(n)
       map.set(n.dayKey, list)
@@ -93,7 +110,7 @@ export function QuickNotesView() {
   }, [filteredNotes])
 
   const activeNote =
-    notes.find((n) => n.id === selectedId) ?? filteredNotes[0] ?? null
+    notes.find((n) => n.id === selectedId) ?? pinnedNotes[0] ?? dayGroups[0]?.notes[0] ?? filteredNotes[0] ?? null
   const showEditor = editingOnMobile && activeNote != null
 
   const toggleCheck = (id: string) => {
@@ -205,42 +222,21 @@ export function QuickNotesView() {
         {/* Left List Column */}
         <div className={`${showEditor ? 'hidden' : 'flex'} w-full shrink-0 flex-col border-r border-dq-line bg-dq-surface/45 md:flex md:w-[310px]`}>
           <div className="min-h-0 flex-1 overflow-y-auto p-2.5 space-y-3">
-            {dayGroups.length === 0 ? (
+            {pinnedNotes.length === 0 && dayGroups.length === 0 ? (
               <div className="py-12 text-center text-[12.5px] text-dq-secondary">
                 {search ? '没有匹配的便签' : '暂无便签，点击「新建便签」随时记下灵感'}
               </div>
             ) : (
-              dayGroups.map((grp) => (
-                <div key={grp.dayKey} className="space-y-1">
-                  <div className="flex items-center justify-between px-1.5 py-0.5 text-[11px] font-semibold text-dq-secondary">
-                    <div className="flex items-center gap-1.5">
-                      <span>{formatDayGroupTitle(grp.dayKey, todayKey)}</span>
-                      <span className="dq-tabular opacity-75">{grp.notes.length}</span>
-                    </div>
-                    <div className="flex items-center gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() => openAgentPrompt({ scope: 'day', dayKey: grp.dayKey })}
-                        title="用这一天的便签问 Agent"
-                        className="rounded p-1 hover:bg-dq-hover hover:text-dq-accent cursor-pointer"
-                      >
-                        <Sparkles className="h-3 w-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleCreate(grp.dayKey)}
-                        title="在这一天新建便签"
-                        className="rounded p-1 hover:bg-dq-hover hover:text-dq-accent cursor-pointer"
-                      >
-                        <Plus className="h-3 w-3" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {grp.notes.map((n) => {
+              <>
+                {(() => {
+                  const renderNoteCard = (n: QuickNote, showDate: boolean) => {
                     const selected = activeNote?.id === n.id
                     const checked = checkedIds.includes(n.id)
                     const floating = isFloatingOpen(n.id)
+                    const isPinned = Boolean(n.pinned)
+                    const timeLabel = showDate
+                      ? n.dayKey.length >= 10 ? n.dayKey.slice(5) : n.dayKey
+                      : formatTimeHM(n.updatedAt)
                     return (
                       <div
                         key={n.id}
@@ -275,33 +271,93 @@ export function QuickNotesView() {
                               {quickNoteDisplayTitle(n)}
                             </span>
                             <span className="dq-tabular shrink-0 text-[10.5px] text-dq-secondary">
-                              {formatTimeHM(n.updatedAt)}
+                              {timeLabel}
                             </span>
                           </div>
                           <div className="line-clamp-2 text-[11.5px] leading-snug text-dq-secondary">
                             {quickNotePreview(n)}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            openFloating(n.id)
-                          }}
-                          title={floating ? '前置悬浮便签窗口' : '在独立悬浮窗中打开'}
-                          className={`mt-0.5 shrink-0 rounded p-1 transition-colors cursor-pointer ${
-                            floating
-                              ? 'text-dq-accent'
-                              : 'text-dq-secondary hover:text-dq-accent'
-                          }`}
-                        >
-                          <ExternalLink className="h-3 w-3" />
-                        </button>
+                        <div className="mt-0.5 flex shrink-0 items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              void togglePinned(n.id)
+                            }}
+                            title={isPinned ? '取消置顶' : '置顶此便签'}
+                            className={`rounded p-1 transition-all cursor-pointer ${
+                              isPinned
+                                ? 'text-dq-accent opacity-100'
+                                : 'text-dq-secondary opacity-0 group-hover:opacity-100 hover:text-dq-accent'
+                            }`}
+                          >
+                            <Pin className={`h-3 w-3 ${isPinned ? 'fill-current' : ''}`} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              openFloating(n.id)
+                            }}
+                            title={floating ? '前置悬浮便签窗口' : '在独立悬浮窗中打开'}
+                            className={`rounded p-1 transition-colors cursor-pointer ${
+                              floating
+                                ? 'text-dq-accent'
+                                : 'text-dq-secondary hover:text-dq-accent'
+                            }`}
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                          </button>
+                        </div>
                       </div>
                     )
-                  })}
-                </div>
-              ))
+                  }
+                  return (
+                    <>
+                      {pinnedNotes.length > 0 && (
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-1.5 px-1.5 py-0.5 text-[11px] font-semibold text-dq-accent">
+                            <Pin className="h-3 w-3 fill-current" />
+                            <span>置顶</span>
+                            <span className="dq-tabular text-dq-secondary opacity-75">{pinnedNotes.length}</span>
+                          </div>
+                          {pinnedNotes.map((n) => renderNoteCard(n, true))}
+                        </div>
+                      )}
+                      {dayGroups.map((grp) => (
+                        <div key={grp.dayKey} className="space-y-1">
+                          <div className="flex items-center justify-between px-1.5 py-0.5 text-[11px] font-semibold text-dq-secondary">
+                            <div className="flex items-center gap-1.5">
+                              <span>{formatDayGroupTitle(grp.dayKey, todayKey)}</span>
+                              <span className="dq-tabular opacity-75">{grp.notes.length}</span>
+                            </div>
+                            <div className="flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() => openAgentPrompt({ scope: 'day', dayKey: grp.dayKey })}
+                                title="用这一天的便签问 Agent"
+                                className="rounded p-1 hover:bg-dq-hover hover:text-dq-accent cursor-pointer"
+                              >
+                                <Sparkles className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleCreate(grp.dayKey)}
+                                title="在这一天新建便签"
+                                className="rounded p-1 hover:bg-dq-hover hover:text-dq-accent cursor-pointer"
+                              >
+                                <Plus className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
+                          {grp.notes.map((n) => renderNoteCard(n, false))}
+                        </div>
+                      ))}
+                    </>
+                  )
+                })()}
+              </>
             )}
           </div>
         </div>
@@ -321,7 +377,44 @@ export function QuickNotesView() {
                     {formatDayGroupTitle(activeNote.dayKey, todayKey)}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <DQButton
+                    icon={<Pin className={`h-3.5 w-3.5 ${activeNote.pinned ? 'fill-current text-dq-accent' : ''}`} />}
+                    onClick={() => void togglePinned(activeNote.id)}
+                    className="!py-1 !text-[12px]"
+                  >
+                    {activeNote.pinned ? '取消置顶' : '置顶'}
+                  </DQButton>
+                  <DQButton
+                    icon={<Code2 className="h-3.5 w-3.5" />}
+                    onClick={() => {
+                      if (previewMarkdown) {
+                        setPreviewMarkdown(false)
+                        requestAnimationFrame(() => {
+                          insertCodeFenceAtCursor(bodyRef.current, activeNote.content, (next) => {
+                            setSelectedId(activeNote.id)
+                            updateNote(activeNote.id, { content: next })
+                          })
+                        })
+                      } else {
+                        insertCodeFenceAtCursor(bodyRef.current, activeNote.content, (next) => {
+                          setSelectedId(activeNote.id)
+                          updateNote(activeNote.id, { content: next })
+                        })
+                      }
+                    }}
+                    className="!py-1 !text-[12px]"
+                  >
+                    代码块
+                  </DQButton>
+                  <DQButton
+                    prominent={previewMarkdown}
+                    icon={previewMarkdown ? <Pencil className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    onClick={() => setPreviewMarkdown((v) => !v)}
+                    className="!py-1 !text-[12px]"
+                  >
+                    {previewMarkdown ? '编辑' : '预览'}
+                  </DQButton>
                   <DQButton
                     icon={<ExternalLink className="h-3.5 w-3.5" />}
                     onClick={() => openFloating(activeNote.id)}
@@ -355,23 +448,44 @@ export function QuickNotesView() {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault()
-                    bodyRef.current?.focus()
+                    if (previewMarkdown) {
+                      setPreviewMarkdown(false)
+                      requestAnimationFrame(() => bodyRef.current?.focus())
+                    } else {
+                      bodyRef.current?.focus()
+                    }
                   }
                 }}
                 placeholder="无标题便签"
                 className="bg-transparent px-[22px] pt-[18px] pb-[10px] text-[20px] font-semibold text-dq-ink outline-none placeholder:text-dq-secondary/50"
               />
               <div className="mx-[22px] h-px bg-dq-line" />
-              <textarea
-                ref={bodyRef}
-                value={activeNote.content}
-                onChange={(e) => {
-                  setSelectedId(activeNote.id)
-                  updateNote(activeNote.id, { content: e.target.value })
-                }}
-                placeholder="写下你的学习想法、面试复盘问题或待查知识点…"
-                className="min-h-0 flex-1 resize-none bg-transparent px-[22px] py-3.5 text-[14px] leading-[1.7] text-dq-ink outline-none placeholder:text-dq-secondary/45"
-              />
+              {previewMarkdown ? (
+                <div className="min-h-0 flex-1 overflow-y-auto px-[22px] py-3.5">
+                  {activeNote.content.trim() ? (
+                    <MarkdownRenderer markdown={activeNote.content} compact />
+                  ) : (
+                    <p className="text-[14px] text-dq-secondary/50">暂无内容</p>
+                  )}
+                </div>
+              ) : (
+                <textarea
+                  ref={bodyRef}
+                  value={activeNote.content}
+                  onChange={(e) => {
+                    setSelectedId(activeNote.id)
+                    updateNote(activeNote.id, { content: e.target.value })
+                  }}
+                  onKeyDown={(e) => {
+                    handleMarkdownTabKey(e, activeNote.content, (next) => {
+                      setSelectedId(activeNote.id)
+                      updateNote(activeNote.id, { content: next })
+                    })
+                  }}
+                  placeholder="支持 Markdown 语法与 ``` 代码块，随手记录学习想法或待查知识点…"
+                  className="min-h-0 flex-1 resize-none bg-transparent px-[22px] py-3.5 text-[14px] leading-[1.7] text-dq-ink outline-none placeholder:text-dq-secondary/45"
+                />
+              )}
 
               {/* Footer */}
               <div className="flex items-center justify-between gap-2 border-t border-dq-line bg-dq-surface/45 px-[22px] py-2 text-[11px] text-dq-secondary dq-tabular">

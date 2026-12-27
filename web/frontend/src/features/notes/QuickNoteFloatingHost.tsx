@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, Sparkles, Trash2, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, Code2, Eye, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react'
+import { MarkdownRenderer } from '@/features/library/MarkdownRenderer'
 import { quickNoteDisplayTitle } from '@/lib/libraryTypes'
+import { handleMarkdownTabKey, insertCodeFenceAtCursor } from '@/lib/markdownEditorUtils'
 import { useQuickNotesStore, type FloatingNoteWindow } from '@/stores/useQuickNotesStore'
 
 export function QuickNoteFloatingHost() {
@@ -32,6 +34,7 @@ function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
   const note = useQuickNotesStore((s) => s.notes.find((n) => n.id === win.noteId))
   const saveStatus = useQuickNotesStore((s) => s.saveStatus[win.noteId])
   const updateNote = useQuickNotesStore((s) => s.updateNoteLocalAndSave)
+  const togglePinned = useQuickNotesStore((s) => s.togglePinned)
   const retrySaveNote = useQuickNotesStore((s) => s.retrySaveNote)
   const deleteNote = useQuickNotesStore((s) => s.deleteNote)
   const closeFloating = useQuickNotesStore((s) => s.closeFloating)
@@ -39,7 +42,9 @@ function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
   const updateFloating = useQuickNotesStore((s) => s.updateFloating)
   const openAgentPrompt = useQuickNotesStore((s) => s.openAgentPrompt)
   const dragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null)
+  const bodyRef = useRef<HTMLTextAreaElement>(null)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [previewMarkdown, setPreviewMarkdown] = useState(false)
 
   if (!note) return null
 
@@ -159,6 +164,51 @@ function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
             </>
           ) : (
             <>
+              {!win.collapsed && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void togglePinned(note.id)}
+                    title={note.pinned ? '取消置顶' : '置顶便签'}
+                    className={`flex h-6 w-6 items-center justify-center rounded-[6px] cursor-pointer ${
+                      note.pinned ? 'text-dq-accent bg-dq-soft' : 'text-dq-secondary hover:bg-dq-hover hover:text-dq-ink'
+                    }`}
+                  >
+                    <Pin className={`h-3 w-3 ${note.pinned ? 'fill-current' : ''}`} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (previewMarkdown) {
+                        setPreviewMarkdown(false)
+                        requestAnimationFrame(() =>
+                          insertCodeFenceAtCursor(bodyRef.current, note.content, (next) =>
+                            updateNote(note.id, { content: next }),
+                          ),
+                        )
+                      } else {
+                        insertCodeFenceAtCursor(bodyRef.current, note.content, (next) =>
+                          updateNote(note.id, { content: next }),
+                        )
+                      }
+                    }}
+                    title="插入代码块"
+                    className="flex h-6 w-6 items-center justify-center rounded-[6px] text-dq-secondary hover:bg-dq-hover hover:text-dq-ink cursor-pointer"
+                  >
+                    <Code2 className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMarkdown((v) => !v)}
+                    title={previewMarkdown ? '返回编辑' : '预览 Markdown'}
+                    className={`flex h-6 w-6 items-center justify-center rounded-[6px] cursor-pointer ${
+                      previewMarkdown ? 'text-dq-accent bg-dq-soft' : 'text-dq-secondary hover:bg-dq-hover hover:text-dq-ink'
+                    }`}
+                  >
+                    {previewMarkdown ? <Pencil className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={() => openAgentPrompt({ scope: 'single', noteId: note.id })}
@@ -191,12 +241,26 @@ function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
             placeholder="便签标题…"
             className="border-b border-dq-line/60 bg-transparent px-3 py-2 text-[15px] font-semibold text-dq-ink outline-none placeholder:text-dq-secondary/60"
           />
-          <textarea
-            value={note.content}
-            onChange={(e) => updateNote(note.id, { content: e.target.value })}
-            placeholder="随手记录灵感、面试问题或待核查知识点…"
-            className="min-h-0 flex-1 resize-none bg-transparent px-3 py-2 text-[13px] leading-[1.6] text-dq-ink outline-none placeholder:text-dq-secondary/50"
-          />
+          {previewMarkdown ? (
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+              {note.content.trim() ? (
+                <MarkdownRenderer markdown={note.content} compact />
+              ) : (
+                <p className="text-[13px] text-dq-secondary/50">暂无内容</p>
+              )}
+            </div>
+          ) : (
+            <textarea
+              ref={bodyRef}
+              value={note.content}
+              onChange={(e) => updateNote(note.id, { content: e.target.value })}
+              onKeyDown={(e) =>
+                handleMarkdownTabKey(e, note.content, (next) => updateNote(note.id, { content: next }))
+              }
+              placeholder="支持 Markdown 与 ``` 代码块，随手记录灵感或待核查知识点…"
+              className="min-h-0 flex-1 resize-none bg-transparent px-3 py-2 text-[13px] leading-[1.6] text-dq-ink outline-none placeholder:text-dq-secondary/50"
+            />
+          )}
           {saveStatus === 'error' && (
             <div className="flex items-center justify-between border-t border-dq-line bg-dq-warning/10 px-3 py-1 text-[11px] text-dq-danger">
               <span>保存失败</span>

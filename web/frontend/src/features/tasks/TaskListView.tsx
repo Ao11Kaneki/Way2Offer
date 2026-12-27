@@ -29,8 +29,8 @@ import { dayStatusColor, dayStatusLabel } from '@/features/calendar/CalendarCell
 import { CalendarStrip } from '@/features/calendar/CalendarStrip'
 import { GoalContextPicker } from '@/features/goals/GoalContextPicker'
 import { GoalPhasesBar } from '@/features/goals/GoalPhasesBar'
+import { MarkdownRenderer } from '@/features/library/MarkdownRenderer'
 import { QuickNoteEntryButton } from '@/features/notes/QuickNoteEntryButton'
-import { LinkifiedText } from '@/lib/linkify'
 import { quotaApi } from '@/lib/quotaApi'
 import {
   addDaysLocal,
@@ -936,9 +936,9 @@ export function TaskListView() {
                       className="space-y-1 rounded-[12px] border border-dq-line bg-dq-surface px-[14px] py-2.5 shadow-[var(--dq-card-shadow)]"
                     >
                       <div className="text-[14px] font-semibold text-dq-ink">{note.title}</div>
-                      <p className="text-[12px] text-dq-secondary whitespace-pre-wrap">
-                        <LinkifiedText text={note.content} />
-                      </p>
+                      <div className="text-[12px] text-dq-secondary">
+                        <MarkdownRenderer markdown={note.content} compact />
+                      </div>
                     </div>
                   ))}
                 </div>

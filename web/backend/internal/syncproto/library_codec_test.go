@@ -50,6 +50,21 @@ func TestQuickNotesAndLibraryCanonicalInvariance(t *testing.T) {
 	if len(qnSHA) != 64 {
 		t.Fatalf("unexpected sha256 %q", qnSHA)
 	}
+	// Missing pinned field and explicit pinned:false must canonicalize identically; pinned:true must round-trip.
+	qnExplicitFalse := []byte(strings.Replace(string(qnRaw), `"dayKey"`, `"pinned": false, "dayKey"`, 1))
+	_, _, qnFalseSHA, err := syncproto.CanonicalizeQuickNotes(qnExplicitFalse)
+	if err != nil || qnFalseSHA != qnSHA {
+		t.Fatalf("expected missing pinned and pinned:false to share canonical SHA: orig=%s explicit=%s err=%v", qnSHA, qnFalseSHA, err)
+	}
+	qnPinnedTrue := []byte(strings.Replace(string(qnRaw), `"dayKey"`, `"pinned": true, "dayKey"`, 1))
+	pinnedCanon, _, _, err := syncproto.CanonicalizeQuickNotes(qnPinnedTrue)
+	if err != nil {
+		t.Fatalf("CanonicalizeQuickNotes(pinned=true): %v", err)
+	}
+	swiftOut, err := syncproto.ApplyCanonicalQuickNotes(pinnedCanon, true)
+	if err != nil || !strings.Contains(string(swiftOut), `"pinned": true`) {
+		t.Fatalf("ApplyCanonicalQuickNotes(swift) lost pinned=true: err=%v out=%s", err, swiftOut)
+	}
 
 	libA := filepath.Join(t.TempDir(), "libA")
 	libB := filepath.Join(t.TempDir(), "libB")

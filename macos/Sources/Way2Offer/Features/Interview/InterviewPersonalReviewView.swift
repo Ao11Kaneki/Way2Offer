@@ -737,11 +737,10 @@ struct PersonalInterviewDetailColumn: View {
                 }
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text("整体复盘笔记").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-                TextEditor(text: $notes)
-                    .font(.system(size: 13))
+                Text("整体复盘笔记（支持 Markdown 与代码块）").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                MarkdownImageTextEditor(text: $notes, libraryRoot: store.root, fontSize: 13)
                     .frame(height: 96)
-                    .padding(6)
+                    .padding(4)
                     .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line))
             }
@@ -842,9 +841,8 @@ struct PersonalInterviewDetailColumn: View {
     private func notesCard(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("整体复盘笔记").font(.system(size: 12, weight: .semibold)).foregroundStyle(DQStyle.secondary)
-            Text(InterviewDocuments.styledAnswer(text))
-                .font(.system(size: 13.5)).lineSpacing(5)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            InterviewMarkdownView(text: text, fontSize: 13.5, libraryRoot: store.root)
+                .textSelection(.enabled)
         }
         .padding(14)
         .background(DQStyle.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))

@@ -1,6 +1,6 @@
 import { NoteIcon } from '@/components/dq/NavigationIcons'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ExternalLink, Plus, Search, Sparkles, X } from 'lucide-react'
+import { ExternalLink, Pin, Plus, Search, Sparkles, X } from 'lucide-react'
 import { DQButton, DQIconButton, DQInput } from '@/components/dq'
 import { AnchoredPopover } from '@/components/dq/AnchoredPopover'
 import { quickNoteDisplayTitle, quickNotePreview, type QuickNote } from '@/lib/libraryTypes'
@@ -14,6 +14,7 @@ export function QuickNoteEntryButton() {
   const floatingWindows = useQuickNotesStore((s) => s.floatingWindows)
   const load = useQuickNotesStore((s) => s.load)
   const createNote = useQuickNotesStore((s) => s.createNote)
+  const togglePinned = useQuickNotesStore((s) => s.togglePinned)
   const openFloating = useQuickNotesStore((s) => s.openFloating)
   const openAgentPrompt = useQuickNotesStore((s) => s.openAgentPrompt)
   const setRoute = useAppStore((s) => s.setRoute)
@@ -29,7 +30,7 @@ export function QuickNoteEntryButton() {
 
   const openNoteIds = useMemo(() => new Set(floatingWindows.map((w) => w.noteId)), [floatingWindows])
 
-  const dayGroups = useMemo(() => {
+  const { pinnedNotes, dayGroups } = useMemo(() => {
     const q = query.trim().toLowerCase()
     const filtered = notes.filter((n) => {
       if (!q) return true
@@ -39,13 +40,22 @@ export function QuickNoteEntryButton() {
         n.dayKey.includes(q)
       )
     })
+    const pinned: QuickNote[] = []
     const map = new Map<string, QuickNote[]>()
     for (const n of filtered) {
+      if (n.pinned) {
+        pinned.push(n)
+        continue
+      }
       const list = map.get(n.dayKey) ?? []
       list.push(n)
       map.set(n.dayKey, list)
     }
-    return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0]))
+    pinned.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    return {
+      pinnedNotes: pinned,
+      dayGroups: [...map.entries()].sort((a, b) => b[0].localeCompare(a[0])),
+    }
   }, [notes, query])
 
   return (
@@ -116,63 +126,94 @@ export function QuickNoteEntryButton() {
             </div>
 
             <div className="max-h-[300px] space-y-2 overflow-y-auto">
-              {dayGroups.length === 0 ? (
+              {pinnedNotes.length === 0 && dayGroups.length === 0 ? (
                 <div className="py-8 text-center text-[12px] text-dq-secondary">
                   {query.trim() ? '没有匹配的便签' : '还没有便签'}
                 </div>
-              ) : (
-                dayGroups.map(([dk, items]) => (
-                  <div key={dk} className="space-y-1">
-                    <div className="flex items-center gap-1.5 px-1 text-[10.5px] font-semibold text-dq-secondary">
-                      <span>{dk === todayKey ? `今天 · ${dk}` : dk}</span>
-                      <span className="dq-tabular opacity-75">{items.length}</span>
-                    </div>
-                    {items.map((n) => {
-                      const isOpen = openNoteIds.has(n.id)
-                      return (
-                        <div
-                          key={n.id}
-                          onClick={() => {
-                            openFloating(n.id)
-                            setOpen(false)
-                          }}
-                          className={`group flex items-start gap-2 rounded-[8px] px-2.5 py-2 transition-colors cursor-pointer ${
-                            isOpen ? 'bg-dq-soft/60' : 'hover:bg-dq-hover'
-                          }`}
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate text-[12.5px] font-medium text-dq-ink">
-                                {quickNoteDisplayTitle(n)}
-                              </span>
-                              {isOpen && (
-                                <span className="shrink-0 rounded-full bg-dq-soft px-1.5 py-[1px] text-[9.5px] font-medium text-dq-accent">
-                                  已打开
-                                </span>
-                              )}
-                            </div>
-                            <div className="mt-0.5 truncate text-[11px] text-dq-secondary">
-                              {quickNotePreview(n)}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              setOpen(false)
-                              openAgentPrompt({ scope: 'single', noteId: n.id })
-                            }}
-                            title="用这条便签向外部 Agent 提问"
-                            className="shrink-0 rounded p-1 text-dq-secondary opacity-70 hover:bg-dq-hover hover:text-dq-accent hover:opacity-100 cursor-pointer"
-                          >
-                            <Sparkles className="h-3 w-3" />
-                          </button>
+              ) : (() => {
+                const renderItem = (n: QuickNote) => {
+                  const isOpen = openNoteIds.has(n.id)
+                  const isPinned = Boolean(n.pinned)
+                  return (
+                    <div
+                      key={n.id}
+                      onClick={() => {
+                        openFloating(n.id)
+                        setOpen(false)
+                      }}
+                      className={`group flex items-start gap-2 rounded-[8px] px-2.5 py-2 transition-colors cursor-pointer ${
+                        isOpen ? 'bg-dq-soft/60' : 'hover:bg-dq-hover'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-[12.5px] font-medium text-dq-ink">
+                            {quickNoteDisplayTitle(n)}
+                          </span>
+                          {isOpen && (
+                            <span className="shrink-0 rounded-full bg-dq-soft px-1.5 py-[1px] text-[9.5px] font-medium text-dq-accent">
+                              已打开
+                            </span>
+                          )}
                         </div>
-                      )
-                    })}
-                  </div>
-                ))
-              )}
+                        <div className="mt-0.5 truncate text-[11px] text-dq-secondary">
+                          {quickNotePreview(n)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void togglePinned(n.id)
+                        }}
+                        title={isPinned ? '取消置顶' : '置顶此便签'}
+                        className={`shrink-0 rounded p-1 transition-all cursor-pointer ${
+                          isPinned
+                            ? 'text-dq-accent opacity-100'
+                            : 'text-dq-secondary opacity-0 group-hover:opacity-100 hover:bg-dq-hover hover:text-dq-accent'
+                        }`}
+                      >
+                        <Pin className={`h-3 w-3 ${isPinned ? 'fill-current' : ''}`} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setOpen(false)
+                          openAgentPrompt({ scope: 'single', noteId: n.id })
+                        }}
+                        title="用这条便签向外部 Agent 提问"
+                        className="shrink-0 rounded p-1 text-dq-secondary opacity-70 hover:bg-dq-hover hover:text-dq-accent hover:opacity-100 cursor-pointer"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )
+                }
+                return (
+                  <>
+                    {pinnedNotes.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-1 px-1 text-[10.5px] font-semibold text-dq-accent">
+                          <Pin className="h-2.5 w-2.5 fill-current" />
+                          <span>置顶</span>
+                          <span className="dq-tabular text-dq-secondary opacity-75">{pinnedNotes.length}</span>
+                        </div>
+                        {pinnedNotes.map(renderItem)}
+                      </div>
+                    )}
+                    {dayGroups.map(([dk, items]) => (
+                      <div key={dk} className="space-y-1">
+                        <div className="flex items-center gap-1.5 px-1 text-[10.5px] font-semibold text-dq-secondary">
+                          <span>{dk === todayKey ? `今天 · ${dk}` : dk}</span>
+                          <span className="dq-tabular opacity-75">{items.length}</span>
+                        </div>
+                        {items.map(renderItem)}
+                      </div>
+                    ))}
+                  </>
+                )
+              })()}
             </div>
       </AnchoredPopover>
     </div>

@@ -16,8 +16,8 @@ import {
 import { DQButton, DQCard, DQDialog, DQIconButton, DQPager, DQSegmented } from '@/components/dq'
 import { CalendarCell, dayStatusColor, dayStatusLabel } from '@/features/calendar/CalendarCell'
 import { MonthCalendarCard } from '@/features/calendar/MonthCalendarCard'
+import { MarkdownRenderer } from '@/features/library/MarkdownRenderer'
 import { quotaApi } from '@/lib/quotaApi'
-import { LinkifiedText } from '@/lib/linkify'
 import {
   addDaysLocal,
   dayRecordHasProgress,
@@ -372,9 +372,9 @@ export function LearningRecordsModal() {
                         </div>
                       )}
                       {rowNotes.map((n) => (
-                        <p key={n.id} className="text-[12px] leading-relaxed text-dq-secondary whitespace-pre-wrap">
-                          <LinkifiedText text={n.content} />
-                        </p>
+                        <div key={n.id} className="text-[12px] text-dq-secondary">
+                          <MarkdownRenderer markdown={n.content} compact />
+                        </div>
                       ))}
                     </DQCard>
                   )
@@ -393,9 +393,9 @@ export function LearningRecordsModal() {
                           </DQIconButton>
                         )}
                       </div>
-                      <p className="text-[12px] leading-relaxed text-dq-secondary whitespace-pre-wrap">
-                        <LinkifiedText text={n.content} />
-                      </p>
+                      <div className="text-[12px] text-dq-secondary">
+                        <MarkdownRenderer markdown={n.content} compact />
+                      </div>
                     </DQCard>
                   ))}
 

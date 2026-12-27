@@ -69,6 +69,30 @@ func TestM3QuickNotesDisjointMergeConflictResolveAndDeleteRestore(t *testing.T) 
 		t.Fatalf("expected 0 conflicts after disjoint text merge, got %+v", cs)
 	}
 
+	// 2b. Disjoint pin toggle on A + title edit on B merges cleanly without conflict!
+	qnPinned := func(title, content string, pinned bool) []byte {
+		raw, _ := json.Marshal(map[string]any{
+			"version": 1,
+			"notes": []map[string]any{{
+				"id": noteID, "title": title, "content": content, "pinned": pinned,
+				"dayKey": "2026-12-14", "createdAt": "2026-12-14T10:00:00Z", "updatedAt": "2026-12-14T10:00:00Z",
+			}},
+		})
+		return raw
+	}
+	_, _, _ = a.eng.CommitQuickNotesDiff(qnPinned("面经笔记", "Line1-A\nLine2\nLine3-B", true))
+	_, _, _ = b.eng.CommitQuickNotesDiff(qnPinned("面经置顶笔记", "Line1-A\nLine2\nLine3-B", false))
+	syncAll(t, a, b)
+	if readQuickNotesMap(t, b.eng.QuickNotesPath())[noteID]["pinned"] != true || readQuickNotesMap(t, a.eng.QuickNotesPath())[noteID]["title"] != "面经置顶笔记" {
+		t.Fatalf("disjoint pin+title merge failed: A=%v B=%v", readQuickNotesMap(t, a.eng.QuickNotesPath())[noteID], readQuickNotesMap(t, b.eng.QuickNotesPath())[noteID])
+	}
+	if cs, _ := a.eng.Conflicts(true); len(cs) != 0 {
+		t.Fatalf("expected 0 conflicts after pin+title merge, got %+v", cs)
+	}
+	// Reset title back for subsequent steps
+	_, _, _ = a.eng.CommitQuickNotesDiff(qnPinned("面经笔记", "Line1-A\nLine2\nLine3-B", true))
+	syncAll(t, a, b)
+
 	// 3. Overlapping edit on Line2 -> conflict + stale digest 409 check + resolve!
 	_, _, _ = a.eng.CommitQuickNotesDiff(qn("面经笔记", "Line1-A\nLine2-A\nLine3-B"))
 	_, _, _ = b.eng.CommitQuickNotesDiff(qn("面经笔记", "Line1-A\nLine2-B\nLine3-B"))

@@ -156,14 +156,15 @@ struct HistoryTaskRow: View {
                 }.buttonStyle(DQIconButtonStyle(active: true))
                     .help(store.text("查看当天备注", "View note"))
                     .popover(isPresented: $showNote, arrowEdge: .bottom) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(store.text("学习备注", "Learning note")).font(.headline)
-                            ForEach(notes) { note in
-                                Text(DQLinkified.attributed(note.content)).font(.system(size: 12)).lineSpacing(3)
-                                    .foregroundStyle(DQStyle.secondary).textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(store.text("学习备注", "Learning note")).font(.headline)
+                                ForEach(notes) { note in
+                                    InterviewMarkdownView(text: note.content, fontSize: 12)
+                                        .textSelection(.enabled)
+                                }
                             }
-                        }.padding(14).frame(width: 280, alignment: .leading)
+                        }.padding(14).frame(width: 320, alignment: .leading).frame(maxHeight: 280)
                     }
             }
             Menu { menuItems } label: {

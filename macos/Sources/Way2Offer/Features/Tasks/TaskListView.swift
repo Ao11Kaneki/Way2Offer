@@ -483,8 +483,8 @@ struct TaskListView: View {
                     ForEach(orphans) { note in
                         VStack(alignment: .leading, spacing: 5) {
                             Text(note.title).font(.system(size: 14, weight: .semibold))
-                            Text(DQLinkified.attributed(note.content)).font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
-                                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            InterviewMarkdownView(text: note.content, fontSize: 12)
+                                .textSelection(.enabled)
                         }
                         .padding(.horizontal, 14).padding(.vertical, 10)
                         .frame(maxWidth: .infinity, alignment: .leading)

@@ -174,4 +174,58 @@ struct QuickNoteTests {
         #expect(handledAfterCommit)
         #expect(submitted == 1)
     }
+
+    @Test func pinningPersistsPreservesUpdatedAtAndDecodesLegacyNotes() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("way2offer-pin-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("quick-notes.json")
+
+        let legacyJSON = """
+        {"version":1,"notes":[{"id":"11111111-1111-4111-8111-111111111111","title":"旧便签","content":"内容","dayKey":"2026-12-01","createdAt":"2026-12-01T10:00:00Z","updatedAt":"2026-12-01T10:00:00Z"}]}
+        """
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(legacyJSON.utf8).write(to: file)
+
+        let store = QuickNoteStore(storageURL: file)
+        #expect(store.notes.count == 1)
+        #expect(store.notes[0].pinned == false)
+        let originalUpdatedAt = store.notes[0].updatedAt
+
+        let newer = store.createNote(title: "新便签", content: "今日笔记", dayKey: "2026-12-27")
+        store.togglePinned(id: store.notes.first { $0.title == "旧便签" }!.id)
+
+        let pinned = store.pinnedNotes()
+        #expect(pinned.map(\.title) == ["旧便签"])
+        #expect(pinned[0].updatedAt == originalUpdatedAt)
+        let unpinnedGroups = store.dayGroups(excludePinned: true)
+        #expect(unpinnedGroups.flatMap { $0.notes.map(\.id) } == [newer.id])
+
+        let reloaded = QuickNoteStore(storageURL: file)
+        #expect(reloaded.pinnedNotes().map(\.title) == ["旧便签"])
+    }
+
+    @Test func bodyEditorSupportsTabIndentAndCodeBlockInsertion() {
+        var latest = ""
+        let coordinator = QuickNoteBodyEditor.Coordinator(
+            lastReportedText: "",
+            typingAttributes: [:],
+            onTextChange: { latest = $0 }
+        )
+        let tv = QuickNoteNSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        tv.delegate = coordinator
+        tv.string = "hello"
+        tv.setSelectedRange(NSRange(location: 5, length: 0))
+
+        let handledTab = coordinator.textView(tv, doCommandBy: #selector(NSResponder.insertTab(_:)))
+        #expect(handledTab)
+        #expect(tv.string == "hello  ")
+
+        let bridge = QuickNoteFocusBridge()
+        bridge.bodyView = tv
+        tv.setSelectedRange(NSRange(location: 7, length: 0))
+        bridge.insertCodeBlock()
+        #expect(tv.string == "hello  \n```\n\n```")
+        #expect(tv.selectedRange().location == 12)
+        #expect(latest == "hello  \n```\n\n```")
+    }
 }

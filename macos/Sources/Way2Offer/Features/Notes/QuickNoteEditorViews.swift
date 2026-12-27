@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Bridges Return-key navigation and initial focus from a note's title field to its body editor.
+/// Bridges Return-key navigation, code-block insertion, and initial focus to a note's body editor.
 @MainActor
 final class QuickNoteFocusBridge {
     weak var bodyView: NSTextView?
@@ -9,6 +9,30 @@ final class QuickNoteFocusBridge {
     func focusBody() {
         guard let bodyView, let window = bodyView.window else { return }
         window.makeFirstResponder(bodyView)
+    }
+
+    func insertCodeBlock() {
+        guard let tv = bodyView else { return }
+        if let window = tv.window { window.makeFirstResponder(tv) }
+        let ns = tv.string as NSString
+        let range = tv.selectedRange()
+        let safeLoc = min(max(0, range.location), ns.length)
+        let safeLen = min(max(0, range.length), ns.length - safeLoc)
+        let target = NSRange(location: safeLoc, length: safeLen)
+        let selectedText = safeLen > 0 ? ns.substring(with: target) : ""
+        let needsLead = safeLoc > 0 && ns.character(at: safeLoc - 1) != 10
+        let endLoc = safeLoc + safeLen
+        let needsTrail = endLoc < ns.length && ns.character(at: endLoc) != 10
+        let prefix = (needsLead ? "\n" : "") + "```\n"
+        let suffix = "\n```" + (needsTrail ? "\n" : "")
+        let snippet = prefix + selectedText + suffix
+        if tv.shouldChangeText(in: target, replacementString: snippet) {
+            tv.textStorage?.replaceCharacters(in: target, with: snippet)
+            tv.didChangeText()
+            let caret = safeLoc + (prefix as NSString).length + (selectedText as NSString).length
+            tv.setSelectedRange(NSRange(location: caret, length: 0))
+            tv.scrollRangeToVisible(NSRange(location: caret, length: 0))
+        }
     }
 }
 
@@ -178,6 +202,10 @@ struct QuickNoteBodyEditor: NSViewRepresentable {
         textView.allowsUndo = true
         textView.usesFindBar = true
         textView.drawsBackground = false
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
@@ -271,6 +299,14 @@ extension QuickNoteBodyEditor {
         func textDidEndEditing(_ notification: Notification) {
             guard !isApplyingExternalText, let textView = notification.object as? NSTextView else { return }
             commitIfChanged(textView.string)
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertTab(_:)), !textView.hasMarkedText() {
+                textView.insertText("  ", replacementRange: textView.selectedRange())
+                return true
+            }
+            return false
         }
 
         private func commitIfChanged(_ current: String) {

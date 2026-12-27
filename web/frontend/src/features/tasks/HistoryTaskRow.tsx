@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { DQButton, DQDialog, DQIconButton, ProgressBar } from '@/components/dq'
 import { AnchoredPopover } from '@/components/dq/AnchoredPopover'
+import { MarkdownRenderer } from '@/features/library/MarkdownRenderer'
 import { LinkifiedText } from '@/lib/linkify'
 import { quotaApi } from '@/lib/quotaApi'
 import {
@@ -206,13 +207,13 @@ export function HistoryTaskRow({
                 >
                   <StickyNote className="h-3.5 w-3.5" />
                 </DQIconButton>
-                <AnchoredPopover open={noteOpen} anchorRef={noteBtnRef} onClose={() => setNoteOpen(false)} align="right" minWidth={272}>
-                  <div className="w-72 space-y-2 rounded-[10px] border border-dq-line bg-dq-surface p-3 shadow-xl">
+                <AnchoredPopover open={noteOpen} anchorRef={noteBtnRef} onClose={() => setNoteOpen(false)} align="right" minWidth={296}>
+                  <div className="w-80 space-y-2 rounded-[10px] border border-dq-line bg-dq-surface p-3 shadow-xl">
                     <div className="text-[12px] font-semibold text-dq-ink">{t('当天备注', 'Day note')}</div>
-                    <div className="max-h-48 space-y-1.5 overflow-y-auto text-[12px] text-dq-secondary select-text whitespace-pre-wrap">
+                    <div className="max-h-60 space-y-2 overflow-y-auto text-[12px] text-dq-secondary select-text">
                       {notes.map((n) => (
                         <div key={n.id}>
-                          <LinkifiedText text={n.content} />
+                          <MarkdownRenderer markdown={n.content} compact />
                         </div>
                       ))}
                     </div>

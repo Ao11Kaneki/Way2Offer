@@ -277,6 +277,7 @@ private struct QuickNoteFloatingWindowView: View {
     @EnvironmentObject private var interview: InterviewStore
     @EnvironmentObject private var quota: QuotaStore
     @State private var confirmDelete = false
+    @State private var previewMarkdown = false
     @State private var focusBridge = QuickNoteFocusBridge()
 
     private var note: QuickNote? { noteStore.note(id: noteID) }
@@ -311,6 +312,40 @@ private struct QuickNoteFloatingWindowView: View {
                                 .padding(.horizontal, 7).padding(.vertical, 2)
                                 .background(DQStyle.track, in: Capsule())
                             Spacer(minLength: 4)
+                            Button {
+                                noteStore.togglePinned(id: noteID)
+                            } label: {
+                                Image(systemName: note.pinned ? "pin.fill" : "pin")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(note.pinned ? DQStyle.accent : DQStyle.secondary)
+                            }
+                            .buttonStyle(DQIconButtonStyle(active: note.pinned))
+                            .help(note.pinned ? "取消置顶" : "置顶便签")
+
+                            Button {
+                                if previewMarkdown {
+                                    previewMarkdown = false
+                                    DispatchQueue.main.async { focusBridge.insertCodeBlock() }
+                                } else {
+                                    focusBridge.insertCodeBlock()
+                                }
+                            } label: {
+                                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                                    .font(.system(size: 10.5))
+                            }
+                            .buttonStyle(DQIconButtonStyle())
+                            .help("插入代码块")
+
+                            Button {
+                                previewMarkdown.toggle()
+                            } label: {
+                                Image(systemName: previewMarkdown ? "pencil" : "eye")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(previewMarkdown ? DQStyle.accent : DQStyle.secondary)
+                            }
+                            .buttonStyle(DQIconButtonStyle(active: previewMarkdown))
+                            .help(previewMarkdown ? "返回编辑" : "预览 Markdown")
+
                             Button {
                                 windowManager.toggleCollapse(for: noteID)
                             } label: {
@@ -377,7 +412,12 @@ private struct QuickNoteFloatingWindowView: View {
                                     )
                                 },
                                 onSubmit: {
-                                    focusBridge.focusBody()
+                                    if previewMarkdown {
+                                        previewMarkdown = false
+                                        DispatchQueue.main.async { focusBridge.focusBody() }
+                                    } else {
+                                        focusBridge.focusBody()
+                                    }
                                 }
                             )
                             .padding(.horizontal, 14)
@@ -385,33 +425,53 @@ private struct QuickNoteFloatingWindowView: View {
 
                             Divider().padding(.horizontal, 14)
 
-                            ZStack(alignment: .topLeading) {
-                                if note.content.isEmpty {
-                                    Text("随手记录灵感、面试问题或待查知识点…")
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(DQStyle.secondary.opacity(0.5))
-                                        .padding(.horizontal, 15)
-                                        .padding(.top, 6)
-                                        .allowsHitTesting(false)
-                                }
-                                QuickNoteBodyEditor(
-                                    text: note.content,
-                                    fontSize: 13,
-                                    lineSpacing: 4,
-                                    contentInset: NSSize(width: 10, height: 6),
-                                    focusBridge: focusBridge,
-                                    autoFocusOnAppear: true,
-                                    onTextChange: { newValue in
-                                        noteStore.updateNote(id: noteID, content: newValue)
-                                        windowManager.updateWindowTitle(
-                                            for: noteID,
-                                            title: noteStore.note(id: noteID)?.displayTitle ?? "便签"
-                                        )
+                            if previewMarkdown {
+                                ScrollView {
+                                    Group {
+                                        if note.trimmedContent.isEmpty {
+                                            Text("暂无内容")
+                                                .font(.system(size: 13))
+                                                .foregroundStyle(DQStyle.secondary.opacity(0.6))
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                        } else {
+                                            InterviewMarkdownView(text: note.content, fontSize: 13, libraryRoot: interview.root)
+                                                .textSelection(.enabled)
+                                        }
                                     }
-                                )
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .padding(.bottom, 6)
+                            } else {
+                                ZStack(alignment: .topLeading) {
+                                    if note.content.isEmpty {
+                                        Text("支持 Markdown 与 ``` 代码块，随手记录灵感或待查知识点…")
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(DQStyle.secondary.opacity(0.5))
+                                            .padding(.horizontal, 15)
+                                            .padding(.top, 6)
+                                            .allowsHitTesting(false)
+                                    }
+                                    QuickNoteBodyEditor(
+                                        text: note.content,
+                                        fontSize: 13,
+                                        lineSpacing: 4,
+                                        contentInset: NSSize(width: 10, height: 6),
+                                        focusBridge: focusBridge,
+                                        autoFocusOnAppear: true,
+                                        onTextChange: { newValue in
+                                            noteStore.updateNote(id: noteID, content: newValue)
+                                            windowManager.updateWindowTitle(
+                                                for: noteID,
+                                                title: noteStore.note(id: noteID)?.displayTitle ?? "便签"
+                                            )
+                                        }
+                                    )
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .padding(.bottom, 6)
                             }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .padding(.bottom, 6)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(DQStyle.canvas)

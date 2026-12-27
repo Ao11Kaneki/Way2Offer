@@ -7,7 +7,8 @@ struct GoalRecordsSheet: View {
     @State private var note = ""
     @State private var pendingDelete: GoalRecord?
     @State private var confirmDiscard = false
-    @FocusState private var noteFocused: Bool
+    @State private var previewMarkdown = false
+    @State private var focusBridge = QuickNoteFocusBridge()
     private var goal: LearningGoal? { store.goals.first { $0.id == goalID } }
     private var workspace: WorkspaceData? { store.data.workspace(for: goalID) }
     private var hasUnsavedDraft: Bool { !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -47,26 +48,76 @@ struct GoalRecordsSheet: View {
     private var journal: some View {
         VStack(spacing: 12) {
             VStack(alignment: .trailing, spacing: 8) {
-                ZStack(alignment: .topLeading) {
-                    if note.isEmpty {
-                        Text(store.text("记录阶段性进展、复盘总结或参考链接…", "Log milestone progress, reflections, or links…"))
-                            .font(.system(size: 13))
-                            .foregroundStyle(DQStyle.secondary.opacity(0.6))
-                            .padding(.horizontal, 11).padding(.vertical, 8)
-                            .allowsHitTesting(false)
+                Group {
+                    if previewMarkdown {
+                        ScrollView {
+                            Group {
+                                if note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    Text(store.text("暂无内容", "Nothing to preview"))
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(DQStyle.secondary.opacity(0.6))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                } else {
+                                    InterviewMarkdownView(text: note, fontSize: 13)
+                                        .textSelection(.enabled)
+                                }
+                            }
+                            .padding(8)
+                        }
+                    } else {
+                        ZStack(alignment: .topLeading) {
+                            if note.isEmpty {
+                                Text(store.text("支持 Markdown 与 ``` 代码块，记录阶段性进展或复盘…", "Supports Markdown & ``` code blocks. Log progress or reflections…"))
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(DQStyle.secondary.opacity(0.6))
+                                    .padding(.horizontal, 11).padding(.vertical, 8)
+                                    .allowsHitTesting(false)
+                            }
+                            QuickNoteBodyEditor(
+                                text: note,
+                                fontSize: 13,
+                                lineSpacing: 4,
+                                contentInset: NSSize(width: 6, height: 6),
+                                focusBridge: focusBridge,
+                                onTextChange: { note = $0 }
+                            )
+                            .accessibilityLabel(store.text("目标进展", "Goal progress"))
+                        }
                     }
-                    TextEditor(text: $note).font(.system(size: 13)).scrollContentBackground(.hidden)
-                        .focused($noteFocused)
-                        .padding(6)
-                        .accessibilityLabel(store.text("目标进展", "Goal progress"))
                 }
-                .frame(height: 76)
+                .frame(height: 84)
                 .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(noteFocused ? DQStyle.accent.opacity(0.6) : DQStyle.line).allowsHitTesting(false))
-                Button(store.text("添加记录", "Add entry")) {
-                    if store.addGoalNote(goalID, content: note) { note = "" }
-                }.buttonStyle(DQButtonStyle(prominent: true))
-                    .disabled(note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || note.count > 10_000)
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(DQStyle.line).allowsHitTesting(false))
+                HStack(spacing: 8) {
+                    Button {
+                        if previewMarkdown {
+                            previewMarkdown = false
+                            DispatchQueue.main.async { focusBridge.insertCodeBlock() }
+                        } else {
+                            focusBridge.insertCodeBlock()
+                        }
+                    } label: {
+                        Label(store.text("代码块", "Code"), systemImage: "chevron.left.forwardslash.chevron.right")
+                            .font(.system(size: 11.5))
+                    }
+                    .buttonStyle(DQButtonStyle())
+                    Button {
+                        previewMarkdown.toggle()
+                    } label: {
+                        Label(previewMarkdown ? store.text("编辑", "Edit") : store.text("预览", "Preview"),
+                              systemImage: previewMarkdown ? "pencil" : "eye")
+                            .font(.system(size: 11.5))
+                    }
+                    .buttonStyle(DQButtonStyle(prominent: previewMarkdown))
+                    Spacer()
+                    Button(store.text("添加记录", "Add entry")) {
+                        if store.addGoalNote(goalID, content: note) {
+                            note = ""
+                            previewMarkdown = false
+                        }
+                    }.buttonStyle(DQButtonStyle(prominent: true))
+                        .disabled(note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || note.count > 10_000)
+                }
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
@@ -82,8 +133,8 @@ struct GoalRecordsSheet: View {
                                 }
                             }
                             if !entry.content.isEmpty {
-                                Text(DQLinkified.attributed(entry.content)).font(.system(size: 13))
-                                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                InterviewMarkdownView(text: entry.content, fontSize: 13)
+                                    .textSelection(.enabled)
                             }
                             Text(entry.date.formatted(.dateTime.year().month().day().hour().minute().locale(store.language.locale)))
                                 .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)

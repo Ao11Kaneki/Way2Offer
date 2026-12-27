@@ -187,6 +187,7 @@ type QuickNote struct {
 	Title     string    `json:"title"`
 	Content   string    `json:"content"`
 	DayKey    string    `json:"dayKey"`
+	Pinned    bool      `json:"pinned"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
