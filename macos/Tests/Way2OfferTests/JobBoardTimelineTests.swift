@@ -378,4 +378,58 @@ struct JobBoardTimelineTests {
         #expect(healedBoard.inferStatusID(forLabel: "意向书") == "offer")
         #expect(healedBoard.inferStatusID(forLabel: "一面挂") == "rejected")
     }
+
+    @Test func appliedThenClosedDisplaysAppliedFailAndNormalizesLegacyEndBadge() {
+        let board = JobBoardSchema.defaultBoard
+
+        // 1. Applied -> legacy "已结束" closed node (never entered screening) => table shows "投递挂", timeline pill aligns to "未通过"
+        let legacyEnd = JobApplicationTimelineEntry(id: "e2", date: "2026-12-23", label: "已结束", statusId: "rejected")
+        let xiaomiRec = JobApplicationRecord(
+            id: "rec-xiaomi",
+            sheetId: "sheet-daily",
+            company: "小米",
+            role: "软件开发工程师实习生",
+            status: "rejected",
+            appliedDate: "2026-12-18",
+            timeline: [
+                JobApplicationTimelineEntry(id: "e1", date: "2026-12-18", label: "已投递", statusId: "applied"),
+                legacyEnd
+            ],
+            createdAt: "2026-12-18T00:00:00Z",
+            updatedAt: "2026-12-23T00:00:00Z"
+        )
+        #expect(board.resolvedDisplayStatusOption(for: xiaomiRec).label == "投递挂")
+        #expect(board.resolvedTimelineEntryBadge(legacyEnd).label == "未通过")
+
+        // 2. Marking "已投递" directly as fail also formats cleanly as "投递挂" (not "已投递挂")
+        let appliedFailNode = JobApplicationTimelineEntry(id: "e3", date: "2026-12-18", label: "已投递", statusId: "applied", outcome: "fail")
+        let directFailRec = JobApplicationRecord(
+            id: "rec-direct-fail",
+            sheetId: "sheet-daily",
+            company: "测试公司",
+            role: "后端",
+            status: "rejected",
+            timeline: [appliedFailNode],
+            createdAt: "2026-12-18T00:00:00Z",
+            updatedAt: "2026-12-18T00:00:00Z"
+        )
+        #expect(board.resolvedTimelineEntryBadge(appliedFailNode).label == "投递挂")
+        #expect(board.resolvedDisplayStatusOption(for: directFailRec).label == "投递挂")
+
+        // 3. Never-applied (planned -> rejected without appliedDate) stays "未通过"
+        let plannedClosedRec = JobApplicationRecord(
+            id: "rec-planned-closed",
+            sheetId: "sheet-daily",
+            company: "未投递公司",
+            role: "后端",
+            status: "rejected",
+            timeline: [
+                JobApplicationTimelineEntry(id: "p1", date: "2026-12-18", label: "待投递", statusId: "planned"),
+                JobApplicationTimelineEntry(id: "p2", date: "2026-12-20", label: "未通过", statusId: "rejected")
+            ],
+            createdAt: "2026-12-18T00:00:00Z",
+            updatedAt: "2026-12-20T00:00:00Z"
+        )
+        #expect(board.resolvedDisplayStatusOption(for: plannedClosedRec).label == "未通过")
+    }
 }

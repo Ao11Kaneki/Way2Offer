@@ -692,20 +692,37 @@ extension JobBoardSchema {
         return entry.label.contains("笔试") || entry.label.contains("测评") || entry.label.contains("机试")
     }
 
+    private func formatFailedStageLabel(_ rawLabel: String, option: JobBoardOption?) -> String {
+        let trimmed = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == "已投递" || trimmed == "投递" || (option?.resolvedStage == .applied && (trimmed.isEmpty || trimmed == option?.label)) {
+            return "投递挂"
+        }
+        return trimmed.hasSuffix("挂") ? trimmed : "\(trimmed)挂"
+    }
+
     /// Unified Style-B single-capsule presentation for any timeline node (used across table, inspector timeline, and widget).
     func resolvedTimelineEntryBadge(
         _ entry: JobApplicationTimelineEntry,
         now: Date = Date()
     ) -> (label: String, palette: JobBoardPalette, dotPalette: JobBoardPalette?) {
-        let lbl = entry.label.trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = lbl.isEmpty ? (statusOption(for: entry)?.label ?? "进度") : lbl
+        let opt = statusOption(for: entry)
+        let rawLbl = entry.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedLbl: String
+        if rawLbl == "已结束", (entry.statusId == "rejected" || opt?.id == "rejected") {
+            normalizedLbl = opt?.label ?? "未通过"
+        } else {
+            normalizedLbl = rawLbl
+        }
+        let base = normalizedLbl.isEmpty ? (opt?.label ?? "进度") : normalizedLbl
         if entry.isDeclined {
             let text = base.contains("拒绝") ? base : "\(base)·已拒绝"
             return (text, .gray, nil)
         }
         if entry.isFail {
-            let text = base.hasSuffix("挂") ? base : "\(base)挂"
-            return (text, .red, nil)
+            if opt?.resolvedStage == .closed || base == "未通过" || base == "已结束" {
+                return (base, .red, nil)
+            }
+            return (formatFailedStageLabel(base, option: opt), .red, nil)
         }
         let pal = paletteForTimelineEntry(entry)
         if entry.isPass {
@@ -837,30 +854,46 @@ extension JobBoardSchema {
                     dotPalette: nil
                 )
             }
-            if let failed = tl.last(where: { $0.isFail }) {
+            if let failed = tl.last(where: { entry in
+                guard entry.isFail else { return false }
+                let opt = statusOption(for: entry)
+                if opt?.resolvedStage == .closed { return false }
+                let lbl = entry.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                return !lbl.isEmpty && lbl != base.label && lbl != "已结束" && lbl != "未通过"
+            }) {
+                let opt = statusOption(for: failed)
                 let lbl = failed.label.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !lbl.isEmpty && lbl != base.label {
-                    let display = lbl.hasSuffix("挂") ? lbl : "\(lbl)挂"
-                    return ResolvedDisplayStatus(
-                        option: JobBoardOption(id: base.id, label: display, color: base.color, stage: base.stage),
-                        dotPalette: nil
-                    )
-                }
+                let display = formatFailedStageLabel(lbl, option: opt)
+                return ResolvedDisplayStatus(
+                    option: JobBoardOption(id: base.id, label: display, color: base.color, stage: base.stage),
+                    dotPalette: nil
+                )
             }
             // If ended via a separate dated closed node (e.g. 11号评估 -> 21号已结束), derive "<prevStage>挂"
-            if base.id == "rejected",
-               let prev = tl.last(where: { entry in
-                   let opt = statusOption(for: entry)
-                   if let st = opt?.resolvedStage {
-                       return st == .inProgress || st == .interview
-                   }
-                   return !entry.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-               }) {
-                let lbl = prev.label.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !lbl.isEmpty && lbl != base.label {
-                    let display = lbl.hasSuffix("挂") ? lbl : "\(lbl)挂"
+            if base.id == "rejected" {
+                if let prev = tl.last(where: { entry in
+                    let opt = statusOption(for: entry)
+                    if let st = opt?.resolvedStage {
+                        return st == .inProgress || st == .interview
+                    }
+                    let lbl = entry.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return !lbl.isEmpty && lbl != base.label && lbl != "已结束" && lbl != "未通过"
+                }) {
+                    let opt = statusOption(for: prev)
+                    let lbl = prev.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !lbl.isEmpty && lbl != base.label {
+                        let display = formatFailedStageLabel(lbl, option: opt)
+                        return ResolvedDisplayStatus(
+                            option: JobBoardOption(id: base.id, label: display, color: base.color, stage: base.stage),
+                            dotPalette: nil
+                        )
+                    }
+                }
+                let hasAppliedStage = tl.contains(where: { statusOption(for: $0)?.resolvedStage == .applied })
+                    || !(item.appliedDate ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if hasAppliedStage {
                     return ResolvedDisplayStatus(
-                        option: JobBoardOption(id: base.id, label: display, color: base.color, stage: base.stage),
+                        option: JobBoardOption(id: base.id, label: "投递挂", color: base.color, stage: base.stage),
                         dotPalette: nil
                     )
                 }

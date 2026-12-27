@@ -482,22 +482,41 @@ export function isTimelineEntryAwaitingResult(
   return d.length > 10 ? d < nowFull : d < today
 }
 
+function formatFailedStageLabel(rawLabel: string, opt?: JobBoardOption): string {
+  const trimmed = rawLabel.trim()
+  if (
+    trimmed === '已投递' ||
+    trimmed === '投递' ||
+    (opt && resolveOptionStage(opt) === 'applied' && (!trimmed || trimmed === opt.label))
+  ) {
+    return '投递挂'
+  }
+  return trimmed.endsWith('挂') ? trimmed : `${trimmed}挂`
+}
+
 export function resolveTimelineEntryBadge(
   board: JobBoard,
   entry: { date: string; label: string; statusId?: string; outcome?: string },
   now = new Date(),
 ): { label: string; color: string; dotColor?: string } {
-  const lbl = entry.label.trim()
-  const base = lbl || resolveEntryStatusOption(board, entry)?.label || '进度'
+  const opt = resolveEntryStatusOption(board, entry)
+  const rawLbl = entry.label.trim()
+  const normalizedLbl =
+    rawLbl === '已结束' && (entry.statusId === 'rejected' || opt?.id === 'rejected')
+      ? opt?.label || '未通过'
+      : rawLbl
+  const base = normalizedLbl || opt?.label || '进度'
   if (entry.outcome === 'declined') {
     return { label: base.includes('拒绝') ? base : `${base}·已拒绝`, color: 'gray' }
   }
   if (entry.outcome === 'fail') {
-    return { label: base.endsWith('挂') ? base : `${base}挂`, color: 'red' }
+    if ((opt && resolveOptionStage(opt) === 'closed') || base === '未通过' || base === '已结束') {
+      return { label: base, color: 'red' }
+    }
+    return { label: formatFailedStageLabel(base, opt), color: 'red' }
   }
   const color = resolveTimelineColor(board, entry)
   if (entry.outcome === 'pass') {
-    const opt = resolveEntryStatusOption(board, entry)
     if (opt && resolveOptionStage(opt) === 'offer') {
       return { label: base.includes('接受') ? base : `${base}·已接受`, color, dotColor: 'green' }
     }
@@ -524,12 +543,16 @@ export function resolveDisplayStatus(
       const display = !lbl ? '已拒绝' : lbl.includes('拒绝') ? lbl : `${lbl}·已拒绝`
       return { option: { ...base, label: display, color: 'gray' } }
     }
-    const failed = [...tl].reverse().find((e) => e.outcome === 'fail')
+    const failed = [...tl].reverse().find((e) => {
+      if (e.outcome !== 'fail') return false
+      const opt = resolveEntryStatusOption(board, e)
+      if (opt && resolveOptionStage(opt) === 'closed') return false
+      const lbl = e.label.trim()
+      return Boolean(lbl) && lbl !== base.label && lbl !== '已结束' && lbl !== '未通过'
+    })
     if (failed) {
-      const lbl = failed.label.trim()
-      if (lbl && lbl !== base.label) {
-        return { option: { ...base, label: lbl.endsWith('挂') ? lbl : `${lbl}挂` } }
-      }
+      const opt = resolveEntryStatusOption(board, failed)
+      return { option: { ...base, label: formatFailedStageLabel(failed.label, opt) } }
     }
     if (base.id === 'rejected') {
       const prev = [...tl].reverse().find((e) => {
@@ -538,13 +561,23 @@ export function resolveDisplayStatus(
           const st = resolveOptionStage(opt)
           return st === 'in_progress' || st === 'interview'
         }
-        return Boolean(e.label.trim())
+        const lbl = e.label.trim()
+        return Boolean(lbl) && lbl !== base.label && lbl !== '已结束' && lbl !== '未通过'
       })
       if (prev) {
+        const opt = resolveEntryStatusOption(board, prev)
         const lbl = prev.label.trim()
         if (lbl && lbl !== base.label) {
-          return { option: { ...base, label: lbl.endsWith('挂') ? lbl : `${lbl}挂` } }
+          return { option: { ...base, label: formatFailedStageLabel(lbl, opt) } }
         }
+      }
+      const hasAppliedStage =
+        tl.some((e) => {
+          const opt = resolveEntryStatusOption(board, e)
+          return Boolean(opt && resolveOptionStage(opt) === 'applied')
+        }) || Boolean((item.appliedDate ?? '').trim())
+      if (hasAppliedStage) {
+        return { option: { ...base, label: '投递挂' } }
       }
     }
   } else if (stage === 'offer') {
