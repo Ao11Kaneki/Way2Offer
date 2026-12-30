@@ -46,7 +46,7 @@ func TestCatalogGroupingRankingAndDuplicates(t *testing.T) {
 		{"id": "BG-732", "section": "八股", "seen_in": []any{}, "personal_seen_in": []any{"p1"}},
 		{"id": "BG-740", "section": "八股", "seen_in": []any{"e1", "e2", "e3", "e4", "e5"}},
 	})
-	want := []string{"BG-740", "BG-485", "BG-347", "BG-732", "BG-733"}
+	want := []string{"BG-485", "BG-732", "BG-740", "BG-347", "BG-733"}
 	for i, id := range want {
 		if ranked[i].Str("id") != id {
 			t.Fatalf("RankQuestions[%d] = %s, want %s", i, ranked[i].Str("id"), id)

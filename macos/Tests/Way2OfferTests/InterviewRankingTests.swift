@@ -32,7 +32,7 @@ struct InterviewRankingTests {
         #expect(InterviewBankCatalog.ranked([question("a", rank: .number(2)), question("z", rank: .number(1))]).map(\.id) == ["z", "a"])
     }
 
-    @Test func totalFrequencyPrecedesPersonalSeenAndPersonalBreaksTies() {
+    @Test func personalSeenPrecedesExternalFrequencyAndFrequencyBreaksTies() {
         func bg(_ id: String, seen: [String], personal: [String] = []) -> InterviewQuestion {
             var raw = question(id, project: "", seen: 0).raw
             raw["seen_in"] = .strings(seen)
@@ -46,7 +46,7 @@ struct InterviewRankingTests {
         let personalOnly = bg("BG-732", seen: [], personal: ["个人1"])
         let zero = bg("BG-733", seen: [])
         let ranked = InterviewBankCatalog.ranked([zero, tiedPlain, personalOnly, tiedPersonal, mid, high])
-        #expect(ranked.map(\.id) == ["BG-740", "BG-115", "BG-485", "BG-347", "BG-732", "BG-733"])
+        #expect(ranked.map(\.id) == ["BG-485", "BG-732", "BG-740", "BG-115", "BG-347", "BG-733"])
     }
 
     @Test func pendingSourcesAndArchivedSourcesDoNotCountAndNumbersBreakFrequencyTies() throws {
@@ -119,7 +119,7 @@ struct InterviewRankingTests {
             let text = try #require(docs[directory + "/01_项目题库-p/_目录.md"])
             #expect(try #require(text.range(of: "unranked ·")).lowerBound < #require(text.range(of: "second ·")).lowerBound)
             #expect(try #require(text.range(of: "second ·")).lowerBound < #require(text.range(of: "first ·")).lowerBound)
-            #expect(text.contains("按面经次数降序"))
+            #expect(text.contains("同次数按编号"))
         }
         let selected = try #require(docs["05_背诵题库/01_项目题库-p.md"])
         #expect(try #require(selected.range(of: "`unranked`")).lowerBound < #require(selected.range(of: "`second`")).lowerBound)

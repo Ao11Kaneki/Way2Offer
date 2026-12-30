@@ -169,12 +169,12 @@ func RankQuestions(questions []Record) []Record {
 			return a.Str("id") < b.Str("id")
 		}
 		pa, pb := PersonalSeenCount(a), PersonalSeenCount(b)
+		if pa != pb {
+			return pa > pb
+		}
 		sa, sb := max(SeenCount(a), pa), max(SeenCount(b), pb)
 		if sa != sb {
 			return sa > sb
-		}
-		if pa != pb {
-			return pa > pb
 		}
 		if (a.Str("section") == "项目" || a.Str("section") == "实习/正职") && a.Str("section") == b.Str("section") {
 			na, okA := a.Int("display_number")

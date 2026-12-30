@@ -151,17 +151,17 @@ enum InterviewBankCatalog {
                 let leftHot = a.hot100Rank ?? Int.max, rightHot = b.hot100Rank ?? Int.max
                 return leftHot == rightHot ? a.id.localizedStandardCompare(b.id) == .orderedAscending : leftHot < rightHot
             }
+            if a.personalSeen != b.personalSeen { return a.personalSeen > b.personalSeen }
             let leftSeen = max(a.seen, a.personalSeen), rightSeen = max(b.seen, b.personalSeen)
             if leftSeen != rightSeen { return leftSeen > rightSeen }
-            if a.personalSeen != b.personalSeen { return a.personalSeen > b.personalSeen }
             return a.id.localizedStandardCompare(b.id) == .orderedAscending
         }
         let scopedEntities = Dictionary(grouping: frequencyOrder.filter(\.isScopedEntity), by: { $0.section + ":" + $0.entityID })
             .mapValues { rows in
                 rows.sorted { a, b in
+                    if a.personalSeen != b.personalSeen { return a.personalSeen > b.personalSeen }
                     let leftSeen = max(a.seen, a.personalSeen), rightSeen = max(b.seen, b.personalSeen)
                     if leftSeen != rightSeen { return leftSeen > rightSeen }
-                    if a.personalSeen != b.personalSeen { return a.personalSeen > b.personalSeen }
                     let left = a.displayNumber ?? a.interviewRank ?? Int.max, right = b.displayNumber ?? b.interviewRank ?? Int.max
                     return left == right ? a.id.localizedStandardCompare(b.id) == .orderedAscending : left < right
                 }
@@ -210,9 +210,9 @@ enum InterviewBankCatalog {
             return "按 CodeTop 企业常考排名升序排列，自定义算法题按编号接续。"
         }
         if questions.contains(where: \.isAlgorithm) {
-            return "按面经次数降序排列（同次数时含个人面经优先，其余按编号）；算法题按 CodeTop 排名排列。"
+            return "有个人面经次数的题优先置顶，其次按面经次数降序、同次数按编号排列；算法题按 CodeTop 排名排列。"
         }
-        return "按面经次数降序排列（同次数时含个人面经优先，其余按编号）；暂无面经的题按编号等待累计。"
+        return "有个人面经次数的题优先置顶，其次按面经次数降序、同次数按编号排列；暂无面经的题按编号等待累计。"
     }
     static func component(_ value: String) -> String {
         let value = InterviewDocuments.safeName(value).trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))

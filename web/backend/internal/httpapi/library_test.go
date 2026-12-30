@@ -254,19 +254,15 @@ func TestPersonalInterviewExtractRematchLinkOnlyAndPriority(t *testing.T) {
 		t.Fatalf("personal interview must NOT create new bank questions, got %d", len(bank.Records("questions")))
 	}
 	ranked := library.RankQuestions(bank.Records("questions"))
-	// Ranking is strict descending by total frequency (BG-001 has 3 > BG-002 has 1), while BG-002 records personal_seen_in.
+	// BG-002 (1 personal interview) MUST rank ahead of BG-001 (3 others' interviews, 0 personal)
 	var bgOrder []string
-	var bg002Personal []string
 	for _, q := range ranked {
 		if q.Str("section") == "八股" {
 			bgOrder = append(bgOrder, q.Str("id"))
-			if q.Str("id") == "BG-002" {
-				bg002Personal = q.Strings("personal_seen_in")
-			}
 		}
 	}
-	if len(bgOrder) < 2 || bgOrder[0] != "BG-001" || bgOrder[1] != "BG-002" || len(bg002Personal) != 1 {
-		t.Fatalf("expected [BG-001 BG-002] with BG-002 personal_seen_in=1, got order=%v personal=%v", bgOrder, bg002Personal)
+	if len(bgOrder) < 2 || bgOrder[0] != "BG-002" {
+		t.Fatalf("expected BG-002 (personal_seen_in=1) ahead of BG-001 (seen_in=3, personal=0), got %v", bgOrder)
 	}
 }
 

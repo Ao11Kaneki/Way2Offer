@@ -458,10 +458,10 @@ export function rankQuestions(
     }
     const pa = questionPersonalSeenCount(a)
     const pb = questionPersonalSeenCount(b)
+    if (pa !== pb) return pb - pa
     const sa = Math.max(questionSeenCount(a), pa)
     const sb = Math.max(questionSeenCount(b), pb)
     if (sa !== sb) return sb - sa
-    if (pa !== pb) return pb - pa
     if ((a.section === '项目' || a.section === '实习/正职') && a.section === b.section) {
       const na = a.display_number ?? a.interview_rank ?? Number.MAX_SAFE_INTEGER
       const nb = b.display_number ?? b.interview_rank ?? Number.MAX_SAFE_INTEGER
