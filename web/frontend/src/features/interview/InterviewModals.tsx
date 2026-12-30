@@ -458,6 +458,12 @@ function FreeAndExternalSetupModal({
   const [activeExternalInterview, setActiveExternalInterview] = useState<ExternalInterviewDetail | null>(
     preselectedExternalInterview ?? null,
   )
+  const countedExamIdsRef = useRef<Set<string>>(new Set())
+  const recordExternalPracticeIfNeeded = () => {
+    if (!activeExternalInterview || countedExamIdsRef.current.has(activeExternalInterview.id)) return
+    countedExamIdsRef.current.add(activeExternalInterview.id)
+    void useLibraryStore.getState().adjustExternalInterviewPracticeCount(activeExternalInterview.id, 1)
+  }
   const [selectedPreviousId, setSelectedPreviousId] = useState(initialPrev?.id ?? '')
   const [useCompanyHints, setUseCompanyHints] = useState(!preselectedExternalInterview)
   const [company, setCompany] = useState(
@@ -671,6 +677,7 @@ function FreeAndExternalSetupModal({
     } catch {
       // ignore storage quota errors
     }
+    recordExternalPracticeIfNeeded()
     setCopied(true)
 
     window.setTimeout(() => setCopied(false), 1800)
@@ -713,6 +720,7 @@ function FreeAndExternalSetupModal({
     )
     setStarting(false)
     if (ov?.freeSession?.id) {
+      recordExternalPracticeIfNeeded()
       onClose()
       setActiveFreeSessionId(ov.freeSession.id)
     }

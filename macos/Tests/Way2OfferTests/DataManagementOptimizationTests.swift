@@ -144,14 +144,14 @@ struct DataManagementOptimizationTests {
         try store.exportBank()
         let userNote = local.appendingPathComponent("01_总题库/个人笔记.md")
         try repo.writeText("手写笔记", to: userNote)
-        #expect(FileManager.default.fileExists(atPath: local.appendingPathComponent("01_总题库/01_八股题库-缓存与Redis/BG-001.md").path))
+        #expect(FileManager.default.fileExists(atPath: local.appendingPathComponent("01_总题库/01_八股题库-数据库与缓存/01_Redis/BG-001.md").path))
 
         // Configure Obsidian output and sync: writes directly to Obsidian and removes managed local mirror.
         try store.saveOutputFolder(cloud)
         await store.synchronize()
         #expect(store.syncError == nil)
-        #expect(FileManager.default.fileExists(atPath: cloud.appendingPathComponent("01_总题库/01_八股题库-缓存与Redis/BG-001.md").path))
-        #expect(!FileManager.default.fileExists(atPath: local.appendingPathComponent("01_总题库/01_八股题库-缓存与Redis/BG-001.md").path))
+        #expect(FileManager.default.fileExists(atPath: cloud.appendingPathComponent("01_总题库/01_八股题库-数据库与缓存/01_Redis/BG-001.md").path))
+        #expect(!FileManager.default.fileExists(atPath: local.appendingPathComponent("01_总题库/01_八股题库-数据库与缓存/01_Redis/BG-001.md").path))
         #expect(FileManager.default.fileExists(atPath: userNote.path))
     }
 }

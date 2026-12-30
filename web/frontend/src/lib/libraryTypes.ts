@@ -70,15 +70,42 @@ export interface BankExperience {
   [key: string]: unknown
 }
 
+export interface PersonalInterviewFollowup {
+  q: string
+  a?: string
+}
+
 export interface PersonalInterviewItem {
   id?: string
   raw_question: string
+  followups?: Array<string | PersonalInterviewFollowup>
   question_id?: string
   linked_question_ids?: string[]
   linked_followups?: Array<{ question_id: string; q: string }>
   project_ids?: string[]
   experience_ids?: string[]
   note?: string
+}
+
+export function personalItemFollowups(item: PersonalInterviewItem): PersonalInterviewFollowup[] {
+  const out: PersonalInterviewFollowup[] = []
+  for (const entry of item.followups ?? []) {
+    if (typeof entry === 'string') {
+      const q = entry.trim()
+      if (q) out.push({ q })
+    } else if (entry && typeof entry.q === 'string') {
+      const q = entry.q.trim()
+      const a = typeof entry.a === 'string' ? entry.a.trim() : ''
+      if (q) out.push(a ? { q, a } : { q })
+    }
+  }
+  return out
+}
+
+export function personalItemFollowupsEditable(item: PersonalInterviewItem): PersonalInterviewFollowup[] {
+  return (item.followups ?? []).map((entry) =>
+    typeof entry === 'string' ? { q: entry, a: '' } : { q: entry?.q ?? '', a: entry?.a ?? '' },
+  )
 }
 
 export function personalItemLinkedIds(item: PersonalInterviewItem): string[] {
@@ -122,6 +149,7 @@ export interface ExternalInterviewSummary {
   interviewDate: string
   linkedQuestionIds: string[]
   searchText: string
+  practiceCount?: number
 }
 
 export interface ExternalInterviewDetail extends ExternalInterviewSummary {
@@ -339,6 +367,19 @@ export function questionFollowups(q: BankQuestion): QuestionFollowup[] {
     .map((entry) => entry.f)
 }
 
+export function topicSubcategoryFor(topic: string, catalog: Record<string, string[]>): string {
+  const trimmed = (topic ?? '').trim()
+  if (!trimmed) return '其他'
+  const primary = trimmed.split('/')[0]?.trim() ?? ''
+  if (!primary) return '其他'
+  const key = primary.toLowerCase()
+  for (const subs of Object.values(catalog)) {
+    const match = subs.find((s) => s.trim().toLowerCase() === key)
+    if (match) return match
+  }
+  return primary
+}
+
 export function topicFamilyFor(topic: string, catalog: Record<string, string[]>): string {
   const trimmed = (topic ?? '').trim()
   if (!trimmed) return '其他'
@@ -417,10 +458,10 @@ export function rankQuestions(
     }
     const pa = questionPersonalSeenCount(a)
     const pb = questionPersonalSeenCount(b)
-    if (pa !== pb) return pb - pa
-    const sa = questionSeenCount(a)
-    const sb = questionSeenCount(b)
+    const sa = Math.max(questionSeenCount(a), pa)
+    const sb = Math.max(questionSeenCount(b), pb)
     if (sa !== sb) return sb - sa
+    if (pa !== pb) return pb - pa
     if ((a.section === '项目' || a.section === '实习/正职') && a.section === b.section) {
       const na = a.display_number ?? a.interview_rank ?? Number.MAX_SAFE_INTEGER
       const nb = b.display_number ?? b.interview_rank ?? Number.MAX_SAFE_INTEGER

@@ -295,7 +295,7 @@ enum InterviewSyncSection: String, CaseIterable, Identifiable, Codable, Sendable
         case .projectBank: "项目题库"
         case .knowledgeBank: "八股题库"
         case .memorizationBank: "背诵题库"
-        case .dailyLists: "背诵清单"
+        case .dailyLists: "背诵与复盘"
         case .personalInterviews: "个人面经"
         case .experienceBank: "实习/正职题库"
         case .experienceDocs: "实习/正职文档"
@@ -412,9 +412,26 @@ struct PersonalInterviewFollowupRef: Equatable, Hashable, Sendable {
     var record: InterviewRecord { ["question_id": .string(questionID), "q": .string(q)] }
 }
 
+struct PersonalInterviewFollowup: Equatable, Hashable, Sendable {
+    var q: String
+    var a: String
+
+    init(q: String, a: String = "") {
+        self.q = q
+        self.a = a
+    }
+
+    var record: InterviewRecord {
+        var out: InterviewRecord = ["q": .string(q)]
+        if !a.isEmpty { out["a"] = .string(a) }
+        return out
+    }
+}
+
 struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
     var id: String
     var rawQuestion: String
+    var followups: [PersonalInterviewFollowup]
     var questionID: String
     var linkedQuestionIDs: [String]
     var linkedFollowups: [PersonalInterviewFollowupRef]
@@ -425,6 +442,7 @@ struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
     init(
         id: String = UUID().uuidString,
         rawQuestion: String,
+        followups: [PersonalInterviewFollowup] = [],
         questionID: String = "",
         linkedQuestionIDs: [String]? = nil,
         linkedFollowups: [PersonalInterviewFollowupRef] = [],
@@ -434,6 +452,22 @@ struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
     ) {
         self.id = id
         self.rawQuestion = rawQuestion
+        var dedupRawFups: [PersonalInterviewFollowup] = []
+        var seenQ: [String: Int] = [:]
+        for f in followups {
+            let cq = f.q.trimmingCharacters(in: .whitespacesAndNewlines)
+            let ca = f.a.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cq.isEmpty else { continue }
+            if let existingIdx = seenQ[cq] {
+                if !ca.isEmpty && dedupRawFups[existingIdx].a.isEmpty {
+                    dedupRawFups[existingIdx].a = ca
+                }
+            } else {
+                seenQ[cq] = dedupRawFups.count
+                dedupRawFups.append(PersonalInterviewFollowup(q: cq, a: ca))
+            }
+        }
+        self.followups = dedupRawFups
         var links = (linkedQuestionIDs ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         let single = questionID.trimmingCharacters(in: .whitespacesAndNewlines)
         if !single.isEmpty && !links.contains(single) { links.insert(single, at: 0) }
@@ -459,6 +493,22 @@ struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
     init(raw: InterviewRecord) {
         let rawID = raw.text("id")
         let rq = raw.text("raw_question")
+        var rawFups: [PersonalInterviewFollowup] = []
+        if case .array(let arr) = raw["followups"] {
+            for entry in arr {
+                switch entry {
+                case .string(let s):
+                    let cq = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !cq.isEmpty { rawFups.append(PersonalInterviewFollowup(q: cq)) }
+                case .object(let rec):
+                    let cq = rec.text("q").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let ca = rec.text("a").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !cq.isEmpty { rawFups.append(PersonalInterviewFollowup(q: cq, a: ca)) }
+                default:
+                    break
+                }
+            }
+        }
         let qid = raw.text("question_id")
         let links = raw.strings("linked_question_ids")
         let fups = raw.records("linked_followups").compactMap { r -> PersonalInterviewFollowupRef? in
@@ -472,6 +522,7 @@ struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
         self.init(
             id: rawID.isEmpty ? UUID().uuidString : rawID,
             rawQuestion: rq,
+            followups: rawFups,
             questionID: qid,
             linkedQuestionIDs: links.isEmpty ? nil : links,
             linkedFollowups: fups,
@@ -487,6 +538,7 @@ struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
             "raw_question": .string(rawQuestion),
             "question_id": .string(linkedQuestionIDs.first ?? "")
         ]
+        if !followups.isEmpty { out["followups"] = .array(followups.map { .object($0.record) }) }
         if !linkedQuestionIDs.isEmpty { out["linked_question_ids"] = .strings(linkedQuestionIDs) }
         if !linkedFollowups.isEmpty { out["linked_followups"] = .array(linkedFollowups.map { .object($0.record) }) }
         if !projectIDs.isEmpty { out["project_ids"] = .strings(projectIDs) }

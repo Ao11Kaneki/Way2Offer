@@ -8,6 +8,7 @@ import type {
   JobBoardOption,
   JobBoardSheet,
   JobBoardStage,
+  TimelineOutcome,
 } from '@/lib/interviewTypes'
 
 export const TODAY_TOKEN = '@today'
@@ -819,6 +820,186 @@ export function applyStatusSelection(
     nextInterviewDate,
     timeline: nextTimeline,
     displayLabel: opt.label,
+  }
+}
+
+export interface EditableStatusOutcomeContext {
+  targetEntryId: string | null
+  stageLabel: string
+  isOfferStage: boolean
+  currentOutcome: TimelineOutcome
+  effectiveOutcome: TimelineOutcome
+  isAutoAwaiting: boolean
+}
+
+function isTimelineEntryPastAwaiting(
+  board: JobBoard,
+  entry: { date: string; label: string; statusId?: string; outcome?: string },
+  stageOverride?: JobBoardStage,
+  now = new Date(),
+): boolean {
+  return isTimelineEntryAwaitingResult(board, { ...entry, outcome: undefined }, stageOverride, now)
+}
+
+export function editableStatusOutcomeContext(
+  board: JobBoard,
+  item: JobApplication,
+  now = new Date(),
+): EditableStatusOutcomeContext | null {
+  const base = resolveStatusOption(board, item.status)
+  const baseStage = resolveOptionStage(base)
+  if (baseStage === 'planned') return null
+  const tl = sortTimelineEntries(board, item.timeline ?? [])
+
+  if (baseStage === 'closed') {
+    const last = tl[tl.length - 1]
+    if (!last) return null
+    const lastOpt = resolveEntryStatusOption(board, last)
+    const lastStage = lastOpt ? resolveOptionStage(lastOpt) : undefined
+    if (lastStage === 'closed') return null
+    if (last.outcome !== 'fail' && last.outcome !== 'declined') return null
+    const lbl = last.label.trim()
+    const autoAwaiting = isTimelineEntryPastAwaiting(board, last, lastStage, now)
+    const currentOutcome: TimelineOutcome = last.outcome ?? ''
+    return {
+      targetEntryId: last.id,
+      stageLabel: lbl || lastOpt?.label || base.label,
+      isOfferStage: lastStage === 'offer',
+      currentOutcome,
+      effectiveOutcome: currentOutcome || (autoAwaiting ? 'pending' : ''),
+      isAutoAwaiting: autoAwaiting,
+    }
+  }
+
+  if (baseStage === 'offer') {
+    const last = tl[tl.length - 1]
+    const lastOpt = last ? resolveEntryStatusOption(board, last) : undefined
+    if (last && ((lastOpt && resolveOptionStage(lastOpt) === 'offer') || last.label === base.label)) {
+      const lbl = last.label.trim()
+      const currentOutcome: TimelineOutcome = last.outcome ?? ''
+      return {
+        targetEntryId: last.id,
+        stageLabel: lbl || base.label,
+        isOfferStage: true,
+        currentOutcome,
+        effectiveOutcome: currentOutcome,
+        isAutoAwaiting: false,
+      }
+    }
+    return {
+      targetEntryId: null,
+      stageLabel: base.label,
+      isOfferStage: true,
+      currentOutcome: '',
+      effectiveOutcome: '',
+      isAutoAwaiting: false,
+    }
+  }
+
+  const last = tl[tl.length - 1]
+  if (last) {
+    const lbl = last.label.trim()
+    const lastOpt = resolveEntryStatusOption(board, last)
+    const unbound = !(last.statusId ?? '').trim()
+    const isAligned = lastOpt?.id === base.id || last.label === base.label
+    const isUnmapped = !lastOpt
+    if (lbl && (isAligned || unbound || isUnmapped)) {
+      const target = (unbound ? lastOpt : undefined) ?? base
+      const targetStage = resolveOptionStage(target)
+      if (targetStage !== 'closed' && targetStage !== 'offer' && (isUnmapped || targetStage !== 'planned')) {
+        const autoAwaiting = isTimelineEntryPastAwaiting(board, last, targetStage, now)
+        const currentOutcome: TimelineOutcome = last.outcome ?? ''
+        return {
+          targetEntryId: last.id,
+          stageLabel: lbl,
+          isOfferStage: false,
+          currentOutcome,
+          effectiveOutcome: currentOutcome || (autoAwaiting ? 'pending' : ''),
+          isAutoAwaiting: autoAwaiting,
+        }
+      }
+    }
+  }
+
+  let autoAwaiting = false
+  if (baseStage === 'interview' && (item.nextInterviewDate ?? '').trim()) {
+    autoAwaiting = isTimelineEntryPastAwaiting(
+      board,
+      {
+        date: normalizeTimelineDate(item.nextInterviewDate ?? ''),
+        label: base.label,
+        statusId: base.id,
+      },
+      'interview',
+      now,
+    )
+  }
+  return {
+    targetEntryId: null,
+    stageLabel: base.label,
+    isOfferStage: false,
+    currentOutcome: '',
+    effectiveOutcome: autoAwaiting ? 'pending' : '',
+    isAutoAwaiting: autoAwaiting,
+  }
+}
+
+export function applyStatusOutcome(
+  board: JobBoard,
+  item: JobApplication,
+  outcome: TimelineOutcome,
+  today: string,
+  now = new Date(),
+): Pick<JobApplication, 'status' | 'appliedDate' | 'nextInterviewDate' | 'timeline'> | null {
+  const ctx = editableStatusOutcomeContext(board, item, now)
+  if (!ctx) return null
+  const cleanOutcome: TimelineOutcome | undefined =
+    outcome === 'pending' || outcome === 'pass' || outcome === 'fail' || outcome === 'declined' ? outcome : undefined
+  const base = resolveStatusOption(board, item.status)
+  const baseStage = resolveOptionStage(base)
+  let tl = sortTimelineEntries(board, item.timeline ?? [])
+
+  if (ctx.targetEntryId) {
+    const idx = tl.findIndex((e) => e.id === ctx.targetEntryId)
+    if (idx >= 0) {
+      tl = tl.map((e, i) => (i === idx ? { ...e, outcome: cleanOutcome } : e))
+    }
+  } else {
+    const nextRaw = (item.nextInterviewDate ?? '').trim()
+    const lastDay = tl[tl.length - 1]?.date.trim().slice(0, 10) ?? ''
+    const effDay = lastDay > today ? lastDay : today
+    const entryDate =
+      nextRaw && (baseStage === 'interview' || baseStage === 'in_progress') ? normalizeTimelineDate(nextRaw) : effDay
+    tl = [
+      ...tl,
+      {
+        id: `tl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        date: entryDate,
+        label: base.label,
+        statusId: base.id,
+        outcome: cleanOutcome,
+      },
+    ]
+  }
+
+  tl = autoPassPrecedingTimelineNodes(board, tl)
+  const fallbackStatus =
+    baseStage === 'closed' && cleanOutcome !== 'fail' && cleanOutcome !== 'declined'
+      ? (board.statusOptions.find((o) => resolveOptionStage(o) === 'in_progress')?.id ?? 'applied')
+      : (item.status ?? 'applied')
+  const nextStatus = deriveStatusIdFromTimeline(board, tl, fallbackStatus)
+  const nextStage = resolveOptionStage(resolveStatusOption(board, nextStatus))
+  const nextInterviewDate = nextStage === 'offer' || nextStage === 'closed' ? '' : item.nextInterviewDate
+  let nextApplied = item.appliedDate
+  if (nextStage !== 'planned' && !(nextApplied ?? '').trim()) {
+    const appliedNode = tl.find((e) => e.statusId === 'applied' || e.label.includes('投递')) ?? tl[0]
+    nextApplied = appliedNode?.date ? appliedNode.date.slice(0, 10) : today
+  }
+  return {
+    status: nextStatus,
+    appliedDate: nextApplied,
+    nextInterviewDate,
+    timeline: tl,
   }
 }
 

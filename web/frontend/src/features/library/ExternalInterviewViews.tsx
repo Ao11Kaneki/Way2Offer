@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   BookOpen,
   Building2,
@@ -12,7 +12,9 @@ import {
   Flag,
   Maximize2,
   Minimize2,
+  Minus,
   Play,
+  Plus,
   Shuffle,
 } from 'lucide-react'
 import { DQButton, DQCard, DQIconButton } from '@/components/dq'
@@ -300,13 +302,25 @@ function ExternalInterviewRow({
           : 'border-dq-line/60 bg-dq-surface/60 hover:bg-dq-hover',
       ].join(' ')}
     >
-      <div
-        className={[
-          'truncate text-[13px]',
-          active ? 'font-semibold text-dq-accent' : 'font-medium text-dq-ink',
-        ].join(' ')}
-      >
-        {externalInterviewDisplayTitle(item)}
+      <div className="flex items-center gap-2">
+        <div
+          className={[
+            'min-w-0 flex-1 truncate text-[13px]',
+            active ? 'font-semibold text-dq-accent' : 'font-medium text-dq-ink',
+          ].join(' ')}
+        >
+          {externalInterviewDisplayTitle(item)}
+        </div>
+        <span
+          className={[
+            'dq-tabular shrink-0 text-[11px]',
+            (item.practiceCount ?? 0) > 0
+              ? 'font-medium text-dq-accent'
+              : 'text-dq-secondary/75',
+          ].join(' ')}
+        >
+          已练 {item.practiceCount ?? 0} 次
+        </span>
       </div>
       <div className="mt-1 flex items-center gap-2 text-[11px] text-dq-secondary">
         <span className="flex-1 truncate">{externalInterviewSubtitle(item)}</span>
@@ -326,6 +340,7 @@ export function ExternalInterviewDetailColumn({
   const snapshot = useLibraryStore((s) => s.snapshot)
   const detail = useLibraryStore((s) => s.externalInterviewDetails[interviewId] ?? null)
   const loadDetail = useLibraryStore((s) => s.loadExternalInterviewDetail)
+  const adjustPracticeCount = useLibraryStore((s) => s.adjustExternalInterviewPracticeCount)
   const focusDetail = useLibraryStore((s) => s.focusDetail)
   const setFocusDetail = useLibraryStore((s) => s.setFocusDetail)
   const openTab = useLibraryStore((s) => s.openTab)
@@ -333,6 +348,9 @@ export function ExternalInterviewDetailColumn({
   const [loading, setLoading] = useState(!detail)
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set())
   const [copiedRaw, setCopiedRaw] = useState(false)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const tabKey = detailTabKey({ kind: 'externalInterview', id: interviewId })
+  const detailReady = Boolean(detail)
 
   useEffect(() => {
     setExpandedIds(new Set())
@@ -350,6 +368,16 @@ export function ExternalInterviewDetailColumn({
       cancelled = true
     }
   }, [interviewId, detail, loadDetail])
+
+  useEffect(() => {
+    if (!detailReady) return
+    const saved = useLibraryStore.getState().tabScrollPositions[tabKey]
+    if (typeof saved === 'number' && saved > 0) {
+      requestAnimationFrame(() => {
+        if (scrollRef.current) scrollRef.current.scrollTop = saved
+      })
+    }
+  }, [tabKey, detailReady])
 
   const questionsById = useMemo(
     () => new Map((snapshot?.bank.questions ?? []).map((q) => [q.id, q])),
@@ -386,12 +414,41 @@ export function ExternalInterviewDetailColumn({
   const allExpanded = linkedQuestions.length > 0 && linkedQuestions.every((q) => expandedIds.has(q.id))
 
   return (
-    <div className="h-full overflow-y-auto bg-dq-canvas p-5 space-y-4">
-      <div className="space-y-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="min-w-0 flex-1 text-[20px] font-semibold leading-snug text-dq-ink">
+    <div
+      ref={scrollRef}
+      onScroll={(e) => useLibraryStore.getState().setTabScrollPosition(tabKey, e.currentTarget.scrollTop)}
+      className="h-full overflow-y-auto bg-dq-canvas p-5 space-y-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 space-y-2.5">
+          <h2 className="text-[20px] font-semibold leading-snug text-dq-ink">
             {externalInterviewDisplayTitle(detail)}
           </h2>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            {detail.company && detail.company !== '未知' && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-dq-line bg-dq-surface px-2 py-0.5 text-dq-secondary">
+                <Building2 className="h-3 w-3" /> {detail.company}
+              </span>
+            )}
+            {detail.interviewDate && !detail.interviewDate.startsWith('未知') && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-dq-line bg-dq-surface px-2 py-0.5 text-dq-secondary">
+                <Calendar className="h-3 w-3" /> {detail.interviewDate}
+              </span>
+            )}
+            {detail.round && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-dq-line bg-dq-surface px-2 py-0.5 text-dq-secondary">
+                <Flag className="h-3 w-3" /> {detail.round}
+              </span>
+            )}
+            {linkedQuestions.length > 0 && (
+              <span className="dq-tabular inline-flex items-center gap-1 rounded-full border border-dq-line bg-dq-surface px-2 py-0.5 text-dq-secondary">
+                <BookOpen className="h-3 w-3" /> 关联 {linkedQuestions.length} 道题库题
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-start gap-2">
           <DQButton
             disabled={!detail.rawText}
             icon={copiedRaw ? <Check className="h-3.5 w-3.5 text-dq-success" /> : <Copy className="h-3.5 w-3.5" />}
@@ -404,13 +461,58 @@ export function ExternalInterviewDetailColumn({
           >
             {copiedRaw ? '已复制原文' : '复制原文'}
           </DQButton>
-          <DQButton
-            icon={<Play className="h-3.5 w-3.5" />}
-            onClick={() => handleStartExam(detail)}
-            title="把这场完整真实面经载入自由 AI / 外部 AI 模拟面试"
-          >
-            用这场面经开考
-          </DQButton>
+
+          <div className="inline-flex shrink-0 flex-col items-stretch gap-1.5">
+            <DQButton
+              icon={<Play className="h-3.5 w-3.5" />}
+              onClick={() => handleStartExam(detail)}
+              title="把这场完整真实面经载入自由 AI / 外部 AI 模拟面试"
+            >
+              用这场面经开考
+            </DQButton>
+            {(() => {
+              const practiceCount = detail.practiceCount ?? 0
+              if (practiceCount === 0) {
+                return (
+                  <DQButton
+                    onClick={() => void adjustPracticeCount(detail.id, 1)}
+                    title="累计练习次数（用这场面经开考会自动 +1，点击手动 +1）"
+                    className="dq-tabular"
+                  >
+                    <span>已练 0 次</span>
+                    <Plus className="h-3.5 w-3.5" />
+                  </DQButton>
+                )
+              }
+              return (
+                <div
+                  title="累计练习次数（用这场面经开考会自动 +1，也可手动增减）"
+                  className="dq-tabular inline-flex items-center overflow-hidden rounded-[8px] border border-dq-line bg-dq-surface text-[13px] font-medium leading-[1.25] shadow-[var(--dq-card-shadow)] select-none"
+                >
+                  <button
+                    type="button"
+                    aria-label="练习次数减一"
+                    title="练习次数 -1"
+                    onClick={() => void adjustPracticeCount(detail.id, -1)}
+                    className="inline-flex h-full cursor-pointer items-center justify-center px-2 py-[6px] text-dq-secondary transition-colors hover:bg-dq-hover hover:text-dq-ink"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="练习次数加一"
+                    title="练习次数 +1"
+                    onClick={() => void adjustPracticeCount(detail.id, 1)}
+                    className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 py-[6px] pr-2.5 text-dq-accent transition-colors hover:bg-dq-hover"
+                  >
+                    <span>已练 {practiceCount} 次</span>
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )
+            })()}
+          </div>
+
           <DQIconButton
             onClick={() => setFocusDetail(!focusDetail)}
             title={focusDetail ? '还原三栏视图' : '宽屏专注查看'}
@@ -421,29 +523,6 @@ export function ExternalInterviewDetailColumn({
             <DQIconButton onClick={onCollapse} title="收起详情栏">
               <CollapseIcon className="size-3" />
             </DQIconButton>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          {detail.company && detail.company !== '未知' && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-dq-line bg-dq-surface px-2 py-0.5 text-dq-secondary">
-              <Building2 className="h-3 w-3" /> {detail.company}
-            </span>
-          )}
-          {detail.interviewDate && !detail.interviewDate.startsWith('未知') && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-dq-line bg-dq-surface px-2 py-0.5 text-dq-secondary">
-              <Calendar className="h-3 w-3" /> {detail.interviewDate}
-            </span>
-          )}
-          {detail.round && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-dq-line bg-dq-surface px-2 py-0.5 text-dq-secondary">
-              <Flag className="h-3 w-3" /> {detail.round}
-            </span>
-          )}
-          {linkedQuestions.length > 0 && (
-            <span className="dq-tabular inline-flex items-center gap-1 rounded-full border border-dq-line bg-dq-surface px-2 py-0.5 text-dq-secondary">
-              <BookOpen className="h-3 w-3" /> 关联 {linkedQuestions.length} 道题库题
-            </span>
           )}
         </div>
       </div>

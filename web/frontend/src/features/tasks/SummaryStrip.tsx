@@ -1,11 +1,13 @@
 import { Check, Coffee, Moon } from 'lucide-react'
 import {
   dayRecordHasProgress,
+  dayTaskTotalGoal,
   dayTaskTotalTarget,
   type LearningHistoryDay,
 } from '@/lib/quotaTypes'
 import { useAppStore, useT } from '@/stores/useAppStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
+import { draftCurrentCompleted, type InlineBackfillDraft } from './inlineBackfillDraft'
 
 export function StudyDaysSummary() {
   const workspace = useQuotaStore((s) => s.workspace)
@@ -74,7 +76,13 @@ function CountItem({
   )
 }
 
-export function BaselineSummary({ dayRecord = null }: { dayRecord?: LearningHistoryDay | null }) {
+export function BaselineSummary({
+  dayRecord = null,
+  backfillDraft = null,
+}: {
+  dayRecord?: LearningHistoryDay | null
+  backfillDraft?: InlineBackfillDraft | null
+}) {
   const workspace = useQuotaStore((s) => s.workspace)
   const t = useT()
 
@@ -113,23 +121,43 @@ export function BaselineSummary({ dayRecord = null }: { dayRecord?: LearningHist
     }
     tintSubtitle = iconKind !== 'percent'
   } else {
-    const rec = dayRecord.record
+    const rec = backfillDraft?.record ?? dayRecord.record
     const required = (rec?.tasks ?? []).filter(
       (r) => r.completionRequired !== false && (r.baseline > 0 || dayTaskTotalTarget(r) > 0),
     )
+    const completedFor = (r: (typeof required)[number]): number | null => {
+      if (backfillDraft) return draftCurrentCompleted(backfillDraft, r)
+      if (!rec || !dayRecordHasProgress(rec, r)) return null
+      return r.completed
+    }
     total = required.length
-    done = required.filter(
-      (r) => rec != null && dayRecordHasProgress(rec, r) && r.completed >= dayTaskTotalTarget(r),
-    ).length
+    done = required.filter((r) => {
+      const c = completedFor(r)
+      return c !== null && c >= dayTaskTotalTarget(r)
+    }).length
     progress =
       required.length === 0
         ? 0
         : required.reduce((sum, r) => {
-            if (!rec || !dayRecordHasProgress(rec, r)) return sum
-            return sum + Math.min(1, r.completed / Math.max(1, dayTaskTotalTarget(r)))
+            const c = completedFor(r)
+            if (c === null) return sum
+            return sum + Math.min(1, c / Math.max(1, dayTaskTotalTarget(r)))
           }, 0) / required.length
 
-    const st = dayRecord.status
+    let st = dayRecord.status
+    if (backfillDraft && st !== 'leave' && st !== 'rest') {
+      if (required.length === 0) {
+        st = 'neutral'
+      } else if (done === required.length) {
+        const goalRows = required.filter((r) => dayTaskTotalGoal(r) !== null)
+        const allGoalsMet =
+          goalRows.length > 0 &&
+          goalRows.every((r) => (completedFor(r) ?? 0) >= (dayTaskTotalGoal(r) ?? Number.MAX_SAFE_INTEGER))
+        st = allGoalsMet ? 'extra' : 'complete'
+      } else {
+        st = 'missed'
+      }
+    }
     if (st === 'extra') {
       tint = 'var(--dq-success)'
       subtitle = t('当日优秀', 'Excellent')

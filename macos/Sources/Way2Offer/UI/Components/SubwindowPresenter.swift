@@ -20,15 +20,17 @@ extension EnvironmentValues {
 
 /// Presents workspace dialogs as native borderless sheets attached to the main window.
 struct SubwindowPresenter: ViewModifier {
-    @ObservedObject var store: QuotaStore
+    let store: QuotaStore
+    @ObservedObject var sheetState: PresentedSheetState
 
     func body(content: Content) -> some View {
-        content.sheet(item: $store.sheet) { selection in
+        content.sheet(item: $sheetState.sheet) { selection in
             let config = selection.windowConfiguration
             SubwindowContent(selection: selection)
                 .id(selection.id)
                 .environmentObject(store)
-                .environment(\.dismissSubwindow, { store.sheet = nil })
+                .environmentObject(sheetState)
+                .environment(\.dismissSubwindow, { sheetState.sheet = nil })
                 .frame(width: config.idealWidth, height: config.idealHeight)
         }
     }
@@ -86,10 +88,11 @@ private struct SubwindowContent: View {
 
 struct WorkspaceErrorAlert: ViewModifier {
     @EnvironmentObject private var store: QuotaStore
+    @EnvironmentObject private var sheetState: PresentedSheetState
     var presentsInSubwindow = false
     func body(content: Content) -> some View {
         content.alert(store.text("无法完成操作", "Unable to complete action"), isPresented: Binding(
-            get: { store.errorMessage != nil && presentsInSubwindow == (store.sheet != nil) },
+            get: { store.errorMessage != nil && presentsInSubwindow == (sheetState.sheet != nil) },
             set: { if !$0 { store.errorMessage = nil } })) {
                 Button(store.text("好", "OK")) { store.errorMessage = nil }
             } message: { Text(store.errorMessage ?? "") }

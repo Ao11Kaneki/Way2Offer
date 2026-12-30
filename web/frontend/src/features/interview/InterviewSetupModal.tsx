@@ -21,13 +21,14 @@ type Mode = 'interview' | 'memorization'
 type SourceMode = 'daily' | 'ai'
 type InitialSource = 'daily' | 'jd' | 'ai'
 type GenerationMode = 'select' | 'generate'
-type CandidatePool = 'all' | 'memorization' | 'starred'
+type CandidatePool = 'all' | 'memorization' | 'starred' | 'none'
 type JDExecutionMode = 'direct' | 'external'
 
 const CUSTOM_PRESETS = [
   { label: '八股拷打项目', text: '结合底层八股原理，围绕已选项目出连环深挖题，每题优先联动项目实现与相关底层考点。' },
   { label: '高频原理深挖', text: '聚焦高频核心考点与底层实现机制，重点考察边界条件、性能权衡与故障兜底。' },
   { label: '标星变式追问', text: '围绕已标记重点题进行变式延伸与连环追问，强化薄弱环节。' },
+  { label: '岗位业务扩充', text: '围绕目标岗位核心职责与业务场景，结合我已选项目的技术栈，系统扩充核心技术方案、架构设计与面试应对思路，不重复基础八股。' },
 ] as const
 
 interface TargetedDraft {
@@ -232,19 +233,22 @@ export function InterviewSetupModal({
   const active = sections.filter((s) => available.includes(s))
   const isAIMode = memo && source === 'ai'
   const isExternalMode = isAIMode && jdExecMode === 'external'
+  const skipCatalog = isAIMode && generationMode === 'generate' && customPool === 'none'
   const activeJDText = selectedJdId === '__none__' ? '' : jobDescription.trim()
   const hasTargetedInput = Boolean(activeJDText || customRequirement.trim())
-  const eligibleCount = (bank?.questions ?? []).filter((q) => {
-    if (q.status?.toLowerCase() === 'deprecated') return false
-    if (customPool === 'memorization' && !memoSet.has(q.id)) return false
-    if (customPool === 'starred' && !starredSet.has(q.id)) return false
-    const prepared = q.section === '算法' ? (q.solutions?.length ?? 0) > 0 : Boolean(q.answer?.trim())
-    if (!prepared || !active.includes(q.section)) return false
-    if (q.section === '项目' && !projectIds.includes(q.project_id ?? '')) return false
-    if (q.section === '实习/正职' && experiences.length > 0 && !experienceIds.includes(q.experience_id ?? ''))
-      return false
-    return true
-  }).length
+  const eligibleCount = skipCatalog
+    ? 0
+    : (bank?.questions ?? []).filter((q) => {
+        if (q.status?.toLowerCase() === 'deprecated') return false
+        if (customPool === 'memorization' && !memoSet.has(q.id)) return false
+        if (customPool === 'starred' && !starredSet.has(q.id)) return false
+        const prepared = q.section === '算法' ? (q.solutions?.length ?? 0) > 0 : Boolean(q.answer?.trim())
+        if (!prepared || !active.includes(q.section)) return false
+        if (q.section === '项目' && !projectIds.includes(q.project_id ?? '')) return false
+        if (q.section === '实习/正职' && experiences.length > 0 && !experienceIds.includes(q.experience_id ?? ''))
+          return false
+        return true
+      }).length
   const store = useInterviewStore.getState()
   function viewList(id: string) {
     onClose()
@@ -330,17 +334,26 @@ export function InterviewSetupModal({
 
   async function copyExternalPrompt() {
     if (busy || !bank) return
-    if (!active.length) return setError('请至少选择一个分区。')
-    if (active.includes('项目') && !projectIds.length) return setError('请选择一个项目，或取消项目分区。')
-    if (active.includes('实习/正职') && !experienceIds.length)
-      return setError('请选择一段经历，或取消实习/正职分区。')
+    if (!skipCatalog) {
+      if (!active.length) return setError('请至少选择一个分区。')
+      if (active.includes('项目') && !projectIds.length) return setError('请选择一个项目，或取消项目分区。')
+      if (active.includes('实习/正职') && !experienceIds.length)
+        return setError('请选择一段经历，或取消实习/正职分区。')
+    }
     if (!hasTargetedInput) return setError('请至少选择/填写目标岗位 JD 或个性化需求之一。')
     setError('')
     setBusy(true)
     try {
       const built = await interviewApi.buildCustomExternalPrompt(targetedPayload())
       await navigator.clipboard.writeText(built.prompt)
-      setJdCopiedInfo(`已复制（${built.candidateCount} 题，${built.charCount} 字）`)
+      const matched = built.matchedCount ?? 0
+      if (built.candidateCount === 0) {
+        setJdCopiedInfo(`已复制（仅带项目背景，${built.charCount} 字）`)
+      } else if (matched > 0) {
+        setJdCopiedInfo(`已复制（参考 ${built.candidateCount} 题，高相关 ${matched} 题，${built.charCount} 字）`)
+      } else {
+        setJdCopiedInfo(`已复制（参考 ${built.candidateCount} 题，${built.charCount} 字）`)
+      }
       showToast('已复制出卷提示词，可粘贴给外部 AI 执行', 'success')
     } catch (e) {
       setError(e instanceof Error ? e.message : '生成外部 AI 提示词失败')
@@ -354,10 +367,12 @@ export function InterviewSetupModal({
       if (isExternalMode) {
         if (!jdExternalResponse.trim()) return setError('请先粘贴外部 AI 返回的 JSON，或导入 JSON 文件。')
       } else {
-        if (!active.length) return setError('请至少选择一个分区。')
-        if (active.includes('项目') && !projectIds.length) return setError('请选择一个项目，或取消项目分区。')
-        if (active.includes('实习/正职') && !experienceIds.length)
-          return setError('请选择一段经历，或取消实习/正职分区。')
+        if (!skipCatalog) {
+          if (!active.length) return setError('请至少选择一个分区。')
+          if (active.includes('项目') && !projectIds.length) return setError('请选择一个项目，或取消项目分区。')
+          if (active.includes('实习/正职') && !experienceIds.length)
+            return setError('请选择一段经历，或取消实习/正职分区。')
+        }
         if (!hasTargetedInput) return setError('请至少选择/填写目标岗位 JD 或个性化需求之一。')
       }
       setBusy(true)
@@ -456,7 +471,7 @@ export function InterviewSetupModal({
               prominent
               disabled={
                 busy ||
-                (isAIMode && !isExternalMode && (eligibleCount === 0 || !hasTargetedInput)) ||
+                (isAIMode && !isExternalMode && ((!skipCatalog && eligibleCount === 0) || !hasTargetedInput)) ||
                 (isExternalMode && !jdExternalResponse.trim())
               }
               onClick={start}
@@ -483,7 +498,12 @@ export function InterviewSetupModal({
         <h2 className="text-[20px] font-semibold">{modalTitle}</h2>
         <div className="flex items-center gap-2 rounded-[8px] bg-dq-soft/60 px-3 py-2 text-[11.5px] text-dq-secondary">
           {isAIMode ? (
-            eligibleCount > 0 ? (
+            skipCatalog ? (
+              <>
+                <Sparkles className="size-3 shrink-0 text-dq-accent" />
+                仅带岗位与已选项目背景，不附题库目录
+              </>
+            ) : eligibleCount > 0 ? (
               <>
                 <Sparkles className="size-3 shrink-0 text-dq-accent" />
                 当前候选范围 {eligibleCount} 题
@@ -557,6 +577,7 @@ export function InterviewSetupModal({
                   setGenerationMode(v)
                   setJdCopiedInfo('')
                   setError('')
+                  if (v === 'select' && customPool === 'none') setCustomPool('all')
                   if (!touchedTargetCount) setAiTargetCount(v === 'generate' ? 8 : 20)
                   else if (v === 'generate' && aiTargetCount > 30) setAiTargetCount(30)
                 }}
@@ -567,19 +588,29 @@ export function InterviewSetupModal({
               />
             </div>
             <div>
-              <FieldLabel>题库范围</FieldLabel>
+              <FieldLabel>{generationMode === 'generate' ? '参考题库' : '题库范围'}</FieldLabel>
               <DQSegmented<CandidatePool>
                 fill
                 value={customPool}
                 onChange={(v) => {
                   setCustomPool(v)
+                  setJdCopiedInfo('')
                   setError('')
                 }}
-                options={[
-                  { value: 'all', title: '全知识库' },
-                  { value: 'memorization', title: '背诵题库' },
-                  { value: 'starred', title: '已标记' },
-                ]}
+                options={
+                  generationMode === 'generate'
+                    ? [
+                        { value: 'all', title: '全知识库' },
+                        { value: 'memorization', title: '背诵题库' },
+                        { value: 'starred', title: '已标记' },
+                        { value: 'none', title: '不参考' },
+                      ]
+                    : [
+                        { value: 'all', title: '全知识库' },
+                        { value: 'memorization', title: '背诵题库' },
+                        { value: 'starred', title: '已标记' },
+                      ]
+                }
               />
             </div>
             <div className="border-t border-dq-line pt-2.5 space-y-2">
@@ -644,6 +675,7 @@ export function InterviewSetupModal({
                       onClick={() => {
                         setCustomRequirement(p.text)
                         if (p.label === '标星变式追问' && starredSet.size > 0) setCustomPool('starred')
+                        else if (p.label === '岗位业务扩充') setGenerationMode('generate')
                       }}
                       className="rounded-full bg-dq-soft px-2 py-0.5 text-[10.5px] font-medium text-dq-accent hover:opacity-85 cursor-pointer"
                     >
@@ -711,7 +743,7 @@ export function InterviewSetupModal({
                   <div className="flex flex-wrap items-center gap-2">
                     <DQButton
                       prominent
-                      disabled={busy || !hasTargetedInput || eligibleCount === 0}
+                      disabled={busy || !hasTargetedInput || (!skipCatalog && eligibleCount === 0)}
                       onClick={() => void copyExternalPrompt()}
                     >
                       <Copy className="mr-1 inline h-3.5 w-3.5" />

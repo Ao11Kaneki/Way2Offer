@@ -884,6 +884,14 @@ extension InterviewStore {
         }
     }
 
+    func updateJobApplicationStatusOutcome(id: String, outcome: String?) {
+        let boardCopy = jobBoard
+        let today = InterviewClock.day()
+        mutateJobApplicationRecord(id: id) { row in
+            boardCopy.applyStatusOutcome(to: &row, outcome: outcome, today: today)
+        }
+    }
+
     func addJobApplicationTimelineEntry(
         recordID: String,
         rawDate: String,
@@ -1177,8 +1185,11 @@ extension InterviewStore {
             activeFreeSessionID = nil
         }
         pendingHistoryItemID = "free:" + sessionID
-        publishWidgetSnapshot()
-        notice = "自由 AI 模拟面试已保存到历史复盘。"
+        if outputFolder == nil {
+            try? exportMemorizeDoc(for: session)
+        }
+        try? reload()
+        scheduleSync(message: "自由 AI 模拟面试已保存到历史复盘。")
     }
 
     func deleteFreeSession(_ session: FreeAIInterviewSession) throws {
@@ -1190,8 +1201,12 @@ extension InterviewStore {
         clearDraft(session: session.id, event: "free")
         try FreeAIInterviewStorage.delete(id: session.id, from: libraryRoot)
         freeSessions.removeAll { $0.id == session.id }
-        publishWidgetSnapshot()
+        if outputFolder == nil {
+            try? pruneMemorizeDocs()
+        }
+        try? reload()
         onLibraryMutated?()
+        scheduleSync(message: "已删除模拟面试记录。")
     }
 
     var pausedFreeSession: FreeAIInterviewSession? {
@@ -1329,9 +1344,12 @@ extension InterviewStore {
         freeSessions.insert(session, at: 0)
         freeSessions.sort { $0.createdAt > $1.createdAt }
         pendingHistoryItemID = "free:" + session.id
-        publishWidgetSnapshot()
+        if outputFolder == nil {
+            try? exportMemorizeDoc(for: session)
+        }
+        try? reload()
         onLibraryMutated?()
-        notice = "外部 AI 面试回执已导入到历史复盘。"
+        scheduleSync(message: "外部 AI 面试回执已导入到历史复盘。")
         return session
     }
 
@@ -1438,7 +1456,11 @@ extension InterviewStore {
                     }
                     self.persistFreeSession(latest)
                     if !latest.active {
-                        self.publishWidgetSnapshot()
+                        if self.outputFolder == nil {
+                            try? self.exportMemorizeDoc(for: latest)
+                        }
+                        try? self.reload()
+                        self.scheduleSync(message: "自由 AI 模拟面试已结束并保存复盘。")
                     }
                 }
                 self.freeStreaming = false

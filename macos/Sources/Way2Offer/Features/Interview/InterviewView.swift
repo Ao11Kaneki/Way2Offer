@@ -16,7 +16,8 @@ struct InterviewEmptyState: View {
 }
 struct InterviewView: View {
     @ObservedObject var interview: InterviewStore
-    @EnvironmentObject private var quota: QuotaStore
+    let quota: QuotaStore
+    var widgetRequest: InterviewWidgetRequest? = nil
     @State private var tab = "practice"
     @State private var reviewMode = "records"
     @State private var bankInterviewSheet = false
@@ -165,10 +166,10 @@ struct InterviewView: View {
         .alert("模拟面试", isPresented: Binding(get: { interview.error != nil }, set: { if !$0 { interview.error = nil } })) { Button("好") { interview.error = nil } } message: { Text(interview.error ?? "") }
         .onAppear {
             interview.perform { try interview.reloadIfBankChanged() }
-            handleWidgetRequest(quota.interviewWidgetRequest)
+            handleWidgetRequest(widgetRequest)
             consumePendingInterviewHandoffs()
         }
-        .onChange(of: quota.interviewWidgetRequest) { _, request in
+        .onChange(of: widgetRequest) { _, request in
             handleWidgetRequest(request)
         }
         .onChange(of: interview.pendingFreeInterviewJDID) { _, _ in consumePendingInterviewHandoffs() }
@@ -864,7 +865,7 @@ private struct InterviewModeCard: View {
             .background(
                 RoundedRectangle(cornerRadius: 14)
                     .fill(hovering && enabled ? DQStyle.soft.opacity(0.35) : DQStyle.surface)
-                    .shadow(color: Color.black.opacity(hovering && enabled ? 0.07 : 0.03), radius: hovering ? 6 : 3, y: 1)
+                    .shadow(color: Color.black.opacity(0.03), radius: 3, y: 1)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 14)
@@ -876,7 +877,6 @@ private struct InterviewModeCard: View {
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.5)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.14), value: hovering)
     }
 }
 
@@ -1331,6 +1331,7 @@ private struct MemorizationSetupSheet: View {
 
     func action(_ work: () throws -> Void) { do { try work() } catch { localError = error.localizedDescription } }
     var body: some View {
+        let skipCatalog = generationMode == .aiGenerate && customPool == .none
         let eligibleCount = isTargetedMode ? targetedEligibleCount : 0
         VStack(alignment: .leading, spacing: 14) {
             FormHeading(title: "直接背诵")
@@ -1338,10 +1339,13 @@ private struct MemorizationSetupSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 8) {
                         if isTargetedMode {
-                            Image(systemName: eligibleCount == 0 ? "exclamationmark.triangle.fill" : "sparkles")
+                            let noCandidate = !skipCatalog && eligibleCount == 0
+                            Image(systemName: noCandidate ? "exclamationmark.triangle.fill" : "sparkles")
                                 .font(.system(size: 11))
-                                .foregroundStyle(eligibleCount == 0 ? DQStyle.warning : DQStyle.accent)
-                            Text(eligibleCount == 0 ? "当前范围暂无可用题目" : "当前参考范围 \(eligibleCount) 题")
+                                .foregroundStyle(noCandidate ? DQStyle.warning : DQStyle.accent)
+                            Text(skipCatalog
+                                 ? "仅带岗位与已选项目背景，不附题库目录"
+                                 : (eligibleCount == 0 ? "当前范围暂无可用题目" : "当前参考范围 \(eligibleCount) 题"))
                                 .font(.system(size: 11.5)).foregroundStyle(DQStyle.secondary)
                         } else {
                             Image(systemName: store.memorizationBankIDs.isEmpty ? "exclamationmark.triangle.fill" : "bookmark.fill")
@@ -1515,11 +1519,13 @@ private struct MemorizationSetupSheet: View {
         ("八股拷打项目", "结合底层八股原理，围绕已选项目出连环深挖题，每题优先联动项目实现与相关底层考点。"),
         ("高频原理深挖", "聚焦高频核心考点与底层实现机制，重点考察边界条件、性能权衡与故障兜底。"),
         ("标星变式追问", "围绕已标记重点题进行变式延伸与连环追问，强化薄弱环节。"),
+        ("岗位业务扩充", "围绕目标岗位核心职责与业务场景，结合我已选项目的技术栈，系统扩充核心技术方案、架构设计与面试应对思路，不重复基础八股。"),
     ]
 
     @ViewBuilder
     private func aiTargetedConfigSection(eligibleCount: Int) -> some View {
         let hasInput = !activeJDText.isEmpty || !customRequirement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let skipCatalog = generationMode == .aiGenerate && customPool == .none
         let maxRange = generationMode == .aiGenerate ? 1...30 : 1...100
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 6) {
@@ -1532,6 +1538,9 @@ private struct MemorizationSetupSheet: View {
                 .onChange(of: generationMode) { _, next in
                     localError = nil
                     jdCopiedPromptInfo = nil
+                    if next == .bankSelect && customPool == .none {
+                        customPool = .all
+                    }
                     if !touchedTargetCount {
                         aiTargetCount = next == .aiGenerate ? 8 : 20
                     } else if next == .aiGenerate && aiTargetCount > 30 {
@@ -1540,12 +1549,16 @@ private struct MemorizationSetupSheet: View {
                 }
             }
             VStack(alignment: .leading, spacing: 6) {
-                FieldLabel(title: "题库范围")
+                FieldLabel(title: generationMode == .aiGenerate ? "参考题库" : "题库范围")
                 DQSegmented(
                     selection: $customPool,
-                    options: InterviewMemorizationCandidatePool.allCases.map { ($0, $0.title) },
+                    options: InterviewMemorizationCandidatePool.options(for: generationMode).map { ($0, $0.title) },
                     fill: true
                 )
+                .onChange(of: customPool) { _, _ in
+                    localError = nil
+                    jdCopiedPromptInfo = nil
+                }
             }
             Divider()
             HStack {
@@ -1602,6 +1615,8 @@ private struct MemorizationSetupSheet: View {
                             customRequirement = preset.text
                             if preset.label == "标星变式追问", !store.starredQuestionIDs.isEmpty {
                                 customPool = .starred
+                            } else if preset.label == "岗位业务扩充" {
+                                generationMode = .aiGenerate
                             }
                         }
                         .font(.system(size: 10.5, weight: .medium))
@@ -1645,7 +1660,7 @@ private struct MemorizationSetupSheet: View {
                 )
             }
             Divider()
-            executionModeSection(canCopy: hasInput && eligibleCount > 0, onCopy: copyExternalTargetedPrompt)
+            executionModeSection(canCopy: hasInput && (eligibleCount > 0 || skipCatalog), onCopy: copyExternalTargetedPrompt)
         }.padding(12).dqCard(radius: 10)
     }
 
@@ -1762,6 +1777,7 @@ private struct MemorizationSetupSheet: View {
             return
         }
         let targetRole = role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? store.role : role
+        let skipCatalog = generationMode == .aiGenerate && customPool == .none
         let input = InterviewJDSelectionInput(
             company: selectedJDSelection == "__none__" ? "" : jdCompany,
             role: targetRole,
@@ -1777,13 +1793,20 @@ private struct MemorizationSetupSheet: View {
             selectionKind: cleanReq.isEmpty ? .jd : .custom,
             generationMode: generationMode,
             customTitle: customTitle,
-            allowedQuestionIDs: store.allowedQuestionIDs(for: customPool)
+            allowedQuestionIDs: store.allowedQuestionIDs(for: customPool),
+            skipQuestionCatalog: skipCatalog
         )
         do {
             let built = try InterviewJDMemorizationSelector.buildExternalPrompt(input: input)
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(built.prompt, forType: .string)
-            jdCopiedPromptInfo = "已复制（参考 \(built.candidateCount) 题，\(built.charCount) 字）"
+            if built.candidateCount == 0 {
+                jdCopiedPromptInfo = "已复制（仅带项目背景，\(built.charCount) 字）"
+            } else if built.matchedCount > 0 {
+                jdCopiedPromptInfo = "已复制（参考 \(built.candidateCount) 题，高相关 \(built.matchedCount) 题，\(built.charCount) 字）"
+            } else {
+                jdCopiedPromptInfo = "已复制（参考 \(built.candidateCount) 题，\(built.charCount) 字）"
+            }
             saveTargetedDraft()
         } catch {
             localError = error.localizedDescription

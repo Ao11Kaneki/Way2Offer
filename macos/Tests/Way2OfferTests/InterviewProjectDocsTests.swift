@@ -84,7 +84,7 @@ struct InterviewProjectDocsTests {
         #expect(try String(contentsOf: f.cloud.appendingPathComponent("03_项目题库/自用/笔记.md"), encoding: .utf8) == "旧项目笔记")
         #expect(try String(contentsOf: f.cloud.appendingPathComponent("04_八股题库/自用/八股.md"), encoding: .utf8) == "旧八股笔记")
         #expect(try String(contentsOf: f.cloud.appendingPathComponent("05_背诵题库/自用/背诵.md"), encoding: .utf8) == "旧背诵笔记")
-        #expect(try String(contentsOf: f.cloud.appendingPathComponent("06_背诵清单/2026-11-20 10.00 背诵.md"), encoding: .utf8) == "旧清单")
+        #expect(try String(contentsOf: f.cloud.appendingPathComponent("06_背诵与复盘/2026-11-20 10.00 背诵.md"), encoding: .utf8) == "旧清单")
     }
 
     @Test func wikilinkConversionRewritesInlineAndBareIDsWhileProtectingCodeBlocksAndLinks() throws {
@@ -92,7 +92,7 @@ struct InterviewProjectDocsTests {
         let store = f.store()
         let map = InterviewProjectDocs.wikilinkMap(questions: store.questions, projects: store.projects, catalog: store.topicCatalog)
         #expect(map["OF-008"] == "03_项目题库/01_项目题库-OrderFlow/OF-008")
-        #expect(map["BG-012"] == "04_八股题库/01_八股题库-缓存与Redis/BG-012")
+        #expect(map["BG-012"] == "04_八股题库/01_八股题库-数据库与缓存/01_Redis/BG-012")
 
         let input = """
         ---
@@ -111,7 +111,7 @@ struct InterviewProjectDocsTests {
 
         let converted = InterviewProjectDocs.convertQuestionWikilinks(in: input, map: map)
         #expect(converted.contains("> 📌 **面试呼应 [[03_项目题库/01_项目题库-OrderFlow/OF-008|OF-008]]**"))
-        #expect(converted.contains("正文直接提 [[03_项目题库/01_项目题库-OrderFlow/OF-008|OF-008]] 和 [[04_八股题库/01_八股题库-缓存与Redis/BG-012|BG-012]]"))
+        #expect(converted.contains("正文直接提 [[03_项目题库/01_项目题库-OrderFlow/OF-008|OF-008]] 和 [[04_八股题库/01_八股题库-数据库与缓存/01_Redis/BG-012|BG-012]]"))
         #expect(converted.contains("`OF-008 扩展`"))
         #expect(converted.contains("[[OF-008]]"))
         #expect(converted.contains("[OF-008](https://example.com/OF-008)"))
@@ -152,7 +152,7 @@ struct InterviewProjectDocsTests {
         let indexText = try String(contentsOf: f.cloud.appendingPathComponent("02_项目文档/_目录.md"), encoding: .utf8)
         #expect(indexText.contains("[[02_项目文档/OrderFlow全景|OrderFlow全景]]"))
 
-        let entryPath = f.cloud.appendingPathComponent("06_背诵清单/_项目文档入口.md")
+        let entryPath = f.cloud.appendingPathComponent("06_背诵与复盘/_项目文档入口.md")
         #expect(FileManager.default.fileExists(atPath: entryPath.path))
 
         // Removing the linked source file should NOT delete the existing synced Obsidian copy
@@ -185,11 +185,11 @@ struct InterviewProjectDocsTests {
         #expect(store.syncError == nil)
 
         let list = try #require(store.memorizationLists.first)
-        let dailyDocPath = f.cloud.appendingPathComponent("06_背诵清单/\(store.memorizeDocName(for: list))")
+        let dailyDocPath = f.cloud.appendingPathComponent("06_背诵与复盘/\(store.memorizeDocName(for: list))")
         let dailyText = try String(contentsOf: dailyDocPath, encoding: .utf8)
         #expect(dailyText.contains("> 📖 关联项目文档：[[02_项目文档/OrderFlow学习文档|OrderFlow学习文档]]"))
 
-        let entryPath = f.cloud.appendingPathComponent("06_背诵清单/_项目文档入口.md")
+        let entryPath = f.cloud.appendingPathComponent("06_背诵与复盘/_项目文档入口.md")
         #expect(FileManager.default.fileExists(atPath: entryPath.path))
 
         try store.clearHistory()

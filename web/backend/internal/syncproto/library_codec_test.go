@@ -216,8 +216,15 @@ func TestQuickNotesAndLibraryCanonicalInvariance(t *testing.T) {
 	})
 	mutateJSONFile(t, filepath.Join(libD1, "data", "bank.json"), func(m map[string]any) {
 		if pis, ok := m["personal_interviews"].([]any); ok && len(pis) > 0 {
-			pis[0].(map[string]any)["jd_id"] = "jd-20261215-001"
-			pis[0].(map[string]any)["previous_interview_id"] = "pi-20261214-001"
+			pi := pis[0].(map[string]any)
+			pi["jd_id"] = "jd-20261215-001"
+			pi["previous_interview_id"] = "pi-20261214-001"
+			if items, ok := pi["items"].([]any); ok && len(items) > 0 {
+				items[0].(map[string]any)["followups"] = []any{
+					map[string]any{"q": "追问 1：为什么这样设计？", "a": "因为可以降低锁竞争。"},
+					map[string]any{"q": "追问 2：有哪些边界情况？", "a": "容量小于等于 0 直接返回。"},
+				}
+			}
 		}
 	})
 	canonD1, _, _, err := syncproto.CanonicalizeLibraryDir(libD1)
@@ -229,6 +236,11 @@ func TestQuickNotesAndLibraryCanonicalInvariance(t *testing.T) {
 		pis[0].(map[string]any)["jd_id"] != "jd-20261215-001" ||
 		pis[0].(map[string]any)["previous_interview_id"] != "pi-20261214-001" {
 		t.Fatalf("expected PersonalInterview jd_id & previous_interview_id preserved in canonical bank, got %v", bankD1["personal_interviews"])
+	}
+	if piItems, ok := bankD1["personal_interviews"].([]any)[0].(map[string]any)["items"].([]any); ok && len(piItems) > 0 {
+		if fups, ok := piItems[0].(map[string]any)["followups"].([]any); !ok || len(fups) != 2 || fups[0].(map[string]any)["a"] != "因为可以降低锁竞争。" {
+			t.Fatalf("expected PersonalInterviewItem.followups {q,a} preserved in canonical bank, got %v", piItems[0])
+		}
 	}
 
 	// Inject unknown field into bank.json -> must block with UnknownFieldError

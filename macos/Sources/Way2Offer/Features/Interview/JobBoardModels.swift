@@ -1113,6 +1113,165 @@ extension JobBoardSchema {
         }
     }
 
+    struct EditableStatusOutcomeContext: Equatable {
+        let targetEntryID: String?
+        let stageLabel: String
+        let isOfferStage: Bool
+        let currentOutcome: String?
+        let isAutoAwaiting: Bool
+
+        var effectiveOutcome: String? {
+            currentOutcome ?? (isAutoAwaiting ? "pending" : nil)
+        }
+    }
+
+    private func isTimelineEntryPastAwaiting(
+        _ entry: JobApplicationTimelineEntry,
+        stage: JobBoardStage? = nil,
+        now: Date = Date()
+    ) -> Bool {
+        var probe = entry
+        probe.outcome = nil
+        return isTimelineEntryAwaitingResult(probe, stage: stage, now: now)
+    }
+
+    func editableStatusOutcomeContext(
+        for item: JobApplicationRecord,
+        now: Date = Date()
+    ) -> EditableStatusOutcomeContext? {
+        let base = resolveStatusOption(for: item.status)
+        if base.resolvedStage == .planned { return nil }
+        let tl = sortTimeline(item.timeline ?? [])
+
+        if base.resolvedStage == .closed {
+            guard let last = tl.last else { return nil }
+            let lastOpt = statusOption(for: last)
+            if lastOpt?.resolvedStage == .closed { return nil }
+            guard last.isFail || last.isDeclined else { return nil }
+            let lbl = last.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let stage = lastOpt?.resolvedStage
+            return EditableStatusOutcomeContext(
+                targetEntryID: last.id,
+                stageLabel: lbl.isEmpty ? (lastOpt?.label ?? base.label) : lbl,
+                isOfferStage: stage == .offer,
+                currentOutcome: last.outcome,
+                isAutoAwaiting: isTimelineEntryPastAwaiting(last, stage: stage, now: now)
+            )
+        }
+
+        if base.resolvedStage == .offer {
+            if let last = tl.last,
+               statusOption(for: last)?.resolvedStage == .offer || last.label == base.label {
+                let lbl = last.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                return EditableStatusOutcomeContext(
+                    targetEntryID: last.id,
+                    stageLabel: lbl.isEmpty ? base.label : lbl,
+                    isOfferStage: true,
+                    currentOutcome: last.outcome,
+                    isAutoAwaiting: false
+                )
+            }
+            return EditableStatusOutcomeContext(
+                targetEntryID: nil,
+                stageLabel: base.label,
+                isOfferStage: true,
+                currentOutcome: nil,
+                isAutoAwaiting: false
+            )
+        }
+
+        if let last = tl.last {
+            let lbl = last.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lastOpt = statusOption(for: last)
+            let unbound = (last.statusId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let isAligned = lastOpt?.id == base.id || last.label == base.label
+            let isUnmapped = lastOpt == nil
+            if !lbl.isEmpty && (isAligned || unbound || isUnmapped) {
+                let target = (unbound ? lastOpt : nil) ?? base
+                let targetStage = target.resolvedStage
+                if targetStage != .closed && targetStage != .offer && (isUnmapped || targetStage != .planned) {
+                    return EditableStatusOutcomeContext(
+                        targetEntryID: last.id,
+                        stageLabel: lbl,
+                        isOfferStage: false,
+                        currentOutcome: last.outcome,
+                        isAutoAwaiting: isTimelineEntryPastAwaiting(last, stage: targetStage, now: now)
+                    )
+                }
+            }
+        }
+
+        var autoAwaiting = false
+        if base.resolvedStage == .interview,
+           let nextRaw = item.nextInterviewDate?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !nextRaw.isEmpty {
+            let synthetic = JobApplicationTimelineEntry(
+                id: "next", date: Self.normalizeTimelineDate(nextRaw), label: base.label, statusId: base.id
+            )
+            autoAwaiting = isTimelineEntryPastAwaiting(synthetic, stage: .interview, now: now)
+        }
+        return EditableStatusOutcomeContext(
+            targetEntryID: nil,
+            stageLabel: base.label,
+            isOfferStage: false,
+            currentOutcome: nil,
+            isAutoAwaiting: autoAwaiting
+        )
+    }
+
+    func applyStatusOutcome(
+        to row: inout JobApplicationRecord,
+        outcome: String?,
+        today: String,
+        now: Date = Date()
+    ) {
+        guard let ctx = editableStatusOutcomeContext(for: row, now: now) else { return }
+        let cleanOutcome = JobApplicationTimelineEntry.normalizedOutcome(outcome)
+        let base = resolveStatusOption(for: row.status)
+        var tl = sortTimeline(row.timeline ?? [])
+
+        if let targetID = ctx.targetEntryID,
+           let idx = tl.firstIndex(where: { $0.id == targetID }) {
+            tl[idx].outcome = cleanOutcome
+        } else {
+            let nextRaw = (row.nextInterviewDate ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let lastDay = tl.last.map { String($0.date.trimmingCharacters(in: .whitespacesAndNewlines).prefix(10)) } ?? ""
+            let effDay = lastDay > today ? lastDay : today
+            let entryDate = (!nextRaw.isEmpty && (base.resolvedStage == .interview || base.resolvedStage == .inProgress))
+                ? Self.normalizeTimelineDate(nextRaw)
+                : effDay
+            tl.append(JobApplicationTimelineEntry(
+                id: "tl-\(UUID().uuidString.prefix(8).lowercased())",
+                date: entryDate,
+                label: base.label,
+                statusId: base.id,
+                outcome: cleanOutcome
+            ))
+        }
+
+        tl = autoPassPrecedingTimelineNodes(tl)
+        row.timeline = tl
+        let fallbackStatus: String
+        if base.resolvedStage == .closed, cleanOutcome != "fail" && cleanOutcome != "declined" {
+            fallbackStatus = statusOptions.first { $0.resolvedStage == .inProgress }?.id ?? "applied"
+        } else {
+            fallbackStatus = row.status ?? "applied"
+        }
+        let nextStatus = deriveStatusID(from: tl, fallback: fallbackStatus)
+        row.status = nextStatus
+        let nextStage = resolveStatusOption(for: nextStatus).resolvedStage
+        if nextStage == .offer || nextStage == .closed {
+            row.nextInterviewDate = nil
+        }
+        if nextStage != .planned && (row.appliedDate ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let appliedNode = tl.first(where: { $0.statusId == "applied" || $0.label.contains("投递") }) ?? tl.first {
+                row.appliedDate = String(appliedNode.date.prefix(10))
+            } else {
+                row.appliedDate = today
+            }
+        }
+    }
+
     /// Keep timeline in sync when status is switched directly from the table or batch bar.
     func syncTimelineForStatusChange(
         _ timeline: [JobApplicationTimelineEntry]?,

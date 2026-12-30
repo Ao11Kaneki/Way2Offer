@@ -191,6 +191,11 @@ export function InlineBackfillTaskRow({ row, draft, onChange }: InlineBackfillTa
               </span>
             )}
           </div>
+          {hasNote && (
+            <p className="line-clamp-2 text-[11px] leading-[1.35] text-dq-secondary/90">
+              {(draft.notes[row.id] ?? '').trim()}
+            </p>
+          )}
           {!rowValid && (
             <div className="text-[11px] text-dq-danger">
               {t('数量格式无效，请点击右侧数字修正（0–1000000 整数）', 'Invalid amount — click progress to fix')}
@@ -355,6 +360,11 @@ export function InlineBackfillTaskRow({ row, draft, onChange }: InlineBackfillTa
                       {t('补齐', 'Fill')}
                     </DQButton>
                   )}
+                  {totalGoal !== null && completed < totalGoal && (
+                    <DQButton onClick={() => onChange(draftSetTask(draft, row, String(totalGoal)))}>
+                      {t(`目标 ${totalGoal}`, `Goal ${totalGoal}`)}
+                    </DQButton>
+                  )}
                 </div>
               )}
 
@@ -372,15 +382,36 @@ export function InlineBackfillTaskRow({ row, draft, onChange }: InlineBackfillTa
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:contents">
-          {/* Quick-add button (+1 / +5 min) */}
-          <button
-            type="button"
-            onClick={() => onChange(draftStepTask(draft, row, step))}
-            title={t('快速增加完成量', 'Quickly add progress')}
-            className="dq-tabular inline-flex h-[28px] min-w-[46px] shrink-0 items-center justify-center rounded-[7px] border border-[color-mix(in_srgb,var(--dq-accent)_28%,transparent)] bg-dq-soft px-2.5 text-[12px] font-semibold text-dq-accent transition-all duration-100 hover:bg-dq-accent hover:text-white active:scale-[0.96] cursor-pointer"
-          >
-            {quickAddLabel}
-          </button>
+          {/* Quick -step on hover/mobile when completed > 0 + Quick-add button (+1 / +5 min) */}
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              disabled={completed <= 0}
+              aria-hidden={completed <= 0}
+              tabIndex={completed > 0 ? undefined : -1}
+              onClick={() => onChange(draftStepTask(draft, row, -step))}
+              title={t(`撤回 ${step} ${unit}`, `Undo ${step} ${unit}`)}
+              aria-label={t(`减少 ${step}`, `Decrease by ${step}`)}
+              className={`flex h-[28px] w-[24px] shrink-0 items-center justify-center rounded-[7px] border border-dq-line bg-dq-surface text-dq-secondary transition-all duration-120 hover:border-dq-accent/40 hover:bg-dq-hover hover:text-dq-ink active:scale-[0.92] cursor-pointer ${completed > 0 ? 'sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100' : 'invisible'}`}
+            >
+              <Minus className="h-3 w-3 stroke-[2.4]" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                if (e.altKey) {
+                  if (completed <= 0) return
+                  onChange(draftStepTask(draft, row, -step))
+                  return
+                }
+                onChange(draftStepTask(draft, row, step))
+              }}
+              title={t('快速增加完成量（按住 ⌥ 点击减量）', 'Quickly add progress (Alt-click to undo)')}
+              className="dq-tabular inline-flex h-[28px] min-w-[46px] shrink-0 items-center justify-center rounded-[7px] border border-[color-mix(in_srgb,var(--dq-accent)_28%,transparent)] bg-dq-soft px-2.5 text-[12px] font-semibold text-dq-accent transition-all duration-100 hover:bg-dq-accent hover:text-white active:scale-[0.96] cursor-pointer"
+            >
+              {quickAddLabel}
+            </button>
+          </div>
 
           {/* Note Button + Overflow Menu */}
           <div className="flex shrink-0 items-center">

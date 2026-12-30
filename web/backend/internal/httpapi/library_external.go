@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"way2offer-web/internal/domain/library"
@@ -22,6 +23,7 @@ type externalInterviewSummaryDTO struct {
 	InterviewDate     string   `json:"interviewDate"`
 	LinkedQuestionIDs []string `json:"linkedQuestionIds"`
 	SearchText        string   `json:"searchText"`
+	PracticeCount     int      `json:"practiceCount"`
 }
 
 type externalInterviewDetailDTO struct {
@@ -50,6 +52,7 @@ type rawImportRecordFile struct {
 	Reviews []struct {
 		QuestionID string `json:"question_id"`
 	} `json:"reviews"`
+	PracticeCount int `json:"practice_count"`
 }
 
 var nonInterviewNameMarkers = []string{"项目事实维护", "工程资料", "面经汇总", "场景合集"}
@@ -225,6 +228,10 @@ func (s *Server) parseExternalRecordFile(path string, loadRaw bool, redirects ma
 		}
 	}
 
+	practiceCount := rec.PracticeCount
+	if practiceCount < 0 {
+		practiceCount = 0
+	}
 	id := strings.TrimSuffix(fname, filepath.Ext(fname))
 	return externalInterviewDetailDTO{
 		externalInterviewSummaryDTO: externalInterviewSummaryDTO{
@@ -236,6 +243,7 @@ func (s *Server) parseExternalRecordFile(path string, loadRaw bool, redirects ma
 			InterviewDate:     normalizeExtDate(idate),
 			LinkedQuestionIDs: orderedQIDs,
 			SearchText:        searchSnippet,
+			PracticeCount:     practiceCount,
 		},
 		RawFile: rawRel,
 		RawText: rawText,
@@ -259,8 +267,17 @@ func (s *Server) handleListExternalInterviews(w http.ResponseWriter, r *http.Req
 		if !ok {
 			continue
 		}
-		if prev, exists := byName[detail.Name]; exists && len(prev.LinkedQuestionIDs) >= len(detail.LinkedQuestionIDs) {
-			continue
+		if prev, exists := byName[detail.Name]; exists {
+			if len(prev.LinkedQuestionIDs) >= len(detail.LinkedQuestionIDs) {
+				if detail.PracticeCount > prev.PracticeCount {
+					prev.PracticeCount = detail.PracticeCount
+					byName[detail.Name] = prev
+				}
+				continue
+			}
+			if prev.PracticeCount > detail.PracticeCount {
+				detail.PracticeCount = prev.PracticeCount
+			}
 		}
 		byName[detail.Name] = detail.externalInterviewSummaryDTO
 	}
@@ -292,4 +309,68 @@ func (s *Server) handleGetExternalInterview(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"interview": detail})
+}
+
+func (s *Server) handleAdjustExternalInterviewPractice(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "缺少面经 ID"})
+		return
+	}
+	var req struct {
+		Delta int  `json:"delta"`
+		Count *int `json:"count"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	recDir := filepath.Join(s.store.LibraryDir(), "面经", "导入记录")
+	target, err := storage.SafeJoin(recDir, id+".json")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "非法面经 ID"})
+		return
+	}
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "未找到该场外部面经"})
+		return
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "外部面经记录格式异常"})
+		return
+	}
+	current := 0
+	switch v := obj["practice_count"].(type) {
+	case float64:
+		if int(v) > 0 {
+			current = int(v)
+		}
+	case int:
+		if v > 0 {
+			current = v
+		}
+	}
+	next := current + req.Delta
+	if req.Count != nil {
+		next = *req.Count
+	}
+	if next < 0 {
+		next = 0
+	}
+	if next > 0 {
+		obj["practice_count"] = next
+	} else {
+		delete(obj, "practice_count")
+	}
+	if err := storage.WriteJSONAtomic(target, obj); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	rev := s.notifyLibraryMutated()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":            id,
+		"practiceCount": next,
+		"revision":      strconv.FormatUint(rev, 10),
+	})
 }

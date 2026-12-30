@@ -47,7 +47,7 @@ struct CalendarStrip: View {
                 }.buttonStyle(DQIconButtonStyle()).font(.system(size: 12, weight: .medium))
                     .help(store.text("日历与统计", "Calendar and statistics"))
                 Button {
-                    withAnimation(.easeOut(duration: 0.15)) { collapsed.toggle() }
+                    withAnimation(DQStyle.fast) { collapsed.toggle() }
                 } label: {
                     Image(systemName: collapsed ? "chevron.up" : "chevron.down")
                         .font(.system(size: 10.5, weight: .semibold))
@@ -59,8 +59,10 @@ struct CalendarStrip: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 14), spacing: 2), count: days.count), spacing: 0) {
                     ForEach(days, id: \.self) { date in
                         let status = store.cachedStatus(on: date)
-                        let weekday = calendar.component(.weekday, from: date)
+                        let comps = calendar.dateComponents([.month, .day, .weekday], from: date)
+                        let weekday = comps.weekday ?? 2
                         let isWeekend = weekday == 1 || weekday == 7
+                        let dateText = "\(comps.month ?? 1)/\(comps.day ?? 1)"
                         let lbl = CalendarCell.label(status, on: date, today: today, language: store.language)
                         CalendarCell(date: date, status: status, selected: calendar.isDate(date, inSameDayAs: selectedDate),
                                      compact: true, today: today, isWeekend: isWeekend) {
@@ -71,8 +73,8 @@ struct CalendarStrip: View {
                                 store.showLearningRecords(date: date, selectedDay: date)
                             }
                         }
-                            .accessibilityLabel("\(date.formatted(.dateTime.year().month().day().locale(store.language.locale))), \(lbl)")
-                            .help("\(date.formatted(.dateTime.month().day().weekday(.wide).locale(store.language.locale))) · \(store.leave(on: date)?.reason ?? lbl)")
+                            .accessibilityLabel("\(dateText), \(lbl)")
+                            .help("\(dateText) · \(store.leave(on: date)?.reason ?? lbl)")
                     }
                 }
             }

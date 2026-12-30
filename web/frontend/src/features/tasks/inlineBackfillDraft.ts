@@ -218,8 +218,25 @@ export function draftSetTask(draft: InlineBackfillDraft, row: DayTaskRecord, val
 }
 
 export function draftStepTask(draft: InlineBackfillDraft, row: DayTaskRecord, delta: number): InlineBackfillDraft {
+  const opt = draft.optionInputs[row.id]
   const activeOpt = draftActiveOptionID(draft, row)
-  if (activeOpt) return draftStepOption(draft, row.id, activeOpt, delta)
+  if (opt && activeOpt) {
+    if (delta < 0) {
+      const activeVal = parseBackfillAmount(opt.amounts[activeOpt] ?? '') ?? 0
+      if (activeVal > 0) return draftStepOption(draft, row.id, activeOpt, delta)
+      if (opt.unassigned !== null && (parseBackfillAmount(opt.unassigned) ?? 0) > 0) {
+        return draftStepUnassigned(draft, row.id, delta)
+      }
+      for (let i = opt.options.length - 1; i >= 0; i--) {
+        const cand = opt.options[i]
+        if ((parseBackfillAmount(opt.amounts[cand.id] ?? '') ?? 0) > 0) {
+          return draftStepOption(draft, row.id, cand.id, delta)
+        }
+      }
+      return draft
+    }
+    return draftStepOption(draft, row.id, activeOpt, delta)
+  }
   const cur = parseBackfillAmount(draft.inputs[row.id] ?? '') ?? 0
   const next = Math.min(1_000_000, Math.max(0, cur + delta))
   return draftSetTask(draft, row, String(next))

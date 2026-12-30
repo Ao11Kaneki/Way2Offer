@@ -78,6 +78,31 @@ func TestStep6BackupObsidianAndImportWorkbenchHTTP(t *testing.T) {
 
 	// 3. Export .w2obackup -> Inspect -> Import into a fresh server
 	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/backup/content", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"knowledge_bank"`) {
+		t.Fatalf("backup content failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Partial HTTP export (?parts=knowledge_bank) + inspect
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/backup/export?parts=knowledge_bank", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Disposition"), "-partial.w2obackup") {
+		t.Fatalf("partial backup export failed: %d %v", rec.Code, rec.Header())
+	}
+	var pbuf bytes.Buffer
+	pw := multipart.NewWriter(&pbuf)
+	pfpart, _ := pw.CreateFormFile("file", "partial.w2obackup")
+	_, _ = pfpart.Write(rec.Body.Bytes())
+	_ = pw.Close()
+	req = httptest.NewRequest(http.MethodPost, "/api/backup/inspect", &pbuf)
+	req.Header.Set("Content-Type", pw.FormDataContentType())
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"availableParts":["knowledge_bank"]`) {
+		t.Fatalf("partial backup inspect failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/backup/export", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Disposition"), ".w2obackup") {
 		t.Fatalf("backup export failed: %d %v", rec.Code, rec.Header())

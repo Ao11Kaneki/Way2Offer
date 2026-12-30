@@ -93,7 +93,10 @@ struct TaskListView: View {
                 GoalPhasesBar()
                 HStack(alignment: .center, spacing: 10) {
                     StudyDaysSummary()
-                    BaselineSummary(dayRecord: isViewingToday ? nil : historyDay).fixedSize()
+                    BaselineSummary(
+                        dayRecord: isViewingToday ? nil : historyDay,
+                        backfillDraft: isViewingToday ? nil : backfillDraft
+                    ).fixedSize()
                 }
                 if isViewingToday {
                     if let leave = store.leave(on: today) {
@@ -196,8 +199,6 @@ struct TaskListView: View {
                 }
             }
         }.padding(.horizontal, 22).padding(.vertical, 16).frame(maxWidth: 1080, alignment: .leading).frame(maxWidth: .infinity)
-            .animation(DQStyle.spring, value: incompleteOnly)
-            .animation(.easeOut(duration: 0.15), value: viewingDate)
             .onAppear {
                 viewingDate = today
                 if !currentTaskScopeKey.isEmpty { lastTaskScopeKey = currentTaskScopeKey }
@@ -239,20 +240,17 @@ struct TaskListView: View {
                 Text(store.text("当前补记内容尚未保存，离开后将丢失已填写的完成量与备注。", "Unsaved backfill edits will be lost if you leave."))
             }
             .background {
-                if isPaneVisible && store.sheet == nil {
-                    Group {
-                        Button("") { searchFocused = true }.keyboardShortcut("f")
-                        if backfillDraft == nil && !searchFocused {
-                            Button("") { _ = store.performUndo() }.keyboardShortcut("z", modifiers: .command)
-                        }
-                        if store.route == .workspace {
-                            Button("") { shiftViewingDay(-1) }.keyboardShortcut("[", modifiers: .command)
-                            Button("") { shiftViewingDay(1) }.keyboardShortcut("]", modifiers: .command)
-                            Button("") { requestDateChange(to: today) }.keyboardShortcut("t", modifiers: .command)
-                        }
-                    }
-                    .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
-                }
+                TaskShortcutsOverlay(
+                    sheetState: store.sheetState,
+                    isPaneVisible: isPaneVisible,
+                    canUndo: backfillDraft == nil && !searchFocused,
+                    isWorkspace: store.route == .workspace,
+                    onSearch: { searchFocused = true },
+                    onUndo: { _ = store.performUndo() },
+                    onPrevDay: { shiftViewingDay(-1) },
+                    onNextDay: { shiftViewingDay(1) },
+                    onToday: { requestDateChange(to: today) }
+                )
             }
     }
 
@@ -628,6 +626,34 @@ private struct AddTaskRow: View {
                 .contentShape(RoundedRectangle(cornerRadius: 12))
         }.buttonStyle(.plain)
             .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+private struct TaskShortcutsOverlay: View {
+    @ObservedObject var sheetState: PresentedSheetState
+    let isPaneVisible: Bool
+    let canUndo: Bool
+    let isWorkspace: Bool
+    let onSearch: () -> Void
+    let onUndo: () -> Void
+    let onPrevDay: () -> Void
+    let onNextDay: () -> Void
+    let onToday: () -> Void
+
+    var body: some View {
+        if isPaneVisible && sheetState.sheet == nil {
+            Group {
+                Button("") { onSearch() }.keyboardShortcut("f")
+                if canUndo {
+                    Button("") { onUndo() }.keyboardShortcut("z", modifiers: .command)
+                }
+                if isWorkspace {
+                    Button("") { onPrevDay() }.keyboardShortcut("[", modifiers: .command)
+                    Button("") { onNextDay() }.keyboardShortcut("]", modifiers: .command)
+                    Button("") { onToday() }.keyboardShortcut("t", modifiers: .command)
+                }
+            }
+            .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+        }
     }
 }

@@ -45,6 +45,7 @@
     "library/练习记录/04_八股题库/**": { "scope": "obsidian_export", "category": "rebuildable_cache" },
     "library/练习记录/05_背诵题库/**": { "scope": "obsidian_export", "category": "rebuildable_cache" },
     "library/练习记录/06_背诵清单/**": { "scope": "obsidian_export", "category": "rebuildable_cache" },
+    "library/练习记录/06_背诵与复盘/**": { "scope": "obsidian_export", "category": "rebuildable_cache" },
     "library/练习记录/07_个人面经/**": { "scope": "obsidian_export", "category": "rebuildable_cache" },
     "library/练习记录/.way2offer-*.json": { "scope": "obsidian_manifest", "category": "rebuildable_cache" },
     "library/练习记录/.way2offer-archive/**": { "scope": "obsidian_archive", "category": "rebuildable_cache" }
@@ -374,12 +375,17 @@
     "PersonalInterviewItem": {
       "id": "business",
       "raw_question": "business",
+      "followups": "business",
       "question_id": "business",
       "linked_question_ids": "business",
       "linked_followups": "business",
       "project_ids": "business",
       "experience_ids": "business",
       "note": "business"
+    },
+    "PersonalInterviewFollowup": {
+      "q": "business",
+      "a": "business"
     },
     "PersonalInterviewFollowupRef": {
       "question_id": "business",
@@ -688,6 +694,7 @@
       "new_ids": "business",
       "packet": "business",
       "personal_items": "business",
+      "practice_count": "business",
       "question_hashes": "business",
       "real_count_delta": "business",
       "reason": "business",

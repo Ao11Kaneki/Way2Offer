@@ -1333,6 +1333,7 @@ func (s *Server) handleFinishBankSession(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
+	s.scheduleObsidianAutoSync()
 	s.respondInterviewMutated(w, r, map[string]any{"session": sess})
 }
 
@@ -1341,6 +1342,7 @@ func (s *Server) handleDeleteBankSession(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
+	s.scheduleObsidianAutoSync()
 	s.respondInterviewMutated(w, r, nil)
 }
 
@@ -1465,6 +1467,7 @@ func (s *Server) handleCreateMemorization(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
+	s.scheduleObsidianAutoSync()
 	s.respondInterviewMutated(w, r, map[string]any{"memorizationId": memID})
 }
 
@@ -1606,6 +1609,7 @@ func (s *Server) persistJDMemorization(
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
+	s.scheduleObsidianAutoSync()
 	s.respondInterviewMutated(w, r, map[string]any{"memorizationId": memID})
 }
 
@@ -1727,7 +1731,8 @@ func (s *Server) resolveCustomSelectionInput(req customMemorizationRequest, requ
 	if !requireIntent {
 		genMode = interview.DetectJDExternalGenerationMode(req.RawResponse, genMode)
 	}
-	if requireIntent || genMode != "generate" {
+	skipCatalog := genMode == "generate" && strings.TrimSpace(req.CandidatePool) == "none"
+	if (requireIntent && !skipCatalog) || genMode != "generate" {
 		if len(req.Sections) == 0 {
 			return interview.JDSelectionInput{}, nil, "", "", "", "", "", 0, http.StatusBadRequest, fmt.Errorf("请至少选择一个分区。")
 		}
@@ -1882,6 +1887,7 @@ func (s *Server) persistCustomMemorization(
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
+	s.scheduleObsidianAutoSync()
 	s.respondInterviewMutated(w, r, map[string]any{"memorizationId": memID})
 }
 
@@ -1951,5 +1957,6 @@ func (s *Server) handleDeleteMemorization(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
+	s.scheduleObsidianAutoSync()
 	s.respondInterviewMutated(w, r, nil)
 }

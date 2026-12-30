@@ -215,7 +215,7 @@ struct PreOpenSourceRegressionTests {
                 .object([
                     "id": .string("BG-219"),
                     "section": .string("八股"),
-                    "topic": .string("Agent 工具调用/Skill设计"),
+                    "topic": .string("Agent框架与MCP/Skill设计"),
                     "title": .string("Agent Skill 怎么设计和执行？"),
                     "answer": .string("详细解析"),
                     "memorization_answer": .string("口述速答"),
@@ -224,7 +224,7 @@ struct PreOpenSourceRegressionTests {
                 .object([
                     "id": .string("BG-374"),
                     "section": .string("八股"),
-                    "topic": .string("Agent 工具调用/Skill与MCP"),
+                    "topic": .string("Agent框架与MCP/Skill与MCP"),
                     "title": .string("Skill 和 MCP 在加载和调用方式上有什么不同？"),
                     "answer": .string("旧卡详细解析"),
                     "status": .string("deprecated"),
@@ -264,13 +264,108 @@ struct PreOpenSourceRegressionTests {
         // Disk bank.json preserves deprecated records after active question edits.
         var draft = InterviewQuestionDraft()
         draft.section = "八股"
-        draft.topic = "Agent 工具调用"
+        draft.topic = "Agent框架与MCP"
         draft.title = "Skill 和 MCP 在加载和调用方式上有什么不同？"
         draft.answer = "新建活跃题"
         let createdID = try store.createQuestion(draft: draft)
         #expect(createdID != "BG-374")
         let diskIDs = try repo.read(AppStoragePaths.interviewBankPath).records("questions").map { $0.text("id") }
         #expect(diskIDs.contains("BG-374"))
+    }
+
+    @Test func unifiedBackupPartialExportAndSectionPreservingImport() throws {
+        let dir = try tempDir("PartialBackup")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let srcLib = dir.appendingPathComponent("SrcLib", isDirectory: true)
+        try FileManager.default.createDirectory(at: srcLib.appendingPathComponent("data"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: srcLib.appendingPathComponent("练习记录/free_sessions"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: srcLib.appendingPathComponent("题目图片"), withIntermediateDirectories: true)
+        try Data("BGIMG".utf8).write(to: srcLib.appendingPathComponent("题目图片/bg.png"))
+        try Data("PRJIMG".utf8).write(to: srcLib.appendingPathComponent("题目图片/prj.png"))
+        try Data("{\"id\":\"fs-new\",\"title\":\"新自由复盘\"}".utf8).write(to: srcLib.appendingPathComponent("练习记录/free_sessions/fs-new.json"))
+
+        let srcBank: InterviewRecord = [
+            "schema_version": .number(1),
+            "projects": .array([.object(["id": .string("p1"), "name": .string("SrcProj"), "prefix": .string("SP")])]),
+            "questions": .array([
+                .object(["id": .string("BG-101"), "title": .string("新八股题"), "section": .string("八股"), "topic": .string("Redis"), "answer": .string("![图](题目图片/bg.png)")]),
+                .object(["id": .string("SP-001"), "title": .string("源项目题"), "section": .string("项目"), "project_id": .string("p1"), "topic": .string("架构"), "answer": .string("![图](题目图片/prj.png)")]),
+                .object(["id": .string("ALG-001"), "title": .string("两数之和"), "section": .string("算法"), "topic": .string("数组"), "answer": .string("哈希")])
+            ]),
+            "memorization_bank_ids": .strings(["BG-101", "SP-001"])
+        ]
+        try JSONEncoder().encode(srcBank).write(to: srcLib.appendingPathComponent("data/bank.json"))
+        try Data("{\"schemaVersion\":1,\"sheets\":[],\"statusOptions\":[],\"channelOptions\":[],\"jobTypeOptions\":[],\"customFields\":[],\"records\":[{\"id\":\"r1\",\"sheetId\":\"s1\",\"company\":\"NewCo\",\"role\":\"BE\",\"status\":\"applied\",\"channel\":\"官网\",\"jobType\":\"summer_intern\",\"createdAt\":\"2026-12-01\",\"updatedAt\":\"2026-12-01\"}]}".utf8)
+            .write(to: srcLib.appendingPathComponent("data/job_board.json"))
+
+        // 1. Export ONLY 八股题库 + 自由模拟复盘
+        let partialZip = dir.appendingPathComponent("partial.w2obackup")
+        let manifest = try UnifiedBackupArchive.exportBundle(
+            to: partialZip, workspace: nil, quickNotesData: nil, interviewRoot: srcLib, preferences: nil,
+            options: UnifiedBackupOptions(parts: [.knowledgeBank, .freeSessions])
+        )
+        #expect(manifest.schemaVersion == 2)
+        #expect(manifest.includedParts == ["knowledge_bank", "free_sessions"])
+        #expect(manifest.checksums["interview/题目图片/bg.png"] != nil)
+        #expect(manifest.checksums["interview/题目图片/prj.png"] == nil)
+        #expect(manifest.checksums["interview/data/job_board.json"] == nil)
+
+        let insp = try UnifiedBackupArchive.inspectBundle(at: partialZip)
+        #expect(insp.availableParts == [.knowledgeBank, .freeSessions])
+        #expect(insp.partCounts[.knowledgeBank] == 1)
+        #expect(insp.partCounts[.freeSessions] == 1)
+
+        // 2. Prepare populated target library and import partial archive -> untouched sections MUST survive
+        let dstLib = dir.appendingPathComponent("DstLib", isDirectory: true)
+        try FileManager.default.createDirectory(at: dstLib.appendingPathComponent("data"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dstLib.appendingPathComponent("个人简历"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dstLib.appendingPathComponent("题目图片"), withIntermediateDirectories: true)
+        try Data("KEEPIMG".utf8).write(to: dstLib.appendingPathComponent("题目图片/dst-prj.png"))
+        try Data("KEEPPDF".utf8).write(to: dstLib.appendingPathComponent("个人简历/keep.pdf"))
+        let dstBank: InterviewRecord = [
+            "schema_version": .number(1),
+            "projects": .array([.object(["id": .string("dp"), "name": .string("DstProj"), "prefix": .string("DP")])]),
+            "questions": .array([
+                .object(["id": .string("BG-OLD"), "title": .string("旧八股题"), "section": .string("八股"), "topic": .string("MySQL"), "answer": .string("旧答案")]),
+                .object(["id": .string("DP-001"), "title": .string("目标项目题"), "section": .string("项目"), "project_id": .string("dp"), "topic": .string("架构"), "answer": .string("保留")])
+            ]),
+            "memorization_bank_ids": .strings(["BG-OLD", "DP-001"])
+        ]
+        try JSONEncoder().encode(dstBank).write(to: dstLib.appendingPathComponent("data/bank.json"))
+
+        let res = try UnifiedBackupArchive.importBundle(
+            from: partialZip,
+            options: UnifiedBackupOptions(parts: [.knowledgeBank, .freeSessions]),
+            workspaceHandler: nil, quickNotesHandler: nil, interviewRoot: dstLib, preferencesHandler: nil
+        )
+        #expect(res.restoredParts == [.knowledgeBank, .freeSessions])
+        let merged = try InterviewRepository(root: dstLib).read("data/bank.json")
+        let qIDs = Set(merged.records("questions").map { $0.text("id") })
+        #expect(qIDs == Set(["BG-101", "DP-001"]))
+        #expect(Set(merged.strings("memorization_bank_ids")) == Set(["BG-101", "DP-001"]))
+        #expect(FileManager.default.fileExists(atPath: dstLib.appendingPathComponent("个人简历/keep.pdf").path))
+        #expect(FileManager.default.fileExists(atPath: dstLib.appendingPathComponent("题目图片/dst-prj.png").path))
+        #expect(FileManager.default.fileExists(atPath: dstLib.appendingPathComponent("题目图片/bg.png").path))
+        #expect(FileManager.default.fileExists(atPath: dstLib.appendingPathComponent("练习记录/free_sessions/fs-new.json").path))
+
+        // 3. Export ONLY job_board (no bank.json in archive) and restore without touching bank.json
+        let boardZip = dir.appendingPathComponent("board.w2obackup")
+        let boardManifest = try UnifiedBackupArchive.exportBundle(
+            to: boardZip, workspace: nil, quickNotesData: nil, interviewRoot: srcLib, preferences: nil,
+            options: UnifiedBackupOptions(parts: [.jobBoard])
+        )
+        #expect(boardManifest.schemaVersion == 2)
+        #expect(boardManifest.checksums["interview/data/bank.json"] == nil)
+        let boardInsp = try UnifiedBackupArchive.inspectBundle(at: boardZip)
+        #expect(boardInsp.containsInterviewLibrary == true)
+        #expect(boardInsp.availableParts == [.jobBoard])
+        _ = try UnifiedBackupArchive.importBundle(
+            from: boardZip, options: UnifiedBackupOptions(parts: [.jobBoard]),
+            workspaceHandler: nil, quickNotesHandler: nil, interviewRoot: dstLib, preferencesHandler: nil
+        )
+        #expect(FileManager.default.fileExists(atPath: dstLib.appendingPathComponent("data/job_board.json").path))
+        let bankAfterBoard = try InterviewRepository(root: dstLib).read("data/bank.json")
+        #expect(Set(bankAfterBoard.records("questions").map { $0.text("id") }) == Set(["BG-101", "DP-001"]))
     }
 }
 

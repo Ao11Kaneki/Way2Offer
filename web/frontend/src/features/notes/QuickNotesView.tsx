@@ -6,8 +6,6 @@ import {
   ChevronLeft,
   Code2,
   ExternalLink,
-  Eye,
-  Pencil,
   Pin,
   Plus,
   Search,
@@ -19,7 +17,7 @@ import {
 import { DQButton, DQDialog, DQIconButton, EmptyState } from '@/components/dq'
 import { MarkdownRenderer } from '@/features/library/MarkdownRenderer'
 import { quickNoteDisplayTitle, quickNotePreview, type QuickNote } from '@/lib/libraryTypes'
-import { handleMarkdownTabKey, insertCodeFenceAtCursor } from '@/lib/markdownEditorUtils'
+import { handleMarkdownTabKey, insertCodeFenceAtCursor, shouldEnterMarkdownEdit } from '@/lib/markdownEditorUtils'
 import { addDaysLocal, formatLocalDayKey, parseLocalDayKey } from '@/lib/quotaTypes'
 import { useQuickNotesStore } from '@/stores/useQuickNotesStore'
 
@@ -62,9 +60,10 @@ export function QuickNotesView() {
   const [editingOnMobile, setEditingOnMobile] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [checkedIds, setCheckedIds] = useState<string[]>([])
-  const [previewMarkdown, setPreviewMarkdown] = useState(false)
+  const [isEditingBody, setIsEditingBody] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<{ mode: 'single'; note: QuickNote } | { mode: 'batch'; ids: string[] } | null>(null)
   const bodyRef = useRef<HTMLTextAreaElement>(null)
+  const prevActiveNoteIdRef = useRef<string | null>(null)
 
   const liveNoteIds = useMemo(() => new Set(notes.map((n) => n.id)), [notes])
   const validCheckedIds = useMemo(() => checkedIds.filter((id) => liveNoteIds.has(id)), [checkedIds, liveNoteIds])
@@ -111,7 +110,16 @@ export function QuickNotesView() {
 
   const activeNote =
     notes.find((n) => n.id === selectedId) ?? pinnedNotes[0] ?? dayGroups[0]?.notes[0] ?? filteredNotes[0] ?? null
+  const activeNoteId = activeNote?.id ?? null
+  const activeNoteHasContent = Boolean(activeNote?.content.trim())
   const showEditor = editingOnMobile && activeNote != null
+
+  useEffect(() => {
+    if (activeNoteId !== prevActiveNoteIdRef.current) {
+      prevActiveNoteIdRef.current = activeNoteId
+      setIsEditingBody(!activeNoteHasContent)
+    }
+  }, [activeNoteId, activeNoteHasContent])
 
   const toggleCheck = (id: string) => {
     setCheckedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
@@ -122,6 +130,7 @@ export function QuickNotesView() {
     if (created) {
       setSearch('')
       setSelectedId(created.id)
+      setIsEditingBody(true)
       setEditingOnMobile(true)
     }
   }
@@ -387,9 +396,10 @@ export function QuickNotesView() {
                   </DQButton>
                   <DQButton
                     icon={<Code2 className="h-3.5 w-3.5" />}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => {
-                      if (previewMarkdown) {
-                        setPreviewMarkdown(false)
+                      if (!isEditingBody && activeNote.content.trim()) {
+                        setIsEditingBody(true)
                         requestAnimationFrame(() => {
                           insertCodeFenceAtCursor(bodyRef.current, activeNote.content, (next) => {
                             setSelectedId(activeNote.id)
@@ -406,14 +416,6 @@ export function QuickNotesView() {
                     className="!py-1 !text-[12px]"
                   >
                     代码块
-                  </DQButton>
-                  <DQButton
-                    prominent={previewMarkdown}
-                    icon={previewMarkdown ? <Pencil className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    onClick={() => setPreviewMarkdown((v) => !v)}
-                    className="!py-1 !text-[12px]"
-                  >
-                    {previewMarkdown ? '编辑' : '预览'}
                   </DQButton>
                   <DQButton
                     icon={<ExternalLink className="h-3.5 w-3.5" />}
@@ -448,25 +450,24 @@ export function QuickNotesView() {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault()
-                    if (previewMarkdown) {
-                      setPreviewMarkdown(false)
-                      requestAnimationFrame(() => bodyRef.current?.focus())
-                    } else {
-                      bodyRef.current?.focus()
-                    }
+                    setIsEditingBody(true)
+                    requestAnimationFrame(() => bodyRef.current?.focus())
                   }
                 }}
                 placeholder="无标题便签"
                 className="bg-transparent px-[22px] pt-[18px] pb-[10px] text-[20px] font-semibold text-dq-ink outline-none placeholder:text-dq-secondary/50"
               />
               <div className="mx-[22px] h-px bg-dq-line" />
-              {previewMarkdown ? (
-                <div className="min-h-0 flex-1 overflow-y-auto px-[22px] py-3.5">
-                  {activeNote.content.trim() ? (
-                    <MarkdownRenderer markdown={activeNote.content} compact />
-                  ) : (
-                    <p className="text-[14px] text-dq-secondary/50">暂无内容</p>
-                  )}
+              {!isEditingBody && activeNote.content.trim() ? (
+                <div
+                  onClick={(e) => {
+                    if (!shouldEnterMarkdownEdit(e)) return
+                    setIsEditingBody(true)
+                    requestAnimationFrame(() => bodyRef.current?.focus())
+                  }}
+                  className="min-h-0 flex-1 cursor-text overflow-y-auto px-[22px] py-3.5"
+                >
+                  <MarkdownRenderer markdown={activeNote.content} compact />
                 </div>
               ) : (
                 <textarea
@@ -476,11 +477,22 @@ export function QuickNotesView() {
                     setSelectedId(activeNote.id)
                     updateNote(activeNote.id, { content: e.target.value })
                   }}
+                  onBlur={() => {
+                    if (activeNote.content.trim()) setIsEditingBody(false)
+                  }}
                   onKeyDown={(e) => {
-                    handleMarkdownTabKey(e, activeNote.content, (next) => {
-                      setSelectedId(activeNote.id)
-                      updateNote(activeNote.id, { content: next })
-                    })
+                    if (
+                      handleMarkdownTabKey(e, activeNote.content, (next) => {
+                        setSelectedId(activeNote.id)
+                        updateNote(activeNote.id, { content: next })
+                      })
+                    ) {
+                      return
+                    }
+                    if (e.key === 'Escape' && !e.nativeEvent.isComposing && activeNote.content.trim()) {
+                      e.preventDefault()
+                      e.currentTarget.blur()
+                    }
                   }}
                   placeholder="支持 Markdown 语法与 ``` 代码块，随手记录学习想法或待查知识点…"
                   className="min-h-0 flex-1 resize-none bg-transparent px-[22px] py-3.5 text-[14px] leading-[1.7] text-dq-ink outline-none placeholder:text-dq-secondary/45"

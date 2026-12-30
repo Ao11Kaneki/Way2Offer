@@ -178,7 +178,7 @@ struct TaskRow: View {
                 .fill(isOffPhase
                       ? DQStyle.surface.opacity(hovering || task.completed > 0 ? 0.92 : 0.55)
                       : (task.isDone && !hovering ? DQStyle.surface.opacity(0.76) : DQStyle.surface))
-                .shadow(color: Color.black.opacity(isOffPhase ? 0 : (hovering ? 0.08 : 0.03)), radius: hovering ? 6 : 2, y: hovering ? 2 : 1))
+                .shadow(color: Color.black.opacity(isOffPhase ? 0 : 0.03), radius: 2, y: 1))
             .overlay(alignment: .leading) {
                 // Accent edge marks finished rows without relying on strikethrough alone.
                 if task.isDone {
@@ -200,12 +200,11 @@ struct TaskRow: View {
             .contentShape(RoundedRectangle(cornerRadius: 12))
             .onHover { hovering = $0 }
             .contextMenu { menuItems }
-            .animation(.easeOut(duration: 0.15), value: hovering)
-            .animation(DQStyle.spring, value: task.isDone)
-            .animation(DQStyle.spring, value: task.goalMet)
+            .animation(DQStyle.fast, value: task.isDone)
+            .animation(DQStyle.fast, value: task.goalMet)
             .confirmationDialog(store.text("删除「\(task.title)」？", "Delete “\(task.title)”?"), isPresented: $confirmDelete) {
                 Button(store.text("删除", "Delete"), role: .destructive) {
-                    withAnimation(DQStyle.spring) { store.deleteTask(task.id) }
+                    store.deleteTask(task.id)
                 }
             } message: {
                 Text(store.text("该操作无法撤销，历史记录会保留。", "This can't be undone. Past history is kept."))
@@ -213,7 +212,7 @@ struct TaskRow: View {
     }
 
     private var checkbox: some View {
-        Button { withAnimation(DQStyle.spring) { store.toggleComplete(task) } } label: {
+        Button { store.toggleComplete(task) } label: {
             ZStack {
                 Circle().stroke(task.isDone ? barTint : DQStyle.secondary.opacity(hovering ? 0.7 : 0.45), lineWidth: 1.5)
                 if task.isDone {
@@ -285,7 +284,7 @@ struct TaskRow: View {
         return HStack(spacing: 4) {
             // Slot is always reserved so +1 never shifts when the minus button fades in.
             Button {
-                withAnimation(DQStyle.spring) { store.adjustProgress(task.id, delta: -step) }
+                store.adjustProgress(task.id, delta: -step)
             } label: {
                 Image(systemName: "minus")
                     .font(.system(size: 10, weight: .semibold))
@@ -302,9 +301,9 @@ struct TaskRow: View {
             QuickAddButton(title: label) {
                 if NSEvent.modifierFlags.contains(.option) {
                     guard task.completed > 0 else { return }
-                    withAnimation(DQStyle.spring) { store.adjustProgress(task.id, delta: -step) }
+                    store.adjustProgress(task.id, delta: -step)
                 } else {
-                    withAnimation(DQStyle.spring) { store.incrementProgress(task.id) }
+                    store.incrementProgress(task.id)
                 }
             }.disabled(!canRecord)
                 .help(addHelp)
@@ -394,9 +393,9 @@ struct TaskRow: View {
                 let raw = (optionInputs[option.id] ?? "0").trimmingCharacters(in: .whitespaces)
                 values[option.id] = Int(raw) ?? 0
             }
-            withAnimation(DQStyle.spring) { store.setOptionProgress(task.id, optionValues: values) }
+            store.setOptionProgress(task.id, optionValues: values)
         } else {
-            withAnimation(DQStyle.spring) { store.setProgress(task.id, value: amount) }
+            store.setProgress(task.id, value: amount)
         }
         editingProgress = false
     }
@@ -530,15 +529,14 @@ struct QuickAddButton: View {
         }.buttonStyle(PressScaleStyle())
             .opacity(isEnabled ? 1 : 0.4)
             .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovering)
             .sensoryFeedback(.increase, trigger: pulses)
     }
 }
 
 private struct PressScaleStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.scaleEffect(configuration.isPressed ? 0.92 : 1)
-            .animation(.spring(response: 0.2, dampingFraction: 0.6), value: configuration.isPressed)
+        configuration.label.scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .animation(.easeOut(duration: 0.07), value: configuration.isPressed)
     }
 }
 

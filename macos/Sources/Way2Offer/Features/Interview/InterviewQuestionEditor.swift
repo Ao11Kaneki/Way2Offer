@@ -440,8 +440,8 @@ struct InterviewQuestionEditor: View {
                             Spacer()
                             Button("管理八股分类…") { showTopics = true }.font(.system(size: 12))
                         }
-                        field("技术主题") {
-                            Picker("技术主题", selection: Binding(get: { draft.topic.components(separatedBy: "/")[0] }, set: { draft.topic = $0 })) {
+                        field("八股小类") {
+                            Picker("八股小类", selection: Binding(get: { draft.topic.components(separatedBy: "/")[0] }, set: { draft.topic = $0 })) {
                                 let values = store.topicCatalog[family] ?? []
                                 let current = draft.topic.components(separatedBy: "/")[0]
                                 if !values.contains(current) { Text(current).tag(current) }
@@ -848,18 +848,18 @@ struct InterviewTopicManager: View {
                             Button("保存大类名称") { apply { let name = familyName.trimmingCharacters(in: .whitespacesAndNewlines); try store.renameTopicFamily(family, to: name); self.family = name } }.disabled(locked || familyName == family)
                         }
                         HStack {
-                            Text("技术主题").font(.headline)
+                            Text("下属小类").font(.headline)
                             Spacer()
                             Button("删除空大类", role: .destructive) { apply { try store.deleteTopicFamily(family); self.family = families.first } }.disabled(locked || store.topicCatalog[family]?.isEmpty != true)
                         }
-                        List((store.topicCatalog[family] ?? []).sorted(), id: \.self, selection: $selectedTopic) { name in
+                        List(store.topicCatalog[family] ?? [], id: \.self, selection: $selectedTopic) { name in
                             HStack { Text(name); Spacer(); Text("\(questionCount(name)) 题").foregroundStyle(DQStyle.secondary) }.tag(name)
                         }.frame(minHeight: 120)
                         if let selectedTopic {
-                            TextField("技术主题名称", text: $topicName)
+                            TextField("小类名称", text: $topicName)
                             Picker("所属大类", selection: $destination) { ForEach(families, id: \.self) { Text($0).tag($0) } }
                             HStack {
-                                Button("保存主题修改") {
+                                Button("保存小类修改") {
                                     apply {
                                         let name = topicName.trimmingCharacters(in: .whitespacesAndNewlines)
                                         try store.updateTechnicalTopic(selectedTopic, in: family, name: name, family: destination)
@@ -867,13 +867,13 @@ struct InterviewTopicManager: View {
                                     }
                                 }.disabled(locked || (topicName == selectedTopic && destination == family))
                                 Spacer()
-                                Button("删除空主题", role: .destructive) { apply { try store.deleteTechnicalTopic(selectedTopic, in: family); self.selectedTopic = nil } }.disabled(locked || questionCount(selectedTopic) > 0)
+                                Button("删除空小类", role: .destructive) { apply { try store.deleteTechnicalTopic(selectedTopic, in: family); self.selectedTopic = nil } }.disabled(locked || questionCount(selectedTopic) > 0)
                             }
-                        } else { Text("选择一个主题以编辑").font(.system(size: 12)).foregroundStyle(DQStyle.secondary) }
+                        } else { Text("选择一个小类以编辑").font(.system(size: 12)).foregroundStyle(DQStyle.secondary) }
                         Divider()
                         HStack {
-                            TextField("在本大类下新增技术主题", text: $newTopic)
-                            Button("新增主题") { apply { let name = newTopic.trimmingCharacters(in: .whitespacesAndNewlines); try store.addTechnicalTopic(name, to: family); newTopic = ""; self.selectedTopic = name } }.disabled(locked || newTopic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            TextField("在本大类下新增具体小类（如 计算机网络、RocketMQ）", text: $newTopic)
+                            Button("新增小类") { apply { let name = newTopic.trimmingCharacters(in: .whitespacesAndNewlines); try store.addTechnicalTopic(name, to: family); newTopic = ""; self.selectedTopic = name } }.disabled(locked || newTopic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                     } else { Text("新增或选择一个八股大类。").foregroundStyle(DQStyle.secondary) }
                 }.frame(maxWidth: .infinity, alignment: .leading)

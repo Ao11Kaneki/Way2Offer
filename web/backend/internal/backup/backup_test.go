@@ -225,6 +225,128 @@ func TestBackupExportInspectImportRoundTripAndSecurity(t *testing.T) {
 	}
 }
 
+func TestPartialBackupExportInspectImportAndCounts(t *testing.T) {
+	srcStore, err := storage.New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = srcStore.MutateBank(func(bank library.Record) error {
+		bank["projects"] = []any{map[string]any{"id": "p1", "name": "SrcProj", "prefix": "SP"}}
+		bank["questions"] = []any{
+			map[string]any{"id": "BG-101", "title": "新八股", "section": "八股", "topic": "Redis", "answer": "![img](题目图片/bg.png)"},
+			map[string]any{"id": "SP-001", "title": "源项目题", "section": "项目", "project_id": "p1", "topic": "架构", "answer": "![img](题目图片/prj.png)"},
+			map[string]any{"id": "ALG-001", "title": "两数之和", "section": "算法", "topic": "数组", "answer": "哈希"},
+		}
+		bank["memorization_bank_ids"] = []any{"BG-101", "SP-001"}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = storage.WriteFileAtomic(filepath.Join(srcStore.LibraryDir(), "题目图片", "bg.png"), []byte("BG"), 0o644)
+	_ = storage.WriteFileAtomic(filepath.Join(srcStore.LibraryDir(), "题目图片", "prj.png"), []byte("PRJ"), 0o644)
+	_ = storage.WriteFileAtomic(filepath.Join(srcStore.FreeSessionsDir(), "fs1.json"), []byte(`{"id":"fs1","title":"自由模拟"}`), 0o644)
+	_ = storage.WriteFileAtomic(filepath.Join(srcStore.LibraryDir(), "项目文档", "p1.md"), []byte("# Doc"), 0o644)
+	_ = storage.WriteJSONAtomic(srcStore.ProjectDocsRegistryPath(), library.ProjectDocsRegistry{
+		SchemaVersion: 1,
+		Documents:     []library.ProjectDoc{{ID: "doc1", ProjectID: "p1", Title: "全景文档", Mode: "copied"}},
+	})
+	_ = storage.WriteFileAtomic(srcStore.JobBoardPath(), []byte(`{"schemaVersion":1,"sheets":[],"statusOptions":[],"channelOptions":[],"jobTypeOptions":[],"customFields":[],"records":[{"id":"r1","company":"Acme"}]}`), 0o644)
+
+	counts := ComputeStoreCounts(srcStore)
+	if counts[PartKnowledgeBank] != 1 || counts[PartProjectBank] != 1 || counts[PartAlgorithmBank] != 1 || counts[PartFreeSessions] != 1 || counts[PartJobBoard] != 1 {
+		t.Fatalf("unexpected store counts: %+v", counts)
+	}
+
+	// 1. Export only knowledge_bank + free_sessions
+	partialBytes, manifest, err := Export(srcStore, Options{Parts: []string{PartKnowledgeBank, PartFreeSessions}}, "1.0.0")
+	if err != nil {
+		t.Fatalf("partial export: %v", err)
+	}
+	if manifest.SchemaVersion != 2 || len(manifest.IncludedParts) != 2 {
+		t.Fatalf("expected v2 with 2 parts, got %+v", manifest)
+	}
+	if _, ok := manifest.Checksums["interview/题目图片/bg.png"]; !ok {
+		t.Fatalf("expected referenced bg.png in archive")
+	}
+	if _, ok := manifest.Checksums["interview/题目图片/prj.png"]; ok {
+		t.Fatalf("did not expect unreferenced prj.png in partial archive")
+	}
+	insp, err := Inspect(partialBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(insp.AvailableParts) != 2 || insp.PartCounts[PartKnowledgeBank] != 1 || insp.PartCounts[PartFreeSessions] != 1 {
+		t.Fatalf("unexpected inspect: %+v", insp)
+	}
+
+	// 2. Import partial backup into populated target store -> untouched parts stay intact
+	dstStore, err := storage.New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = dstStore.MutateBank(func(bank library.Record) error {
+		bank["projects"] = []any{map[string]any{"id": "dp", "name": "DstProj", "prefix": "DP"}}
+		bank["questions"] = []any{
+			map[string]any{"id": "BG-OLD", "title": "旧八股", "section": "八股", "topic": "MySQL", "answer": "旧"},
+			map[string]any{"id": "DP-001", "title": "目标项目题", "section": "项目", "project_id": "dp", "topic": "架构", "answer": "保留"},
+		}
+		bank["memorization_bank_ids"] = []any{"BG-OLD", "DP-001"}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = storage.WriteFileAtomic(filepath.Join(dstStore.ResumesDir(), "keep.md"), []byte("# Keep"), 0o644)
+	_ = storage.WriteFileAtomic(filepath.Join(dstStore.LibraryDir(), "题目图片", "dst-prj.png"), []byte("KEEP"), 0o644)
+
+	res, err := Import(dstStore, partialBytes, Options{Parts: []string{PartKnowledgeBank, PartFreeSessions}}, "1.0.0")
+	if err != nil {
+		t.Fatalf("partial import: %v", err)
+	}
+	if len(res.RestoredParts) != 2 {
+		t.Fatalf("unexpected restored parts: %+v", res)
+	}
+	dstBank, err := dstStore.LoadBank()
+	if err != nil {
+		t.Fatal(err)
+	}
+	qIDs := map[string]bool{}
+	for _, q := range dstBank.Records("questions") {
+		qIDs[q.Str("id")] = true
+	}
+	if !qIDs["BG-101"] || !qIDs["DP-001"] || qIDs["BG-OLD"] || qIDs["SP-001"] {
+		t.Fatalf("unexpected merged questions: %+v", qIDs)
+	}
+	memoIDs := toSet(dstBank.Strings("memorization_bank_ids"))
+	if !memoIDs["BG-101"] || !memoIDs["DP-001"] || memoIDs["BG-OLD"] {
+		t.Fatalf("unexpected merged memorization_bank_ids: %+v", memoIDs)
+	}
+	if _, err := os.Stat(filepath.Join(dstStore.ResumesDir(), "keep.md")); err != nil {
+		t.Fatalf("untouched resume was deleted: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dstStore.LibraryDir(), "题目图片", "dst-prj.png")); err != nil {
+		t.Fatalf("untouched question image was deleted: %v", err)
+	}
+
+	// 3. Project docs exported without project_bank preserves minimal project metadata on import
+	docsBytes, _, err := Export(srcStore, Options{Parts: []string{PartProjectDocs}}, "1.0.0")
+	if err != nil {
+		t.Fatalf("export project_docs: %v", err)
+	}
+	if _, err := Import(dstStore, docsBytes, Options{Parts: []string{PartProjectDocs}}, "1.0.0"); err != nil {
+		t.Fatalf("import project_docs: %v", err)
+	}
+	dstBankAfterDocs, _ := dstStore.LoadBank()
+	projIDs := map[string]bool{}
+	for _, p := range dstBankAfterDocs.Records("projects") {
+		projIDs[p.Str("id")] = true
+	}
+	if !projIDs["dp"] || !projIDs["p1"] {
+		t.Fatalf("expected both dp and p1 projects after project_docs import, got %+v", projIDs)
+	}
+}
+
 func makeTamperedZIP(t *testing.T, orig []byte, targetName string, replacement []byte) []byte {
 	t.Helper()
 	zr, err := zip.NewReader(bytes.NewReader(orig), int64(len(orig)))

@@ -416,6 +416,17 @@ final class InterviewStore: ObservableObject {
             }
         }
     }
+
+    @discardableResult
+    func adjustExternalInterviewPracticeCount(id: String, delta: Int) throws -> Int {
+        guard let libraryRoot = root else { throw InterviewError.message("资料库暂不可用。") }
+        let next = try ExternalInterviewLoader.updatePracticeCount(id: id, delta: delta, libraryRoot: libraryRoot)
+        if let idx = externalInterviews.firstIndex(where: { $0.id == id }) {
+            externalInterviews[idx].practiceCount = next
+        }
+        onLibraryMutated?()
+        return next
+    }
     private func bankFileFingerprint(in repo: InterviewRepository) -> (Date, UInt64)? {
         let watched = [
             AppStoragePaths.interviewBankPath,
@@ -632,6 +643,7 @@ final class InterviewStore: ObservableObject {
         if outputFolder == nil {
             try exportDailyMemorize(for: s)
         }
+        try? reload()
         scheduleSync(message: "本场复盘已保存在本地。")
     }
     var activeAIProfile: InterviewAIProfile {
@@ -947,13 +959,17 @@ final class InterviewStore: ObservableObject {
     func exportDailyMemorize(day: String) throws {
         for s in sessions where !s.active && InterviewDocuments.sessionDay(s) == day { try exportMemorizeDoc(for: s) }
         for l in memorizationLists where l.day == day { try exportMemorizeDoc(for: l) }
+        for f in freeSessions where !f.active && InterviewDocuments.freeSessionDay(f) == day { try exportMemorizeDoc(for: f) }
         try pruneMemorizeDocs()
     }
-    /// One document per sitting, named "yyyy-MM-dd HH:mm 面试/背诵.md" (seconds
-    /// disambiguate same-minute sittings); unchanged content is skipped so sync
-    /// copies stay cheap.
+    /// One document per sitting, named "yyyy-MM-dd HH.mm 面试/AI面试/外部AI面试/背诵.md"
+    /// (seconds disambiguate same-minute sittings); unchanged content is skipped so sync copies stay cheap.
     func memorizeDocName(for session: InterviewSession) -> String { sittingDocName(id: session.id, iso: session.raw.text("finished_at").isEmpty ? session.raw.text("created_at") : session.raw.text("finished_at"), kind: "面试") }
     func memorizeDocName(for list: InterviewMemorization) -> String { sittingDocName(id: list.id, iso: list.createdAt, kind: "背诵") }
+    func memorizeDocName(for freeSession: FreeAIInterviewSession) -> String {
+        let iso = (freeSession.finishedAt?.isEmpty == false ? freeSession.finishedAt! : freeSession.createdAt)
+        return sittingDocName(id: freeSession.id, iso: iso, kind: freeSession.isExternalReceipt ? "外部AI面试" : "AI面试")
+    }
     private func sittingDocName(id: String, iso: String, kind: String) -> String {
         let parts = iso.split(separator: "T", maxSplits: 1)
         guard parts.count == 2, parts[1].count >= 5 else { return "\(id)-每日背诵.md" }
@@ -961,7 +977,8 @@ final class InterviewStore: ObservableObject {
         // Colons are path separators on APFS, so time digits are dot-separated.
         let minute = String(parts[1].prefix(5)).replacingOccurrences(of: ":", with: ".")
         let clashes = (sessions.filter { !$0.active }.map { ($0.id, $0.raw.text("finished_at").isEmpty ? $0.raw.text("created_at") : $0.raw.text("finished_at")) }
-                       + memorizationLists.map { ($0.id, $0.createdAt) })
+                       + memorizationLists.map { ($0.id, $0.createdAt) }
+                       + freeSessions.filter { !$0.active }.map { ($0.id, $0.finishedAt?.isEmpty == false ? $0.finishedAt! : $0.createdAt) })
             .filter { item in
                 let p = item.1.split(separator: "T", maxSplits: 1)
                 guard p.count == 2, p[0] == parts[0], p[1].count >= 5 else { return false }
@@ -975,6 +992,9 @@ final class InterviewStore: ObservableObject {
     }
     func exportMemorizeDoc(for list: InterviewMemorization) throws {
         _ = try writeMemorizeDocIfNeeded(InterviewDocuments.memorizeDoc(list: list, tag: tag, projectDocs: projectDocs), name: memorizeDocName(for: list), id: list.id)
+    }
+    func exportMemorizeDoc(for freeSession: FreeAIInterviewSession) throws {
+        _ = try writeMemorizeDocIfNeeded(InterviewDocuments.memorizeDoc(freeSession: freeSession), name: memorizeDocName(for: freeSession), id: freeSession.id)
     }
     private func activeExportRoot(using repo: InterviewRepository) -> URL {
         outputFolder ?? repo.exportFolder(config: config)
@@ -1004,10 +1024,12 @@ final class InterviewStore: ObservableObject {
     }
     /// Drops sitting documents whose record no longer exists. Files without a
     /// sitting_id (legacy day-named history) are left untouched.
-    private func pruneMemorizeDocs(in root: URL? = nil) throws {
+    func pruneMemorizeDocs(in root: URL? = nil) throws {
         let repo = try requireRepository()
         let base = root ?? activeExportRoot(using: repo)
-        let valid = Set(sessions.filter { !$0.active }.map(\.id)).union(memorizationLists.map(\.id))
+        let valid = Set(sessions.filter { !$0.active }.map(\.id))
+            .union(memorizationLists.map(\.id))
+            .union(freeSessions.filter { !$0.active }.map(\.id))
         Self.pruneMemorizeDocs(validIDs: valid, in: base)
     }
     private nonisolated static func pruneMemorizeDocs(validIDs valid: Set<String>, in root: URL) {
@@ -1053,6 +1075,8 @@ final class InterviewStore: ObservableObject {
                         (memorizeDocName(for: $0), $0.id, InterviewDocuments.memorizeDoc(session: $0, questions: questions, tag: tag, projectDocs: projectDocs))
                     } + memorizationLists.map {
                         (memorizeDocName(for: $0), $0.id, InterviewDocuments.memorizeDoc(list: $0, tag: tag, projectDocs: projectDocs))
+                    } + freeSessions.filter { !$0.active }.map {
+                        (memorizeDocName(for: $0), $0.id, InterviewDocuments.memorizeDoc(freeSession: $0))
                     })
                     : []
                 let validIDs = Set(dailyDocs.map(\.id))

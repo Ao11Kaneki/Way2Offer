@@ -228,4 +228,97 @@ struct QuickNoteTests {
         #expect(tv.selectedRange().location == 12)
         #expect(latest == "hello  \n```\n\n```")
     }
+
+    @Test func markdownStylerHighlightsClosedAndUnclosedCodeBlocksAndBridgeRequestsEdit() {
+        let sample = "# 树模板\n使用 `TreeNode`:\n```java\npublic class Main {\n  int val = 1;\n}\n```\n后续说明"
+        let storage = NSTextStorage(string: sample)
+        let baseFont = NSFont.systemFont(ofSize: 14)
+        let result = QuickNoteMarkdownStyler.apply(
+            to: storage,
+            baseAttributes: [.font: baseFont, .foregroundColor: DQStyle.inkNSColor],
+            fontSize: 14
+        )
+        #expect(result.fullBlockRanges.count == 1)
+        #expect(result.codeBodyRanges.count == 1)
+
+        let ns = sample as NSString
+        let publicLoc = ns.range(of: "public").location
+        let proseLoc = ns.range(of: "后续说明").location
+        let inlineLoc = ns.range(of: "`TreeNode`").location
+        let codeFont = storage.attribute(.font, at: publicLoc, effectiveRange: nil) as? NSFont
+        let proseFont = storage.attribute(.font, at: proseLoc, effectiveRange: nil) as? NSFont
+        let inlineBg = storage.attribute(.backgroundColor, at: inlineLoc, effectiveRange: nil) as? NSColor
+        #expect(codeFont?.isFixedPitch == true)
+        #expect(proseFont?.isFixedPitch == false)
+        #expect(proseFont?.pointSize == 14)
+        #expect(inlineBg != nil)
+
+        // Unclosed fenced block still highlights live while the user is actively typing code.
+        let unclosed = "```python\ndef dfs(u):\n  return u"
+        let unclosedStorage = NSTextStorage(string: unclosed)
+        let unclosedResult = QuickNoteMarkdownStyler.apply(
+            to: unclosedStorage,
+            baseAttributes: [.font: baseFont, .foregroundColor: DQStyle.inkNSColor],
+            fontSize: 13
+        )
+        #expect(unclosedResult.fullBlockRanges.count == 1)
+        #expect(unclosedResult.codeBodyRanges.count == 1)
+
+        // Focus bridge triggers edit mode when no body view is mounted yet, and blur fires onEndEditing.
+        let bridge = QuickNoteFocusBridge()
+        var editRequested = 0
+        bridge.onRequestEdit = { editRequested += 1 }
+        bridge.focusBody()
+        #expect(editRequested == 1)
+
+        var endedText: String?
+        let coordinator = QuickNoteBodyEditor.Coordinator(
+            lastReportedText: "hello",
+            typingAttributes: [:],
+            onTextChange: { _ in },
+            onEndEditing: { endedText = $0 }
+        )
+        let tv = QuickNoteNSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        tv.string = "hello"
+        coordinator.textDidEndEditing(Notification(name: NSText.didEndEditingNotification, object: tv))
+        #expect(endedText == "hello")
+
+        // Preview click catcher allows drag-selection, copy buttons, links, and modified clicks without entering edit.
+        let down = NSPoint(x: 40, y: 80)
+        #expect(QuickNotePreviewClickCatcher.shouldTriggerEdit(
+            downPoint: down, upPoint: NSPoint(x: 42, y: 81), clickCount: 1, modifiers: [], pasteboardChanged: false, suppressed: false
+        ))
+        #expect(!QuickNotePreviewClickCatcher.shouldTriggerEdit(
+            downPoint: down, upPoint: NSPoint(x: 110, y: 80), clickCount: 1, modifiers: [], pasteboardChanged: false, suppressed: false
+        ))
+        #expect(!QuickNotePreviewClickCatcher.shouldTriggerEdit(
+            downPoint: down, upPoint: down, clickCount: 1, modifiers: [], pasteboardChanged: true, suppressed: false
+        ))
+        #expect(!QuickNotePreviewClickCatcher.shouldTriggerEdit(
+            downPoint: down, upPoint: down, clickCount: 1, modifiers: [], pasteboardChanged: false, suppressed: true
+        ))
+        #expect(!QuickNotePreviewClickCatcher.shouldTriggerEdit(
+            downPoint: down, upPoint: down, clickCount: 1, modifiers: [.shift], pasteboardChanged: false, suppressed: false
+        ))
+        #expect(!QuickNotePreviewClickCatcher.shouldTriggerEdit(
+            downPoint: down, upPoint: down, clickCount: 2, modifiers: [], pasteboardChanged: false, suppressed: false
+        ))
+    }
+
+    @MainActor @Test func placeholderHidesImmediatelyDuringIMEMarkedTextComposition() {
+        let tv = QuickNoteNSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 120))
+        tv.placeholder = "记录今天的学习重点…"
+        #expect(tv.showsPlaceholder)
+
+        // While composing Pinyin/IME marked text, placeholder must hide immediately even before text commits.
+        tv.setMarkedText("Python", selectedRange: NSRange(location: 6, length: 0), replacementRange: NSRange(location: 0, length: 0))
+        #expect(tv.hasMarkedText())
+        #expect(!tv.showsPlaceholder)
+
+        // Cancelling IME composition back to empty restores placeholder.
+        tv.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: NSRange(location: 0, length: 6))
+        tv.unmarkText()
+        #expect(!tv.hasMarkedText())
+        #expect(tv.showsPlaceholder)
+    }
 }

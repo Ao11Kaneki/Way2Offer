@@ -4,7 +4,8 @@ import UniformTypeIdentifiers
 
 struct JobApplicationsRootView: View {
     @ObservedObject var interview: InterviewStore
-    @EnvironmentObject private var quota: QuotaStore
+    let quota: QuotaStore
+    var widgetRequest: InterviewWidgetRequest? = nil
     @State private var jobDescriptionsSheet = false
     @State private var initialJDManagementID: String? = nil
     @State private var handledWidgetRequestID: UUID?
@@ -55,9 +56,9 @@ struct JobApplicationsRootView: View {
         }
         .onAppear {
             interview.perform { try interview.reloadIfBankChanged() }
-            handleWidgetRequest(quota.interviewWidgetRequest)
+            handleWidgetRequest(widgetRequest)
         }
-        .onChange(of: quota.interviewWidgetRequest) { _, request in
+        .onChange(of: widgetRequest) { _, request in
             handleWidgetRequest(request)
         }
     }
@@ -1063,6 +1064,7 @@ private extension JobApplicationsView {
                                             withAnimation(DQStyle.spring) { showInspector = true }
                                         },
                                         onUpdateStatus: { store.updateJobApplicationRecordStatus(id: item.id, statusID: $0) },
+                                        onUpdateStatusOutcome: { store.updateJobApplicationStatusOutcome(id: item.id, outcome: $0) },
                                         onUpdateLocation: { val in
                                             store.mutateJobApplicationRecord(id: item.id) { $0.location = val }
                                         },
@@ -1552,6 +1554,7 @@ private struct JobApplicationTableRow: View {
     let onToggleCheck: () -> Void
     let onSelectRow: () -> Void
     let onUpdateStatus: (String) -> Void
+    let onUpdateStatusOutcome: (String?) -> Void
     let onUpdateLocation: (String?) -> Void
     let onUpdateChannel: (String?) -> Void
     let onUpdateTextField: (String, String) -> Void
@@ -1768,6 +1771,7 @@ private struct JobApplicationTableRow: View {
             switch key {
             case "status":
                 let displayStatus = board.resolvedDisplayStatus(for: item)
+                let outcomeCtx = board.editableStatusOutcomeContext(for: item)
                 cell(width: colW) {
                     FeishuOptionCellButton(
                         selectedOption: displayStatus.option,
@@ -1775,6 +1779,8 @@ private struct JobApplicationTableRow: View {
                         placeholder: "进度", options: board.statusMenuOptions,
                         allowClear: false, showStagePickerOnCreate: true,
                         triggerOnDoubleClick: true, fillCell: true,
+                        outcomeContext: outcomeCtx,
+                        onSelectOutcome: onUpdateStatusOutcome,
                         onSelect: { if let id = $0 { onUpdateStatus(id) } },
                         onAddOption: { onAddOption("status", $0) }
                     )

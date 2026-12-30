@@ -10,8 +10,8 @@ private struct BankFixture {
     init() throws {
         let questions = [
             Self.question("R1", topic: "Redis", sources: ["a"]),
-            Self.question("R2", topic: "缓存", sources: ["a", "b", "c", "a"]),
-            Self.question("A1", topic: "Agent 工程", sources: ["a", "b"]),
+            Self.question("R2", topic: "MySQL", sources: ["a", "b", "c", "a"]),
+            Self.question("A1", topic: "Agent工程与安全", sources: ["a", "b"]),
             Self.question("A2", topic: "RAG", sources: ["a", "b", "c", "d"]),
             Self.question("P1", section: "项目", project: "orderflow", topic: "订单状态机", sources: ["a"])
         ]
@@ -52,13 +52,13 @@ struct InterviewBankTests {
         _ = try InterviewSync.copy(from: f.local, to: f.cloud)
         for root in [f.local, f.cloud] {
             let visible = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { !$0.hasPrefix(".") }.sorted()
-            #expect(visible == ["01_总题库", "03_项目题库", "04_八股题库", "05_背诵题库", "06_背诵清单"])
+            #expect(visible == ["01_总题库", "03_项目题库", "04_八股题库", "05_背诵题库", "06_背诵与复盘"])
             #expect(try String(contentsOf: root.appendingPathComponent("03_项目题库/项目题库-OrderFlow/笔记.md"), encoding: .utf8) == "保留项目笔记")
             #expect(try String(contentsOf: root.appendingPathComponent("05_背诵题库/项目题库-OrderFlow/笔记.md"), encoding: .utf8) == "保留收藏笔记")
-            #expect(try String(contentsOf: root.appendingPathComponent("06_背诵清单/2026-11-13 20.00 背诵.md"), encoding: .utf8) == "历史清单")
+            #expect(try String(contentsOf: root.appendingPathComponent("06_背诵与复盘/2026-11-13 20.00 背诵.md"), encoding: .utf8) == "历史清单")
             #expect(try InterviewBankExport.paths(in: root) == Set(documents.keys))
             #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("05_背诵题库/_目录.md").path))
-            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("05_背诵题库/八股题库-AI与Agent").path))
+            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("05_背诵题库/八股题库-AI与大模型").path))
         }
         #expect(try InterviewSync.copy(from: f.local, to: f.cloud) == 0)
     }
@@ -70,7 +70,7 @@ struct InterviewBankTests {
         _ = try InterviewSync.copy(from: f.local, to: f.cloud)
         for root in [f.local, f.cloud] {
             let names = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { !$0.hasPrefix(".") }
-            #expect(Set(names) == Set(["01_总题库", "03_项目题库", "04_八股题库", "05_背诵题库", "06_背诵清单"]))
+            #expect(Set(names) == Set(["01_总题库", "03_项目题库", "04_八股题库", "05_背诵题库", "06_背诵与复盘"]))
             let paths = try InterviewBankExport.paths(in: root)
             func ids(in directory: String) -> Set<String> {
                 if directory == InterviewBankExport.memorizationDirectory {
@@ -85,8 +85,11 @@ struct InterviewBankTests {
             #expect(ids(in: "05_背诵题库") == ["R1", "P1"])
             #expect(!paths.contains { $0.hasPrefix("05_背诵题库/") && $0.hasSuffix("/_目录.md") })
             let files = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("05_背诵题库").path)
-            #expect(Set(files) == ["01_项目题库-OrderFlow.md", "02_八股题库-缓存与Redis.md"])
-            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("05_背诵题库/八股题库-AI与Agent").path))
+            #expect(Set(files) == ["01_项目题库-OrderFlow.md", "02_八股题库-数据库与缓存"])
+            #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("05_背诵题库/02_八股题库-数据库与缓存/01_Redis.md").path))
+            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("05_背诵题库/八股题库-AI与大模型").path))
+            #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("04_八股题库/02_八股题库-数据库与缓存/01_MySQL/R2.md").path))
+            #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("04_八股题库/02_八股题库-数据库与缓存/02_Redis/R1.md").path))
             let index = try String(contentsOf: root.appendingPathComponent("03_项目题库/_目录.md"), encoding: .utf8)
             #expect(index.contains("OrderFlow")); #expect(!index.contains("Redis"))
         }
@@ -104,16 +107,18 @@ struct InterviewBankTests {
             try f.repo.writeText("旧项目合集", to: root.appendingPathComponent("02_项目题库/项目题库-OrderFlow.md"))
             try f.repo.writeText("项目笔记", to: root.appendingPathComponent("02_项目题库/自用/笔记.md"))
             try f.repo.writeText(InterviewDocuments.frontmatter(kind: "daily-memorize", sittingID: "old") + "历史背诵清单", to: root.appendingPathComponent("01_每日背诵/2026-11-01 20.00 背诵.md"))
+            try f.repo.writeText("旧06笔记", to: root.appendingPathComponent("06_背诵清单/2026-11-02 20.00 背诵.md"))
         }
         try store.exportBank()
         _ = try InterviewSync.copy(from: f.local, to: f.cloud)
         for root in [f.local, f.cloud] {
-            for name in ["01_每日背诵", "02_项目题库", "03_背诵题库", "04_题库完整版"] { #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(name).path)) }
+            for name in ["01_每日背诵", "02_项目题库", "03_背诵题库", "04_题库完整版", "06_背诵清单"] { #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(name).path)) }
             #expect(try String(contentsOf: root.appendingPathComponent("05_背诵题库/八股题库-缓存与Redis/我的笔记.md"), encoding: .utf8) == "个人笔记")
             #expect(try String(contentsOf: root.appendingPathComponent("05_背诵题库/项目题库-OrderFlow/我的笔记.md"), encoding: .utf8) == "项目收藏笔记")
             #expect(try String(contentsOf: root.appendingPathComponent("03_项目题库/自用/笔记.md"), encoding: .utf8) == "项目笔记")
-            #expect(try String(contentsOf: root.appendingPathComponent("06_背诵清单/2026-11-01 20.00 背诵.md"), encoding: .utf8).contains("历史背诵清单"))
-            #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("01_总题库/03_八股题库-缓存与Redis/R1.md").path))
+            #expect(try String(contentsOf: root.appendingPathComponent("06_背诵与复盘/2026-11-01 20.00 背诵.md"), encoding: .utf8).contains("历史背诵清单"))
+            #expect(try String(contentsOf: root.appendingPathComponent("06_背诵与复盘/2026-11-02 20.00 背诵.md"), encoding: .utf8) == "旧06笔记")
+            #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("01_总题库/03_八股题库-数据库与缓存/02_Redis/R1.md").path))
             #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("03_项目题库/项目题库-OrderFlow.md").path))
             let archived = try #require(FileManager.default.enumerator(atPath: root.appendingPathComponent(".way2offer-archive").path))
             #expect(archived.allObjects.compactMap { $0 as? String }.contains { $0.hasSuffix("02_项目题库/项目题库-OrderFlow.md") })
@@ -128,7 +133,7 @@ struct InterviewBankTests {
             try f.repo.writeText(InterviewDocuments.frontmatter(kind: "bank-card") + "保留旧题库直到验收", to: root.appendingPathComponent(legacy))
             try InterviewBankExport.saveManifest([legacy], in: root)
         }
-        let sitting = "06_背诵清单/2026-11-13 20.00 背诵.md"
+        let sitting = "06_背诵与复盘/2026-11-13 20.00 背诵.md"
         try f.repo.writeText("已保存的背诵清单", to: f.local.appendingPathComponent(sitting))
         #expect(try InterviewSync.copy(from: f.local, to: f.cloud) == 1)
         #expect(FileManager.default.fileExists(atPath: f.cloud.appendingPathComponent(legacy).path))
@@ -224,9 +229,9 @@ struct InterviewBankTests {
         _ = try InterviewSync.copy(from: f.local, to: f.cloud)
         for root in [f.local, f.cloud] {
             for (directory, relative) in [
-                ("01_总题库", "01_总题库/03_八股题库-存储引擎/R1.md"),
-                ("04_八股题库", "04_八股题库/02_八股题库-存储引擎/R1.md"),
-                ("05_背诵题库", "05_背诵题库/01_八股题库-存储引擎.md")
+                ("01_总题库", "01_总题库/03_八股题库-存储引擎/01_LSM Tree/R1.md"),
+                ("04_八股题库", "04_八股题库/02_八股题库-存储引擎/01_LSM Tree/R1.md"),
+                ("05_背诵题库", "05_背诵题库/01_八股题库-存储引擎/01_LSM Tree.md")
             ] {
                 _ = directory
                 #expect(try String(contentsOf: root.appendingPathComponent(relative), encoding: .utf8).contains("LSM Tree/写放大"))
@@ -247,29 +252,29 @@ struct InterviewBankTests {
         try f.repo.write(["session_id": .string("old"), "status": .string("finished"), "events": .array([.object(["event_id": .string("Q1"), "question_id": .string(q.id), "reference_snapshot": .object(before.raw)])])], path: "练习记录/sessions/old.json", create: true)
         let history = try Data(contentsOf: f.repo.url("练习记录/sessions/old.json"))
         _ = try InterviewSync.copy(from: f.local, to: f.cloud)
-        try store.renameTopicFamily("缓存与Redis", to: "缓存技术")
-        try store.updateTechnicalTopic("Redis", in: "缓存技术", name: "Redis 核心", family: "数据库与事务")
+        try store.renameTopicFamily("数据库与缓存", to: "存储技术")
+        try store.updateTechnicalTopic("Redis", in: "存储技术", name: "Redis 核心", family: "消息队列")
         _ = try InterviewSync.copy(from: f.local, to: f.cloud)
         let changed = try #require(store.questions.first { $0.id == "R1" })
         var expected = before.raw; expected["topic"] = .string("Redis 核心/持久化/恢复")
         #expect(changed.raw == expected)
         #expect(store.memorizationBankIDs == ["R1", "R2"])
-        #expect(f.store().topicCatalog["缓存与Redis"] == nil)
-        #expect(f.store().topicCatalog["缓存技术"] == ["缓存"])
+        #expect(f.store().topicCatalog["数据库与缓存"] == nil)
+        #expect(f.store().topicCatalog["存储技术"] == ["MySQL", "Elasticsearch", "PostgreSQL"])
         for root in [f.local, f.cloud] {
-            for (directory, dbFolder, cacheFolder) in [
-                ("01_总题库", "03_八股题库-数据库与事务", "04_八股题库-缓存技术"),
-                ("04_八股题库", "02_八股题库-数据库与事务", "03_八股题库-缓存技术")
+            for (directory, mqFolder, storageFolder) in [
+                ("01_总题库", "04_八股题库-消息队列/01_Redis 核心", "03_八股题库-存储技术/01_MySQL"),
+                ("04_八股题库", "03_八股题库-消息队列/01_Redis 核心", "02_八股题库-存储技术/01_MySQL")
             ] {
-                #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(directory + "/八股题库-缓存与Redis/R1.md").path))
-                #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(directory + "/" + cacheFolder + "/R1.md").path))
-                #expect(try String(contentsOf: root.appendingPathComponent(directory + "/" + dbFolder + "/R1.md"), encoding: .utf8).contains("Redis 核心/持久化/恢复"))
-                #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent(directory + "/" + cacheFolder + "/R2.md").path))
+                #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(directory + "/八股题库-数据库与缓存/R1.md").path))
+                #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(directory + "/" + storageFolder + "/R1.md").path))
+                #expect(try String(contentsOf: root.appendingPathComponent(directory + "/" + mqFolder + "/R1.md"), encoding: .utf8).contains("Redis 核心/持久化/恢复"))
+                #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent(directory + "/" + storageFolder + "/R2.md").path))
             }
-            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("05_背诵题库/01_八股题库-缓存与Redis.md").path))
-            let moved = try String(contentsOf: root.appendingPathComponent("05_背诵题库/01_八股题库-数据库与事务.md"), encoding: .utf8)
+            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("05_背诵题库/01_八股题库-数据库与缓存/02_Redis.md").path))
+            let moved = try String(contentsOf: root.appendingPathComponent("05_背诵题库/02_八股题库-消息队列/01_Redis 核心.md"), encoding: .utf8)
             #expect(moved.contains("`R1` ·")); #expect(moved.contains("Redis 核心/持久化/恢复")); #expect(!moved.contains("`R2` ·"))
-            let remaining = try String(contentsOf: root.appendingPathComponent("05_背诵题库/02_八股题库-缓存技术.md"), encoding: .utf8)
+            let remaining = try String(contentsOf: root.appendingPathComponent("05_背诵题库/01_八股题库-存储技术/01_MySQL.md"), encoding: .utf8)
             #expect(remaining.contains("`R2` ·")); #expect(!remaining.contains("`R1` ·"))
         }
         #expect(try Data(contentsOf: f.repo.url("练习记录/sessions/old.json")) == history)
@@ -279,14 +284,14 @@ struct InterviewBankTests {
         let f = try BankFixture(); defer { f.remove() }
         let store = f.store()
         let before = try Data(contentsOf: f.repo.url("data/bank.json"))
-        #expect(throws: InterviewError.self) { try store.addTopicFamily("AI与Agent") }
+        #expect(throws: InterviewError.self) { try store.addTopicFamily("AI与大模型") }
         #expect(throws: InterviewError.self) { try store.addTopicFamily("Java") }
         #expect(throws: InterviewError.self) { try store.addTopicFamily("大类/子类") }
-        #expect(throws: InterviewError.self) { try store.addTechnicalTopic("redis", to: "AI与Agent") }
-        #expect(throws: InterviewError.self) { try store.renameTopicFamily("AI与Agent", to: "数据库与事务") }
-        #expect(throws: InterviewError.self) { try store.updateTechnicalTopic("Redis", in: "缓存与Redis", name: "MySQL", family: "数据库与事务") }
-        #expect(throws: InterviewError.self) { try store.deleteTopicFamily("缓存与Redis") }
-        #expect(throws: InterviewError.self) { try store.deleteTechnicalTopic("Redis", in: "缓存与Redis") }
+        #expect(throws: InterviewError.self) { try store.addTechnicalTopic("redis", to: "AI与大模型") }
+        #expect(throws: InterviewError.self) { try store.renameTopicFamily("AI与大模型", to: "数据库与缓存") }
+        #expect(throws: InterviewError.self) { try store.updateTechnicalTopic("Redis", in: "数据库与缓存", name: "MySQL", family: "数据库与缓存") }
+        #expect(throws: InterviewError.self) { try store.deleteTopicFamily("数据库与缓存") }
+        #expect(throws: InterviewError.self) { try store.deleteTechnicalTopic("Redis", in: "数据库与缓存") }
         #expect(try Data(contentsOf: f.repo.url("data/bank.json")) == before)
         try store.addTopicFamily("空大类"); try store.addTechnicalTopic("空主题", to: "空大类")
         try store.deleteTechnicalTopic("空主题", in: "空大类"); try store.deleteTopicFamily("空大类")
@@ -300,13 +305,13 @@ struct InterviewBankTests {
     @Test func staleTaxonomyAndActiveTopicRenameCannotPartiallyChangeBank() throws {
         let f = try BankFixture(); defer { f.remove() }
         let store = f.store(), other = f.store()
-        try other.renameTopicFamily("AI与Agent", to: "人工智能")
+        try other.renameTopicFamily("AI与大模型", to: "人工智能")
         let before = try Data(contentsOf: f.repo.url("data/bank.json"))
         #expect(throws: InterviewError.self) { try store.addTopicFamily("外部覆盖") }
         #expect(try Data(contentsOf: f.repo.url("data/bank.json")) == before)
         try f.repo.write(["session_id": .string("active"), "status": .string("active"), "events": .array([.object(["event_id": .string("Q1"), "question_id": .string("R1")])])], path: "练习记录/sessions/active.json", create: true)
         try store.reload()
-        #expect(throws: InterviewError.self) { try store.updateTechnicalTopic("Redis", in: "缓存与Redis", name: "Redis 核心", family: "缓存与Redis") }
+        #expect(throws: InterviewError.self) { try store.updateTechnicalTopic("Redis", in: "数据库与缓存", name: "Redis 核心", family: "数据库与缓存") }
         #expect(try Data(contentsOf: f.repo.url("data/bank.json")) == before)
     }
 
@@ -325,10 +330,10 @@ struct InterviewBankTests {
     @Test func categoriesRankAllQuestionsByUniqueSourceCountWithoutPriorityFiltering() throws {
         let f = try BankFixture(); defer { f.remove() }
         let store = f.store()
-        let ai = try #require(store.bankGroups.first { $0.title == "AI与Agent" })
+        let ai = try #require(store.bankGroups.first { $0.title == "AI与大模型" })
         #expect(store.bankQuestions(in: ai).map(\.id) == ["A2", "A1"])
-        let redis = try #require(store.bankGroups.first { $0.title == "缓存与Redis" })
-        #expect(store.bankQuestions(in: redis).map(\.id) == ["R2", "R1"])
+        let db = try #require(store.bankGroups.first { $0.title == "数据库与缓存" })
+        #expect(store.bankQuestions(in: db).map(\.id) == ["R2", "R1"])
         #expect(store.questions.first { $0.id == "R2" }?.seen == 3)
         #expect(store.memorizationBank.isEmpty)
     }
@@ -337,31 +342,33 @@ struct InterviewBankTests {
         let f = try BankFixture(); defer { f.remove() }
         let store = f.store()
         try store.setMemorizationBank(["R1"], included: true)
-        let singlePath = "05_背诵题库/01_八股题库-缓存与Redis.md"
+        let singlePath = "05_背诵题库/01_八股题库-数据库与缓存/01_Redis.md"
         #expect(FileManager.default.fileExists(atPath: f.local.appendingPathComponent(singlePath).path))
-        let redis = try #require(store.bankGroups.first { $0.title == "缓存与Redis" })
-        try store.setMemorizationBank(Set(store.bankQuestions(in: redis).map(\.id)), included: true)
+        let db = try #require(store.bankGroups.first { $0.title == "数据库与缓存" })
+        try store.setMemorizationBank(Set(store.bankQuestions(in: db).map(\.id)), included: true)
         try store.setMemorizationBank(["P1"], included: true)
         let before = try Data(contentsOf: f.root.appendingPathComponent("data/bank.json"))
         try store.setMemorizationBank(["R1", "R2"], included: true)
         #expect(try Data(contentsOf: f.root.appendingPathComponent("data/bank.json")) == before)
         #expect(f.store().memorizationBankIDs == ["R1", "R2", "P1"])
         #expect(FileManager.default.fileExists(atPath: f.local.appendingPathComponent("05_背诵题库/01_项目题库-OrderFlow.md").path))
-        let combined = try String(contentsOf: f.local.appendingPathComponent("05_背诵题库/02_八股题库-缓存与Redis.md"), encoding: .utf8)
-        #expect(combined.contains("共 2 题"))
-        #expect(combined.components(separatedBy: "`R1` ·").count == 2)
-        #expect(combined.components(separatedBy: "`R2` ·").count == 2)
-        #expect(try #require(combined.range(of: "`R2` ·")).lowerBound < #require(combined.range(of: "`R1` ·")).lowerBound)
-        #expect(!combined.contains("`A1` ·"))
-        #expect(!combined.contains("<details>"))
-        #expect(combined.components(separatedBy: "**总结**").count == 3)
-        #expect(combined.components(separatedBy: "**详细**").count == 3)
-        let index = try String(contentsOf: f.local.appendingPathComponent("01_总题库/03_八股题库-缓存与Redis/_目录.md"), encoding: .utf8)
-        #expect(try #require(index.range(of: "R2")) .lowerBound < #require(index.range(of: "R1")) .lowerBound)
+        let mysqlDoc = try String(contentsOf: f.local.appendingPathComponent("05_背诵题库/02_八股题库-数据库与缓存/01_MySQL.md"), encoding: .utf8)
+        let redisDoc = try String(contentsOf: f.local.appendingPathComponent("05_背诵题库/02_八股题库-数据库与缓存/02_Redis.md"), encoding: .utf8)
+        #expect(mysqlDoc.contains("共 1 题")); #expect(mysqlDoc.contains("`R2` ·")); #expect(!mysqlDoc.contains("`R1` ·"))
+        #expect(redisDoc.contains("共 1 题")); #expect(redisDoc.contains("`R1` ·")); #expect(!redisDoc.contains("`A1` ·"))
+        #expect(!redisDoc.contains("<details>"))
+        #expect(redisDoc.components(separatedBy: "**总结**").count == 2)
+        #expect(redisDoc.components(separatedBy: "**详细**").count == 2)
+        let index = try String(contentsOf: f.local.appendingPathComponent("01_总题库/03_八股题库-数据库与缓存/_目录.md"), encoding: .utf8)
+        #expect(index.contains("MySQL")); #expect(index.contains("Redis"))
         let repo = f.repo; var bank = try repo.read("data/bank.json")
-        bank["questions"] = .array(bank.records("questions").map(InterviewValue.object) + [.object(BankFixture.question("R3", topic: "Redis").raw)])
+        bank["questions"] = .array(bank.records("questions").map(InterviewValue.object) + [.object(BankFixture.question("R3", topic: "Redis", sources: ["x", "y"]).raw)])
         try repo.write(bank, path: "data/bank.json"); try store.reload()
         #expect(!store.memorizationBankIDs.contains("R3"))
+        try store.setMemorizationBank(["R3"], included: true)
+        let mergedRedis = try String(contentsOf: f.local.appendingPathComponent("05_背诵题库/02_八股题库-数据库与缓存/02_Redis.md"), encoding: .utf8)
+        #expect(mergedRedis.contains("共 2 题"))
+        #expect(try #require(mergedRedis.range(of: "`R3` ·")).lowerBound < #require(mergedRedis.range(of: "`R1` ·")).lowerBound)
     }
 
     @Test func mergedMemorizationMigratesManagedCardsAndIndexesWhileRetainingPersonalNotes() throws {
@@ -383,23 +390,29 @@ struct InterviewBankTests {
                 try f.repo.writeText(InterviewDocuments.frontmatter(kind: "bank-card") + InterviewDocuments.cards([q], tag: ""), to: root.appendingPathComponent(path))
                 paths.insert(path)
             }
-            let index = prefix + "八股题库-缓存与Redis/_目录.md"
+            let index = prefix + "八股题库-数据库与缓存/_目录.md"
             try f.repo.writeText(InterviewDocuments.frontmatter(kind: "bank-index") + "旧目录", to: root.appendingPathComponent(index))
             paths.insert(index)
             try InterviewBankExport.saveManifest(paths, in: root)
-            try f.repo.writeText("个人笔记", to: root.appendingPathComponent(prefix + "八股题库-缓存与Redis/笔记.md"))
+            try f.repo.writeText("个人笔记", to: root.appendingPathComponent(prefix + "八股题库-数据库与缓存/笔记.md"))
         }
         try store.exportBank()
         _ = try InterviewSync.copy(from: f.local, to: f.cloud)
         for root in [f.local, f.cloud] {
             let paths = try InterviewBankExport.paths(in: root).filter { $0.hasPrefix(prefix) }
-            #expect(paths == [prefix + "01_项目题库-OrderFlow.md", prefix + "02_八股题库-缓存与Redis.md"])
-            let text = try String(contentsOf: root.appendingPathComponent(prefix + "02_八股题库-缓存与Redis.md"), encoding: .utf8)
-            #expect(text.contains("共 2 题")); #expect(text.contains("`R1` ·")); #expect(text.contains("`R2` ·"))
+            #expect(paths == [
+                prefix + "01_项目题库-OrderFlow.md",
+                prefix + "02_八股题库-数据库与缓存/01_MySQL.md",
+                prefix + "02_八股题库-数据库与缓存/02_Redis.md"
+            ])
+            let textR1 = try String(contentsOf: root.appendingPathComponent(prefix + "02_八股题库-数据库与缓存/02_Redis.md"), encoding: .utf8)
+            let textR2 = try String(contentsOf: root.appendingPathComponent(prefix + "02_八股题库-数据库与缓存/01_MySQL.md"), encoding: .utf8)
+            #expect(textR1.contains("共 1 题")); #expect(textR1.contains("`R1` ·"))
+            #expect(textR2.contains("共 1 题")); #expect(textR2.contains("`R2` ·"))
             #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(prefix + "项目题库-OrderFlow").path))
-            let retained = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(prefix + "八股题库-缓存与Redis").path)
+            let retained = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(prefix + "八股题库-数据库与缓存").path)
             #expect(retained == ["笔记.md"])
-            #expect(try String(contentsOf: root.appendingPathComponent(prefix + "八股题库-缓存与Redis/笔记.md"), encoding: .utf8) == "个人笔记")
+            #expect(try String(contentsOf: root.appendingPathComponent(prefix + "八股题库-数据库与缓存/笔记.md"), encoding: .utf8) == "个人笔记")
         }
         #expect(try InterviewSync.copy(from: f.local, to: f.cloud) == 0)
         #expect(try Data(contentsOf: f.repo.url("data/bank.json")) == bankBefore)
@@ -409,7 +422,7 @@ struct InterviewBankTests {
         let f = try BankFixture(); defer { f.remove() }
         let store = f.store()
         try store.exportBank()
-        let fullPath = "04_八股题库/02_八股题库-缓存与Redis/R1.md"
+        let fullPath = "04_八股题库/02_八股题库-数据库与缓存/02_Redis/R1.md"
         let fullBefore = try Data(contentsOf: f.local.appendingPathComponent(fullPath))
         let repo = f.repo
         var bank = try repo.read("data/bank.json")
@@ -422,20 +435,20 @@ struct InterviewBankTests {
         try store.reload()
         try store.setMemorizationBank(["R1", "R2"], included: true)
         #expect(store.syncError == nil)
-        try store.renameTopicFamily("缓存与Redis", to: "缓存技术")
+        try store.renameTopicFamily("数据库与缓存", to: "存储技术")
         let q = try #require(store.questions.first { $0.id == "R1" })
         var draft = InterviewQuestionDraft(q); draft.title = "当前题目标题"
         try store.updateQuestion(q, draft: draft)
         try store.saveOutputFolder(f.cloud)
         await store.synchronize()
         #expect(store.syncError == nil)
-        let text = try String(contentsOf: f.cloud.appendingPathComponent("05_背诵题库/01_八股题库-缓存技术.md"), encoding: .utf8)
-        #expect(text.contains("共 2 题")); #expect(text.contains("`R1` ·")); #expect(text.contains("`R2` ·"))
+        let text = try String(contentsOf: f.cloud.appendingPathComponent("05_背诵题库/01_八股题库-存储技术/02_Redis.md"), encoding: .utf8)
+        #expect(text.contains("共 1 题")); #expect(text.contains("`R1` ·"))
         #expect(!text.contains("`R3` ·"))
         #expect(text.contains("当前题目标题"))
         for (directory, cacheFolder, oldFolder) in [
-            ("01_总题库", "03_八股题库-缓存技术", "03_八股题库-缓存与Redis"),
-            ("04_八股题库", "02_八股题库-缓存技术", "02_八股题库-缓存与Redis")
+            ("01_总题库", "03_八股题库-存储技术/02_Redis", "03_八股题库-数据库与缓存"),
+            ("04_八股题库", "02_八股题库-存储技术/02_Redis", "02_八股题库-数据库与缓存")
         ] {
             let path = f.cloud.appendingPathComponent(directory + "/" + cacheFolder + "/R1.md")
             #expect(try String(contentsOf: path, encoding: .utf8).contains("当前题目标题"))
@@ -449,8 +462,8 @@ struct InterviewBankTests {
         try store.setMemorizationBank(["R3"], included: true)
         await store.synchronize()
         #expect(store.syncError == nil)
-        let selected = try String(contentsOf: f.cloud.appendingPathComponent("05_背诵题库/01_八股题库-缓存技术.md"), encoding: .utf8)
-        #expect(selected.contains("共 3 题")); #expect(selected.contains("详细待补充。"))
+        let selected = try String(contentsOf: f.cloud.appendingPathComponent("05_背诵题库/01_八股题库-存储技术/02_Redis.md"), encoding: .utf8)
+        #expect(selected.contains("共 2 题")); #expect(selected.contains("详细待补充。"))
     }
 
     @Test func legacyBusinessCategoryMigratesToSceneDesignWithoutChangingCardsOrHistory() throws {
@@ -468,7 +481,7 @@ struct InterviewBankTests {
         let migrated = try #require(store.questions.first { $0.id == "YW-004" })
         var expected = legacy; expected["section"] = .string("八股")
         #expect(migrated.raw == expected)
-        #expect(InterviewBankCatalog.group(migrated, projects: store.projects, catalog: store.topicCatalog).title == "场景设计")
+        #expect(InterviewBankCatalog.group(migrated, projects: store.projects, catalog: store.topicCatalog).title == "场景题")
         #expect(store.memorizationBankIDs == ["YW-004"])
         #expect(!InterviewBankCatalog.sections.contains("业务"))
         let backups = try repo.list("data/backups")
@@ -479,8 +492,8 @@ struct InterviewBankTests {
         try store.exportBank()
         _ = try InterviewSync.copy(from: f.local, to: f.cloud)
         for root in [f.local, f.cloud] {
-            #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("01_总题库/03_八股题库-场景设计/YW-004.md").path))
-            #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("05_背诵题库/01_八股题库-场景设计.md").path))
+            #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("01_总题库/03_八股题库-场景题/01_协作与复盘/YW-004.md").path))
+            #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("05_背诵题库/01_八股题库-场景题/01_协作与复盘.md").path))
             #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("01_总题库/业务题库").path))
         }
         #expect(try Data(contentsOf: repo.url("练习记录/sessions/history.json")) == history)
@@ -512,20 +525,20 @@ struct InterviewBankTests {
         let history: InterviewRecord = ["session_id": .string("history"), "status": .string("finished"), "events": .array([.object(["event_id": .string("Q1"), "question_id": .string(q.id), "reference_snapshot": .object(q.raw)])])]
         try f.repo.write(history, path: "练习记录/sessions/history.json", create: true)
         let historyBefore = try Data(contentsOf: f.root.appendingPathComponent("练习记录/sessions/history.json"))
-        try f.repo.writeText("个人笔记", to: f.cloud.appendingPathComponent("05_背诵题库/八股题库-缓存与Redis/我的笔记.md"))
-        var draft = InterviewQuestionDraft(q); draft.title = "修改后的标题"; draft.topic = "MySQL/索引"
+        try f.repo.writeText("个人笔记", to: f.cloud.appendingPathComponent("05_背诵题库/八股题库-数据库与缓存/我的笔记.md"))
+        var draft = InterviewQuestionDraft(q); draft.title = "修改后的标题"; draft.topic = "Kafka/分区"
         draft.answer = "更新后的详细答案"; draft.summary = "1. **结论**：更新后的总结。"
         try store.updateQuestion(q, draft: draft)
         _ = try InterviewSync.copy(from: f.local, to: f.cloud)
         for root in [f.local, f.cloud] {
-            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("05_背诵题库/01_八股题库-缓存与Redis.md").path))
-            let newPath = root.appendingPathComponent("05_背诵题库/01_八股题库-数据库与事务.md")
+            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("05_背诵题库/01_八股题库-数据库与缓存/01_Redis.md").path))
+            let newPath = root.appendingPathComponent("05_背诵题库/01_八股题库-消息队列/01_Kafka.md")
             let text = try String(contentsOf: newPath, encoding: .utf8)
             #expect(text.contains("修改后的标题")); #expect(text.contains("更新后的详细答案"))
             #expect(text.contains("更新后的总结"))
-            #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("01_总题库/03_八股题库-数据库与事务/R1.md").path))
+            #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("01_总题库/04_八股题库-消息队列/01_Kafka/R1.md").path))
         }
-        #expect(try String(contentsOf: f.cloud.appendingPathComponent("05_背诵题库/八股题库-缓存与Redis/我的笔记.md"), encoding: .utf8) == "个人笔记")
+        #expect(try String(contentsOf: f.cloud.appendingPathComponent("05_背诵题库/八股题库-数据库与缓存/我的笔记.md"), encoding: .utf8) == "个人笔记")
         #expect(try Data(contentsOf: f.root.appendingPathComponent("练习记录/sessions/history.json")) == historyBefore)
         let bank = try f.repo.read("data/bank.json")
         #expect(bank["custom_root"]?.object["keep"] == .bool(true))
@@ -540,16 +553,17 @@ struct InterviewBankTests {
         _ = try InterviewSync.copy(from: f.local, to: f.cloud)
         try store.setMemorizationBank(["R1"], included: false)
         _ = try InterviewSync.copy(from: f.local, to: f.cloud)
-        let remaining = try String(contentsOf: f.cloud.appendingPathComponent("05_背诵题库/01_八股题库-缓存与Redis.md"), encoding: .utf8)
+        let remaining = try String(contentsOf: f.cloud.appendingPathComponent("05_背诵题库/01_八股题库-数据库与缓存/01_MySQL.md"), encoding: .utf8)
         #expect(remaining.contains("`R2` ·")); #expect(!remaining.contains("`R1` ·"))
         #expect(remaining.contains("共 1 题"))
-        #expect(FileManager.default.fileExists(atPath: f.cloud.appendingPathComponent("01_总题库/03_八股题库-缓存与Redis/R1.md").path))
+        #expect(!FileManager.default.fileExists(atPath: f.cloud.appendingPathComponent("05_背诵题库/01_八股题库-数据库与缓存/02_Redis.md").path))
+        #expect(FileManager.default.fileExists(atPath: f.cloud.appendingPathComponent("01_总题库/03_八股题库-数据库与缓存/02_Redis/R1.md").path))
         try store.deleteQuestion(try #require(store.questions.first { $0.id == "R2" }))
         _ = try InterviewSync.copy(from: f.local, to: f.cloud)
-        #expect(!FileManager.default.fileExists(atPath: f.cloud.appendingPathComponent("01_总题库/03_八股题库-缓存与Redis/R2.md").path))
+        #expect(!FileManager.default.fileExists(atPath: f.cloud.appendingPathComponent("01_总题库/03_八股题库-数据库与缓存/01_MySQL/R2.md").path))
         #expect(store.memorizationBankIDs.isEmpty)
         for root in [f.local, f.cloud] {
-            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("05_背诵题库/01_八股题库-缓存与Redis.md").path))
+            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("05_背诵题库/01_八股题库-数据库与缓存").path))
             #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("05_背诵题库").path))
         }
     }
@@ -660,16 +674,16 @@ struct InterviewBankTests {
         try store.saveOutputFolder(f.cloud)
         await store.synchronize()
         #expect(store.syncError == nil)
-        let text = try String(contentsOf: f.cloud.appendingPathComponent("05_背诵题库/01_八股题库-缓存与Redis.md"), encoding: .utf8)
+        let text = try String(contentsOf: f.cloud.appendingPathComponent("05_背诵题库/01_八股题库-数据库与缓存/01_Redis.md"), encoding: .utf8)
         #expect(text.contains("离线保存的标题"))
         let saved = try #require(store.questions.first { $0.id == "R1" })
         draft = InterviewQuestionDraft(saved); draft.title = "自动同步的标题"
         try store.updateQuestion(saved, draft: draft)
         for _ in 0..<100 {
-            if (try? String(contentsOf: f.cloud.appendingPathComponent("05_背诵题库/01_八股题库-缓存与Redis.md"), encoding: .utf8))?.contains("自动同步的标题") == true && !store.syncing { break }
+            if (try? String(contentsOf: f.cloud.appendingPathComponent("05_背诵题库/01_八股题库-数据库与缓存/01_Redis.md"), encoding: .utf8))?.contains("自动同步的标题") == true && !store.syncing { break }
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(try String(contentsOf: f.cloud.appendingPathComponent("05_背诵题库/01_八股题库-缓存与Redis.md"), encoding: .utf8).contains("自动同步的标题"))
+        #expect(try String(contentsOf: f.cloud.appendingPathComponent("05_背诵题库/01_八股题库-数据库与缓存/01_Redis.md"), encoding: .utf8).contains("自动同步的标题"))
     }
 
     @Test func timestampsRoundTripWithAndWithoutFractionalSeconds() throws {
@@ -688,31 +702,37 @@ struct InterviewBankTests {
         let blocker = f.cloud.appendingPathComponent("05_背诵题库/阻断目录")
         try f.repo.writeText("阻止目录创建", to: blocker)
         #expect(throws: (any Error).self) { try InterviewSync.copy(from: f.local, to: f.cloud) }
-        let oldPath = "05_背诵题库/01_八股题库-AI与Agent.md"
+        let oldPath = "05_背诵题库/01_八股题库-AI与大模型/01_Agent工程与安全.md"
         #expect(FileManager.default.fileExists(atPath: f.cloud.appendingPathComponent(oldPath).path))
         try store.setMemorizationBank(["A1"], included: false)
         try FileManager.default.removeItem(at: blocker)
         _ = try InterviewSync.copy(from: f.local, to: f.cloud)
         #expect(!FileManager.default.fileExists(atPath: f.cloud.appendingPathComponent(oldPath).path))
-        #expect(FileManager.default.fileExists(atPath: f.cloud.appendingPathComponent("01_总题库/02_八股题库-AI与Agent/A1.md").path))
+        #expect(FileManager.default.fileExists(atPath: f.cloud.appendingPathComponent("01_总题库/02_八股题库-AI与大模型/01_Agent工程与安全/A1.md").path))
     }
 
     @Test func exportIncludesPerCategorySequentialNumbers() throws {
         let f = try BankFixture(); defer { f.remove() }
+        let repo = f.repo
+        var bank = try repo.read("data/bank.json")
+        var qs = bank.records("questions")
+        qs.append(BankFixture.question("R3", topic: "Redis", sources: ["s1", "s2"]).raw)
+        bank["questions"] = .array(qs.map(InterviewValue.object))
+        try repo.write(bank, path: "data/bank.json")
         let store = f.store()
-        try store.setMemorizationBank(["R1", "R2"], included: true)
+        try store.setMemorizationBank(["R1", "R3"], included: true)
         let docs = InterviewBankExport.documents(questions: store.questions, projects: store.projects, selected: store.memorizationBankIDs, tag: "", catalog: store.topicCatalog)
-        let memDoc = try #require(docs["05_背诵题库/01_八股题库-缓存与Redis.md"])
+        let memDoc = try #require(docs["05_背诵题库/01_八股题库-数据库与缓存/01_Redis.md"])
         #expect(memDoc.contains("### 1. "))
         #expect(memDoc.contains("### 2. "))
         #expect(memDoc.contains("第 1/2 题"))
         #expect(memDoc.contains("第 2/2 题"))
-        let indexDoc = try #require(docs["04_八股题库/02_八股题库-缓存与Redis/_目录.md"])
-        #expect(indexDoc.contains("1. [R2 · "))
-        #expect(indexDoc.contains("2. [R1 · "))
-        let cardDoc = try #require(docs["04_八股题库/02_八股题库-缓存与Redis/R2.md"])
+        let subIndexDoc = try #require(docs["04_八股题库/02_八股题库-数据库与缓存/02_Redis/_目录.md"])
+        #expect(subIndexDoc.contains("1. [R3 · "))
+        #expect(subIndexDoc.contains("2. [R1 · "))
+        let cardDoc = try #require(docs["04_八股题库/02_八股题库-数据库与缓存/02_Redis/R3.md"])
         #expect(cardDoc.contains("第 1/2 题"))
-        let cardDoc2 = try #require(docs["04_八股题库/02_八股题库-缓存与Redis/R1.md"])
+        let cardDoc2 = try #require(docs["04_八股题库/02_八股题库-数据库与缓存/02_Redis/R1.md"])
         #expect(cardDoc2.contains("第 2/2 题"))
     }
 
@@ -816,7 +836,14 @@ struct InterviewBankTests {
         bank["personal_interviews"] = .array([.object([
             "id": .string("PI-1"), "source_name": .string("2026-12-09 某厂 一面"),
             "project_ids": .strings(["orderflow"]),
-            "items": .array([.object(["raw_question": .string("原题"), "question_id": .string("Q-003")])])
+            "items": .array([.object([
+                "raw_question": .string("原题"),
+                "followups": .array([
+                    .object(["q": .string("现场追问一"), "a": .string("追问一回答")]),
+                    .object(["q": .string("现场追问二"), "a": .string("追问二回答")])
+                ]),
+                "question_id": .string("Q-003")
+            ])])
         ])])
         try repo.write(bank, path: "data/bank.json")
 
@@ -840,7 +867,15 @@ struct InterviewBankTests {
         #expect(pi.strings("project_ids").isEmpty)
         #expect(pi.records("items").count == 1)
         #expect(pi.records("items").first?.text("raw_question") == "原题")
+        let parsedPI = PersonalInterview(raw: pi)
+        #expect(parsedPI.items.first?.followups == [
+            PersonalInterviewFollowup(q: "现场追问一", a: "追问一回答"),
+            PersonalInterviewFollowup(q: "现场追问二", a: "追问二回答")
+        ])
         #expect(pi.records("items").first?.text("question_id").isEmpty == true)
+        let exportedDocs = InterviewBankExport.documents(questions: store.questions, projects: [], selected: [], tag: "", personalInterviews: [parsedPI])
+        let piDoc = try #require(exportedDocs.values.first { $0.contains("现场追问一") })
+        #expect(piDoc.contains("#### 追问 1：现场追问一") && piDoc.contains("追问一回答") && piDoc.contains("#### 追问 2：现场追问二"))
     }
 
     @Test func exportPrunesOrphanedConflictCopiesAndLegacyGeneratedFoldersWhileKeepingUserNotes() throws {
@@ -904,7 +939,7 @@ struct InterviewBankTests {
         var p1 = BankFixture.question("PA-001", section: "项目", project: "p", topic: "核心链路").raw
         p1["interview_rank"] = .number(1)
         p1["display_number"] = .number(1)
-        let g1 = BankFixture.question("G1", section: "八股", project: "", topic: "Java 并发/线程池").raw
+        let g1 = BankFixture.question("G1", section: "八股", project: "", topic: "Java并发/线程池").raw
         bank["projects"] = .array([
             .object(["id": .string("p"), "name": .string("项目甲"), "prefix": .string("PA")]),
             .object(["id": .string("p2"), "name": .string("项目乙"), "prefix": .string("PB")])

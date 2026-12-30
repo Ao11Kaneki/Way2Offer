@@ -32,6 +32,23 @@ struct InterviewRankingTests {
         #expect(InterviewBankCatalog.ranked([question("a", rank: .number(2)), question("z", rank: .number(1))]).map(\.id) == ["z", "a"])
     }
 
+    @Test func totalFrequencyPrecedesPersonalSeenAndPersonalBreaksTies() {
+        func bg(_ id: String, seen: [String], personal: [String] = []) -> InterviewQuestion {
+            var raw = question(id, project: "", seen: 0).raw
+            raw["seen_in"] = .strings(seen)
+            if !personal.isEmpty { raw["personal_seen_in"] = .strings(personal) }
+            return InterviewQuestion(raw: raw)
+        }
+        let high = bg("BG-740", seen: (1...8).map { "外部\($0)" })
+        let mid = bg("BG-115", seen: (1...5).map { "外部\($0)" })
+        let tiedPlain = bg("BG-347", seen: ["外部1", "外部2"])
+        let tiedPersonal = bg("BG-485", seen: ["外部1", "个人1"], personal: ["个人1"])
+        let personalOnly = bg("BG-732", seen: [], personal: ["个人1"])
+        let zero = bg("BG-733", seen: [])
+        let ranked = InterviewBankCatalog.ranked([zero, tiedPlain, personalOnly, tiedPersonal, mid, high])
+        #expect(ranked.map(\.id) == ["BG-740", "BG-115", "BG-485", "BG-347", "BG-732", "BG-733"])
+    }
+
     @Test func pendingSourcesAndArchivedSourcesDoNotCountAndNumbersBreakFrequencyTies() throws {
         var first = question("OF-034", rank: .number(9)).raw
         first["display_number"] = .number(1)
@@ -102,7 +119,7 @@ struct InterviewRankingTests {
             let text = try #require(docs[directory + "/01_项目题库-p/_目录.md"])
             #expect(try #require(text.range(of: "unranked ·")).lowerBound < #require(text.range(of: "second ·")).lowerBound)
             #expect(try #require(text.range(of: "second ·")).lowerBound < #require(text.range(of: "first ·")).lowerBound)
-            #expect(text.contains("同次数按编号"))
+            #expect(text.contains("按面经次数降序"))
         }
         let selected = try #require(docs["05_背诵题库/01_项目题库-p.md"])
         #expect(try #require(selected.range(of: "`unranked`")).lowerBound < #require(selected.range(of: "`second`")).lowerBound)

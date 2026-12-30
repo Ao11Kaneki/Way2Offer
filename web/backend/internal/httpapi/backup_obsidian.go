@@ -32,6 +32,24 @@ func parseQueryBool(r *http.Request, key string, def bool) bool {
 	return b
 }
 
+func parsePartsParam(raw string) []string {
+	var parts []string
+	seen := map[string]bool{}
+	for _, seg := range strings.Split(raw, ",") {
+		p := strings.TrimSpace(seg)
+		if p != "" && backup.IsValidPart(p) && !seen[p] {
+			seen[p] = true
+			parts = append(parts, p)
+		}
+	}
+	return parts
+}
+
+func (s *Server) handleBackupContent(w http.ResponseWriter, r *http.Request) {
+	counts := backup.ComputeStoreCounts(s.store)
+	writeJSON(w, http.StatusOK, map[string]any{"counts": counts})
+}
+
 func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request) {
 	opts := backup.Options{
 		IncludeWorkspace:        parseQueryBool(r, "workspace", true),
@@ -39,6 +57,14 @@ func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request) {
 		IncludeInterviewLibrary: parseQueryBool(r, "interview", true),
 		IncludePreferences:      parseQueryBool(r, "preferences", true),
 		ExcludeSensitive:        parseQueryBool(r, "excludeSensitive", false),
+	}
+	if rawParts := strings.TrimSpace(r.URL.Query().Get("parts")); rawParts != "" {
+		parsed := parsePartsParam(rawParts)
+		if len(parsed) == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "未选择有效的导出模块"})
+			return
+		}
+		opts.Parts = parsed
 	}
 	data, _, err := backup.Export(s.store, opts, AppVersion)
 	if err != nil {
@@ -48,8 +74,11 @@ func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request) {
 	loc := clientLocation(r)
 	day := time.Now().In(loc).Format("2006-01-02")
 	suffix := ""
+	if len(backup.ResolveOptionsParts(opts)) < len(backup.AllParts) {
+		suffix += "-partial"
+	}
 	if opts.ExcludeSensitive {
-		suffix = "-sanitized"
+		suffix += "-sanitized"
 	}
 	filename := fmt.Sprintf("Way2Offer-backup-%s%s.%s", day, suffix, backup.FileExtension)
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -114,6 +143,14 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 		IncludeInterviewLibrary: formBool(r, "interview", true),
 		IncludePreferences:      formBool(r, "preferences", true),
 	}
+	if rawParts := strings.TrimSpace(r.FormValue("parts")); rawParts != "" {
+		parsed := parsePartsParam(rawParts)
+		if len(parsed) == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "未选择有效的恢复模块"})
+			return
+		}
+		opts.Parts = parsed
+	}
 	res, err := backup.Import(s.store, data, opts, AppVersion)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
@@ -172,6 +209,21 @@ func (s *Server) handleSyncObsidian(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, stats)
+}
+
+func (s *Server) scheduleObsidianAutoSync() {
+	if strings.TrimSpace(s.store.EffectiveObsidianDir()) == "" {
+		return
+	}
+	go func() {
+		s.vaultMu.Lock()
+		defer s.vaultMu.Unlock()
+		dir := strings.TrimSpace(s.store.EffectiveObsidianDir())
+		if dir == "" {
+			return
+		}
+		_, _ = obsidian.SyncSelected(s.store, dir, obsidian.Selection{obsidian.ListsDir: true})
+	}()
 }
 
 func (s *Server) validateAndNormalizeObsidianDir(raw string) (string, error) {
@@ -379,13 +431,26 @@ func (s *Server) handleObsidianContent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
+	sessions, _ := s.store.LoadSessions()
+	freeSessions, _ := s.store.LoadFreeSessions()
+	finishedReviews := len(lists)
+	for _, sess := range sessions {
+		if !strings.EqualFold(sess.Str("status"), "active") {
+			finishedReviews++
+		}
+	}
+	for _, fs := range freeSessions {
+		if !fs.Active {
+			finishedReviews++
+		}
+	}
 	memo := map[string]bool{}
 	for _, id := range bank.Strings("memorization_bank_ids") {
 		memo[id] = true
 	}
 	counts := map[string]int{
 		obsidian.ProjectDocsDir: len(projects.Documents), obsidian.ExperienceDocsDir: len(experiences.Documents),
-		obsidian.ListsDir: len(lists), obsidian.PersonalInterviewsDir: len(bank.Records("personal_interviews")),
+		obsidian.ListsDir: finishedReviews, obsidian.PersonalInterviewsDir: len(bank.Records("personal_interviews")),
 	}
 	for _, q := range bank.Records("questions") {
 		if strings.EqualFold(q.Str("status"), "deprecated") {

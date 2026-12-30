@@ -19,7 +19,8 @@ const (
 	ProjectsDir              = "03_项目题库"
 	KnowledgeDir             = "04_八股题库"
 	MemorizationDir          = "05_背诵题库"
-	ListsDir                 = "06_背诵清单"
+	ListsDir                 = "06_背诵与复盘"
+	legacyListsDir           = "06_背诵清单"
 	PersonalInterviewsDir    = "07_个人面经"
 	ExperiencesDir           = "08_实习正职题库"
 	ExperienceDocsDir        = "09_实习正职文档"
@@ -83,6 +84,8 @@ func buildVaultFiles(store *storage.Store, sel Selection) (map[string][]byte, er
 	projReg, _ := store.LoadProjectDocs()
 	expReg, _ := store.LoadExperienceDocs()
 	mems, _ := store.LoadMemorizations()
+	sessions, _ := store.LoadSessions()
+	freeSessions, _ := store.LoadFreeSessions()
 
 	questions := bank.Records("questions")
 	projects := bank.Records("projects")
@@ -130,6 +133,8 @@ func buildVaultFiles(store *storage.Store, sel Selection) (map[string][]byte, er
 		})
 	}
 
+	catalog := library.TopicCatalog(bank)
+	groupOrder := bank.Strings("group_order")
 	for _, t := range targets {
 		if !sel.includes(t.dir) {
 			continue
@@ -143,7 +148,7 @@ func buildVaultFiles(store *storage.Store, sel Selection) (map[string][]byte, er
 				pool = append(pool, q)
 			}
 		}
-		groups := groupQuestions(pool, projNames, expNames)
+		groups := groupQuestions(pool, projects, experiences, catalog, groupOrder)
 		var idx strings.Builder
 		idx.WriteString("---\nway2offer: true\ntype: bank-index\n---\n\n")
 		idx.WriteString(fmt.Sprintf("# %s\n\n共 %d 题。\n\n", t.title, len(pool)))
@@ -151,22 +156,39 @@ func buildVaultFiles(store *storage.Store, sel Selection) (map[string][]byte, er
 			idx.WriteString("此题库暂无题目。\n")
 		}
 		for gIdx, g := range groups {
-			folder := fmt.Sprintf("%02d_%s", gIdx+1, sanitizeSegment(g.name))
-			idx.WriteString(fmt.Sprintf("## %s（%d 题）\n\n", g.name, len(g.items)))
+			folder := fmt.Sprintf("%02d_%s", gIdx+1, sanitizeSegment(g.folder))
+			if g.section == "八股" {
+				subs := groupSubcategories(g.items, g.title, catalog)
+				idx.WriteString(fmt.Sprintf("## %s（%d 题 · %d 个小类）\n\n", g.title, len(g.items), len(subs)))
+				for sIdx, sub := range subs {
+					subFolder := fmt.Sprintf("%02d_%s", sIdx+1, sanitizeSegment(sub.name))
+					idx.WriteString(fmt.Sprintf("### %s（%d 题）\n\n", sub.name, len(sub.items)))
+					for _, q := range sub.items {
+						stem := questionStem(q)
+						relPath := fmt.Sprintf("%s/%s/%s/%s.md", t.dir, folder, subFolder, stem)
+						files[relPath] = []byte(renderQuestionMarkdown(q, g.title+" / "+sub.name))
+						idx.WriteString(fmt.Sprintf("- [[%s/%s/%s/%s|%s · %s]]\n", t.dir, folder, subFolder, stem, q.StrFallback("display_id", q.Str("id")), q.Str("title")))
+						disp := strings.TrimSpace(q.StrFallback("display_id", q.Str("id")))
+						if disp != "" && (t.dir == KnowledgeDir || wikilinkMap[disp] == "") {
+							wikilinkMap[disp] = fmt.Sprintf("%s/%s/%s/%s", t.dir, folder, subFolder, stem)
+						}
+					}
+					idx.WriteString("\n")
+				}
+				continue
+			}
+			idx.WriteString(fmt.Sprintf("## %s（%d 题）\n\n", g.title, len(g.items)))
 			for _, q := range g.items {
 				stem := questionStem(q)
 				relPath := fmt.Sprintf("%s/%s/%s.md", t.dir, folder, stem)
-				files[relPath] = []byte(renderQuestionMarkdown(q, g.name))
+				files[relPath] = []byte(renderQuestionMarkdown(q, g.title))
 				idx.WriteString(fmt.Sprintf("- [[%s/%s/%s|%s · %s]]\n", t.dir, folder, stem, q.StrFallback("display_id", q.Str("id")), q.Str("title")))
-				// Record primary target path for wikilink rewriting in panoramic docs
 				disp := strings.TrimSpace(q.StrFallback("display_id", q.Str("id")))
 				if disp != "" {
 					preferDir := AllBankDir
 					switch q.Str("section") {
 					case "项目":
 						preferDir = ProjectsDir
-					case "八股":
-						preferDir = KnowledgeDir
 					case "实习/正职":
 						preferDir = ExperiencesDir
 					}
@@ -196,9 +218,11 @@ func buildVaultFiles(store *storage.Store, sel Selection) (map[string][]byte, er
 		exportPanoramicDocs(store, "experience", ExperienceDocsDir, expReg.Documents, expNames, links, files)
 	}
 
-	// 3. Export Daily Memorization Lists (06_背诵清单)
+	// 3. Export Memorization Lists & Finished Mock Interviews (06_背诵与复盘)
 	if sel.includes(ListsDir) {
 		exportMemorizations(mems, files)
+		exportBankSessions(sessions, questions, files)
+		exportFreeSessions(freeSessions, files)
 	}
 
 	// 4. Export Personal Interviews (07_个人面经)

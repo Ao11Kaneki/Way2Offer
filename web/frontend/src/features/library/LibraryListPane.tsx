@@ -1,6 +1,7 @@
 import { CollapseIcon } from '@/components/dq/NavigationIcons'
 import { useEffect, useMemo, useState } from 'react'
 import {
+  ArrowUpDown,
   ArrowUpRight,
   Bookmark,
   Building2,
@@ -39,6 +40,7 @@ import {
   rankQuestions,
   reorderSubset,
   topicFamilyFor,
+  topicSubcategoryFor,
   type BankQuestion,
 } from '@/lib/libraryTypes'
 import { useAppStore } from '@/stores/useAppStore'
@@ -64,6 +66,9 @@ export function LibraryListPane({
 }: LibraryListPaneProps) {
   const snapshot = useLibraryStore((s) => s.snapshot)
   const scope = useLibraryStore((s) => s.scope)
+  const selectedSubtopic = useLibraryStore((s) => s.selectedSubtopic)
+  const setSelectedSubtopic = useLibraryStore((s) => s.setSelectedSubtopic)
+  const selectSubtopic = useLibraryStore((s) => s.selectSubtopic)
   const memorizationOnly = useLibraryStore((s) => s.memorizationOnly)
   const setMemorizationOnly = useLibraryStore((s) => s.setMemorizationOnly)
   const starredOnly = useLibraryStore((s) => s.starredOnly)
@@ -205,6 +210,14 @@ export function LibraryListPane({
   const allBookmarked = visibleIds.length > 0 && visibleIds.every((id) => memoSet.has(id))
 
   const activeGroup = scope.kind === 'group' ? snapshot.groups.find((g) => g.id === scope.id) : null
+  const customOrderGroupId =
+    scope.kind === 'group' && (bank.question_order?.[scope.id]?.length ?? 0) > 0
+      ? scope.id
+      : scope.kind === 'algorithms' &&
+          activeCompanyId == null &&
+          (bank.question_order?.['算法:算法']?.length ?? 0) > 0
+        ? '算法:算法'
+        : null
   const scopedEntityDoc = (() => {
     if (!activeGroup) return null
     if (activeGroup.section === '项目') {
@@ -281,6 +294,9 @@ export function LibraryListPane({
         ]
           .filter(Boolean)
           .join(' · ')
+      } else if (q.section === '八股') {
+        const sub = topicSubcategoryFor(q.topic ?? '', bank.topic_catalog ?? {})
+        subtitle = [questionDisplayID(q), sub, questionFrequencyLabel(q)].filter(Boolean).join(' · ')
       } else {
         subtitle = `${questionDisplayID(q)} · ${questionFrequencyLabel(q)}`
       }
@@ -526,10 +542,11 @@ export function LibraryListPane({
           </DQIconButton>
         </div>
 
-        {/* Quick Filters: Memorization-only exit, Starred filter, Algorithm solved filter */}
+        {/* Quick Filters: Memorization-only exit, custom order reset, Starred filter, Algorithm solved filter */}
         {(starredSet.size > 0 ||
           starredOnly ||
           (memorizationOnly && scope.kind === 'group') ||
+          customOrderGroupId !== null ||
           scope.kind === 'algorithms' ||
           scope.kind === 'hot100') && (
           <div className="flex flex-wrap items-center gap-1.5">
@@ -542,6 +559,23 @@ export function LibraryListPane({
               >
                 <Bookmark className="h-2.5 w-2.5 fill-dq-accent" />
                 <span>仅看背诵库</span>
+                <X className="h-2.5 w-2.5" />
+              </button>
+            )}
+            {customOrderGroupId && (
+              <button
+                type="button"
+                onClick={() =>
+                  void run(
+                    () => libraryApi.updateOrder({ resetGroup: customOrderGroupId }),
+                    '已恢复本组默认顺序',
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-full bg-dq-soft px-2 py-0.5 text-[11px] font-medium text-dq-accent hover:bg-dq-accent/20 cursor-pointer"
+                title="本组当前使用手动题序，点击恢复默认排序"
+              >
+                <ArrowUpDown className="h-2.5 w-2.5" />
+                <span>手动排序</span>
                 <X className="h-2.5 w-2.5" />
               </button>
             )}
@@ -768,6 +802,102 @@ export function LibraryListPane({
             })}
           </div>
         )}
+
+        {/* Knowledge subcategory filter pills + batch bookmark */}
+        {activeGroup && activeGroup.section === '八股' && (() => {
+          const catalog = bank.topic_catalog ?? {}
+          const poolBase = memorizationOnly
+            ? bank.questions.filter((q) => memoSet.has(q.id))
+            : bank.questions
+          const familyQs = poolBase.filter((q) => groupIDOfQuestion(q, catalog) === activeGroup.id)
+          const subCountMap = new Map<string, { name: string; count: number }>()
+          for (const q of familyQs) {
+            const sub = topicSubcategoryFor(q.topic ?? '', catalog)
+            const key = sub.trim().toLowerCase()
+            const prev = subCountMap.get(key)
+            subCountMap.set(key, { name: prev?.name ?? sub, count: (prev?.count ?? 0) + 1 })
+          }
+          const orderedSubs: Array<{ name: string; count: number }> = []
+          const seen = new Set<string>()
+          for (const configured of catalog[activeGroup.title] ?? []) {
+            const key = configured.trim().toLowerCase()
+            if (seen.has(key)) continue
+            seen.add(key)
+            const count = subCountMap.get(key)?.count ?? 0
+            if (count > 0 || (!memorizationOnly && editMode)) {
+              orderedSubs.push({ name: configured, count })
+            }
+          }
+          for (const [key, entry] of subCountMap) {
+            if (!seen.has(key)) orderedSubs.push({ name: entry.name, count: entry.count })
+          }
+          const targetAllQs = bank.questions.filter((q) => {
+            if (groupIDOfQuestion(q, catalog) !== activeGroup.id) return false
+            if (!selectedSubtopic) return true
+            return (
+              topicSubcategoryFor(q.topic ?? '', catalog).trim().toLowerCase() ===
+              selectedSubtopic.trim().toLowerCase()
+            )
+          })
+          const targetIds = targetAllQs.map((q) => q.id)
+          const targetAllMemo = targetIds.length > 0 && targetIds.every((id) => memoSet.has(id))
+          return (
+            <div className="space-y-1.5">
+              {targetIds.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <DQIconButton
+                    onClick={() =>
+                      void run(
+                        () => libraryApi.toggleMemorization(targetIds, !targetAllMemo),
+                        targetAllMemo ? '已移出背诵题库' : '已加入背诵题库',
+                      )
+                    }
+                  >
+                    <Bookmark className="h-3 w-3" />
+                    <span>{targetAllMemo ? '移出背诵' : selectedSubtopic ? '本小类背诵' : '全类背诵'}</span>
+                  </DQIconButton>
+                </div>
+              )}
+              {orderedSubs.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSubtopic(null)}
+                    className={[
+                      'dq-tabular rounded-full px-2 py-[3px] text-[11px] font-medium transition-colors cursor-pointer',
+                      !selectedSubtopic
+                        ? 'bg-dq-accent-fill text-white'
+                        : 'bg-dq-canvas text-dq-secondary hover:bg-dq-hover hover:text-dq-ink',
+                    ].join(' ')}
+                  >
+                    全部 {familyQs.length}
+                  </button>
+                  {orderedSubs.map((sub) => {
+                    const active =
+                      selectedSubtopic?.trim().toLowerCase() === sub.name.trim().toLowerCase()
+                    return (
+                      <button
+                        key={sub.name}
+                        type="button"
+                        onClick={() =>
+                          active ? setSelectedSubtopic(null) : selectSubtopic(activeGroup.id, sub.name)
+                        }
+                        className={[
+                          'dq-tabular rounded-full px-2 py-[3px] text-[11px] font-medium transition-colors cursor-pointer',
+                          active
+                            ? 'bg-dq-accent-fill text-white'
+                            : 'bg-dq-canvas text-dq-secondary hover:bg-dq-hover hover:text-dq-ink',
+                        ].join(' ')}
+                      >
+                        {sub.name} {sub.count}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )
+        })()}
 
         {/* Project / Experience quick Doc + batch bookmark */}
         {scopedEntityDoc && (
@@ -1676,6 +1806,7 @@ export function computeScopedQuestions(
   companyGroupFilter: string | null = null,
   starredOnly = false,
   algoSolvedFilter: 'all' | 'solved' | 'unsolved' = 'all',
+  selectedSubtopic: string | null = null,
 ): { questions: BankQuestion[]; title: string; companyResult: CompanyQueryResult | null } {
   const { bank, groups, codetopCompanies } = snapshot
   const memoSet = new Set(bank.memorization_bank_ids ?? [])
@@ -1767,8 +1898,18 @@ export function computeScopedQuestions(
     scoped = bank.questions.filter((q) => q.section === '算法' && q.hot100_rank != null)
   } else if (scope.kind === 'group') {
     const grp = groups.find((g) => g.id === scope.id)
-    title = grp?.title ?? scope.id
-    scoped = base.filter((q) => groupIDOfQuestion(q, catalog) === scope.id)
+    const baseTitle = grp?.title ?? scope.id
+    title = selectedSubtopic && scope.id.startsWith('八股:') ? `${baseTitle} · ${selectedSubtopic}` : baseTitle
+    scoped = base.filter((q) => {
+      if (groupIDOfQuestion(q, catalog) !== scope.id) return false
+      if (selectedSubtopic && scope.id.startsWith('八股:')) {
+        return (
+          topicSubcategoryFor(q.topic ?? '', catalog).trim().toLowerCase() ===
+          selectedSubtopic.trim().toLowerCase()
+        )
+      }
+      return true
+    })
     customOrder = bank.question_order?.[scope.id] ?? []
   }
 

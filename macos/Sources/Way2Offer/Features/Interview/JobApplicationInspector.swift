@@ -179,6 +179,8 @@ private extension JobApplicationInspector {
                                 dotColor: displayStatus.dotPalette?.dot,
                                 placeholder: "选择进度", options: board.statusMenuOptions,
                                 allowClear: false, showStagePickerOnCreate: true,
+                                outcomeContext: board.editableStatusOutcomeContext(for: rec),
+                                onSelectOutcome: { store.updateJobApplicationStatusOutcome(id: rec.id, outcome: $0) },
                                 onSelect: { if let id = $0 { store.updateJobApplicationRecordStatus(id: rec.id, statusID: id) } },
                                 onAddOption: { opt in
                                     var next = store.jobBoard

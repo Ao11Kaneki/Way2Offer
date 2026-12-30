@@ -15,7 +15,7 @@ import (
 	"way2offer-web/internal/syncengine"
 )
 
-const AppVersion = "1.4.2"
+const AppVersion = "1.5.0"
 
 // Server exposes REST endpoints and serves the embedded React SPA.
 type Server struct {
@@ -180,6 +180,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/library/personal-interviews/generate-answer", s.requireAuth(s.handleGeneratePersonalAnswer))
 	s.mux.HandleFunc("GET /api/library/external-interviews", s.requireAuth(s.handleListExternalInterviews))
 	s.mux.HandleFunc("GET /api/library/external-interviews/{id}", s.requireAuth(s.handleGetExternalInterview))
+	s.mux.HandleFunc("POST /api/library/external-interviews/{id}/practice", s.requireAuth(s.handleAdjustExternalInterviewPractice))
 
 	// Panoramic Docs & Assets + Personal Resumes
 	s.mux.HandleFunc("PUT /api/library/doc-options/{kind}", s.requireAuth(s.handleDocOptions))
@@ -259,6 +260,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/interview/external/import-receipt", s.requireAuth(s.handleImportExternalReceipt))
 
 	// Unified .w2obackup Backup/Restore, Obsidian Sync/ZIP, and Standalone Import Workbench
+	s.mux.HandleFunc("GET /api/backup/content", s.requireAuth(s.handleBackupContent))
 	s.mux.HandleFunc("GET /api/backup/export", s.requireAuth(s.handleExportBackup))
 	s.mux.HandleFunc("POST /api/backup/inspect", s.requireAuth(s.handleInspectBackup))
 	s.mux.HandleFunc("POST /api/backup/import", s.requireAuth(s.handleImportBackup))

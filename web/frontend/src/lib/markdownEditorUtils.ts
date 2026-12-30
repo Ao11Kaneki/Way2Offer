@@ -53,3 +53,14 @@ export function handleMarkdownTabKey(
   })
   return true
 }
+
+/**
+ * Returns true when a click on rendered Markdown should switch into edit mode
+ * (ignoring clicks on links, buttons like code copy, or text drag-selections).
+ */
+export function shouldEnterMarkdownEdit(e: React.MouseEvent): boolean {
+  const target = e.target as HTMLElement | null
+  if (target?.closest('a, button')) return false
+  if (window.getSelection()?.toString()) return false
+  return true
+}

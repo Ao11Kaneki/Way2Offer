@@ -52,6 +52,7 @@ import type {
   JobBoardOption,
   JobBoardRowDensity,
   JobBoardSheet,
+  TimelineOutcome,
 } from '@/lib/interviewTypes'
 import { useAppStore } from '@/stores/useAppStore'
 import { useInterviewStore } from '@/stores/useInterviewStore'
@@ -78,9 +79,11 @@ import {
 } from './JobBoardModals'
 import {
   applyInlineDateEdit,
+  applyStatusOutcome,
   applyStatusSelection,
   buildSummaryStatusPills,
   deriveStatusIdFromTimeline,
+  editableStatusOutcomeContext,
   exportJobBoardCSV,
   formatMultiValues,
   getColorMeta,
@@ -454,6 +457,12 @@ export function JobApplicationsView() {
       nextInterviewDate: patch.nextInterviewDate,
       timeline: patch.timeline,
     })
+  }
+
+  const updateInlineStatusOutcome = (item: JobApplication, outcome: TimelineOutcome) => {
+    const patch = applyStatusOutcome(board, item, outcome, todayDateKey())
+    if (!patch) return
+    void patchRow(item, patch)
   }
 
   const addOptionToGroup = (group: string, opt: JobBoardOption) => {
@@ -1632,6 +1641,8 @@ export function JobApplicationsView() {
                                   showStageOnCreate
                                   triggerOnDoubleClick
                                   fillCell
+                                  outcomeContext={editableStatusOutcomeContext(board, item)}
+                                  onSelectOutcome={(outcome) => updateInlineStatusOutcome(item, outcome)}
                                   onSelect={(v) => v && updateInlineStatus(item, v)}
                                   onAddOption={(opt) => addOptionToGroup('status', opt)}
                                 />
@@ -1817,6 +1828,7 @@ export function JobApplicationsView() {
                 setInspectorEditing(false)
               }}
               onInlineStatus={updateInlineStatus}
+              onInlineStatusOutcome={updateInlineStatusOutcome}
               onInlineLocation={(rec, nextLoc) => void patchRow(rec, { location: nextLoc })}
               onUpdateTimeline={(rec, nextTimeline) => {
                 const derivedStatus = deriveStatusIdFromTimeline(board, nextTimeline, rec.status ?? 'applied')

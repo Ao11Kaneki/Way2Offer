@@ -21,6 +21,7 @@ import {
 import {
   autoPassPrecedingTimelineNodes,
   deriveStatusIdFromTimeline,
+  editableStatusOutcomeContext,
   extractJDPrefill,
   formatMultiValues,
   getColorMeta,
@@ -103,6 +104,7 @@ export function JobApplicationInspector({
   onDelete,
   onClose,
   onInlineStatus,
+  onInlineStatusOutcome,
   onInlineLocation,
   onUpdateTimeline,
   onAddOption,
@@ -138,6 +140,7 @@ export function JobApplicationInspector({
   onDelete: (rec: JobApplication) => void
   onClose: () => void
   onInlineStatus: (rec: JobApplication, statusId: string) => void
+  onInlineStatusOutcome?: (rec: JobApplication, outcome: TimelineOutcome) => void
   onInlineLocation: (rec: JobApplication, location: string) => void
   onUpdateTimeline: (rec: JobApplication, nextTimeline: JobApplicationTimelineEntry[]) => void
   onAddOption: (group: string, opt: { id: string; label: string; color: string; stage?: string }) => void
@@ -707,6 +710,8 @@ export function JobApplicationInspector({
               options={statusMenuOptions(board)}
               allowClear={false}
               showStageOnCreate
+              outcomeContext={editableStatusOutcomeContext(board, item)}
+              onSelectOutcome={onInlineStatusOutcome ? (outcome) => onInlineStatusOutcome(item, outcome) : undefined}
               onSelect={(v) => v && onInlineStatus(item, v)}
               onAddOption={(opt) => onAddOption('status', opt)}
             />

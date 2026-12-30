@@ -218,6 +218,15 @@ def validate(bank):
                     for list_key in ("linked_question_ids", "project_ids", "experience_ids"):
                         if list_key in entry and (not isinstance(entry[list_key], list) or any(not isinstance(v, str) for v in entry[list_key])):
                             raise ValueError("personal_interviews.items." + list_key + " 必须是字符串数组")
+                    if "followups" in entry:
+                        fups = entry["followups"]
+                        if not isinstance(fups, list):
+                            raise ValueError("personal_interviews.items.followups 必须是数组")
+                        for fu in fups:
+                            if isinstance(fu, str):
+                                continue
+                            if not isinstance(fu, dict) or not isinstance(fu.get("q"), str) or ("a" in fu and fu["a"] is not None and not isinstance(fu["a"], str)):
+                                raise ValueError("personal_interviews.items.followups 条目必须为字符串或包含 q/a 字符串的对象")
     return bank
 
 
@@ -1220,11 +1229,41 @@ def import_personal_packet(
                 ref_obj = {"question_id": lf_qid, "q": canonical_q}
                 if ref_obj not in linked_followups:
                     linked_followups.append(ref_obj)
+        item_followups = []
+        seen_fup_idx = {}
+        raw_fups = entry.get("followups")
+        if raw_fups is not None:
+            if not isinstance(raw_fups, list):
+                raise ValueError(f"items[{idx}].followups 必须是数组")
+            for f in raw_fups:
+                if isinstance(f, str):
+                    fq, fa = f.strip(), ""
+                elif isinstance(f, dict) and isinstance(f.get("q"), str):
+                    fq = f["q"].strip()
+                    raw_a = f.get("a")
+                    if raw_a is not None and not isinstance(raw_a, str):
+                        raise ValueError(f"items[{idx}].followups.a 必须是字符串")
+                    fa = (raw_a or "").strip()
+                else:
+                    raise ValueError(f"items[{idx}].followups 条目必须为字符串或包含 q/a 的对象")
+                if not fq:
+                    continue
+                if fq in seen_fup_idx:
+                    if fa and not item_followups[seen_fup_idx[fq]].get("a"):
+                        item_followups[seen_fup_idx[fq]]["a"] = fa
+                    continue
+                obj = {"q": fq}
+                if fa:
+                    obj["a"] = fa
+                seen_fup_idx[fq] = len(item_followups)
+                item_followups.append(obj)
         item_out = {
             "id": str(entry.get("id") or f"item-{idx + 1}").strip() or f"item-{idx + 1}",
             "raw_question": rq,
             "question_id": linked[0] if linked else "",
         }
+        if item_followups:
+            item_out["followups"] = item_followups
         if linked:
             item_out["linked_question_ids"] = linked
         if linked_followups:
@@ -1628,7 +1667,18 @@ def import_packet(path, dry_run, preview_token=None, project_interview=None, per
     raw_rel = source_path.relative_to(ROOT).as_posix()
     raw_sha = digest(source_path.read_bytes())
     record_path = ROOT / "面经/导入记录" / (safe_source_slug(name) + ".json")
-    write(record_path, {"workflow_version": 2, "source": slim_record_source(source, raw_rel, raw_sha), "new": created, "question_ids": changes, "coverage": packet["coverage"], "reviews": reviews}, compact=True)
+    prev_practice = 0
+    if record_path.exists():
+        try:
+            prev_rec = read(record_path)
+            if isinstance(prev_rec, dict) and isinstance(prev_rec.get("practice_count"), int):
+                prev_practice = max(0, prev_rec["practice_count"])
+        except Exception:
+            pass
+    rec_payload = {"workflow_version": 2, "source": slim_record_source(source, raw_rel, raw_sha), "new": created, "question_ids": changes, "coverage": packet["coverage"], "reviews": reviews}
+    if prev_practice > 0:
+        rec_payload["practice_count"] = prev_practice
+    write(record_path, rec_payload, compact=True)
     remove_duplicate_records(name, record_path)
     references = {**previous.get("import_reviews", {}), name: {"path": record_path.relative_to(ROOT).as_posix(), "sha256": digest(record_path.read_bytes())}}
     lookup = {q["id"]: q for q in bank["questions"]}
@@ -1881,7 +1931,16 @@ def collect_complete_interviews(bank, include_personal=True, include_non_intervi
             for it in pi.get("items") or []:
                 lids = list(dict.fromkeys(resolve(x) for x in (it.get("linked_question_ids") or ([it["question_id"]] if it.get("question_id") else []))))
                 all_ids.extend(lids)
-                qs.append({"text": str(it.get("raw_question") or "").strip(), "linked_question_ids": lids, **({"note": it["note"]} if it.get("note") else {})})
+                fups = []
+                for f in (it.get("followups") or []):
+                    if isinstance(f, str) and f.strip():
+                        fups.append({"q": f.strip()})
+                    elif isinstance(f, dict) and str(f.get("q") or "").strip():
+                        fo = {"q": str(f["q"]).strip()}
+                        if str(f.get("a") or "").strip():
+                            fo["a"] = str(f["a"]).strip()
+                        fups.append(fo)
+                qs.append({"text": str(it.get("raw_question") or "").strip(), **({"followups": fups} if fups else {}), "linked_question_ids": lids, **({"note": it["note"]} if it.get("note") else {})})
             sp = raw_source_path(name)
             add_session({
                 "name": name, "company": normalize_company(pi.get("company"), name), "company_raw": str(pi.get("company") or "").strip(),
@@ -2211,6 +2270,9 @@ def compact_storage(dry_run=False, keep_backups=15, clean_staging=False):
                     raw_sha = digest(sp.read_bytes())
             raw_rel = sp.relative_to(ROOT).as_posix()
             new_data = {**best_data, "source": slim_record_source(best_src, raw_rel, raw_sha)}
+            max_practice = max((int(d.get("practice_count") or 0) for _, d, _ in entries if isinstance(d, dict)), default=0)
+            if max_practice > 0:
+                new_data["practice_count"] = max_practice
             if "raw_text" in best_src or best_rf.resolve() != canonical_rec.resolve() or len(entries) > 1:
                 rec_slimmed += 1
                 if not dry_run:

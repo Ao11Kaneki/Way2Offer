@@ -68,7 +68,8 @@ enum DQStyle {
     /// Recessed track behind segmented controls.
     static let track = adaptive(light: 0xEBF0F5, dark: 0x09101C)
     static let shadow = Color.black.opacity(0.05)
-    static let spring = Animation.spring(response: 0.18, dampingFraction: 0.88)
+    static let fast = Animation.easeOut(duration: 0.10)
+    static let spring = Animation.easeOut(duration: 0.14)
     static func adaptiveNSColor(light: Int, dark: Int) -> NSColor {
         NSColor(name: nil) { appearance in
             let value = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
@@ -142,8 +143,7 @@ private struct DQButtonBody: View {
             .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.45)
             .contentShape(RoundedRectangle(cornerRadius: 8))
             .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovering)
-            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.07), value: configuration.isPressed)
     }
 }
 
@@ -169,7 +169,6 @@ private struct DQIconButtonBody: View {
             .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
             .contentShape(RoundedRectangle(cornerRadius: 6))
             .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }
 
@@ -198,8 +197,7 @@ struct ChoiceButton: View {
             .contentShape(RoundedRectangle(cornerRadius: 10))
         }.buttonStyle(.plain)
             .onHover { hovering = $0 }
-            .animation(DQStyle.spring, value: selected)
-            .animation(.easeOut(duration: 0.12), value: hovering)
+            .animation(DQStyle.fast, value: selected)
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -396,7 +394,7 @@ struct DQSegmented<Value: Hashable>: View {
             ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                 let selected = option.value == selection
                 Button {
-                    if animateSelection { withAnimation(DQStyle.spring) { selection = option.value } }
+                    if animateSelection { withAnimation(DQStyle.fast) { selection = option.value } }
                     else { selection = option.value }
                 } label: {
                     Text(option.title).font(.system(size: 12, weight: selected ? .semibold : .medium))

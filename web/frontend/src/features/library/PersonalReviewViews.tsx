@@ -1,5 +1,5 @@
 import { CollapseIcon, PersonalInterviewIcon } from '@/components/dq/NavigationIcons'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowRight,
   Bookmark,
@@ -19,6 +19,7 @@ import {
   Sparkles,
   Tag,
   Trash2,
+  X,
 } from 'lucide-react'
 import { DQButton, DQCard, DQIconButton, DQInput, DQTextarea } from '@/components/dq'
 import { copyText } from '@/features/interview/interviewExport'
@@ -35,6 +36,8 @@ import {
   personalInterviewChain,
   personalInterviewDate,
   personalInterviewTitle,
+  personalItemFollowups,
+  personalItemFollowupsEditable,
   personalItemLinkedIds,
   questionDisplayID,
   questionFollowups,
@@ -97,8 +100,10 @@ export function PersonalInterviewListColumn({ onCollapse }: { onCollapse: () => 
           const linked = personalItemLinkedIds(it)
             .map((id) => qMap.get(id))
             .filter((q): q is BankQuestion => Boolean(q))
+          const fups = personalItemFollowups(it)
           return [
             it.raw_question ?? '',
+            ...fups.flatMap((f) => [f.q, f.a ?? '']),
             it.note ?? '',
             ...linked.flatMap((q) => [q.id, questionDisplayID(q), q.title]),
           ]
@@ -236,7 +241,7 @@ export function PersonalInterviewListColumn({ onCollapse }: { onCollapse: () => 
                 >
                   <span className="truncate">{sub || '—'}</span>
                   <span className="dq-tabular shrink-0">
-                    {(pi.items ?? []).length} 题
+                    {(pi.items ?? []).length > 0 ? `${(pi.items ?? []).length} 题` : '仅记录'}
                   </span>
                 </div>
               </div>
@@ -279,6 +284,18 @@ export function PersonalInterviewDetailColumn({
   const targetId = interviewId ?? selectedId
   const pi: PersonalInterview | null =
     allPersonalInterviews.find((p) => p.id === targetId) ?? null
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const tabKey = pi ? detailTabKey({ kind: 'personalInterview', id: pi.id }) : null
+
+  useEffect(() => {
+    if (!tabKey) return
+    const saved = useLibraryStore.getState().tabScrollPositions[tabKey]
+    if (typeof saved === 'number' && saved > 0) {
+      requestAnimationFrame(() => {
+        if (scrollRef.current) scrollRef.current.scrollTop = saved
+      })
+    }
+  }, [tabKey])
 
   const [editing, setEditing] = useState(false)
   const [editingItems, setEditingItems] = useState(false)
@@ -288,6 +305,8 @@ export function PersonalInterviewDetailColumn({
   const [openMenuIdx, setOpenMenuIdx] = useState<number | null>(null)
   const [editingNoteIdx, setEditingNoteIdx] = useState<number | null>(null)
   const [noteDraft, setNoteDraft] = useState('')
+  const [editingFollowupKey, setEditingFollowupKey] = useState<string | null>(null)
+  const [followupAnswerDraft, setFollowupAnswerDraft] = useState('')
   const [generatingNoteAI, setGeneratingNoteAI] = useState(false)
   const [noteNotice, setNoteNotice] = useState<string | null>(null)
   const [noteErr, setNoteErr] = useState<string | null>(null)
@@ -300,6 +319,7 @@ export function PersonalInterviewDetailColumn({
   const [jdId, setJdId] = useState('')
   const [previousInterviewId, setPreviousInterviewId] = useState('')
   const [notes, setNotes] = useState('')
+  const [rawTextDraft, setRawTextDraft] = useState('')
   const [rawOpen, setRawOpen] = useState(false)
   const [expandedLinked, setExpandedLinked] = useState<Record<string, boolean>>({})
 
@@ -312,6 +332,8 @@ export function PersonalInterviewDetailColumn({
     setOpenMenuIdx(null)
     setEditingNoteIdx(null)
     setNoteDraft('')
+    setEditingFollowupKey(null)
+    setFollowupAnswerDraft('')
     setGeneratingNoteAI(false)
     setNoteNotice(null)
     setNoteErr(null)
@@ -326,6 +348,7 @@ export function PersonalInterviewDetailColumn({
     setJdId(pi.jd_id ?? '')
     setPreviousInterviewId(pi.previous_interview_id ?? '')
     setNotes(pi.notes ?? '')
+    setRawTextDraft(pi.raw_text ?? '')
   }, [pi?.id])
 
   const setDirtyTabKey = useLibraryStore((s) => s.setDirtyTabKey)
@@ -382,6 +405,7 @@ export function PersonalInterviewDetailColumn({
           jdId,
           previousInterviewId,
           notes,
+          rawText: rawTextDraft,
         }),
       '已更新面经复盘',
     )
@@ -432,7 +456,14 @@ export function PersonalInterviewDetailColumn({
   return (
     <div className="flex h-full flex-col bg-dq-canvas">
       {/* Scrollable Body */}
-      <div key={pi.id} className="min-h-0 flex-1 overflow-y-auto p-6">
+      <div
+        key={pi.id}
+        ref={scrollRef}
+        onScroll={(e) => {
+          if (tabKey) useLibraryStore.getState().setTabScrollPosition(tabKey, e.currentTarget.scrollTop)
+        }}
+        className="min-h-0 flex-1 overflow-y-auto p-6"
+      >
         <div className="mx-auto max-w-[820px] space-y-5">
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-3">
@@ -504,6 +535,7 @@ export function PersonalInterviewDetailColumn({
                             if (!editing) {
                               setJdId(linkedJD?.id ?? '')
                               setPreviousInterviewId(linkedPrev?.id ?? '')
+                              setRawTextDraft(pi.raw_text ?? '')
                             }
                             setEditing((v) => !v)
                           }}
@@ -512,22 +544,24 @@ export function PersonalInterviewDetailColumn({
                           <Pencil className="h-3.5 w-3.5 text-dq-secondary" />
                           <span>{editing ? '取消编辑场次' : '编辑场次与复盘'}</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setHeaderMenuOpen(false)
-                            const rootDir = snapshot.libraryDir || 'Way2Offer 资料库'
-                            const prompt = [
-                              `在 Way2Offer 资料库目录「${rootDir}」内，请读取 data/bank.json 中个人面经 id=${pi.id}（${personalInterviewTitle(pi)}），逐题结合原问、涉及项目/经历文档与源码、个人简历及已关联八股，为缺失或待完善的题项补写第一人称口述版参考回答（写入对应 item.note）。`,
-                              '要求：第一人称口述直答风（250-600 字，忌大纲体），每段用 **加粗** 标出核心结论与量化指标，类名/配置用反引号，严禁编造不存在的项目事实。',
-                            ].join('\n\n')
-                            void copyText(prompt, '已复制 Agent 写整场口述回答指令')
-                          }}
-                          className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-dq-ink hover:bg-dq-hover cursor-pointer"
-                        >
-                          <Copy className="h-3.5 w-3.5 text-dq-secondary" />
-                          <span>复制 Agent 写整场口述指令</span>
-                        </button>
+                        {(pi.items ?? []).length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHeaderMenuOpen(false)
+                              const rootDir = snapshot.libraryDir || 'Way2Offer 资料库'
+                              const prompt = [
+                                `在 Way2Offer 资料库目录「${rootDir}」内，请读取 data/bank.json 中个人面经 id=${pi.id}（${personalInterviewTitle(pi)}），逐题结合原问、涉及项目/经历文档与源码、个人简历及已关联八股，为缺失或待完善的题项补写第一人称口述版参考回答（写入对应 item.note）。`,
+                                '要求：第一人称口述直答风（250-600 字，忌大纲体），每段用 **加粗** 标出核心结论与量化指标，类名/配置用反引号，严禁编造不存在的项目事实。',
+                              ].join('\n\n')
+                              void copyText(prompt, '已复制 Agent 写整场口述回答指令')
+                            }}
+                            className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-dq-ink hover:bg-dq-hover cursor-pointer"
+                          >
+                            <Copy className="h-3.5 w-3.5 text-dq-secondary" />
+                            <span>复制 Agent 写整场口述指令</span>
+                          </button>
+                        )}
                         {series.length <= 1 && (
                           <button
                             type="button"
@@ -748,9 +782,15 @@ export function PersonalInterviewDetailColumn({
               </div>
               <DQTextarea
                 rows={4}
+                value={rawTextDraft}
+                onChange={(e) => setRawTextDraft(e.target.value)}
+                placeholder="原始面经原文…"
+              />
+              <DQTextarea
+                rows={4}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="整体复盘笔记（支持 Markdown 与 ``` 代码块）…"
+                placeholder="整体复盘笔记…"
               />
               <div className="flex justify-end">
                 <DQButton prominent icon={<Check className="h-3.5 w-3.5" />} onClick={() => void saveEdit()}>
@@ -782,7 +822,19 @@ export function PersonalInterviewDetailColumn({
             </div>
           )}
 
-          {/* Numbered Questions Review */}
+          {/* Numbered Questions Review or Direct Raw-Text Display */}
+          {activeItems.length === 0 && !editingItems ? (
+            pi.raw_text?.trim() ? (
+              <div className="space-y-2">
+                <h2 className="text-[13px] font-semibold text-dq-secondary">面试记录</h2>
+                <div className="rounded-[10px] border border-dq-line bg-dq-surface p-4">
+                  <MarkdownRenderer markdown={pi.raw_text} compact />
+                </div>
+              </div>
+            ) : !pi.notes?.trim() ? (
+              <p className="text-[12.5px] text-dq-secondary">仅记录场次信息，未拆分具体题目（可在右上角「操作」中补充题目或编辑原文）。</p>
+            ) : null
+          ) : (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-[13.5px] font-semibold text-dq-secondary">本场题目（{activeItems.length}）</h2>
@@ -848,7 +900,7 @@ export function PersonalInterviewDetailColumn({
                                 prev.map((it, i) => (i === idx ? { ...it, raw_question: e.target.value } : it)),
                               )
                             }
-                            placeholder="输入或修改面试官原问…"
+                            placeholder="输入或修改面试官主问（问题点）…"
                             className="!py-1 text-[13.5px] font-medium"
                           />
                         ) : (
@@ -918,6 +970,7 @@ export function PersonalInterviewDetailColumn({
                                   void libraryApi
                                     .generatePersonalAnswer({
                                       rawQuestion: item.raw_question,
+                                      followups: item.followups,
                                       existingDraft: existing,
                                       company: pi.company,
                                       role: pi.role,
@@ -983,8 +1036,12 @@ export function PersonalInterviewDetailColumn({
                                 onClick={() => {
                                   setOpenMenuIdx(null)
                                   const rootDir = snapshot.libraryDir || 'Way2Offer 资料库'
+                                  const cleanFups = personalItemFollowups(item)
+                                  const fupBlock = cleanFups.length
+                                    ? `；现场追问：${cleanFups.map((f, fi) => `${fi + 1}. ${f.q}`).join(' ')}`
+                                    : ''
                                   const prompt = [
-                                    `在 Way2Offer 资料库目录「${rootDir}」内，请读取 data/bank.json 中个人面经 id=${pi.id}（${personalInterviewTitle(pi)}）的第 ${idx + 1} 题（原问：${item.raw_question}），结合涉及项目/经历文档与源码、个人简历和已关联八股，为本题撰写第一人称口述版参考回答并写入该 item.note（或直接输出供粘贴）。`,
+                                    `在 Way2Offer 资料库目录「${rootDir}」内，请读取 data/bank.json 中个人面经 id=${pi.id}（${personalInterviewTitle(pi)}）的第 ${idx + 1} 题（主问：${item.raw_question}${fupBlock}），结合涉及项目/经历文档与源码、个人简历和已关联八股，为本题撰写第一人称口述版参考回答并写入该 item.note（或直接输出供粘贴）。`,
                                     '要求：第一人称自然口述直答（250-550 字），每段用 **加粗** 标出核心结论与量化指标，类名/配置用反引号。',
                                   ].join('\n\n')
                                   void copyText(prompt, '已复制 Agent 写本题口述回答指令')
@@ -1010,6 +1067,82 @@ export function PersonalInterviewDetailColumn({
                         )}
                       </div>
                     </div>
+
+                    {editingItems && (
+                      <div className="space-y-2 pl-2">
+                        {personalItemFollowupsEditable(item).map((fu, fIdx) => (
+                          <div key={fIdx} className="space-y-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="dq-tabular w-11 shrink-0 text-[11px] font-medium text-dq-secondary">
+                                追问 {fIdx + 1}
+                              </span>
+                              <DQInput
+                                value={fu.q}
+                                onChange={(e) =>
+                                  setDraftItems((prev) =>
+                                    prev.map((it, i) => {
+                                      if (i !== idx) return it
+                                      const nextF = personalItemFollowupsEditable(it)
+                                      nextF[fIdx] = { ...nextF[fIdx], q: e.target.value }
+                                      return { ...it, followups: nextF }
+                                    }),
+                                  )
+                                }
+                                placeholder="输入现场追问…"
+                                className="!py-1 text-[12.5px]"
+                              />
+                              <button
+                                type="button"
+                                title="删除该条追问"
+                                onClick={() =>
+                                  setDraftItems((prev) =>
+                                    prev.map((it, i) =>
+                                      i !== idx
+                                        ? it
+                                        : { ...it, followups: personalItemFollowupsEditable(it).filter((_, j) => j !== fIdx) },
+                                    ),
+                                  )
+                                }
+                                className="inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[6px] border border-dq-line bg-dq-canvas text-dq-secondary hover:bg-dq-hover cursor-pointer"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </div>
+                            <div className="pl-12">
+                              <DQInput
+                                value={fu.a ?? ''}
+                                onChange={(e) =>
+                                  setDraftItems((prev) =>
+                                    prev.map((it, i) => {
+                                      if (i !== idx) return it
+                                      const nextF = personalItemFollowupsEditable(it)
+                                      nextF[fIdx] = { ...nextF[fIdx], a: e.target.value }
+                                      return { ...it, followups: nextF }
+                                    }),
+                                  )
+                                }
+                                placeholder="追问回答（可选，详情页支持富文本与 AI 帮写）…"
+                                className="!py-1 text-[12px]"
+                              />
+                            </div>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftItems((prev) =>
+                              prev.map((it, i) =>
+                                i !== idx ? it : { ...it, followups: [...personalItemFollowupsEditable(it), { q: '', a: '' }] },
+                              ),
+                            )
+                          }
+                          className="inline-flex items-center gap-1 text-[11.5px] font-medium text-dq-accent hover:underline cursor-pointer"
+                        >
+                          <Plus className="h-3 w-3" />
+                          添加现场追问
+                        </button>
+                      </div>
+                    )}
 
                     {editingItems ? (
                       (snapshot.bank.projects.length > 0 || snapshot.bank.experiences.length > 0) && (
@@ -1121,6 +1254,7 @@ export function PersonalInterviewDetailColumn({
                               void libraryApi
                                 .generatePersonalAnswer({
                                   rawQuestion: item.raw_question,
+                                  followups: item.followups,
                                   existingDraft: noteDraft,
                                   company: pi.company,
                                   role: pi.role,
@@ -1232,6 +1366,127 @@ export function PersonalInterviewDetailColumn({
                         </div>
                       )
                     )}
+
+                    {!editingItems &&
+                      personalItemFollowups(item).map((fu, fIdx) => {
+                        const fKey = `${idx}:${fIdx}`
+                        const isEditingFu = editingFollowupKey === fKey
+                        return (
+                          <div key={fKey} className="space-y-2.5 border-t border-dq-line/75 pt-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex min-w-0 flex-1 items-baseline gap-2">
+                                <span className="dq-tabular shrink-0 rounded-full bg-dq-soft px-2 py-0.5 text-[11px] font-semibold text-dq-accent">
+                                  追问 {fIdx + 1}
+                                </span>
+                                <div className="text-[15px] font-semibold text-dq-ink">{fu.q}</div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={generatingNoteAI}
+                                title={isEditingFu ? '收起编辑' : fu.a?.trim() ? '编辑追问回答' : '写追问回答'}
+                                onClick={() => {
+                                  if (isEditingFu) {
+                                    setEditingFollowupKey(null)
+                                    setNoteNotice(null)
+                                    setNoteErr(null)
+                                  } else {
+                                    setEditingNoteIdx(null)
+                                    setEditingFollowupKey(fKey)
+                                    setFollowupAnswerDraft(fu.a ?? '')
+                                    setNoteNotice(null)
+                                    setNoteErr(null)
+                                  }
+                                }}
+                                className="inline-flex h-[24px] w-[26px] shrink-0 items-center justify-center rounded-[6px] border border-dq-line bg-dq-canvas text-dq-secondary hover:bg-dq-hover cursor-pointer disabled:opacity-50"
+                              >
+                                {isEditingFu ? <X className="h-3 w-3" /> : <Pencil className="h-3 w-3" />}
+                              </button>
+                            </div>
+                            {isEditingFu ? (
+                              <div className="space-y-2 rounded-[9px] border border-dq-line bg-dq-canvas p-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="text-[12px] font-medium text-dq-secondary">
+                                    追问 {fIdx + 1} 回答
+                                  </span>
+                                  <DQButton
+                                    icon={<Sparkles className="h-3 w-3" />}
+                                    className="!px-2.5 !py-1 !text-[11.5px]"
+                                    disabled={generatingNoteAI}
+                                    onClick={() => {
+                                      setGeneratingNoteAI(true)
+                                      setNoteNotice(null)
+                                      setNoteErr(null)
+                                      void libraryApi
+                                        .generatePersonalAnswer({
+                                          rawQuestion: `【主问背景：${item.raw_question}】\n请重点直接回答这条追问：${fu.q}`,
+                                          existingDraft: followupAnswerDraft,
+                                          company: pi.company,
+                                          role: pi.role,
+                                          round: pi.round,
+                                          projectIds: item.project_ids,
+                                          experienceIds: item.experience_ids,
+                                          linkedQuestionIds: personalItemLinkedIds(item),
+                                        })
+                                        .then((res) => {
+                                          setFollowupAnswerDraft(res.answer)
+                                          setNoteNotice('已生成追问口述初稿，可修改后保存。')
+                                        })
+                                        .catch((e: Error) => setNoteErr(e.message || 'AI 生成失败'))
+                                        .finally(() => setGeneratingNoteAI(false))
+                                    }}
+                                  >
+                                    {generatingNoteAI ? '正在生成…' : 'AI 帮写追问回答'}
+                                  </DQButton>
+                                </div>
+                                {noteNotice && <div className="text-[11.5px] text-dq-accent">{noteNotice}</div>}
+                                {noteErr && <div className="text-[11.5px] text-dq-danger">{noteErr}</div>}
+                                <DQTextarea
+                                  rows={5}
+                                  value={followupAnswerDraft}
+                                  onChange={(e) => setFollowupAnswerDraft(e.target.value)}
+                                  placeholder="写下这条追问的第一人称口述回答…"
+                                />
+                                <div className="flex items-center justify-end gap-1.5">
+                                  <DQButton
+                                    disabled={generatingNoteAI}
+                                    onClick={() => {
+                                      setEditingFollowupKey(null)
+                                      setNoteNotice(null)
+                                      setNoteErr(null)
+                                    }}
+                                  >
+                                    取消
+                                  </DQButton>
+                                  <DQButton
+                                    prominent
+                                    disabled={generatingNoteAI}
+                                    onClick={() => {
+                                      const cleaned = followupAnswerDraft.trim()
+                                      const next = activeItems.map((it, i) => {
+                                        if (i !== idx) return it
+                                        const nextF = personalItemFollowups(it)
+                                        if (fIdx < nextF.length) {
+                                          nextF[fIdx] = cleaned ? { q: nextF[fIdx].q, a: cleaned } : { q: nextF[fIdx].q }
+                                        }
+                                        return { ...it, followups: nextF }
+                                      })
+                                      void saveItems(next, pi.project_review_status ?? 'confirmed').then(() => {
+                                        setEditingFollowupKey(null)
+                                      })
+                                      setNoteNotice(null)
+                                      setNoteErr(null)
+                                    }}
+                                  >
+                                    保存回答
+                                  </DQButton>
+                                </div>
+                              </div>
+                            ) : (
+                              fu.a?.trim() && <MarkdownRenderer markdown={fu.a} />
+                            )}
+                          </div>
+                        )
+                      })}
 
                     {linkedQs.length > 0 && (
                       <div className="space-y-2 border-t border-dq-line/55 pt-2.5">
@@ -1347,8 +1602,9 @@ export function PersonalInterviewDetailColumn({
               })
             )}
           </div>
+          )}
 
-          {pi.raw_text?.trim() && (
+          {(activeItems.length > 0 || editingItems) && pi.raw_text?.trim() && (
             <DQCard radius={8} className="overflow-hidden">
               <button
                 type="button"

@@ -40,6 +40,21 @@ func canonicalizeBank(m FieldManifest, raw []byte) (map[string]any, error) {
 			return err
 		}
 		return canonicalizeList(m, pi, "items", "PersonalInterviewItem", path, func(item map[string]any, itemPath string) error {
+			if fups, ok := item["followups"].([]any); ok {
+				res := make([]any, len(fups))
+				for i, entry := range fups {
+					if fm, ok := entry.(map[string]any); ok {
+						b, err := m.ValidateAndFilterObject("PersonalInterviewFollowup", fmt.Sprintf("%s.followups[%d]", itemPath, i), fm)
+						if err != nil {
+							return err
+						}
+						res[i] = b
+					} else {
+						res[i] = entry
+					}
+				}
+				item["followups"] = res
+			}
 			return canonicalizeList(m, item, "linked_followups", "PersonalInterviewFollowupRef", itemPath, nil)
 		})
 	}); err != nil {

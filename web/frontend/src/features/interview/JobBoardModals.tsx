@@ -8,8 +8,10 @@ import type {
   JobBoardOption,
   JobBoardSheet,
   JobBoardStage,
+  TimelineOutcome,
 } from '@/lib/interviewTypes'
 import {
+  type EditableStatusOutcomeContext,
   FEISHU_COLORS,
   FIELD_KIND_LABELS,
   STAGE_LABELS,
@@ -193,6 +195,8 @@ export function FeishuOptionCell({
   showStageOnCreate = false,
   triggerOnDoubleClick = false,
   fillCell = false,
+  outcomeContext = null,
+  onSelectOutcome,
   onSelect,
   onAddOption,
 }: {
@@ -204,6 +208,8 @@ export function FeishuOptionCell({
   showStageOnCreate?: boolean
   triggerOnDoubleClick?: boolean
   fillCell?: boolean
+  outcomeContext?: EditableStatusOutcomeContext | null
+  onSelectOutcome?: (outcome: TimelineOutcome) => void
   onSelect: (val: string) => void
   onAddOption?: (opt: JobBoardOption) => void
 }) {
@@ -261,8 +267,57 @@ export function FeishuOptionCell({
 
       {open && (
         <div className="absolute left-0 top-full z-40 mt-1 w-[264px] rounded-[10px] border border-dq-line bg-dq-surface p-2.5 shadow-xl">
-          <div className="mb-1.5 text-[10.5px] font-semibold text-dq-secondary">选择选项</div>
-          <div className="max-h-[210px] space-y-0.5 overflow-y-auto">
+          {outcomeContext && onSelectOutcome && (
+            <div className="mb-2 border-b border-dq-line pb-2">
+              <div className="mb-1.5 text-[10.5px] font-semibold text-dq-secondary">
+                {outcomeContext.stageLabel}结果
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {(outcomeContext.isOfferStage
+                  ? ([
+                      { id: '', label: '已获', color: 'green' },
+                      { id: 'pending', label: '待审批', color: 'amber' },
+                      { id: 'pass', label: '已接受', color: 'green' },
+                      { id: 'fail', label: '未过', color: 'red' },
+                      { id: 'declined', label: '已拒绝', color: 'gray' },
+                    ] as const)
+                  : ([
+                      ...(outcomeContext.isAutoAwaiting
+                        ? []
+                        : [{ id: '' as const, label: '进行中', color: 'gray' }]),
+                      { id: 'pending' as const, label: '待结果', color: 'amber' },
+                      { id: 'pass' as const, label: '通过', color: 'green' },
+                      { id: 'fail' as const, label: '挂', color: 'red' },
+                      { id: 'declined' as const, label: '已拒绝', color: 'gray' },
+                    ] as const)
+                ).map((it) => {
+                  const active = outcomeContext.effectiveOutcome === it.id
+                  const meta = getColorMeta(it.color)
+                  return (
+                    <button
+                      key={it.id || 'neutral'}
+                      type="button"
+                      onClick={() => {
+                        onSelectOutcome(it.id)
+                        setOpen(false)
+                      }}
+                      className={`rounded-full px-2 py-0.5 text-[11px] cursor-pointer transition-colors ${
+                        active
+                          ? `${meta.pillClass} font-semibold`
+                          : 'bg-dq-canvas font-medium text-dq-secondary hover:bg-dq-hover hover:text-dq-ink'
+                      }`}
+                    >
+                      {it.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+          <div className="mb-1.5 text-[10.5px] font-semibold text-dq-secondary">
+            {outcomeContext ? '切换阶段' : '选择选项'}
+          </div>
+          <div className={`${outcomeContext ? 'max-h-[176px]' : 'max-h-[210px]'} space-y-0.5 overflow-y-auto`}>
             {allowClear && (
               <button
                 type="button"

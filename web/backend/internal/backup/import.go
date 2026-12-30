@@ -33,30 +33,99 @@ func Inspect(zipBytes []byte) (Inspection, error) {
 	if err != nil {
 		return Inspection{}, err
 	}
-	_, hasWS := files["workspace/workspace.json"]
-	_, hasNotes := files["workspace/quick-notes.json"]
-	_, hasBank := files["interview/data/bank.json"]
-	_, hasPrefs := files["preferences.json"]
-	return Inspection{
-		Manifest:                 manifest,
-		ContainsWorkspace:        hasWS,
-		ContainsQuickNotes:       hasNotes,
-		ContainsInterviewLibrary: hasBank,
-		ContainsPreferences:      hasPrefs,
-		FileCount:                len(files),
-	}, nil
+	return resolveInspection(files, manifest), nil
 }
 
-// Import validates a .w2obackup ZIP, saves an automatic rollback snapshot, and atomically restores selected scopes.
+func resolveInspection(files map[string][]byte, manifest Manifest) Inspection {
+	_, hasWS := files["workspace/workspace.json"]
+	_, hasNotes := files["workspace/quick-notes.json"]
+	_, hasPrefs := files["preferences.json"]
+	_, hasBank := files["interview/data/bank.json"]
+	_, hasResumes := files["interview/data/resumes.json"]
+
+	computed := computeArchiveCounts(files)
+	availableSet := map[string]bool{}
+	isLegacyFull := false
+	if len(manifest.IncludedParts) > 0 {
+		for _, p := range manifest.IncludedParts {
+			if !IsValidPart(p) {
+				continue
+			}
+			if p == PartWorkspace && !hasWS {
+				continue
+			}
+			if p == PartQuickNotes && !hasNotes {
+				continue
+			}
+			if p == PartPreferences && !hasPrefs {
+				continue
+			}
+			availableSet[p] = true
+		}
+	} else {
+		if hasWS {
+			availableSet[PartWorkspace] = true
+		}
+		if hasNotes {
+			availableSet[PartQuickNotes] = true
+		}
+		if hasPrefs {
+			availableSet[PartPreferences] = true
+		}
+		if hasBank {
+			isLegacyFull = true
+			for _, p := range InterviewParts {
+				if p == PartResumes && manifest.SanitizedExport && !hasResumes {
+					continue
+				}
+				availableSet[p] = true
+			}
+		}
+	}
+
+	available := OrderedParts(availableSet)
+	counts := make(map[string]int, len(available))
+	for _, p := range available {
+		if manifest.PartCounts != nil {
+			if v, ok := manifest.PartCounts[p]; ok {
+				counts[p] = v
+				continue
+			}
+		}
+		counts[p] = computed[p]
+	}
+	return Inspection{
+		Manifest:                 manifest,
+		ContainsWorkspace:        availableSet[PartWorkspace],
+		ContainsQuickNotes:       availableSet[PartQuickNotes],
+		ContainsInterviewLibrary: hasAny(availableSet, interviewPartSet),
+		ContainsPreferences:      availableSet[PartPreferences],
+		AvailableParts:           available,
+		PartCounts:               counts,
+		IsLegacyFullInterview:    isLegacyFull,
+		FileCount:                len(files),
+	}
+}
+
+// Import validates a .w2obackup ZIP, saves an automatic rollback snapshot, and atomically restores selected scopes/parts.
 func Import(store *storage.Store, zipBytes []byte, opts Options, appVersion string) (ImportResult, error) {
-	files, _, err := readAndValidateArchive(zipBytes)
+	files, manifest, err := readAndValidateArchive(zipBytes)
 	if err != nil {
 		return ImportResult{}, err
+	}
+	insp := resolveInspection(files, manifest)
+	availableSet := toSet(insp.AvailableParts)
+	requested := ResolveOptionsParts(opts)
+	targetParts := map[string]bool{}
+	for p := range requested {
+		if availableSet[p] {
+			targetParts[p] = true
+		}
 	}
 
 	// Pre-validate all selected JSON payloads before modifying any live state.
 	var wsRaw []byte
-	if opts.IncludeWorkspace {
+	if targetParts[PartWorkspace] {
 		if raw, ok := files["workspace/workspace.json"]; ok {
 			var ws quota.WorkspaceData
 			if err := json.Unmarshal(raw, &ws); err != nil {
@@ -66,7 +135,7 @@ func Import(store *storage.Store, zipBytes []byte, opts Options, appVersion stri
 		}
 	}
 	var notesRaw []byte
-	if opts.IncludeQuickNotes {
+	if targetParts[PartQuickNotes] {
 		if raw, ok := files["workspace/quick-notes.json"]; ok {
 			var doc any
 			if err := json.Unmarshal(raw, &doc); err != nil {
@@ -75,33 +144,60 @@ func Import(store *storage.Store, zipBytes []byte, opts Options, appVersion stri
 			notesRaw = raw
 		}
 	}
+
+	targetInterviewParts := map[string]bool{}
+	for p := range targetParts {
+		if IsInterviewPart(p) {
+			targetInterviewParts[p] = true
+		}
+	}
+	availableInterviewParts := map[string]bool{}
+	for p := range availableSet {
+		if IsInterviewPart(p) {
+			availableInterviewParts[p] = true
+		}
+	}
+	isFullInterviewReplace := len(targetInterviewParts) > 0 && (isSuperset(targetInterviewParts, interviewPartSet) ||
+		(insp.IsLegacyFullInterview && len(targetInterviewParts) == len(availableInterviewParts)))
+
 	var missingPaths []string
-	willImportInterview := false
-	if opts.IncludeInterviewLibrary {
-		if raw, ok := files["interview/data/bank.json"]; ok {
-			var bank library.Record
-			if err := json.Unmarshal(raw, &bank); err != nil {
-				return ImportResult{}, fmt.Errorf("bank.json 格式无效: %w", err)
-			}
-			willImportInterview = true
-			for _, p := range bank.Records("projects") {
-				if sr := strings.TrimSpace(p.Str("source_root")); sr != "" {
-					if _, err := os.Stat(sr); err != nil {
-						missingPaths = append(missingPaths, p.Str("name")+": "+sr)
+	var stagedBank library.Record
+	hasStagedBank := false
+	if len(targetInterviewParts) > 0 {
+		if err := prevalidateStagedInterviewFiles(files, targetInterviewParts); err != nil {
+			return ImportResult{}, err
+		}
+		needsBank := hasAny(targetInterviewParts, bankJSONPartSet) || targetInterviewParts[PartProjectDocs] || targetInterviewParts[PartExperienceDocs]
+		if needsBank {
+			if raw, ok := files["interview/data/bank.json"]; ok {
+				if err := json.Unmarshal(raw, &stagedBank); err != nil {
+					return ImportResult{}, fmt.Errorf("bank.json 格式无效: %w", err)
+				}
+				hasStagedBank = true
+				if targetInterviewParts[PartProjectBank] || targetInterviewParts[PartProjectDocs] {
+					for _, p := range stagedBank.Records("projects") {
+						if sr := strings.TrimSpace(p.Str("source_root")); sr != "" {
+							if _, err := os.Stat(sr); err != nil {
+								missingPaths = append(missingPaths, p.Str("name")+": "+sr)
+							}
+						}
 					}
 				}
-			}
-			for _, e := range bank.Records("experiences") {
-				if wr := strings.TrimSpace(e.Str("workspace_root")); wr != "" {
-					if _, err := os.Stat(wr); err != nil {
-						missingPaths = append(missingPaths, e.Str("name")+": "+wr)
+				if targetInterviewParts[PartExperienceBank] || targetInterviewParts[PartExperienceDocs] {
+					for _, e := range stagedBank.Records("experiences") {
+						if wr := strings.TrimSpace(e.Str("workspace_root")); wr != "" {
+							if _, err := os.Stat(wr); err != nil {
+								missingPaths = append(missingPaths, e.Str("name")+": "+wr)
+							}
+						}
 					}
 				}
 			}
 		}
 	}
+
 	var decodedPrefs *BackupPreferences
-	if opts.IncludePreferences {
+	if targetParts[PartPreferences] {
 		if raw, ok := files["preferences.json"]; ok {
 			var bp BackupPreferences
 			if err := json.Unmarshal(raw, &bp); err != nil {
@@ -110,7 +206,7 @@ func Import(store *storage.Store, zipBytes []byte, opts Options, appVersion stri
 			decodedPrefs = &bp
 		}
 	}
-	if wsRaw == nil && notesRaw == nil && !willImportInterview && decodedPrefs == nil {
+	if wsRaw == nil && notesRaw == nil && len(targetInterviewParts) == 0 && decodedPrefs == nil {
 		return ImportResult{}, errors.New("未选择或备份包中不包含可恢复的内容")
 	}
 
@@ -124,6 +220,7 @@ func Import(store *storage.Store, zipBytes []byte, opts Options, appVersion stri
 	}
 
 	restoredScopes := make([]string, 0, 4)
+	restoredPartsSet := map[string]bool{}
 	requiresReentry := false
 
 	err = store.WithWriteLock(func() error {
@@ -132,24 +229,49 @@ func Import(store *storage.Store, zipBytes []byte, opts Options, appVersion stri
 				return err
 			}
 			restoredScopes = append(restoredScopes, "workspace")
+			restoredPartsSet[PartWorkspace] = true
 		}
 		if notesRaw != nil {
 			if err := storage.WriteFileAtomic(store.QuickNotesPath(), notesRaw, 0o644); err != nil {
 				return err
 			}
 			restoredScopes = append(restoredScopes, "quick_notes")
+			restoredPartsSet[PartQuickNotes] = true
 		}
-		if willImportInterview {
-			if err := applyInterviewFiles(store.LibraryDir(), files); err != nil {
+		if len(targetInterviewParts) > 0 {
+			var mergedBankBytes []byte
+			if hasStagedBank {
+				outBank := stagedBank
+				if !isFullInterviewReplace && !isSuperset(targetInterviewParts, bankJSONPartSet) {
+					existing := library.Record{"schema_version": 1, "projects": []any{}, "questions": []any{}, "interviews": []any{}}
+					if raw, err := os.ReadFile(store.BankPath()); err == nil {
+						var loaded library.Record
+						if json.Unmarshal(raw, &loaded) == nil {
+							existing = loaded
+						}
+					}
+					outBank = mergeBank(existing, stagedBank, targetInterviewParts)
+				}
+				b, err := json.MarshalIndent(outBank, "", "  ")
+				if err != nil {
+					return err
+				}
+				mergedBankBytes = append(b, '\n')
+			}
+			if err := applyInterviewFiles(store.LibraryDir(), files, targetInterviewParts, mergedBankBytes, isFullInterviewReplace); err != nil {
 				return err
 			}
 			restoredScopes = append(restoredScopes, "interview")
+			for p := range targetInterviewParts {
+				restoredPartsSet[p] = true
+			}
 		}
 		if decodedPrefs != nil {
 			if err := applyPreferences(store, *decodedPrefs); err != nil {
 				return err
 			}
 			restoredScopes = append(restoredScopes, "preferences")
+			restoredPartsSet[PartPreferences] = true
 			requiresReentry = len(decodedPrefs.AIProfiles) > 0
 		}
 		return store.EnsureLayout()
@@ -162,6 +284,7 @@ func Import(store *storage.Store, zipBytes []byte, opts Options, appVersion stri
 	}
 	return ImportResult{
 		RestoredScopes:        restoredScopes,
+		RestoredParts:         OrderedParts(restoredPartsSet),
 		MissingLocalPaths:     missingPaths,
 		RequiresAPIKeyReentry: requiresReentry,
 		RollbackBackupFile:    savedRollback,
@@ -227,7 +350,7 @@ func readAndValidateArchive(zipBytes []byte) (map[string][]byte, Manifest, error
 	if err := json.Unmarshal(manifestRaw, &manifest); err != nil {
 		return nil, Manifest{}, fmt.Errorf("manifest.json 解析失败: %w", err)
 	}
-	if manifest.SchemaVersion != 1 {
+	if manifest.SchemaVersion != 1 && manifest.SchemaVersion != 2 {
 		return nil, Manifest{}, fmt.Errorf("不支持的备份格式版本（v%d），请升级 Way2Offer 后再试", manifest.SchemaVersion)
 	}
 	for rel, expected := range manifest.Checksums {
@@ -243,25 +366,105 @@ func readAndValidateArchive(zipBytes []byte) (map[string][]byte, Manifest, error
 	return files, manifest, nil
 }
 
-func applyInterviewFiles(libRoot string, files map[string][]byte) error {
-	// Replace user files (preserving data/bank.json and data/coach-config.json defaults if absent in partial backup)
-	for _, rel := range interviewUserFiles {
-		dst, err := storage.SafeJoin(libRoot, rel)
+func prevalidateStagedInterviewFiles(files map[string][]byte, parts map[string]bool) error {
+	checks := []struct{ part, rel string }{
+		{PartProjectDocs, "data/project-docs.json"},
+		{PartExperienceDocs, "data/experience-docs.json"},
+		{PartResumes, "data/resumes.json"},
+		{PartJobDescriptions, "data/job_descriptions.json"},
+		{PartJobBoard, "data/job_board.json"},
+		{PartCoachConfig, "data/coach-config.json"},
+	}
+	for _, c := range checks {
+		if !parts[c.part] {
+			continue
+		}
+		if raw, ok := files["interview/"+c.rel]; ok {
+			var doc any
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				return fmt.Errorf("%s 格式无效: %w", c.rel, err)
+			}
+		}
+	}
+	return nil
+}
+
+func applyInterviewFiles(libRoot string, files map[string][]byte, parts map[string]bool, mergedBankBytes []byte, isFullReplace bool) error {
+	if len(mergedBankBytes) > 0 {
+		dst, err := storage.SafeJoin(libRoot, "data/bank.json")
 		if err != nil {
 			return err
 		}
-		if data, ok := files["interview/"+rel]; ok {
+		if err := storage.WriteFileAtomic(dst, mergedBankBytes, 0o644); err != nil {
+			return err
+		}
+	}
+
+	filePairs := []struct {
+		part           string
+		rel            string
+		removeIfAbsent bool
+	}{
+		{PartProjectDocs, "data/project-docs.json", true},
+		{PartExperienceDocs, "data/experience-docs.json", true},
+		{PartResumes, "data/resumes.json", true},
+		{PartJobDescriptions, "data/job_descriptions.json", true},
+		{PartJobBoard, "data/job_board.json", true},
+		{PartCoachConfig, "data/coach-config.json", false},
+	}
+	for _, fp := range filePairs {
+		if !parts[fp.part] {
+			continue
+		}
+		dst, err := storage.SafeJoin(libRoot, fp.rel)
+		if err != nil {
+			return err
+		}
+		if data, ok := files["interview/"+fp.rel]; ok {
 			if err := storage.WriteFileAtomic(dst, data, 0o644); err != nil {
 				return err
 			}
-		} else if rel != "data/bank.json" && rel != "data/coach-config.json" {
+		} else if fp.removeIfAbsent {
 			_ = os.Remove(dst)
 		}
 	}
 
-	// Clean & restore managed directories
-	for _, dirRel := range interviewUserDirs {
-		dstDir, err := storage.SafeJoin(libRoot, dirRel)
+	dirPairs := []struct {
+		part string
+		dirs []string
+	}{
+		{PartProjectDocs, []string{"项目文档"}},
+		{PartExperienceDocs, []string{"实习正职文档"}},
+		{PartExternalInterviews, []string{"面经/原文", "面经/导入记录"}},
+		{PartInterviewSessions, []string{"练习记录/sessions"}},
+		{PartFreeSessions, []string{"练习记录/free_sessions"}},
+		{PartMemorizationLists, []string{"练习记录/memorization"}},
+		{PartInterviewPlans, []string{"data/plans"}},
+		{PartResumes, []string{"个人简历"}},
+	}
+	allowedDirs := make([]string, 0)
+	for _, dp := range dirPairs {
+		if !parts[dp.part] {
+			continue
+		}
+		for _, dirRel := range dp.dirs {
+			dstDir, err := storage.SafeJoin(libRoot, dirRel)
+			if err != nil {
+				return err
+			}
+			if err := os.RemoveAll(dstDir); err != nil {
+				return err
+			}
+			if err := os.MkdirAll(dstDir, 0o755); err != nil {
+				return err
+			}
+			allowedDirs = append(allowedDirs, dirRel)
+		}
+	}
+
+	// Question images: full replace if all 4 question banks restored; additive copy on partial import.
+	if isFullReplace || isSuperset(parts, questionBankPartSet) {
+		dstDir, err := storage.SafeJoin(libRoot, "题目图片")
 		if err != nil {
 			return err
 		}
@@ -271,6 +474,16 @@ func applyInterviewFiles(libRoot string, files map[string][]byte) error {
 		if err := os.MkdirAll(dstDir, 0o755); err != nil {
 			return err
 		}
+		allowedDirs = append(allowedDirs, "题目图片")
+	} else if hasAny(parts, questionBankPartSet) || parts[PartPersonalInterviews] {
+		dstDir, err := storage.SafeJoin(libRoot, "题目图片")
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(dstDir, 0o755); err != nil {
+			return err
+		}
+		allowedDirs = append(allowedDirs, "题目图片")
 	}
 
 	const prefix = "interview/"
@@ -280,7 +493,7 @@ func applyInterviewFiles(libRoot string, files map[string][]byte) error {
 		}
 		sub := strings.TrimPrefix(rel, prefix)
 		allowed := false
-		for _, dirRel := range interviewUserDirs {
+		for _, dirRel := range allowedDirs {
 			if strings.HasPrefix(sub, dirRel+"/") {
 				allowed = true
 				break

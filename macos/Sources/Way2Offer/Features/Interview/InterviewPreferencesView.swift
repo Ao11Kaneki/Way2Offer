@@ -168,7 +168,7 @@ struct InterviewPreferencesView: View {
         case .projectBank: interview.questions.filter { $0.section == "项目" }.count
         case .knowledgeBank: interview.questions.filter { $0.section == "八股" }.count
         case .memorizationBank: interview.memorizationBankIDs.count
-        case .dailyLists: interview.memorizationLists.count + interview.sessions.filter { !$0.active }.count
+        case .dailyLists: interview.memorizationLists.count + interview.sessions.filter { !$0.active }.count + interview.freeSessions.filter { !$0.active }.count
         case .personalInterviews: interview.personalInterviews.count
         case .experienceBank: interview.questions.filter(\.isExperience).count
         case .experienceDocs: interview.experienceDocs.documents.count

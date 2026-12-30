@@ -183,6 +183,7 @@ export const libraryApi = {
     req<{ items: PersonalInterviewItem[] }>('/api/library/personal-interviews/rematch', 'POST', { items }),
   generatePersonalAnswer: (payload: {
     rawQuestion: string
+    followups?: Array<string | { q: string; a?: string }>
     existingDraft?: string
     company?: string
     role?: string
@@ -227,6 +228,12 @@ export const libraryApi = {
   getExternalInterview: (id: string) =>
     req<{ interview: ExternalInterviewDetail }>(
       `/api/library/external-interviews/${encodeURIComponent(id)}`,
+    ),
+  adjustExternalInterviewPractice: (id: string, delta: number) =>
+    req<{ id: string; practiceCount: number; revision?: string }>(
+      `/api/library/external-interviews/${encodeURIComponent(id)}/practice`,
+      'POST',
+      { delta },
     ),
 
   // Algorithms

@@ -45,11 +45,9 @@ struct CalendarCell: View {
                 .overlay(alignment: .bottom) {
                     if isToday { Circle().fill(DQStyle.accent).frame(width: 3, height: 3).padding(.bottom, 2) }
                 }
-                .scaleEffect(hovering ? 1.06 : 1)
                 .contentShape(RoundedRectangle(cornerRadius: 5))
         }.buttonStyle(.plain)
             .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovering)
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

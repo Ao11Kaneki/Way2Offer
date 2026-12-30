@@ -37,6 +37,7 @@ export function LibraryView() {
   const loading = useLibraryStore((s) => s.loading)
   const load = useLibraryStore((s) => s.load)
   const scope = useLibraryStore((s) => s.scope)
+  const selectedSubtopic = useLibraryStore((s) => s.selectedSubtopic)
   const memorizationOnly = useLibraryStore((s) => s.memorizationOnly)
   const starredOnly = useLibraryStore((s) => s.starredOnly)
   const algoSolvedFilter = useLibraryStore((s) => s.algoSolvedFilter)
@@ -109,6 +110,7 @@ export function LibraryView() {
       companyGroupFilter,
       starredOnly,
       algoSolvedFilter,
+      selectedSubtopic,
     )
   }, [
     snapshot,
@@ -123,6 +125,7 @@ export function LibraryView() {
     companyGroupFilter,
     starredOnly,
     algoSolvedFilter,
+    selectedSubtopic,
   ])
 
   // Up/Down arrow question stepping (works in both normal 3-pane and focus mode) + Esc exits focus mode
@@ -391,7 +394,7 @@ export function LibraryView() {
                   if (grp.section === '八股') {
                     const catalog = snapshot.bank.topic_catalog ?? {}
                     const topics = catalog[grp.title]
-                    defaultTopic = topics?.[0] ?? grp.title
+                    defaultTopic = selectedSubtopic ?? topics?.[0] ?? grp.title
                   }
                 }
               }

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Security
 import Testing
@@ -31,22 +32,24 @@ private struct InterviewFixture {
 
 struct InterviewTopicTests {
     @Test(arguments: [
-        ("Java 并发/ThreadLocal", "Java与JVM"),
-        ("Spring/事务", "Java与JVM"),
-        ("Go/并发", "计算机基础"),
-        ("Python/并发", "计算机基础"),
-        ("数据结构/DAG调度", "算法与数据结构"),
-        ("大模型/上下文缓存", "AI与Agent"),
-        ("Agent 工具调用/数据库事务", "AI与Agent"),
-        ("缓存/LLM应用", "缓存与Redis"),
-        ("MySQL/索引", "数据库与事务"),
-        ("Elasticsearch/倒排索引", "数据库与事务"),
-        ("分布式系统/事务", "消息与分布式"),
-        ("可靠性/异步任务", "系统设计与架构"),
-        ("  rEdIs/缓存  ", "缓存与Redis"),
-        ("Spring事务", "Java与JVM"),
+        ("Java并发/ThreadLocal", "Java"),
+        ("Spring/事务", "Java"),
+        ("Go并发/Channel", "Go"),
+        ("Python并发/GIL", "Python"),
+        ("数据结构与算法/DAG调度", "计算机基础"),
+        ("计算机网络/TCP", "计算机基础"),
+        ("操作系统/虚拟内存", "计算机基础"),
+        ("RocketMQ/事务消息", "消息队列"),
+        ("大模型原理/Transformer", "AI与大模型"),
+        ("Agent框架与MCP/工具调用", "AI与大模型"),
+        ("Redis/缓存穿透", "数据库与缓存"),
+        ("MySQL/索引", "数据库与缓存"),
+        ("Elasticsearch/倒排索引", "数据库与缓存"),
+        ("分布式理论/事务", "分布式与微服务"),
+        ("业务场景/短链接", "场景题"),
+        ("  rEdIs/缓存  ", "数据库与缓存"),
+        ("Spring事务", "Java"),
         ("诊断助手与工具边界", "其他"),
-        ("工程工具", "计算机基础"),
         ("并发", "其他"),
         ("", "其他")
     ])
@@ -57,14 +60,16 @@ struct InterviewTopicTests {
     @Test func shippedTopicCatalogMatchesLibraryAndExportGrouping() throws {
         let url = try #require(InterviewLibrary.templatesURL).appendingPathComponent("topics.json")
         let catalog = try JSONDecoder().decode([String: [String]].self, from: Data(contentsOf: url))
-        #expect(catalog.count == 9)
-        #expect(InterviewDocuments.topicFamily("业务场景设计/方案取舍") == "场景设计")
-        #expect(InterviewDocuments.topicFamily("协作与复盘") == "场景设计")
+        #expect(catalog.count == 11)
+        #expect(InterviewDocuments.topicFamily("业务场景/方案取舍") == "场景题")
+        #expect(InterviewDocuments.topicSubcategory("计算机网络/TCP", catalog: catalog) == "计算机网络")
+        #expect(InterviewDocuments.topicSubcategory("RocketMQ/事务消息", catalog: catalog) == "RocketMQ")
         for (family, topics) in catalog {
             #expect(InterviewDocuments.topicFamily(family) == family)
             for topic in topics {
                 #expect(InterviewDocuments.topicFamily(topic) == family)
                 #expect(InterviewDocuments.topicFamily(topic + "/工具与任务") == family)
+                #expect(InterviewDocuments.topicSubcategory(topic + "/细分", catalog: catalog) == topic)
             }
         }
     }
@@ -539,7 +544,7 @@ struct InterviewLocalFirstSyncTests {
         try store.finish(allowUngraded: true)
         let finished = try #require(store.current)
         let report = finished.raw.text("report")
-        let daily = "06_背诵清单/\(store.memorizeDocName(for: finished))"
+        let daily = "06_背诵与复盘/\(store.memorizeDocName(for: finished))"
         #expect(FileManager.default.fileExists(atPath: fixture.repo.url(report).path))
         #expect(!FileManager.default.fileExists(atPath: cloud.path))
         await Task.yield(); try await waitForSync(store)
@@ -567,7 +572,7 @@ struct InterviewLocalFirstSyncTests {
         try FileManager.default.removeItem(at: cloud)
         await store.synchronize()
         #expect(store.syncError == nil)
-        #expect(FileManager.default.fileExists(atPath: cloud.appendingPathComponent("06_背诵清单/\(store.memorizeDocName(for: s))").path))
+        #expect(FileManager.default.fileExists(atPath: cloud.appendingPathComponent("06_背诵与复盘/\(store.memorizeDocName(for: s))").path))
     }
     @Test func syncRejectsOverlappingDirectories() throws {
         let fixture = try InterviewFixture(); defer { fixture.remove() }
@@ -577,8 +582,8 @@ struct InterviewLocalFirstSyncTests {
     @Test func syncOnlyCopiesStudyDocumentsAndKeepsInstructionsLocal() throws {
         let fixture = try InterviewFixture(); defer { fixture.remove() }
         let cloud = fixture.repo.url("Obsidian")
-        let study = ["06_背诵清单/2026-11-02 09.00 面试.md", "06_背诵清单/2026-11-02 21.14.37 背诵.md"]
-        let localOnly = ["2026-11-02-面试复盘.md", "试卷-背诵清单.md", "README.md", "readme.md", "AGENT.md", "资料格式.md", "06_背诵清单/README.md", "06_背诵清单/我的笔记.md", "01_总题库/README.md", "03_高频八股题库/AGENTS.md", "03_高频八股题库/03_高频八股题库-Java.md", "sessions/回答.md", "data/说明.md"]
+        let study = ["06_背诵与复盘/2026-11-02 09.00 面试.md", "06_背诵与复盘/2026-11-02 10.00 AI面试.md", "06_背诵与复盘/2026-11-02 11.00 外部AI面试.md", "06_背诵与复盘/2026-11-02 21.14.37 背诵.md"]
+        let localOnly = ["2026-11-02-面试复盘.md", "试卷-背诵清单.md", "README.md", "readme.md", "AGENT.md", "资料格式.md", "06_背诵与复盘/README.md", "06_背诵与复盘/我的笔记.md", "01_总题库/README.md", "03_高频八股题库/AGENTS.md", "03_高频八股题库/03_高频八股题库-Java.md", "sessions/回答.md", "data/说明.md"]
         for file in study + localOnly { try fixture.repo.writeText(file, to: fixture.repo.url("练习记录/" + file)) }
         try fixture.repo.writeText("用户自己的笔记", to: cloud.appendingPathComponent("个人笔记.md"))
         #expect(try InterviewSync.copy(from: fixture.repo.url("练习记录"), to: cloud) == study.count)
@@ -588,6 +593,35 @@ struct InterviewLocalFirstSyncTests {
             #expect(FileManager.default.fileExists(atPath: fixture.repo.url("练习记录/" + file).path))
         }
         #expect(try String(contentsOf: cloud.appendingPathComponent("个人笔记.md"), encoding: .utf8) == "用户自己的笔记")
+    }
+    @Test func freeSessionImportAndDeleteAutoSyncsToObsidian() async throws {
+        let fixture = try InterviewFixture(); defer { fixture.remove() }
+        let cloud = FileManager.default.temporaryDirectory.appendingPathComponent("FreeSyncCloud-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: cloud) }
+        let prefs = UserDefaults(suiteName: "InterviewFreeSync-" + UUID().uuidString)!
+        let store = InterviewStore(preferences: prefs); store.connect(fixture.root); try store.saveOutputFolder(cloud)
+        let revBefore = store.reloadRevision
+        let receipt = """
+        {"company":"富辰方舟","role":"AI应用开发","round":"技术一面","overall_score":58,"jd_match_score":56,"hire_recommendation":"待定","summary":"基础扎实但深度不足","questions":[{"title":"RAG检索优化","score":60,"feedback":"需补充重排细节"}]}
+        """
+        let imported = try store.importExternalInterviewReceipt(
+            rawText: receipt, companyName: "富辰方舟", role: "AI应用开发",
+            roundTitle: "技术一面", questionCount: 1, topicsSummary: "AI", providerName: "外部 AI"
+        )
+        #expect(store.reloadRevision > revBefore)
+        await Task.yield(); try await waitForSync(store)
+        #expect(store.syncError == nil)
+        let exportedRel = "06_背诵与复盘/\(store.memorizeDocName(for: imported))"
+        let exportedURL = cloud.appendingPathComponent(exportedRel)
+        #expect(FileManager.default.fileExists(atPath: exportedURL.path))
+        let content = try String(contentsOf: exportedURL, encoding: .utf8)
+        #expect(content.contains("sitting_id: \(imported.id)"))
+        #expect(content.contains("富辰方舟 · AI应用开发"))
+        #expect(content.contains("RAG检索优化"))
+
+        try store.deleteFreeSession(imported)
+        await Task.yield(); try await waitForSync(store)
+        #expect(!FileManager.default.fileExists(atPath: exportedURL.path))
     }
 }
 
@@ -785,7 +819,7 @@ struct InterviewAnswerEditionTests {
         #expect(piText.contains("企业：字节跳动"))
         #expect(piText.contains("岗位：后端开发"))
         #expect(piText.contains("Redis 问得较深"))
-        #expect(piText.contains("面试官原问：Redis 穿透怎么解？"))
+        #expect(piText.contains("面试官主问：Redis 穿透怎么解？"))
         #expect(piText.contains("**个人回答 / 复盘笔记**\n\n- **背景**：Java/AI 工程方向"))
         let prefilled = InterviewQuestionDraft(section: "八股", topic: "Redis", title: "自我介绍一下", answer: "第一人称口述稿")
         #expect(prefilled.title == "自我介绍一下")
@@ -841,7 +875,7 @@ struct InterviewAnswerEditionTests {
         try fixture.repo.write(cfg, path: "data/coach-config.json")
         let prefs = UserDefaults(suiteName: "InterviewEditionSync-" + UUID().uuidString)!
         let store = InterviewStore(preferences: prefs); store.connect(fixture.root)
-        let relative = "06_背诵清单/\(store.memorizeDocName(for: s))"
+        let relative = "06_背诵与复盘/\(store.memorizeDocName(for: s))"
         try fixture.repo.writeText("旧详细版清单：" + q.answer, to: fixture.repo.url("练习记录/" + relative))
         await store.synchronize()
         #expect(store.syncError == nil)
@@ -1198,9 +1232,9 @@ struct JDMemorizationTests {
         try store.deletePersonalInterview(latestRound2)
         let healedChain = PersonalInterview.chain(containing: round3.id, in: store.personalInterviews)
         #expect(healedChain.map(\.id) == [relinkedPI.id, round3.id])
-        // BG2 (personalSeen == 1) must rank ahead of BG1 (seen == 3, personalSeen == 0)
+        // Total frequency precedes personal-only hits: BG1 (seen == 3) ranks ahead of BG2 (seen == 1, personalSeen == 1)
         let bgRanked = InterviewBankCatalog.ranked(store.questions.filter { $0.section == "八股" })
-        #expect(bgRanked.first?.id == "BG2")
+        #expect(bgRanked.prefix(2).map(\.id) == ["BG1", "BG2"])
 
         // External JD prompt + response import works without API key
         let jdInput = InterviewJDSelectionInput(
@@ -1392,5 +1426,468 @@ struct InterviewSecretVaultTests {
         #expect(throws: InterviewError.self) {
             try InterviewSecret.save("sk-new", account: InterviewSecret.defaultAccount)
         }
+    }
+
+    @Test func detailTabKeepAliveCoversAllTabKindsWithoutDuplicates() {
+        let pi: InterviewDetailTab = .personalInterview("pi-1")
+        let q: InterviewDetailTab = .question("NA-001")
+        let doc: InterviewDetailTab = .projectDoc("doc-1")
+        let expDoc: InterviewDetailTab = .experienceDoc("exp-1")
+        let ext: InterviewDetailTab = .externalInterview("ext-1")
+        let resume: InterviewDetailTab = .resume("res-1")
+
+        let live = InterviewDetailTab.liveTabs(
+            openTabs: [pi, q, doc, expDoc, ext],
+            currentTab: q,
+            replacedOldTab: resume
+        )
+        #expect(live == [pi, q, doc, expDoc, ext, resume])
+
+        // Closing a tab removes it from liveTabs while keeping remaining tabs alive.
+        let afterClose = InterviewDetailTab.liveTabs(
+            openTabs: [pi, doc],
+            currentTab: pi,
+            replacedOldTab: nil
+        )
+        #expect(afterClose == [pi, doc])
+    }
+
+    @MainActor @Test func createPersonalInterviewAllowsRawTextOnlyAndUpdatesRawText() throws {
+        let f = try InterviewFixture()
+        defer { f.remove() }
+        let prefs = UserDefaults(suiteName: "PersonalRawOnly-\(UUID().uuidString)")!
+        let store = InterviewStore(preferences: prefs)
+        store.connect(f.root)
+
+        // Completely empty items + rawText + notes must still be rejected.
+        #expect(throws: InterviewError.self) {
+            try store.createPersonalInterview(
+                company: "优游信息科技",
+                role: "开发工程师",
+                round: "一面",
+                date: "2026-12-26",
+                result: "通过",
+                notes: "   ",
+                rawText: "  ",
+                items: []
+            )
+        }
+
+        // Raw-text-only record (no extracted items) succeeds and persists cleanly.
+        let saved = try store.createPersonalInterview(
+            company: "优游信息科技",
+            role: "开发工程师",
+            round: "一面",
+            date: "2026-12-26",
+            result: "通过",
+            notes: "",
+            rawText: "纯闲聊，就不用记录了",
+            items: []
+        )
+        #expect(saved.items.isEmpty)
+        #expect(saved.rawText == "纯闲聊，就不用记录了")
+
+        let stored = try #require(store.personalInterviews.first(where: { $0.id == saved.id }))
+        try store.updatePersonalInterview(
+            stored,
+            company: stored.company,
+            role: stored.role,
+            round: stored.round,
+            date: stored.date,
+            result: stored.result,
+            notes: "氛围不错",
+            rawText: "纯闲聊，约了二面"
+        )
+        let updated = try #require(store.personalInterviews.first(where: { $0.id == saved.id }))
+        #expect(updated.rawText == "纯闲聊，约了二面")
+        #expect(updated.notes == "氛围不错")
+    }
+
+    @Test func aiGenerateRelevanceRankingChineseBigramsSkipCatalogAndStage1() async throws {
+        // 1. Pure Chinese JD + unrelated project/personal-seen questions: relevant general questions must rank ahead of unrelated project/personal-seen items
+        let rel1 = InterviewQuestion(raw: [
+            "id": .string("BG-SYNC"), "section": .string("八股"), "topic": .string("分布式/数据同步"),
+            "title": .string("增量数据同步与车云实时传输如何保障低延迟与可靠性？"),
+            "answer": .string("通过 WebSocket 长连接与增量版本号实现浏览器实时推送。"),
+        ])
+        let rel2 = InterviewQuestion(raw: [
+            "id": .string("BG-SCHED"), "section": .string("八股"), "topic": .string("分布式/调度"),
+            "title": .string("任务调度分配与版本流转状态机如何设计？"),
+            "answer": .string("基于有向无环图调度与版本比对。"),
+        ])
+        let falseGo = InterviewQuestion(raw: [
+            "id": .string("BG-ALGO"), "section": .string("八股"), "topic": .string("算法基础"),
+            "title": .string("MongoDB 与 algorithm 常见索引对比"),
+            "answer": .string("讨论 mongo 存储结构。"),
+        ])
+        let trueGo = InterviewQuestion(raw: [
+            "id": .string("BG-GO"), "section": .string("八股"), "topic": .string("Go/并发"),
+            "title": .string("Go 协程调度与高并发链路优化"),
+            "answer": .string("GMP 模型与 channel 背压控制。"),
+        ])
+        let unrelatedProj = InterviewQuestion(raw: [
+            "id": .string("PR-OLD"), "section": .string("项目"), "project_id": .string("p1"),
+            "topic": .string("电商/秒杀"), "title": .string("秒杀系统如何防止库存超卖？"),
+            "answer": .string("使用 Lua 扣减库存。"), "personal_seen_in": .strings(["一面", "二面"]),
+        ])
+        var filler: [InterviewQuestion] = [unrelatedProj, falseGo, trueGo, rel1, rel2]
+        for i in 1...70 {
+            let topic = i <= 35 ? "JVM/垃圾回收" : "前端/CSS布局"
+            filler.append(InterviewQuestion(raw: [
+                "id": .string(String(format: "NOISE-%02d", i)), "section": .string("八股"), "topic": .string(topic),
+                "title": .string("无关题目 \(i) 关于 \(topic)"),
+                "answer": .string(i == 1 ? "JDK 8 版本下的分代回收机制。" : "探讨分代回收与盒模型排版细节。"),
+                "personal_seen_in": i <= 10 ? .strings(["旧面经"]) : .strings([]),
+            ]))
+        }
+        let project: InterviewRecord = [
+            "id": .string("p1"), "name": .string("实时消息平台"),
+            "stacks": .strings(["Go", "Redis", "Kafka"]),
+            "summary": .string("负责长连接推送与高并发消息链路"),
+        ]
+        let jd = "参与地图采建制发验全链路开发，负责建图调度、发版流转与版本管理；参与动态图层服务与增量数据同步；参与车云实时链路与浏览器实时数据传输，熟悉 Go。"
+        let ranked = InterviewJDMemorizationSelector.rankReferencePoolDetailed(
+            eligible: filler, jd: jd, requirement: "围绕岗位职责扩充知识", role: "地图平台研发实习生",
+            company: "新石器慧通", entityOverview: "- 项目：实时消息平台（技术栈:Go, Redis）",
+            limit: InterviewJDMemorizationSelector.generateReferenceLimit
+        )
+        let topIDs = ranked.references.prefix(3).map(\.id)
+        #expect(topIDs.contains("BG-SYNC"))
+        #expect(topIDs.contains("BG-SCHED"))
+        #expect(topIDs.contains("BG-GO"))
+        #expect(!topIDs.contains("PR-OLD"))
+        #expect(!topIDs.contains("BG-ALGO"))
+        #expect(ranked.references.count <= 26) // Noise cutoff avoids dumping 70 unrelated questions
+        #expect(ranked.matchedCount == 3) // Stray 1-bigram body hit in NOISE-01 must not count as high relevance
+
+        // 2. skipQuestionCatalog ("不参考") works with empty sections/questions and omits catalog
+        let skipInput = InterviewJDSelectionInput(
+            company: "新石器慧通", role: "地图平台研发实习生", jobDescription: jd,
+            customRequirement: "岗位业务扩充，不出八股", projects: [project], experiences: [],
+            questions: filler, selectedProjects: ["p1"], selectedSections: [],
+            maxCount: 6, selectionKind: .custom, generationMode: .aiGenerate,
+            skipQuestionCatalog: true
+        )
+        let skipBuilt = try InterviewJDMemorizationSelector.buildExternalPrompt(input: skipInput)
+        #expect(skipBuilt.candidateCount == 0)
+        #expect(skipBuilt.matchedCount == 0)
+        #expect(skipBuilt.prompt.contains("实时消息平台"))
+        #expect(skipBuilt.prompt.contains("未附带知识库原题目录"))
+        #expect(!skipBuilt.prompt.contains("[NOISE-01]"))
+
+        // 3. Direct-AI aiGenerate triggers Stage 1 semantic filter (> 60 eligible) and still generates when Stage 1 picks []
+        actor Recorder {
+            var calls = 0
+            var payloads: [String] = []
+            func record(_ p: String) -> Int {
+                calls += 1
+                payloads.append(p)
+                return calls
+            }
+        }
+        let rec = Recorder()
+        let directInput = InterviewJDSelectionInput(
+            company: "新石器慧通", role: "地图平台研发实习生", jobDescription: jd,
+            customRequirement: "围绕岗位职责原创场景题", projects: [project], experiences: [],
+            questions: filler, selectedProjects: ["p1"], selectedSections: ["项目", "八股"],
+            maxCount: 2, selectionKind: .custom, generationMode: .aiGenerate
+        )
+        let directRes = try await InterviewJDMemorizationSelector.select(input: directInput) { _, payload in
+            let idx = await rec.record(payload)
+            if idx == 1 {
+                return #"{"jd_summary":"地图平台与车云实时链路","core_requirements":["车云实时传输","动态图层增量同步"],"excluded_stacks":["JVM","CSS"],"selected_groups":[],"keywords":["实时传输","增量同步","Go"]}"#
+            }
+            return #"{"paper_title":"地图平台岗位专题","jd_summary":"聚焦车云实时链路与增量同步","core_requirements":["车云实时传输"],"questions":[{"title":"车端到云端再到浏览器的实时地图推送链路如何设计？","topic":"车云实时链路×Go","section":"岗位专题","answer":"我会按接入网关、增量订阅和断线补推三层来设计。","followups":[{"q":"弱网断线重连怎么保证增量不丢？","a":"基于单调递增版本号做断点增量拉取。"}],"related_ids":[],"score":96,"jd_requirement":"车云实时链路","reason":"直接命中岗位核心职责"}],"gaps":[]}"#
+        }
+        let callCount = await rec.calls
+        let stage2Payload = await rec.payloads.last ?? ""
+        #expect(callCount == 2)
+        #expect(directRes.questionIDs == ["AI-01"])
+        #expect(stage2Payload.contains("车云实时传输"))
+        #expect(!stage2Payload.contains("[NOISE-01]"))
+    }
+
+    @MainActor @Test func externalInterviewPracticeCountPersistsAndClampsAtZero() async throws {
+        let f = try InterviewFixture()
+        defer { f.remove() }
+        let rawDir = f.root.appendingPathComponent("面经/原文", isDirectory: true)
+        let recDir = f.root.appendingPathComponent("面经/导入记录", isDirectory: true)
+        try FileManager.default.createDirectory(at: rawDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: recDir, withIntermediateDirectories: true)
+        try "1. 自我介绍\n2. MySQL 索引".write(to: rawDir.appendingPathComponent("shopee.md"), atomically: true, encoding: .utf8)
+        let recJSON = """
+        {"workflow_version":2,"source":{"name":"2026-12 Shopee 一面","company":"Shopee","role":"后端","round":"一面","interview_date":"2026-12","kind":"interview","raw_file":"面经/原文/shopee.md"},"question_ids":["BG1"],"coverage":[],"reviews":[]}
+        """
+        try Data(recJSON.utf8).write(to: recDir.appendingPathComponent("shopee-1.json"))
+
+        let store = InterviewStore(preferences: UserDefaults(suiteName: "ExtPractice-\(UUID().uuidString)")!)
+        store.connect(f.root)
+        for _ in 0..<50 where store.externalInterviews.isEmpty {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(store.externalInterviews.first?.id == "shopee-1")
+        #expect(store.externalInterviews.first?.practiceCount == 0)
+
+        let c1 = try store.adjustExternalInterviewPracticeCount(id: "shopee-1", delta: 1)
+        let c2 = try store.adjustExternalInterviewPracticeCount(id: "shopee-1", delta: 1)
+        #expect(c1 == 1 && c2 == 2)
+        #expect(store.externalInterviews.first?.practiceCount == 2)
+
+        // Reload from disk preserves practice_count and original fields
+        let reloaded = ExternalInterviewLoader.loadAll(from: f.root)
+        #expect(reloaded.first?.practiceCount == 2)
+        #expect(reloaded.first?.company == "Shopee")
+        #expect(reloaded.first?.linkedQuestionIDs == ["BG1"])
+
+        // Decrementing below 0 clamps at 0 and omits practice_count cleanly
+        _ = try store.adjustExternalInterviewPracticeCount(id: "shopee-1", delta: -1)
+        let c0 = try store.adjustExternalInterviewPracticeCount(id: "shopee-1", delta: -5)
+        #expect(c0 == 0)
+        #expect(ExternalInterviewLoader.loadAll(from: f.root).first?.practiceCount == 0)
+    }
+
+    @Test func detailTabDragDetachHysteresisAndReorderLogic() {
+        let bar = NSRect(x: 400, y: 700, width: 500, height: 36)
+
+        // Inside or slightly outside the tab bar stays in reorder mode.
+        #expect(!InterviewTabDragLogic.shouldDetach(cursor: NSPoint(x: 520, y: 718), tabBarRect: bar, wasDetached: false))
+        #expect(!InterviewTabDragLogic.shouldDetach(cursor: NSPoint(x: 520, y: 675), tabBarRect: bar, wasDetached: false))
+        #expect(!InterviewTabDragLogic.shouldDetach(cursor: NSPoint(x: 940, y: 718), tabBarRect: bar, wasDetached: false))
+
+        // Dragging clearly below, above, or past horizontal bounds triggers detach.
+        #expect(InterviewTabDragLogic.shouldDetach(cursor: NSPoint(x: 520, y: 660), tabBarRect: bar, wasDetached: false))
+        #expect(InterviewTabDragLogic.shouldDetach(cursor: NSPoint(x: 520, y: 770), tabBarRect: bar, wasDetached: false))
+        #expect(InterviewTabDragLogic.shouldDetach(cursor: NSPoint(x: 960, y: 718), tabBarRect: bar, wasDetached: false))
+
+        // Hysteresis: once detached, hovering at 20pt outside still stays detached until entering <= 14pt.
+        #expect(InterviewTabDragLogic.shouldDetach(cursor: NSPoint(x: 520, y: 680), tabBarRect: bar, wasDetached: true))
+        #expect(!InterviewTabDragLogic.shouldDetach(cursor: NSPoint(x: 520, y: 690), tabBarRect: bar, wasDetached: true))
+
+        // Reorder calculation across varying tab widths.
+        let a: InterviewDetailTab = .question("Q1")
+        let b: InterviewDetailTab = .externalInterview("E1")
+        let c: InterviewDetailTab = .projectDoc("D1")
+        let tabs = [a, b, c]
+        let frames: [InterviewDetailTab: CGRect] = [
+            a: CGRect(x: 10, y: 5, width: 60, height: 26),   // midX 40
+            b: CGRect(x: 74, y: 5, width: 160, height: 26),  // midX 154
+            c: CGRect(x: 238, y: 5, width: 100, height: 26)  // midX 288
+        ]
+
+        #expect(InterviewTabDragLogic.reorderDestination(for: a, cursorX: 120, tabs: tabs, frames: frames) == nil)
+        let moveRight1 = InterviewTabDragLogic.reorderDestination(for: a, cursorX: 160, tabs: tabs, frames: frames)
+        #expect(moveRight1?.from == 0 && moveRight1?.to == 2)
+        let moveRight2 = InterviewTabDragLogic.reorderDestination(for: a, cursorX: 300, tabs: tabs, frames: frames)
+        #expect(moveRight2?.from == 0 && moveRight2?.to == 3)
+        let moveLeft = InterviewTabDragLogic.reorderDestination(for: c, cursorX: 150, tabs: tabs, frames: frames)
+        #expect(moveLeft?.from == 2 && moveLeft?.to == 1)
+    }
+
+    @Test func detailWindowGeometryClampsDropPointsWithinVisibleScreen() {
+        let visible = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = InterviewDetailWindowGeometry.defaultSize(for: .externalInterview("ext-1"))
+
+        let centered = InterviewDetailWindowGeometry.frame(
+            forDropPoint: NSPoint(x: 720, y: 800),
+            size: size,
+            visibleFrame: visible
+        )
+        #expect(centered.width == size.width)
+        #expect(centered.height == size.height)
+        #expect(abs(centered.midX - 720) < 1)
+        #expect(centered.minX >= 16 && centered.maxX <= 1424)
+        #expect(centered.minY >= 16 && centered.maxY <= 884)
+
+        // Dropping near bottom-right corner clamps cleanly inside visible bounds.
+        let clamped = InterviewDetailWindowGeometry.frame(
+            forDropPoint: NSPoint(x: 1435, y: 20),
+            size: InterviewDetailWindowGeometry.defaultSize(for: .projectDoc("doc-1")),
+            visibleFrame: visible
+        )
+        #expect(clamped.maxX <= visible.maxX - 16)
+        #expect(clamped.minY >= visible.minY + 16)
+        #expect(clamped.minX >= visible.minX + 16)
+        #expect(clamped.maxY <= visible.maxY - 16)
+    }
+
+    @MainActor @Test func detailWindowManagerOpensDeduplicatesAndFloatsAboveMainWhileActive() throws {
+        let f = try InterviewFixture()
+        defer { f.remove() }
+        let store = InterviewStore(preferences: UserDefaults(suiteName: "DetachedWin-\(UUID().uuidString)")!)
+        store.connect(f.root)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("w2o-det-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        _ = NSApplication.shared
+        let quota = QuotaStore(storageURL: tempDir.appendingPathComponent("workspace.json"), preferences: nil)
+        let noteStore = QuickNoteStore(storageURL: tempDir.appendingPathComponent("notes.json"))
+        let noteWindows = QuickNoteWindowManager()
+
+        let center = NotificationCenter()
+        let coordinator = SecondaryWindowLevelCoordinator(notificationCenter: center, isAppActive: { true }, allWindows: { [] })
+        let main = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        main.isReleasedWhenClosed = false
+        defer { main.close() }
+        coordinator.registerMainWindow(main)
+
+        let manager = InterviewDetailWindowManager(levelCoordinator: coordinator)
+        defer { manager.closeAllWindows() }
+
+        let qTab: InterviewDetailTab = .question("BG1")
+        let extTab: InterviewDetailTab = .externalInterview("ext-1")
+        manager.openWindow(for: qTab, dropScreenPoint: NSPoint(x: 600, y: 600), store: store, quota: quota, noteStore: noteStore, noteWindows: noteWindows)
+        manager.openWindow(for: qTab, dropScreenPoint: NSPoint(x: 640, y: 580), store: store, quota: quota, noteStore: noteStore, noteWindows: noteWindows)
+        manager.openWindow(for: extTab, dropScreenPoint: nil, store: store, quota: quota, noteStore: noteStore, noteWindows: noteWindows)
+
+        #expect(manager.openTabs == [qTab, extTab])
+        #expect(manager.isOpen(qTab))
+        #expect(manager.isOpen(extTab))
+
+        let detachedWindows = (NSApp?.windows ?? []).filter { $0 !== main && $0.title == qTab.metadata(in: store).title }
+        #expect(detachedWindows.count == 1)
+        #expect(detachedWindows.first?.level == .floating)
+        #expect(main.level == .normal)
+
+        // Switching away from Way2Offer drops detached windows back to normal level.
+        center.post(name: NSApplication.didResignActiveNotification, object: nil)
+        #expect(detachedWindows.first?.level == .normal)
+        center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        #expect(detachedWindows.first?.level == .floating)
+
+        manager.closeWindow(for: qTab)
+        #expect(!manager.isOpen(qTab))
+        #expect(manager.openTabs == [extTab])
+
+        manager.closeAllWindows()
+        #expect(manager.openTabs.isEmpty)
+    }
+
+    @MainActor @Test func detailWindowSupportsStripCollapseAndDockBack() throws {
+        let f = try InterviewFixture()
+        defer { f.remove() }
+        let store = InterviewStore(preferences: UserDefaults(suiteName: "DetachedDock-\(UUID().uuidString)")!)
+        store.connect(f.root)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("w2o-dock-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        _ = NSApplication.shared
+        let quota = QuotaStore(storageURL: tempDir.appendingPathComponent("workspace.json"), preferences: nil)
+        let noteStore = QuickNoteStore(storageURL: tempDir.appendingPathComponent("notes.json"))
+        let noteWindows = QuickNoteWindowManager()
+
+        let manager = InterviewDetailWindowManager()
+        defer { manager.closeAllWindows() }
+
+        // Dock zone & insertion index geometry checks.
+        let zone = NSRect(x: 400, y: 760, width: 600, height: 36)
+        #expect(InterviewTabDragLogic.isInsideDockZone(cursor: NSPoint(x: 500, y: 775), dockZoneRect: zone))
+        #expect(InterviewTabDragLogic.isInsideDockZone(cursor: NSPoint(x: 500, y: 745), dockZoneRect: zone))
+        #expect(!InterviewTabDragLogic.isInsideDockZone(cursor: NSPoint(x: 500, y: 710), dockZoneRect: zone))
+
+        let t1: InterviewDetailTab = .question("Q1")
+        let t2: InterviewDetailTab = .externalInterview("E1")
+        let frames: [InterviewDetailTab: CGRect] = [
+            t1: CGRect(x: 10, y: 5, width: 100, height: 26),  // midX 60
+            t2: CGRect(x: 114, y: 5, width: 100, height: 26)  // midX 164
+        ]
+        #expect(InterviewTabDragLogic.dockInsertionIndex(cursorX: 30, tabs: [t1, t2], frames: frames) == 0)
+        #expect(InterviewTabDragLogic.dockInsertionIndex(cursorX: 100, tabs: [t1, t2], frames: frames) == 1)
+        #expect(InterviewTabDragLogic.dockInsertionIndex(cursorX: 200, tabs: [t1, t2], frames: frames) == 2)
+        #expect(InterviewTabDragLogic.dockInsertionIndex(cursorX: 50, tabs: [], frames: [:]) == 0)
+
+        // Open detached doc window, collapse via miniaturize -> 40pt strip, expand via zoom -> restores height.
+        let docTab: InterviewDetailTab = .projectDoc("doc-1")
+        manager.openWindow(for: docTab, dropScreenPoint: NSPoint(x: 700, y: 700), initialScrollY: 120, store: store, quota: quota, noteStore: noteStore, noteWindows: noteWindows)
+        manager.updateDocScrollY(for: docTab, scrollY: 480)
+
+        let win = (NSApp?.windows ?? []).first { $0.title == docTab.metadata(in: store).title }
+        #expect(win != nil)
+        let originalMaxY = win?.frame.maxY ?? 0
+        let originalHeight = win?.frame.height ?? 0
+        #expect(originalHeight >= InterviewDetailWindowGeometry.minSize.height)
+
+        win?.miniaturize(nil)
+        #expect(manager.isCollapsed(docTab))
+        #expect(abs((win?.frame.height ?? 0) - InterviewDetailWindowGeometry.collapsedHeight) < 1)
+        #expect(abs((win?.frame.maxY ?? 0) - originalMaxY) < 2)
+
+        win?.zoom(nil)
+        #expect(!manager.isCollapsed(docTab))
+        #expect((win?.frame.height ?? 0) >= InterviewDetailWindowGeometry.minSize.height)
+
+        // Dock back delivers tab, insertion index, and latest scrollY, then closes detached window.
+        var docked: (tab: InterviewDetailTab, index: Int?, scrollY: Double)?
+        manager.dockTarget = InterviewDetailDockTarget(
+            dockZoneScreenRect: { zone },
+            insertionIndex: { _ in 1 },
+            onDock: { tab, idx, scrollY in docked = (tab, idx, scrollY) }
+        )
+        manager.dockBack(tab: docTab, insertIndex: 1)
+        #expect(docked?.tab == docTab)
+        #expect(docked?.index == 1)
+        #expect(docked?.scrollY == 480)
+        #expect(!manager.isOpen(docTab))
+        #expect(!manager.isCollapsed(docTab))
+    }
+
+    @MainActor @Test func focusModeKeyMonitorOnlyDefersToEditableTextResponders() {
+        let editableTV = NSTextView()
+        editableTV.isEditable = true
+        let readOnlyTV = NSTextView()
+        readOnlyTV.isEditable = false
+
+        let editableTF = NSTextField()
+        editableTF.isEditable = true
+        let readOnlyTF = NSTextField(labelWithString: "readonly")
+        readOnlyTF.isEditable = false
+
+        #expect(FocusModeKeyMonitor.shouldDeferPlainKey(to: editableTV))
+        #expect(!FocusModeKeyMonitor.shouldDeferPlainKey(to: readOnlyTV))
+        #expect(FocusModeKeyMonitor.shouldDeferPlainKey(to: editableTF))
+        #expect(!FocusModeKeyMonitor.shouldDeferPlainKey(to: readOnlyTF))
+        #expect(!FocusModeKeyMonitor.shouldDeferPlainKey(to: nil))
+    }
+
+    @MainActor @Test func detachedWindowPreservesBodyViewInstanceAndFrameAcrossCollapseAndExpand() throws {
+        let f = try InterviewFixture()
+        defer { f.remove() }
+        let store = InterviewStore(preferences: UserDefaults(suiteName: "DetachedPreserve-\(UUID().uuidString)")!)
+        store.connect(f.root)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("w2o-preserve-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        _ = NSApplication.shared
+        let quota = QuotaStore(storageURL: tempDir.appendingPathComponent("workspace.json"), preferences: nil)
+        let noteStore = QuickNoteStore(storageURL: tempDir.appendingPathComponent("notes.json"))
+        let noteWindows = QuickNoteWindowManager()
+        let manager = InterviewDetailWindowManager()
+        defer { manager.closeAllWindows() }
+
+        let tab: InterviewDetailTab = .resume("res-1")
+        manager.openWindow(for: tab, dropScreenPoint: NSPoint(x: 680, y: 680), store: store, quota: quota, noteStore: noteStore, noteWindows: noteWindows)
+        let win = (NSApp?.windows ?? []).first { $0.contentView is DetachedDetailContainerView }
+        let container = win?.contentView as? DetachedDetailContainerView
+        #expect(container != nil)
+        let bodyBefore = container?.bodyView
+        let frameBefore = container?.bodyView.frame ?? .zero
+        #expect(frameBefore.height > 300)
+        #expect(container?.bodyView.isHidden == false)
+
+        // Collapse to 40pt strip: bodyView stays mounted, hidden, and frozen at its pre-collapse frame.
+        win?.miniaturize(nil)
+        #expect(manager.isCollapsed(tab))
+        #expect(container?.bodyView === bodyBefore)
+        #expect(container?.bodyView.isHidden == true)
+        #expect(container?.bodyView.frame == frameBefore)
+
+        // Expand back: exact same bodyView instance is revealed at full size with zero recreation.
+        win?.zoom(nil)
+        #expect(!manager.isCollapsed(tab))
+        #expect(container?.bodyView === bodyBefore)
+        #expect(container?.bodyView.isHidden == false)
+        #expect(abs((container?.bodyView.frame.height ?? 0) - frameBefore.height) < 2)
     }
 }

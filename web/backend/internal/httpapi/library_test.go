@@ -254,15 +254,19 @@ func TestPersonalInterviewExtractRematchLinkOnlyAndPriority(t *testing.T) {
 		t.Fatalf("personal interview must NOT create new bank questions, got %d", len(bank.Records("questions")))
 	}
 	ranked := library.RankQuestions(bank.Records("questions"))
-	// BG-002 (1 personal interview) MUST rank ahead of BG-001 (3 others' interviews, 0 personal)
+	// Ranking is strict descending by total frequency (BG-001 has 3 > BG-002 has 1), while BG-002 records personal_seen_in.
 	var bgOrder []string
+	var bg002Personal []string
 	for _, q := range ranked {
 		if q.Str("section") == "八股" {
 			bgOrder = append(bgOrder, q.Str("id"))
+			if q.Str("id") == "BG-002" {
+				bg002Personal = q.Strings("personal_seen_in")
+			}
 		}
 	}
-	if len(bgOrder) < 2 || bgOrder[0] != "BG-002" {
-		t.Fatalf("expected BG-002 (personal_seen_in=1) ahead of BG-001 (seen_in=3, personal=0), got %v", bgOrder)
+	if len(bgOrder) < 2 || bgOrder[0] != "BG-001" || bgOrder[1] != "BG-002" || len(bg002Personal) != 1 {
+		t.Fatalf("expected [BG-001 BG-002] with BG-002 personal_seen_in=1, got order=%v personal=%v", bgOrder, bg002Personal)
 	}
 }
 
@@ -668,7 +672,7 @@ func TestDeprecatedQuestionsExcludedFromSnapshotGroupsAndDuplicates(t *testing.T
 		t.Fatalf("expected only active BG-219 in snapshot, got %+v", snap.Bank.Questions)
 	}
 	for _, g := range snap.Groups {
-		if g.ID == "八股:消息与分布式" {
+		if g.ID == "八股:消息队列" || g.ID == "八股:消息与分布式" {
 			t.Fatalf("deprecated-only group should not appear in groups: %+v", snap.Groups)
 		}
 	}
@@ -752,15 +756,16 @@ func TestLibraryQuestionValidationDisplayNumberRematchFollowupsAndAssetCollision
 		t.Fatalf("expected moved question display_number=1 in new project, got %d (ok=%v)", dn, ok)
 	}
 
-	// Rematch preserves linked_followups for kept linked questions
+	// Rematch preserves followups and linked_followups for kept linked questions
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/personal-interviews/rematch", strings.NewReader(
-		`{"items":[{"raw_question":"缓存穿透击穿雪崩怎么解决","linked_question_ids":["BG-001"],"linked_followups":[{"question_id":"BG-001","q":"布隆过滤器误判怎么办"}]}]}`)))
+		`{"items":[{"raw_question":"缓存穿透击穿雪崩怎么解决","followups":[{"q":"布隆过滤器误判怎么办？","a":"配合短期空值缓存兜底。"}],"linked_question_ids":["BG-001"],"linked_followups":[{"question_id":"BG-001","q":"布隆过滤器误判怎么办"}]}]}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("rematch personal interview: %d %s", rec.Code, rec.Body.String())
 	}
 	var rematchResp struct {
 		Items []struct {
+			Followups         []map[string]string `json:"followups"`
 			LinkedQuestionIDs []string         `json:"linked_question_ids"`
 			LinkedFollowups   []map[string]any `json:"linked_followups"`
 		} `json:"items"`
@@ -768,6 +773,9 @@ func TestLibraryQuestionValidationDisplayNumberRematchFollowupsAndAssetCollision
 	_ = json.Unmarshal(rec.Body.Bytes(), &rematchResp)
 	if len(rematchResp.Items) == 0 || !slices.Contains(rematchResp.Items[0].LinkedQuestionIDs, "BG-001") {
 		t.Fatalf("expected BG-001 matched in rematch, got %+v", rematchResp.Items)
+	}
+	if len(rematchResp.Items[0].Followups) != 1 || rematchResp.Items[0].Followups[0]["q"] != "布隆过滤器误判怎么办？" || rematchResp.Items[0].Followups[0]["a"] == "" {
+		t.Fatalf("expected followups {q, a} preserved in rematch, got %+v", rematchResp.Items[0].Followups)
 	}
 	if len(rematchResp.Items[0].LinkedFollowups) != 1 {
 		t.Fatalf("expected linked_followups preserved for kept BG-001, got %+v", rematchResp.Items[0].LinkedFollowups)
@@ -804,5 +812,45 @@ func TestLibraryQuestionValidationDisplayNumberRematchFollowupsAndAssetCollision
 	u1, u2 := uploadPNG(), uploadPNG()
 	if u1 == u2 || u1 == "" || u2 == "" {
 		t.Fatalf("expected distinct URLs for repeated image.png uploads, got %q and %q", u1, u2)
+	}
+}
+
+func TestPersonalInterviewRawTextOnlyHTTP(t *testing.T) {
+	store, err := storage.New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(store, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/library/personal-interviews", strings.NewReader(
+		`{"company":"优游信息科技","role":"开发工程师","round":"一面","date":"2026-12-26","result":"通过","rawText":"纯闲聊，就不用记录了","items":[]}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create raw-text personal interview failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		SavedID string `json:"savedId"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	if created.SavedID == "" {
+		t.Fatalf("expected savedId")
+	}
+
+	bank, err := store.LoadBank()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found library.Record
+	for _, pi := range bank.Records("personal_interviews") {
+		if pi.Str("id") == created.SavedID {
+			found = pi
+			break
+		}
+	}
+	if found == nil || found.Str("raw_text") != "纯闲聊，就不用记录了" || len(found.Records("items")) != 0 {
+		t.Fatalf("unexpected raw-text personal interview: %+v", found)
 	}
 }

@@ -121,6 +121,37 @@ func TestExternalInterviewsListDetailAndPrompt(t *testing.T) {
 	if !strings.Contains(promptResp.Prompt, "<real_interview_script>") || !strings.Contains(promptResp.TopicsSummary, "真题整场") {
 		t.Fatalf("expected real interview script in prompt response: %+v", promptResp)
 	}
+
+	// Practice count +1, +1, -1, clamp at 0
+	rrP1 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rrP1, httptest.NewRequest(http.MethodPost, "/api/library/external-interviews/"+idEscaped+"/practice", strings.NewReader(`{"delta":1}`)))
+	if rrP1.Code != http.StatusOK {
+		t.Fatalf("practice +1 status=%d body=%s", rrP1.Code, rrP1.Body.String())
+	}
+	rrP2 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rrP2, httptest.NewRequest(http.MethodPost, "/api/library/external-interviews/"+idEscaped+"/practice", strings.NewReader(`{"delta":1}`)))
+	if rrP2.Code != http.StatusOK {
+		t.Fatalf("practice +1 second status=%d body=%s", rrP2.Code, rrP2.Body.String())
+	}
+	var pResp struct {
+		PracticeCount int `json:"practiceCount"`
+	}
+	if err := json.Unmarshal(rrP2.Body.Bytes(), &pResp); err != nil || pResp.PracticeCount != 2 {
+		t.Fatalf("expected practiceCount=2, got %+v (%v)", pResp, err)
+	}
+	rrListAfter := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rrListAfter, httptest.NewRequest(http.MethodGet, "/api/library/external-interviews", nil))
+	var listAfter struct {
+		Interviews []externalInterviewSummaryDTO `json:"interviews"`
+	}
+	if err := json.Unmarshal(rrListAfter.Body.Bytes(), &listAfter); err != nil || len(listAfter.Interviews) != 1 || listAfter.Interviews[0].PracticeCount != 2 {
+		t.Fatalf("expected persisted practiceCount=2 in list, got %+v", listAfter.Interviews)
+	}
+	rrP0 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rrP0, httptest.NewRequest(http.MethodPost, "/api/library/external-interviews/"+idEscaped+"/practice", strings.NewReader(`{"delta":-5}`)))
+	if err := json.Unmarshal(rrP0.Body.Bytes(), &pResp); err != nil || pResp.PracticeCount != 0 {
+		t.Fatalf("expected clamped practiceCount=0, got %+v", pResp)
+	}
 }
 
 func TestExternalInterviewsRedirectDeprecatedMergedQuestionIDs(t *testing.T) {

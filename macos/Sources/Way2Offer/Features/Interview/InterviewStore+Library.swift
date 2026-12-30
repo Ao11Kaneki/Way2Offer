@@ -369,10 +369,23 @@ extension InterviewStore {
             guard !rq.isEmpty else { return nil }
             var copy = item
             copy.rawQuestion = rq
+            var dedupFups: [PersonalInterviewFollowup] = []
+            var seenQ: Set<String> = []
+            for f in item.followups {
+                let cq = f.q.importTrimmed
+                if !cq.isEmpty && seenQ.insert(cq).inserted {
+                    dedupFups.append(PersonalInterviewFollowup(q: cq, a: f.a.importTrimmed))
+                }
+            }
+            copy.followups = dedupFups
             copy.note = item.note.importTrimmed
             return copy
         }
-        guard !cleanItems.isEmpty else { throw InterviewError.message("请至少保留一道提取出的面经题目。") }
+        let cleanNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanRawText = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanItems.isEmpty || !cleanRawText.isEmpty || !cleanNotes.isEmpty else {
+            throw InterviewError.message("请填写原始面经原文、整体复盘笔记，或至少保留一道题目。")
+        }
         let (repo, bankOriginal) = try editableBank()
         let qByID = Dictionary(uniqueKeysWithValues: bankOriginal.records("questions").map { ($0.text("id"), InterviewQuestion(raw: $0)) })
         let validatedItems = cleanItems.map { item -> PersonalInterviewItem in
@@ -442,7 +455,10 @@ extension InterviewStore {
         Self.reconcilePersonalSeenIn(for: sourceName, in: &bank)
         try saveBank(bank, reason: .edit, repository: repo)
         let linkedCount = Set(validatedItems.flatMap(\.linkedQuestionIDs)).count
-        bankDidChange(message: "已导入个人面经（保留 \(validatedItems.count) 题，关联知识库 \(linkedCount) 题）。")
+        let toast = validatedItems.isEmpty
+            ? "已保存个人面经记录。"
+            : "已导入个人面经（保留 \(validatedItems.count) 题，关联知识库 \(linkedCount) 题）。"
+        bankDidChange(message: toast)
         return PersonalInterview(raw: record)
     }
 
@@ -467,6 +483,15 @@ extension InterviewStore {
             guard !rq.isEmpty else { return nil }
             var copy = item
             copy.rawQuestion = rq
+            var dedupFups: [PersonalInterviewFollowup] = []
+            var seenQ: Set<String> = []
+            for f in item.followups {
+                let cq = f.q.importTrimmed
+                if !cq.isEmpty && seenQ.insert(cq).inserted {
+                    dedupFups.append(PersonalInterviewFollowup(q: cq, a: f.a.importTrimmed))
+                }
+            }
+            copy.followups = dedupFups
             copy.note = item.note.importTrimmed
             var pSet = Set(item.projectIDs)
             var eSet = Set(item.experienceIDs)
@@ -498,7 +523,7 @@ extension InterviewStore {
         bankDidChange(message: "已更新个人面经题目关联与项目标记。")
     }
 
-    func updatePersonalInterview(_ original: PersonalInterview, company: String, role: String, round: String, date: String, result: String, notes: String, jdID: String? = nil, previousInterviewID: String? = nil) throws {
+    func updatePersonalInterview(_ original: PersonalInterview, company: String, role: String, round: String, date: String, result: String, notes: String, rawText: String? = nil, jdID: String? = nil, previousInterviewID: String? = nil) throws {
         let (repo, bankOriginal) = try editableBank()
         var interviews = bankOriginal.records("personal_interviews")
         guard let index = interviews.firstIndex(where: { PersonalInterview(raw: $0).id == original.id }),
@@ -512,6 +537,9 @@ extension InterviewStore {
         updated["date"] = .string(date.importTrimmed)
         updated["result"] = .string(result.importTrimmed.isEmpty ? "待结果" : result.importTrimmed)
         updated["notes"] = .string(notes.trimmingCharacters(in: .whitespacesAndNewlines))
+        if let rawText {
+            updated["raw_text"] = .string(rawText.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
         if let jdID {
             updated["jd_id"] = .string(jdID.importTrimmed)
         }
@@ -1034,8 +1062,12 @@ extension InterviewStore {
         for key in preferences.dictionaryRepresentation().keys where key.contains(".\(session.id).") && key.hasPrefix("interview.draft.") { preferences.removeObject(forKey: key) }
         try reload()
         onLibraryMutated?()
-        if memorizationLists.contains(where: { $0.day == day }) || sessions.contains(where: { !$0.active && InterviewDocuments.sessionDay($0) == day }) { try exportDailyMemorize(day: day); scheduleSync(message: "记录已删除，当日背诵已更新。") }
-        else { notice = "记录已删除，可在已删除资料中找回。" }
+        if memorizationLists.contains(where: { $0.day == day }) || sessions.contains(where: { !$0.active && InterviewDocuments.sessionDay($0) == day }) {
+            try exportDailyMemorize(day: day)
+            scheduleSync(message: "记录已删除，当日背诵与复盘已更新。")
+        } else {
+            scheduleSync(message: "记录已删除，可在已删除资料中找回。")
+        }
     }
     func deleteMemorization(_ list: InterviewMemorization) throws {
         guard !busy, !syncing, let root else { throw InterviewError.message("请等待评分或同步完成。") }
@@ -1052,8 +1084,10 @@ extension InterviewStore {
         if selectedMemorizationDay == list.id { selectedMemorizationDay = nil }
         if sessions.contains(where: { !$0.active && InterviewDocuments.sessionDay($0) == list.day }) || memorizationLists.contains(where: { $0.day == list.day }) {
             try exportDailyMemorize(day: list.day)
-            scheduleSync(message: "背诵记录已归档，当日面试背诵已更新。")
-        } else { notice = "背诵记录已归档，可在已删除资料中找回。" }
+            scheduleSync(message: "背诵记录已归档，当日背诵与复盘已更新。")
+        } else {
+            scheduleSync(message: "背诵记录已归档，可在已删除资料中找回。")
+        }
     }
     func deletePlan(_ plan: InterviewPlan) throws {
         guard !busy, !syncing, let root else { throw InterviewError.message("请等待评分或同步完成。") }

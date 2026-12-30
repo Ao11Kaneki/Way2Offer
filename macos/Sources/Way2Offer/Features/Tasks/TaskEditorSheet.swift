@@ -90,8 +90,6 @@ struct TaskEditorSheet: View {
             actions.padding(.horizontal, 20).padding(.vertical, 14)
                 .frame(maxWidth: .infinity).background(DQStyle.surface)
         }.background(DQStyle.canvas)
-            .animation(DQStyle.spring, value: draft.isValid)
-            .animation(DQStyle.spring, value: categoryError)
             .onAppear {
                 if task == nil, case .category(let id) = store.route { draft.categoryID = id }
                 initialDraft = draft
@@ -116,7 +114,7 @@ struct TaskEditorSheet: View {
                 }.frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 7) {
                     FieldLabel(title: store.text("安排", "Schedule"))
-                    DQSegmented(selection: $draft.daily.animation(DQStyle.spring),
+                    DQSegmented(selection: $draft.daily,
                                 options: [(true, store.text("每天", "Daily")), (false, store.text("指定日期", "On a date"))], fill: true)
                 }.frame(maxWidth: .infinity)
             }

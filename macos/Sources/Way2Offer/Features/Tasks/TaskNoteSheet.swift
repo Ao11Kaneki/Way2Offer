@@ -7,7 +7,7 @@ struct TaskNoteSheet: View {
     @State private var originalContent = ""
     @State private var day = Date()
     @State private var confirmDiscard = false
-    @State private var previewMarkdown = false
+    @State private var isEditingBody = true
     @State private var focusBridge = QuickNoteFocusBridge()
     let task: LearningTask
     private var notes: [TaskNote] {
@@ -27,70 +27,29 @@ struct TaskNoteSheet: View {
                     .accessibilityLabel(store.text("关闭", "Close"))
             }
             Text(task.title).font(.system(size: 14, weight: .medium)).lineLimit(2)
-            HStack(spacing: 8) {
-                Text(day.formatted(.dateTime.year().month().day().locale(store.language.locale)))
-                    .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
-                Spacer()
-                Button {
-                    if previewMarkdown {
-                        previewMarkdown = false
-                        DispatchQueue.main.async { focusBridge.insertCodeBlock() }
-                    } else {
-                        focusBridge.insertCodeBlock()
-                    }
-                } label: {
-                    Label(store.text("代码块", "Code"), systemImage: "chevron.left.forwardslash.chevron.right")
-                        .font(.system(size: 11))
+            Text(day.formatted(.dateTime.year().month().day().locale(store.language.locale)))
+                .font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    NSApp.keyWindow?.makeFirstResponder(nil)
                 }
-                .buttonStyle(DQButtonStyle())
-                .help(store.text("插入 Markdown 代码块", "Insert Markdown code block"))
-                Button {
-                    previewMarkdown.toggle()
-                } label: {
-                    Label(previewMarkdown ? store.text("编辑", "Edit") : store.text("预览", "Preview"),
-                          systemImage: previewMarkdown ? "pencil" : "eye")
-                        .font(.system(size: 11))
-                }
-                .buttonStyle(DQButtonStyle(prominent: previewMarkdown))
-            }
-            Group {
-                if previewMarkdown {
-                    ScrollView {
-                        Group {
-                            if content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                Text(store.text("暂无内容", "Nothing to preview"))
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(DQStyle.secondary.opacity(0.6))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            } else {
-                                InterviewMarkdownView(text: content, fontSize: 13)
-                                    .textSelection(.enabled)
-                            }
-                        }
-                        .padding(10)
-                    }
-                } else {
-                    ZStack(alignment: .topLeading) {
-                        if content.isEmpty {
-                            Text(store.text("支持 Markdown 与 ``` 代码块，记录今天的学习重点、卡点或参考链接…", "Supports Markdown & ``` code blocks. Write takeaways or links…"))
-                                .font(.system(size: 13))
-                                .foregroundStyle(DQStyle.secondary.opacity(0.6))
-                                .padding(.horizontal, 13).padding(.vertical, 10)
-                                .allowsHitTesting(false)
-                        }
-                        QuickNoteBodyEditor(
-                            text: content,
-                            fontSize: 13,
-                            lineSpacing: 4,
-                            contentInset: NSSize(width: 8, height: 8),
-                            focusBridge: focusBridge,
-                            autoFocusOnAppear: true,
-                            onTextChange: { content = $0 }
-                        )
-                        .accessibilityLabel(store.text("学习备注", "Learning note"))
-                    }
-                }
-            }
+            QuickNoteMarkdownEditor(
+                text: content,
+                placeholder: store.text("记录今天的学习重点、卡点或参考链接…", "Write takeaways, blockers, or links…"),
+                fontSize: 13,
+                lineSpacing: 4,
+                contentInset: NSSize(width: 8, height: 8),
+                previewHorizontalPadding: 10,
+                previewVerticalPadding: 10,
+                focusBridge: focusBridge,
+                isEditing: $isEditingBody,
+                autoFocusWhenEditing: true,
+                finishOnEscape: false,
+                finishOnWindowResignKey: false,
+                accessibilityLabelText: store.text("学习备注", "Learning note"),
+                onTextChange: { content = $0 }
+            )
             .frame(minHeight: 110, maxHeight: .infinity)
             .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 9))
             .overlay(RoundedRectangle(cornerRadius: 9).stroke(DQStyle.line).allowsHitTesting(false))
@@ -129,6 +88,7 @@ struct TaskNoteSheet: View {
                 let loaded = store.note(for: task.id, on: day)?.content ?? ""
                 content = loaded
                 originalContent = loaded
+                isEditingBody = loaded.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
             .confirmationDialog(store.text("放弃未保存的备注？", "Discard unsaved note changes?"),
                                 isPresented: $confirmDiscard, titleVisibility: .visible) {

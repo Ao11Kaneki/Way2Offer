@@ -95,15 +95,19 @@ struct SyncM0LibraryFieldAuditTests {
             #expect(fupAllowed[key] != nil, "Unclassified BankFollowup.\(key) — add to field_manifest.json")
         }
         let piItemAllowed = try #require(rules["PersonalInterviewItem"], "Missing entity PersonalInterviewItem")
-        for key in ["id", "raw_question", "question_id", "linked_question_ids", "linked_followups", "project_ids", "experience_ids", "note"] {
+        for key in ["id", "raw_question", "followups", "question_id", "linked_question_ids", "linked_followups", "project_ids", "experience_ids", "note"] {
             #expect(piItemAllowed[key] != nil, "Unclassified PersonalInterviewItem.\(key) — add to field_manifest.json")
+        }
+        let piFupAllowed = try #require(rules["PersonalInterviewFollowup"], "Missing entity PersonalInterviewFollowup")
+        for key in ["q", "a"] {
+            #expect(piFupAllowed[key] != nil, "Unclassified PersonalInterviewFollowup.\(key) — add to field_manifest.json")
         }
         let fupRefAllowed = try #require(rules["PersonalInterviewFollowupRef"], "Missing entity PersonalInterviewFollowupRef")
         for key in ["question_id", "q"] {
             #expect(fupRefAllowed[key] != nil, "Unclassified PersonalInterviewFollowupRef.\(key) — add to field_manifest.json")
         }
         let impAllowed = try #require(rules["ImportRecord"], "Missing entity ImportRecord")
-        for key in ["workflow_version", "source", "new", "question_ids", "coverage", "reviews", "imported_at"] {
+        for key in ["workflow_version", "source", "new", "question_ids", "coverage", "reviews", "imported_at", "practice_count"] {
             #expect(impAllowed[key] != nil, "Unclassified ImportRecord.\(key) — add to field_manifest.json")
         }
     }

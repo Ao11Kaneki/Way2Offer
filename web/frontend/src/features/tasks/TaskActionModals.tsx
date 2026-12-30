@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { CheckCircle2, Code2, Eye, PauseCircle, Pencil, RotateCcw, Trash2 } from 'lucide-react'
+import { CheckCircle2, PauseCircle, RotateCcw, Trash2 } from 'lucide-react'
 import { ChoiceButton, DQButton, DQDialog, DQIconButton, DQInput, DQSegmented, FieldError, FieldLabel } from '@/components/dq'
 import { MarkdownRenderer } from '@/features/library/MarkdownRenderer'
-import { handleMarkdownTabKey, insertCodeFenceAtCursor } from '@/lib/markdownEditorUtils'
+import { handleMarkdownTabKey, shouldEnterMarkdownEdit } from '@/lib/markdownEditorUtils'
 import { quotaApi } from '@/lib/quotaApi'
 import {
   formatAppleDate,
@@ -50,7 +50,7 @@ export function TaskActionModals() {
     sheet?.kind === 'mergeTasks' ? workspace?.tasks.find((x) => x.id === sheet.primaryId) ?? null : null
 
   const [noteContent, setNoteContent] = useState('')
-  const [notePreview, setNotePreview] = useState(false)
+  const [isEditingNote, setIsEditingNote] = useState(true)
   const noteTextareaRef = useRef<HTMLTextAreaElement>(null)
   const [advanceAmount, setAdvanceAmount] = useState('1')
   const [stopState, setStopState] = useState<TaskLearningState>('paused')
@@ -92,7 +92,11 @@ export function TaskActionModals() {
     if (sheet?.kind === 'mergeTasks' && !mergePrimary) return
     initKeyRef.current = sheetKey
 
-    if (taskForNote) setNoteContent(taskForNote.todayNote?.content ?? '')
+    if (taskForNote) {
+      const loaded = taskForNote.todayNote?.content ?? ''
+      setNoteContent(loaded)
+      setIsEditingNote(!loaded.trim())
+    }
     if (taskForAdvance) setAdvanceAmount(String(Math.max(1, taskForAdvance.advanceLimit)))
     if (taskForStop) setStopState('paused')
     if (sheet?.kind === 'taskWork' && taskForWork) {
@@ -169,42 +173,17 @@ export function TaskActionModals() {
       >
         <div className="space-y-3">
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <FieldLabel title={t('今日学习记录', "Today's note")} />
-              <div className="flex items-center gap-1.5">
-                <DQButton
-                  icon={<Code2 className="h-3.5 w-3.5" />}
-                  className="!py-0.5 !px-2 !text-[11.5px]"
-                  onClick={() => {
-                    if (notePreview) {
-                      setNotePreview(false)
-                      requestAnimationFrame(() =>
-                        insertCodeFenceAtCursor(noteTextareaRef.current, noteContent, setNoteContent),
-                      )
-                    } else {
-                      insertCodeFenceAtCursor(noteTextareaRef.current, noteContent, setNoteContent)
-                    }
-                  }}
-                >
-                  {t('代码块', 'Code')}
-                </DQButton>
-                <DQButton
-                  prominent={notePreview}
-                  icon={notePreview ? <Pencil className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                  className="!py-0.5 !px-2 !text-[11.5px]"
-                  onClick={() => setNotePreview((v) => !v)}
-                >
-                  {notePreview ? t('编辑', 'Edit') : t('预览', 'Preview')}
-                </DQButton>
-              </div>
-            </div>
-            {notePreview ? (
-              <div className="min-h-[118px] max-h-[220px] overflow-y-auto rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2">
-                {noteContent.trim() ? (
-                  <MarkdownRenderer markdown={noteContent} compact />
-                ) : (
-                  <p className="text-[12.5px] text-dq-secondary/50">{t('暂无内容', 'Nothing to preview')}</p>
-                )}
+            <FieldLabel title={t('今日学习记录', "Today's note")} />
+            {!isEditingNote && noteContent.trim() ? (
+              <div
+                onClick={(e) => {
+                  if (!shouldEnterMarkdownEdit(e)) return
+                  setIsEditingNote(true)
+                  requestAnimationFrame(() => noteTextareaRef.current?.focus())
+                }}
+                className="min-h-[118px] max-h-[220px] cursor-text overflow-y-auto rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2"
+              >
+                <MarkdownRenderer markdown={noteContent} compact />
               </div>
             ) : (
               <textarea
@@ -213,6 +192,9 @@ export function TaskActionModals() {
                 maxLength={10000}
                 value={noteContent}
                 onChange={(e) => setNoteContent(e.target.value)}
+                onBlur={() => {
+                  if (noteContent.trim()) setIsEditingNote(false)
+                }}
                 onKeyDown={async (e) => {
                   if (handleMarkdownTabKey(e, noteContent, setNoteContent)) return
                   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && taskForNote) {
@@ -222,12 +204,12 @@ export function TaskActionModals() {
                       t('已保存学习备注', 'Note saved'),
                     )
                     if (ok) {
-                      setNotePreview(false)
+                      setIsEditingNote(true)
                       setSheet(null)
                     }
                   }
                 }}
-                placeholder={t('支持 Markdown 与 ``` 代码块，记录今天学到哪里、卡点或复盘…', 'Supports Markdown & ``` code blocks…')}
+                placeholder={t('记录今天学到哪里、卡点或复盘…', 'Write takeaways, blockers, or reflections…')}
                 className="dq-input resize-y"
               />
             )}

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Calendar, CheckCircle2, Code2, Eye, Pencil, Play, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { Calendar, CheckCircle2, Play, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { DQButton, DQDialog, DQIconButton, DQInput, FieldError, FieldLabel } from '@/components/dq'
 import { MarkdownRenderer } from '@/features/library/MarkdownRenderer'
-import { handleMarkdownTabKey, insertCodeFenceAtCursor } from '@/lib/markdownEditorUtils'
+import { handleMarkdownTabKey, shouldEnterMarkdownEdit } from '@/lib/markdownEditorUtils'
 import { quotaApi } from '@/lib/quotaApi'
 import { appleTimeToDate, formatAppleDate, formatLocalDayKey } from '@/lib/quotaTypes'
 import { useAppStore, useT } from '@/stores/useAppStore'
@@ -19,7 +19,7 @@ export function GoalAndCategoryModals() {
 
   const [title, setTitle] = useState('')
   const [noteInput, setNoteInput] = useState('')
-  const [notePreview, setNotePreview] = useState(false)
+  const [isEditingNote, setIsEditingNote] = useState(true)
   const noteTextareaRef = useRef<HTMLTextAreaElement>(null)
   const [phaseName, setPhaseName] = useState('')
   const [phaseNote, setPhaseNote] = useState('')
@@ -52,6 +52,7 @@ export function GoalAndCategoryModals() {
     setErr(null)
     setConfirmDeleteId(null)
     setNoteInput('')
+    setIsEditingNote(true)
     setPhaseName('')
     setPhaseNote('')
     if (sheet.kind === 'newGoal' || sheet.kind === 'newCategory') {
@@ -204,13 +205,16 @@ export function GoalAndCategoryModals() {
               </span>
             </div>
             <div className="space-y-2">
-              {notePreview ? (
-                <div className="min-h-[80px] max-h-[180px] overflow-y-auto rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2">
-                  {noteInput.trim() ? (
-                    <MarkdownRenderer markdown={noteInput} compact />
-                  ) : (
-                    <p className="text-[12.5px] text-dq-secondary/50">{t('暂无内容', 'Nothing to preview')}</p>
-                  )}
+              {!isEditingNote && noteInput.trim() ? (
+                <div
+                  onClick={(e) => {
+                    if (!shouldEnterMarkdownEdit(e)) return
+                    setIsEditingNote(true)
+                    requestAnimationFrame(() => noteTextareaRef.current?.focus())
+                  }}
+                  className="min-h-[80px] max-h-[180px] cursor-text overflow-y-auto rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2"
+                >
+                  <MarkdownRenderer markdown={noteInput} compact />
                 </div>
               ) : (
                 <textarea
@@ -218,7 +222,10 @@ export function GoalAndCategoryModals() {
                   rows={3}
                   value={noteInput}
                   onChange={(e) => setNoteInput(e.target.value)}
-                  placeholder={t('支持 Markdown 与 ``` 代码块，记录阶段性进展或复盘… (⌘↩ 提交)', 'Supports Markdown & ``` code blocks… (⌘↩ to add)')}
+                  onBlur={() => {
+                    if (noteInput.trim()) setIsEditingNote(false)
+                  }}
+                  placeholder={t('记录阶段性进展或复盘… (⌘↩ 提交)', 'Log progress or reflections… (⌘↩ to add)')}
                   className="dq-input resize-y text-[13px]"
                   onKeyDown={async (e) => {
                     if (handleMarkdownTabKey(e, noteInput, setNoteInput)) return
@@ -227,37 +234,13 @@ export function GoalAndCategoryModals() {
                       const ok = await run(() => quotaApi.addGoalNote(goalForJournal.id, noteInput))
                       if (ok) {
                         setNoteInput('')
-                        setNotePreview(false)
+                        setIsEditingNote(true)
                       }
                     }
                   }}
                 />
               )}
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <DQButton
-                    icon={<Code2 className="h-3.5 w-3.5" />}
-                    className="!py-1 !text-[11.5px]"
-                    onClick={() => {
-                      if (notePreview) {
-                        setNotePreview(false)
-                        requestAnimationFrame(() => insertCodeFenceAtCursor(noteTextareaRef.current, noteInput, setNoteInput))
-                      } else {
-                        insertCodeFenceAtCursor(noteTextareaRef.current, noteInput, setNoteInput)
-                      }
-                    }}
-                  >
-                    {t('代码块', 'Code')}
-                  </DQButton>
-                  <DQButton
-                    prominent={notePreview}
-                    icon={notePreview ? <Pencil className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    className="!py-1 !text-[11.5px]"
-                    onClick={() => setNotePreview((v) => !v)}
-                  >
-                    {notePreview ? t('编辑', 'Edit') : t('预览', 'Preview')}
-                  </DQButton>
-                </div>
+              <div className="flex justify-end">
                 <DQButton
                   prominent
                   disabled={!noteInput.trim()}
@@ -265,7 +248,7 @@ export function GoalAndCategoryModals() {
                     const ok = await run(() => quotaApi.addGoalNote(goalForJournal.id, noteInput))
                     if (ok) {
                       setNoteInput('')
-                      setNotePreview(false)
+                      setIsEditingNote(true)
                     }
                   }}
                 >

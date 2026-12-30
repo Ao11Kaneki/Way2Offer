@@ -129,20 +129,41 @@ enum InterviewDocuments {
         }
         return ""
     }
+    static func topicSubcategory(_ topic: String, catalog: [String: [String]] = InterviewBankCatalog.topics) -> String {
+        let base = topic.components(separatedBy: "/")[0].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !base.isEmpty else { return "其他" }
+        let key = InterviewBankCatalog.topicKey(base)
+        for (_, topics) in catalog {
+            if let canonical = topics.first(where: { InterviewBankCatalog.topicKey($0) == key }) {
+                return canonical
+            }
+        }
+        return base
+    }
     static func topicFamily(_ topic: String, catalog: [String: [String]] = InterviewBankCatalog.topics) -> String {
         let subject = InterviewBankCatalog.topicKey(topic.components(separatedBy: "/")[0])
         for (family, topics) in catalog where (topics + [family]).contains(where: { InterviewBankCatalog.topicKey($0) == subject }) { return family }
         // Compatibility for old libraries. Match explicit subject prefixes only;
         // generic words such as 工具、并发、任务、存储 are not subject evidence.
         let legacy: [(String, [String])] = [
+            ("Java", ["java", "jvm", "spring", "mybatis", "threadlocal"]),
             ("Java与JVM", ["java", "jvm", "spring", "threadlocal"]),
+            ("数据库与缓存", ["mysql", "postgresql", "sql", "数据库", "elasticsearch", "redis", "缓存"]),
             ("缓存与Redis", ["redis", "缓存"]),
             ("数据库与事务", ["mysql", "postgresql", "sql", "数据库", "elasticsearch"]),
+            ("消息队列", ["kafka", "rabbitmq", "rocketmq", "mq", "消息"]),
             ("消息与分布式", ["kafka", "rabbitmq", "rocketmq", "消息", "分布式"]),
-            ("计算机基础", ["python", "go ", "c++", "网络", "计算机网络", "操作系统", "tcp", "http"]),
+            ("分布式与微服务", ["分布式", "rpc", "微服务", "网关"]),
+            ("计算机基础", ["网络", "计算机网络", "操作系统", "tcp", "http", "数据结构", "算法", "网络安全", "docker", "k8s", "python", "go ", "c++"]),
+            ("Go", ["go"]),
+            ("Python", ["python", "fastapi"]),
+            ("C++", ["c++"]),
+            ("AI与大模型", ["ai", "agent", "rag", "llm", "大模型", "mcp", "langchain", "prompt", "vllm"]),
             ("AI与Agent", ["ai", "agent", "rag", "llm", "大模型", "mcp", "langchain"]),
+            ("场景题", ["业务场景", "高并发", "线上排查", "海量数据", "ai场景", "系统设计"]),
             ("系统设计与架构", ["系统设计", "架构", "云原生", "可观测", "性能", "安全", "稳定性", "部署", "故障"]),
-            ("算法与数据结构", ["算法", "数据结构"])
+            ("算法与数据结构", ["算法", "数据结构"]),
+            ("测试开发", ["测试", "自动化测试", "压测"])
         ]
         return legacy.first { catalog[$0.0] != nil && $0.1.contains(where: { subject.hasPrefix($0) }) }?.0 ?? "其他"
     }
@@ -291,9 +312,24 @@ enum InterviewDocuments {
         let when = sittingTime(session.raw.text("finished_at").isEmpty ? session.raw.text("created_at") : session.raw.text("finished_at"))
         let banner = InterviewProjectDocs.relatedDocsBanner(for: rows, registry: projectDocs)
         let bannerBlock = banner.isEmpty ? "" : "\(banner)\n\n"
+        var meta: [String] = []
+        if !session.role.isEmpty { meta.append("- 岗位：\(session.role)") }
+        if let avg = session.average { meta.append("- 平均分：\(String(format: "%.1f", avg))") }
+        let summaryText = session.raw.text("summary").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !summaryText.isEmpty { meta.append("- 总评：\(summaryText)") }
+        let metaBlock = meta.isEmpty ? "" : meta.joined(separator: "\n") + "\n\n"
         let head = frontmatter(kind: "daily-memorize", date: sessionDay(session), answerEdition: "summary-detail-boundary", sittingID: session.id)
-            + "完整面试 · \(when) · \(rows.count) 题\n\n" + bannerBlock + "## 今日背诵\n\n"
+            + "完整面试 · \(when) · \(rows.count) 题\n\n" + metaBlock + bannerBlock + "## 面试复盘与背诵\n\n"
         return head + cards(rows, tag: tag, notes: studyNotes(session.events))
+    }
+    static func freeSessionDay(_ session: FreeAIInterviewSession) -> String {
+        let iso = (session.finishedAt?.isEmpty == false ? session.finishedAt! : session.createdAt)
+        if let date = InterviewClock.parse(iso) { return InterviewClock.day(date) }
+        return String(iso.prefix(10))
+    }
+    static func memorizeDoc(freeSession: FreeAIInterviewSession) -> String {
+        frontmatter(kind: "free-interview-review", date: freeSessionDay(freeSession), sittingID: freeSession.id)
+            + freeSession.transcriptMarkdown + "\n"
     }
     static func memorizeDoc(list: InterviewMemorization, tag: String, projectDocs: InterviewProjectDocsRegistry = .init()) -> String {
         let when = sittingTime(list.createdAt)

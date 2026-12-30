@@ -187,10 +187,11 @@ enum PersonalInterviewExtractor {
                 if q.section == "实习/正职" { return eSet.contains(q.experience) }
                 return true
             }
+            let matchQuery = ([item.rawQuestion] + item.followups.map(\.q)).joined(separator: " ")
             if !kept.isEmpty {
                 copy.linkedQuestionIDs = kept
                 copy.questionID = kept[0]
-            } else if let hit = bestLocalMatchID(for: item.rawQuestion, projectIDs: item.projectIDs, experienceIDs: item.experienceIDs, questions: questions) {
+            } else if let hit = bestLocalMatchID(for: matchQuery, projectIDs: item.projectIDs, experienceIDs: item.experienceIDs, questions: questions) {
                 copy.linkedQuestionIDs = [hit]
                 copy.questionID = hit
             } else {
@@ -202,9 +203,25 @@ enum PersonalInterviewExtractor {
     }
 
     private struct AIExtractResponse: Decodable {
+        struct FollowupWire: Decodable {
+            let q: String
+            let a: String
+            init(from decoder: Decoder) throws {
+                if let s = try? decoder.singleValueContainer().decode(String.self) {
+                    self.q = s
+                    self.a = ""
+                } else {
+                    let c = try decoder.container(keyedBy: CodingKeys.self)
+                    self.q = (try? c.decode(String.self, forKey: .q)) ?? ""
+                    self.a = (try? c.decode(String.self, forKey: .a)) ?? ""
+                }
+            }
+            enum CodingKeys: String, CodingKey { case q, a }
+        }
         struct Entry: Decodable {
             let raw_question: String?
             let question: String?
+            let followups: [FollowupWire]?
             let linked_question_ids: [String]?
             let question_id: String?
             let note: String?
@@ -222,11 +239,11 @@ enum PersonalInterviewExtractor {
         let generalPool = questions.filter { !$0.isDeprecated && !$0.isScopedEntity }
         let candidateLines = generalPool.prefix(240).map { "[\($0.id)] \($0.topic) | \($0.title)" }.joined(separator: "\n")
         let system = """
-        你是面试题提取与知识库关联助手。任务：从用户的个人真实面经原文中逐条提取面试官问过的所有问题，并仅从给定知识库已有通用题中尝试关联等价考点的题号。
+        你是面试题提取与知识库关联助手。任务：从用户的个人真实面经原文中按「问题点」提取面试官问过的所有问题，并将同一问题点下的连环追问统一拆入 followups 数组（每条含 q 与可选 a），仅从给定知识库已有通用题中尝试关联等价考点的题号。
         严格规则：
-        1. 保留原文中出现的所有面试问题（含追问可合并到对应题或记在 note），绝不遗漏，也不改写原意。
+        1. 每条 item 代表一个核心问题点：raw_question 放精炼的一句主问题；该问题点下的连环追问逐条放入 followups 数组（[{"q":"追问1","a":""}]，无追问可省略或返回 []），绝不遗漏原问题也不把长串追问全塞进 raw_question。
         2. 只做关联知识库已有题，绝不编造新题号！若知识库中无等价题（或该题明显是候选人个人项目/实习题，须待用户下一步标记项目后再匹配），linked_question_ids 必须返回空数组 []。
-        3. 只返回严格 JSON：{"items":[{"raw_question":"面试官原问","linked_question_ids":["BG-001"],"note":"可选追问或备注"}]}
+        3. 只返回严格 JSON：{"items":[{"raw_question":"核心主问题","followups":[{"q":"追问1","a":""}],"linked_question_ids":["BG-001"],"note":"可选备注"}]}
         """
         let payload = """
         【个人面经原文】
@@ -253,6 +270,7 @@ enum PersonalInterviewExtractor {
             out.append(PersonalInterviewItem(
                 id: "item-\(idx + 1)",
                 rawQuestion: text,
+                followups: (e.followups ?? []).map { PersonalInterviewFollowup(q: $0.q, a: $0.a) },
                 linkedQuestionIDs: links,
                 note: (e.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             ))

@@ -266,6 +266,7 @@ struct InterviewResumeDetailColumn: View {
     @ObservedObject var store: InterviewStore
     let resume: InterviewResume?
     @Binding var focusDetail: Bool
+    var showFocusToggle: Bool = true
     var onCollapse: (() -> Void)? = nil
     @State private var zoomCommand: PDFZoomCommand?
     @State private var textContent: String?
@@ -308,11 +309,13 @@ struct InterviewResumeDetailColumn: View {
                             .font(.system(size: 11.5)).lineLimit(1).fixedSize()
                     }
                     .buttonStyle(DQButtonStyle())
-                    Button { focusDetail.toggle() } label: {
-                        Image(systemName: focusDetail ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    if showFocusToggle {
+                        Button { focusDetail.toggle() } label: {
+                            Image(systemName: focusDetail ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        }
+                        .buttonStyle(DQIconButtonStyle())
+                        .help(focusDetail ? "还原三栏视图" : "宽屏专注查看")
                     }
-                    .buttonStyle(DQIconButtonStyle())
-                    .help(focusDetail ? "还原三栏视图" : "宽屏专注查看")
                     if !focusDetail, let onCollapse {
                         Button(action: onCollapse) {
                             Image(systemName: "arrow.down.right.and.arrow.up.left").font(.system(size: 10.5, weight: .semibold))

@@ -80,6 +80,6 @@ enum InterviewSync {
         // Daily memorization is the only per-practice document sent to Obsidian.
         // Reports and plan/session exports remain in the local library.
         guard parts.count == 2 else { return false }
-        return parts[0] == InterviewBankExport.listsDirectory && (name.hasSuffix(" 面试.md") || name.hasSuffix(" 背诵.md") || name.hasSuffix("-每日背诵.md") || name == InterviewProjectDocs.listsEntryFilename)
+        return parts[0] == InterviewBankExport.listsDirectory && (name.hasSuffix(" 面试.md") || name.hasSuffix(" AI面试.md") || name.hasSuffix(" 外部AI面试.md") || name.hasSuffix(" 背诵.md") || name.hasSuffix("-每日背诵.md") || name == InterviewProjectDocs.listsEntryFilename)
     }
 }

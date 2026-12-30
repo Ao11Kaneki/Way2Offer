@@ -1,6 +1,6 @@
 import {NewProjectModal,NewExperienceModal} from './EntityRegistration'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Copy, Eye, GripVertical, ImagePlus, Link2, Pencil, Plus, RefreshCw, Sparkles, Trash2, Upload } from 'lucide-react'
+import { AlertTriangle, Copy, Eye, GripVertical, ImagePlus, Link2, Pencil, Plus, RefreshCw, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import { DQButton, DQDialog, DQIconButton, DQInput, DQTextarea, FieldError, FieldLabel } from '@/components/dq'
 import { SortableItem, SortableList } from '@/components/dq/SortableList'
 import { copyText } from '@/features/interview/interviewExport'
@@ -15,9 +15,11 @@ import {
   nextPersonalRoundLabel,
   personalInterviewDate,
   personalInterviewTitle,
+  personalItemFollowupsEditable,
   personalItemLinkedIds,
   questionDisplayID,
   questionRawFollowups,
+  topicSubcategoryFor,
   type BankQuestion,
   type DuplicateMatch,
   type PersonalInterviewItem,
@@ -433,7 +435,7 @@ function QuestionEditorModal({
           {section === '八股' && (
             <div className="sm:col-span-2">
               <div className="flex items-center justify-between">
-                <FieldLabel>技术主题</FieldLabel>
+                <FieldLabel>八股小类</FieldLabel>
                 <button
                   type="button"
                   onClick={() => setTopicManagerOpen(true)}
@@ -446,7 +448,7 @@ function QuestionEditorModal({
                 list="w2o-topic-options"
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
-                placeholder="如：Redis/缓存异常、MySQL/事务与锁"
+                placeholder="如：计算机网络/TCP、RocketMQ、MySQL/事务与锁"
               />
               <datalist id="w2o-topic-options">
                 {families.flatMap((fam) => catalog[fam] ?? []).map((t) => (
@@ -775,11 +777,11 @@ function TopicManagerModal({ onClose }: { onClose: () => void }) {
     const m = new Map<string, number>()
     for (const q of snapshot.bank.questions ?? []) {
       if (q.section !== '八股') continue
-      const t = (q.topic ?? '').trim()
-      if (t) m.set(t, (m.get(t) ?? 0) + 1)
+      const sub = topicSubcategoryFor(q.topic ?? '', catalog)
+      if (sub) m.set(sub, (m.get(sub) ?? 0) + 1)
     }
     return m
-  }, [snapshot.bank.questions])
+  }, [snapshot.bank.questions, catalog])
 
   const addFamily = async () => {
     const name = newFamily.trim()
@@ -940,10 +942,10 @@ function TopicManagerModal({ onClose }: { onClose: () => void }) {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') void addTopic()
                   }}
-                  placeholder={`在「${activeFamily}」下新增技术主题…`}
+                  placeholder={`在「${activeFamily}」下新增具体小类（如 计算机网络、RocketMQ）…`}
                 />
                 <DQButton prominent disabled={!newTopic.trim()} onClick={() => void addTopic()}>
-                  添加主题
+                  添加小类
                 </DQButton>
               </div>
               <div className="space-y-1.5 overflow-y-auto max-h-[290px] pr-1">
@@ -1189,7 +1191,7 @@ function NewPersonalInterviewModal({
     try {
       const res = await libraryApi.extractPersonalInterview(rawText, useAi)
       if (!res.items || res.items.length === 0) {
-        setError('未从原文中提取到有效问题，请检查内容或手动添加题目')
+        setError('未从原文中提取到有效问题，可直接点「直接保存记录」保留原文，或检查内容')
         return
       }
       setItems(res.items)
@@ -1214,9 +1216,17 @@ function NewPersonalInterviewModal({
     }
   }
 
-  const handleSave = async () => {
-    const cleanItems = items.filter((it) => it.raw_question.trim().length > 0)
-    if (cleanItems.length === 0) return setError('请至少保留一道提取出的题目')
+  const canSaveDirectly = Boolean((company.trim() || round.trim()) && (rawText.trim() || notes.trim()))
+
+  const handleSave = async (overrideItems?: PersonalInterviewItem[]) => {
+    const sourceItems = overrideItems ?? items
+    const cleanItems = sourceItems.filter((it) => it.raw_question.trim().length > 0)
+    if (cleanItems.length === 0 && !rawText.trim() && !notes.trim()) {
+      return setError('请填写原始面经原文、整体复盘笔记，或至少保留一道题目')
+    }
+    if (!company.trim() && !round.trim()) {
+      return setError('请填写企业名称或面试轮次')
+    }
     const snap = await run(
       () =>
         libraryApi.createPersonalInterview({
@@ -1232,7 +1242,7 @@ function NewPersonalInterviewModal({
           projectReviewStatus: 'confirmed',
           items: cleanItems,
         }),
-      '已导入个人面经并更新关联题个人面经次数',
+      cleanItems.length > 0 ? '已导入个人面经并更新关联题个人面经次数' : '已保存个人面经记录',
     )
     if (snap) {
       setScope({ kind: 'personalInterviews' })
@@ -1246,7 +1256,7 @@ function NewPersonalInterviewModal({
 
   const requestClose = () => {
     if (extracting) return
-    if ((rawText.trim() || items.length > 0) && !window.confirm('当前面经内容尚未保存，确定放弃并关闭吗？')) return
+    if ((rawText.trim() || notes.trim() || items.length > 0) && !window.confirm('当前面经内容尚未保存，确定放弃并关闭吗？')) return
     onClose()
   }
 
@@ -1266,6 +1276,13 @@ function NewPersonalInterviewModal({
               </DQButton>
               <span className="flex-1" />
               {extracting && <span className="text-[11.5px] text-dq-secondary">正在提取题目…</span>}
+              <DQButton
+                disabled={extracting || !canSaveDirectly}
+                title="不提取题目，直接保存原始面经原文与复盘笔记"
+                onClick={() => void handleSave([])}
+              >
+                直接保存记录
+              </DQButton>
               <DQButton
                 prominent={!modelReady}
                 disabled={extracting || !rawText.trim() || (!company.trim() && !round.trim())}
@@ -1301,7 +1318,7 @@ function NewPersonalInterviewModal({
               <span className="flex-1" />
               <DQButton
                 prominent
-                disabled={items.every((it) => !it.raw_question.trim())}
+                disabled={items.every((it) => !it.raw_question.trim()) && !canSaveDirectly}
                 onClick={() => void handleSave()}
               >
                 确认项目标记并保存
@@ -1451,7 +1468,7 @@ function NewPersonalInterviewModal({
                               prev.map((it, i) => (i === idx ? { ...it, raw_question: e.target.value } : it)),
                             )
                           }
-                          placeholder="面试官原问"
+                          placeholder="面试官主问（问题点）"
                         />
                         <DQIconButton
                           title="移除本题"
@@ -1459,6 +1476,78 @@ function NewPersonalInterviewModal({
                         >
                           <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
                         </DQIconButton>
+                      </div>
+
+                      <div className="space-y-2 pl-2">
+                        {personalItemFollowupsEditable(item).map((fu, fIdx) => (
+                          <div key={fIdx} className="space-y-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="dq-tabular w-11 shrink-0 text-[10.5px] font-medium text-dq-secondary">
+                                追问 {fIdx + 1}
+                              </span>
+                              <DQInput
+                                value={fu.q}
+                                onChange={(e) =>
+                                  setItems((prev) =>
+                                    prev.map((it, i) => {
+                                      if (i !== idx) return it
+                                      const nextF = personalItemFollowupsEditable(it)
+                                      nextF[fIdx] = { ...nextF[fIdx], q: e.target.value }
+                                      return { ...it, followups: nextF }
+                                    }),
+                                  )
+                                }
+                                placeholder="输入现场追问…"
+                                className="!py-1 text-[12px]"
+                              />
+                              <DQIconButton
+                                title="删除该条追问"
+                                onClick={() =>
+                                  setItems((prev) =>
+                                    prev.map((it, i) =>
+                                      i !== idx
+                                        ? it
+                                        : { ...it, followups: personalItemFollowupsEditable(it).filter((_, j) => j !== fIdx) },
+                                    ),
+                                  )
+                                }
+                              >
+                                <X className="h-3 w-3 text-dq-secondary" />
+                              </DQIconButton>
+                            </div>
+                            <div className="pl-12">
+                              <DQInput
+                                value={fu.a ?? ''}
+                                onChange={(e) =>
+                                  setItems((prev) =>
+                                    prev.map((it, i) => {
+                                      if (i !== idx) return it
+                                      const nextF = personalItemFollowupsEditable(it)
+                                      nextF[fIdx] = { ...nextF[fIdx], a: e.target.value }
+                                      return { ...it, followups: nextF }
+                                    }),
+                                  )
+                                }
+                                placeholder="追问回答（可选）…"
+                                className="!py-1 text-[11.5px]"
+                              />
+                            </div>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setItems((prev) =>
+                              prev.map((it, i) =>
+                                i !== idx ? it : { ...it, followups: [...personalItemFollowupsEditable(it), { q: '', a: '' }] },
+                              ),
+                            )
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-dq-accent hover:underline cursor-pointer"
+                        >
+                          <Plus className="h-3 w-3" />
+                          添加现场追问
+                        </button>
                       </div>
 
                       {(snapshot.bank.projects.length > 0 || snapshot.bank.experiences.length > 0) && (

@@ -562,7 +562,10 @@ export function TaskListView() {
             <GoalPhasesBar />
             <div className="flex flex-wrap items-center gap-[10px]">
               <StudyDaysSummary />
-              <BaselineSummary dayRecord={isViewingToday ? null : historyDayResp?.day ?? null} />
+              <BaselineSummary
+                dayRecord={isViewingToday ? null : historyDayResp?.day ?? null}
+                backfillDraft={isViewingToday ? null : backfillDraft}
+              />
             </div>
 
             {isViewingToday && workspace.todayLeave && (

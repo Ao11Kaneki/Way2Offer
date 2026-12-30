@@ -5,10 +5,10 @@ extension SyncCoordinator {
         guard status.enabled || attachInProgress else { return }
         localWorkspaceEpoch &+= 1
         let capturedEpoch = localWorkspaceEpoch
-        let wsJSON = currentWorkspaceJSON()
-        lastObservedWorkspaceJSON = wsJSON
         enqueueSerializedFireAndForget { [weak self] in
             guard let self, self.status.enabled, !self.isShutDown else { return }
+            let wsJSON = self.currentWorkspaceJSON()
+            self.lastObservedWorkspaceJSON = wsJSON
             do {
                 let c = try await self.ensureClientStartedLocked()
                 let needMirror = self.needsWorkspaceMirrorApply
@@ -103,14 +103,14 @@ extension SyncCoordinator {
 
     func handleLocalWorkspaceSaved() {
         guard status.enabled || attachInProgress else { return }
-        let afterWS = currentWorkspaceJSON()
-        guard !afterWS.isEmpty else { return }
-        let beforeWS = lastObservedWorkspaceJSON
-        lastObservedWorkspaceJSON = afterWS
         localWorkspaceEpoch &+= 1
         let capturedEpoch = localWorkspaceEpoch
         enqueueSerializedFireAndForget { [weak self] in
             guard let self, self.status.enabled, !self.isShutDown else { return }
+            let afterWS = self.currentWorkspaceJSON()
+            guard !afterWS.isEmpty else { return }
+            let beforeWS = self.lastObservedWorkspaceJSON
+            self.lastObservedWorkspaceJSON = afterWS
             do {
                 let c = try await self.ensureClientStartedLocked()
                 let needMirror = self.needsWorkspaceMirrorApply

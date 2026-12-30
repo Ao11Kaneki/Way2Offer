@@ -85,7 +85,23 @@ struct InlineBackfillDraft {
     }
 
     mutating func stepTask(_ row: DayTaskRecord, delta: Int) {
-        if let optID = activeOptionID(for: row) {
+        if let opt = optionInputs[row.id], let optID = activeOptionID(for: row) {
+            if delta < 0 {
+                let activeVal = Self.amount(from: opt.amounts[optID] ?? "") ?? 0
+                if activeVal > 0 {
+                    stepOption(taskID: row.id, optionID: optID, delta: delta)
+                    return
+                }
+                if let rawRem = opt.unassigned, (Self.amount(from: rawRem) ?? 0) > 0 {
+                    stepUnassigned(taskID: row.id, delta: delta)
+                    return
+                }
+                if let fallback = opt.options.last(where: { (Self.amount(from: opt.amounts[$0.id] ?? "") ?? 0) > 0 }) {
+                    stepOption(taskID: row.id, optionID: fallback.id, delta: delta)
+                    return
+                }
+                return
+            }
             stepOption(taskID: row.id, optionID: optID, delta: delta)
             return
         }
@@ -188,6 +204,8 @@ struct InlineBackfillTaskRow: View {
     @State private var hovering = false
     @State private var editingProgress = false
     @State private var editingNote = false
+    @State private var editingNoteBody = true
+    @State private var noteFocusBridge = QuickNoteFocusBridge()
 
     private var completed: Int { draft.currentCompleted(for: row) }
     private var isDone: Bool { completed >= row.totalTarget && (row.baseline > 0 || row.totalTarget > 0) }
@@ -200,7 +218,13 @@ struct InlineBackfillTaskRow: View {
     private var unit: String { store.unitLabel(row.unit, countUnit: row.countUnit) }
     private var step: Int { row.unit.incrementStep }
     private var liveTask: LearningTask? { store.tasks.first { $0.id == row.id } }
-    private var hasNote: Bool { !(draft.notes[row.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var trimmedNote: String { (draft.notes[row.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var hasNote: Bool { !trimmedNote.isEmpty }
+    private var activeOptionTitle: String? {
+        guard let optDraft = draft.optionInputs[row.id],
+              let activeID = draft.activeOptionID(for: row) else { return nil }
+        return optDraft.options.first(where: { $0.id == activeID })?.title
+    }
     private var rowValid: Bool {
         if let optDraft = draft.optionInputs[row.id] {
             return optDraft.total.map { $0 <= 1_000_000 } ?? false
@@ -226,6 +250,12 @@ struct InlineBackfillTaskRow: View {
                     }
                 }
                 metadataLine
+                if hasNote {
+                    Text(DQLinkified.attributed(trimmedNote))
+                        .font(.system(size: 11))
+                        .foregroundStyle(DQStyle.secondary.opacity(0.9))
+                        .lineLimit(2)
+                }
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
@@ -237,10 +267,7 @@ struct InlineBackfillTaskRow: View {
             progressColumn
                 .frame(width: 110, alignment: .trailing)
 
-            QuickAddButton(title: row.unit == .count ? "+1" : store.text("+5 分钟", "+5 min")) {
-                withAnimation(DQStyle.spring) { draft.stepTask(row, delta: step) }
-            }
-            .help(store.text("快速增加完成量", "Quickly add progress"))
+            quickAdd
 
             HStack(spacing: 0) {
                 Button { editingNote = true } label: {
@@ -249,23 +276,10 @@ struct InlineBackfillTaskRow: View {
                         .frame(width: 16, height: 22)
                 }
                 .buttonStyle(DQIconButtonStyle(active: hasNote))
-                .help(hasNote ? store.text("编辑当天备注", "Edit day note") : store.text("添加当天备注", "Add day note"))
+                .help(hasNote ? String(trimmedNote.prefix(120)) : store.text("添加当天备注", "Add day note"))
                 .popover(isPresented: $editingNote, arrowEdge: .bottom) { notePopover }
 
-                Menu {
-                    Button {
-                        withAnimation(DQStyle.spring) { draft.stepTask(row, delta: -step) }
-                    } label: {
-                        Label(store.text("撤回 \(step) \(unit)", "Undo \(step) \(unit)"), systemImage: "minus.circle")
-                    }
-                    .disabled(completed == 0)
-                    Button { editingProgress = true } label: {
-                        Label(store.text("输入具体完成量…", "Enter exact amount…"), systemImage: "number")
-                    }
-                    Button { editingNote = true } label: {
-                        Label(store.text("学习备注…", "Learning note…"), systemImage: "note.text")
-                    }
-                } label: {
+                Menu { menuItems } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 12, weight: .medium))
                         .frame(width: 26, height: 30)
@@ -281,7 +295,7 @@ struct InlineBackfillTaskRow: View {
         .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 62)
         .background(
             RoundedRectangle(cornerRadius: 12).fill(DQStyle.surface)
-                .shadow(color: Color.black.opacity(hovering ? 0.06 : 0.03), radius: hovering ? 5 : 2, y: hovering ? 2 : 1)
+                .shadow(color: Color.black.opacity(0.03), radius: 2, y: 1)
         )
         .overlay(alignment: .leading) {
             if isDone {
@@ -295,12 +309,64 @@ struct InlineBackfillTaskRow: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: hovering)
+        .contextMenu { menuItems }
+    }
+
+    private var quickAdd: some View {
+        let label = row.unit == .count ? "+1" : store.text("+5 分钟", "+5 min")
+        let addHelp: String = {
+            if let optTitle = activeOptionTitle {
+                return store.text("\(label) → \(optTitle)（按住 ⌥ 点击减量）", "\(label) → \(optTitle) (Option-click to undo)")
+            }
+            return store.text("快速增加完成量（按住 ⌥ 点击减量）", "Quickly add progress (Option-click to undo)")
+        }()
+        let showMinus = hovering && completed > 0
+        return HStack(spacing: 4) {
+            Button {
+                draft.stepTask(row, delta: -step)
+            } label: {
+                Image(systemName: "minus")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(DQStyle.secondary)
+                    .frame(width: 22, height: 28)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(DQStyle.surface))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(DQStyle.line))
+            }
+            .buttonStyle(.plain)
+            .help(store.text("撤回 \(step) \(unit)", "Undo \(step) \(unit)"))
+            .opacity(showMinus ? 1 : 0)
+            .allowsHitTesting(showMinus)
+            .accessibilityHidden(!showMinus)
+            QuickAddButton(title: label) {
+                if NSEvent.modifierFlags.contains(.option) {
+                    guard completed > 0 else { return }
+                    draft.stepTask(row, delta: -step)
+                } else {
+                    draft.stepTask(row, delta: step)
+                }
+            }
+            .help(addHelp)
+        }
+    }
+
+    @ViewBuilder private var menuItems: some View {
+        Button {
+            draft.stepTask(row, delta: -step)
+        } label: {
+            Label(store.text("撤回 \(step) \(unit)", "Undo \(step) \(unit)"), systemImage: "minus.circle")
+        }
+        .disabled(completed == 0)
+        Button { editingProgress = true } label: {
+            Label(store.text("输入具体完成量…", "Enter exact amount…"), systemImage: "number")
+        }
+        Button { editingNote = true } label: {
+            Label(store.text("学习备注…", "Learning note…"), systemImage: "note.text")
+        }
     }
 
     private var checkbox: some View {
         Button {
-            withAnimation(DQStyle.spring) { draft.toggleComplete(row) }
+            draft.toggleComplete(row)
         } label: {
             ZStack {
                 Circle().stroke(isDone ? barTint : DQStyle.secondary.opacity(0.45), lineWidth: 1.5)
@@ -500,25 +566,44 @@ struct InlineBackfillTaskRow: View {
     }
 
     private var notePopover: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let noteText = draft.notes[row.id] ?? ""
+        return VStack(alignment: .leading, spacing: 10) {
             Text(store.text("当天备注", "Day note")).font(.headline)
-            TextEditor(text: Binding(
-                get: { draft.notes[row.id] ?? "" },
-                set: { draft.notes[row.id] = $0; draft.dirty = true }
-            ))
-            .font(.system(size: 12.5))
-            .frame(height: 90)
-            .padding(6)
+            QuickNoteMarkdownEditor(
+                text: noteText,
+                placeholder: store.text("记录当天的学习重点、卡点或参考链接…", "Write takeaways, blockers, or links…"),
+                fontSize: 12.5,
+                lineSpacing: 3,
+                contentInset: NSSize(width: 6, height: 6),
+                previewHorizontalPadding: 8,
+                previewVerticalPadding: 8,
+                focusBridge: noteFocusBridge,
+                isEditing: $editingNoteBody,
+                autoFocusWhenEditing: true,
+                finishOnEscape: false,
+                finishOnWindowResignKey: false,
+                accessibilityLabelText: store.text("当天备注", "Day note"),
+                onTextChange: {
+                    draft.notes[row.id] = $0
+                    draft.dirty = true
+                }
+            )
+            .frame(height: 110)
             .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line).allowsHitTesting(false))
+            if noteText.count > 10_000 {
+                FieldError(message: store.text("备注不能超过 10000 字。", "Notes are limited to 10,000 characters."))
+            }
             HStack {
                 Spacer()
                 Button(store.text("完成", "Done")) { editingNote = false }
                     .buttonStyle(DQButtonStyle(prominent: true))
+                    .disabled(noteText.count > 10_000)
             }
         }
         .padding(14)
-        .frame(width: 280)
+        .frame(width: 310)
+        .onAppear { editingNoteBody = true }
     }
 }
 

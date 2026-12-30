@@ -195,6 +195,61 @@ func dedupNonEmpty(xs []string) []string {
 	return out
 }
 
+func parsePersonalFollowups(raw any) []any {
+	arr, ok := raw.([]any)
+	if !ok || len(arr) == 0 {
+		return nil
+	}
+	var out []any
+	seenIdx := map[string]int{}
+	for _, entry := range arr {
+		var fq, fa string
+		switch v := entry.(type) {
+		case string:
+			fq = strings.TrimSpace(v)
+		case map[string]any:
+			if s, ok := v["q"].(string); ok {
+				fq = strings.TrimSpace(s)
+			}
+			if s, ok := v["a"].(string); ok {
+				fa = strings.TrimSpace(s)
+			}
+		}
+		if fq == "" {
+			continue
+		}
+		if idx, dup := seenIdx[fq]; dup {
+			if fa != "" {
+				if existing, ok := out[idx].(map[string]any); ok && strings.TrimSpace(fmt.Sprint(existing["a"])) == "" {
+					existing["a"] = fa
+				}
+			}
+			continue
+		}
+		obj := map[string]any{"q": fq}
+		if fa != "" {
+			obj["a"] = fa
+		}
+		seenIdx[fq] = len(out)
+		out = append(out, obj)
+	}
+	return out
+}
+
+func personalFollowupTexts(fups []any) []string {
+	var out []string
+	for _, entry := range fups {
+		if m, ok := entry.(map[string]any); ok {
+			if q, ok := m["q"].(string); ok && strings.TrimSpace(q) != "" {
+				out = append(out, strings.TrimSpace(q))
+			}
+		} else if s, ok := entry.(string); ok && strings.TrimSpace(s) != "" {
+			out = append(out, strings.TrimSpace(s))
+		}
+	}
+	return out
+}
+
 func normalizePersonalInterviewItems(bank library.Record, rawItems []library.Record) ([]library.Record, []string, []string) {
 	qByID := map[string]library.Record{}
 	for _, q := range bank.Records("questions") {
@@ -277,10 +332,14 @@ func normalizePersonalInterviewItems(bank library.Record, rawItems []library.Rec
 		if len(links) > 0 {
 			firstQID = links[0]
 		}
+		followups := parsePersonalFollowups(it["followups"])
 		rec := library.Record{
 			"id":           id,
 			"raw_question": rq,
 			"question_id":  firstQID,
+		}
+		if len(followups) > 0 {
+			rec["followups"] = followups
 		}
 		if len(links) > 0 {
 			rec["linked_question_ids"] = toStrAnySlice(links)
@@ -471,11 +530,11 @@ func (s *Server) handleExtractPersonalInterview(w http.ResponseWriter, r *http.R
 			candLines = append(candLines, fmt.Sprintf("[%s] %s | %s", q.Str("id"), q.Str("topic"), q.Str("title")))
 		}
 		system := strings.TrimSpace(`
-你是面试题提取与知识库关联助手。任务：从用户的个人真实面经原文中逐条提取面试官问过的所有问题，并仅从给定知识库已有通用题中尝试关联等价考点的题号。
+你是面试题提取与知识库关联助手。任务：从用户的个人真实面经原文中按「问题点」提取面试官问过的所有问题，并将同一问题点下的连环追问统一拆入 followups 数组（每条含 q 与可选 a），仅从给定知识库已有通用题中尝试关联等价考点的题号。
 严格规则：
-1. 保留原文中出现的所有面试问题（含追问可合并或记在 note），绝不遗漏。
+1. 每条 item 代表一个核心问题点：raw_question 放精炼的一句主问题；该问题点下的连环追问逐条放入 followups 数组（[{"q":"追问1","a":""}]，无追问可省略或返回 []），绝不遗漏原问题也不把长串追问全塞进 raw_question。
 2. 只做关联知识库已有题，绝不编造新题号！知识库无等价题，或明显属于候选人个人项目/实习题（待用户下一步标记项目后再匹配）时，linked_question_ids 必须返回 []。
-3. 只返回严格 JSON：{"items":[{"raw_question":"面试官原问","linked_question_ids":["BG-001"],"note":"可选追问或备注"}]}
+3. 只返回严格 JSON：{"items":[{"raw_question":"核心主问题","followups":[{"q":"追问1","a":""}],"linked_question_ids":["BG-001"],"note":"可选主问题备注"}]}
 `)
 		runes := []rune(rawText)
 		if len(runes) > 12000 {
@@ -491,6 +550,7 @@ func (s *Server) handleExtractPersonalInterview(w http.ResponseWriter, r *http.R
 			Items []struct {
 				RawQuestion       string   `json:"raw_question"`
 				Question          string   `json:"question"`
+				Followups         []any    `json:"followups"`
 				LinkedQuestionIDs []string `json:"linked_question_ids"`
 				QuestionID        string   `json:"question_id"`
 				Note              string   `json:"note"`
@@ -509,6 +569,7 @@ func (s *Server) handleExtractPersonalInterview(w http.ResponseWriter, r *http.R
 			if rq == "" {
 				continue
 			}
+			fups := parsePersonalFollowups(it.Followups)
 			var links []string
 			for _, qid := range it.LinkedQuestionIDs {
 				if allowed[qid] && !slices.Contains(links, qid) {
@@ -529,6 +590,9 @@ func (s *Server) handleExtractPersonalInterview(w http.ResponseWriter, r *http.R
 				"linked_question_ids": toStrAnySlice(links),
 				"project_ids":         []any{},
 				"experience_ids":      []any{},
+			}
+			if len(fups) > 0 {
+				rec["followups"] = fups
 			}
 			if note := strings.TrimSpace(it.Note); note != "" {
 				rec["note"] = note
@@ -584,6 +648,7 @@ func (s *Server) handleRematchPersonalInterview(w http.ResponseWriter, r *http.R
 	out := make([]library.Record, 0, len(req.Items))
 	for idx, it := range req.Items {
 		rq := strings.TrimSpace(it.Str("raw_question"))
+		fups := parsePersonalFollowups(it["followups"])
 		pids := dedupNonEmpty(it.Strings("project_ids"))
 		eids := dedupNonEmpty(it.Strings("experience_ids"))
 		existingLinks := dedupNonEmpty(it.Strings("linked_question_ids"))
@@ -605,8 +670,9 @@ func (s *Server) handleRematchPersonalInterview(w http.ResponseWriter, r *http.R
 			}
 			kept = append(kept, qid)
 		}
-		if len(kept) == 0 && rq != "" {
-			if hit := bestPersonalMatchID(rq, pids, eids, questions); hit != "" {
+		matchText := strings.TrimSpace(strings.Join(append([]string{rq}, personalFollowupTexts(fups)...), " "))
+		if len(kept) == 0 && matchText != "" {
+			if hit := bestPersonalMatchID(matchText, pids, eids, questions); hit != "" {
 				kept = []string{hit}
 			}
 		}
@@ -633,6 +699,9 @@ func (s *Server) handleRematchPersonalInterview(w http.ResponseWriter, r *http.R
 			"linked_question_ids": toStrAnySlice(kept),
 			"project_ids":         toStrAnySlice(pids),
 			"experience_ids":      toStrAnySlice(eids),
+		}
+		if len(fups) > 0 {
+			rec["followups"] = fups
 		}
 		if len(keptFollowups) > 0 {
 			rec["linked_followups"] = keptFollowups
@@ -767,6 +836,7 @@ func extractDocSnippetForQuestion(content string, tokens []string, maxParagraphs
 func (s *Server) handleGeneratePersonalAnswer(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		RawQuestion       string   `json:"rawQuestion"`
+		Followups         []any    `json:"followups"`
 		ExistingDraft     string   `json:"existingDraft"`
 		Company           string   `json:"company"`
 		Role              string   `json:"role"`
@@ -783,6 +853,7 @@ func (s *Server) handleGeneratePersonalAnswer(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "问题内容不能为空"})
 		return
 	}
+	followups := personalFollowupTexts(parsePersonalFollowups(req.Followups))
 	prof, key, err := s.activeAIProfileAndKey()
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
@@ -793,7 +864,8 @@ func (s *Server) handleGeneratePersonalAnswer(w http.ResponseWriter, r *http.Req
 	resumes, _ := s.store.LoadResumes()
 	projDocsReg, _ := s.store.LoadProjectDocs()
 	expDocsReg, _ := s.store.LoadExperienceDocs()
-	tokens := personalTokenize(question)
+	searchQuery := strings.Join(append([]string{question}, followups...), " ")
+	tokens := personalTokenize(searchQuery)
 
 	// Index active questions
 	activeByID := map[string]library.Record{}
@@ -1051,6 +1123,13 @@ func (s *Server) handleGeneratePersonalAnswer(w http.ResponseWriter, r *http.Req
 5. 直接输出干净 Markdown 正文（不要输出 JSON 或外层代码块）。
 `)
 	payloadObj := map[string]string{"question": question}
+	if len(followups) > 0 {
+		var fLines []string
+		for i, f := range followups {
+			fLines = append(fLines, fmt.Sprintf("%d. %s", i+1, f))
+		}
+		payloadObj["followups"] = strings.Join(fLines, "\n")
+	}
 	var metaParts []string
 	for _, s := range []string{req.Company, req.Role, req.Round} {
 		if t := strings.TrimSpace(s); t != "" {

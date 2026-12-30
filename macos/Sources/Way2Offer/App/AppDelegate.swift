@@ -66,8 +66,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
+    func applicationDidResignActive(_ notification: Notification) {
+        AppWorkspace.store.flushPendingWidgets()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         isTerminating = true
+        AppWorkspace.store.flushPendingWidgets()
         return .terminateNow
     }
 

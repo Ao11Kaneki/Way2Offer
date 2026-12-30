@@ -151,14 +151,17 @@ enum InterviewBankCatalog {
                 let leftHot = a.hot100Rank ?? Int.max, rightHot = b.hot100Rank ?? Int.max
                 return leftHot == rightHot ? a.id.localizedStandardCompare(b.id) == .orderedAscending : leftHot < rightHot
             }
+            let leftSeen = max(a.seen, a.personalSeen), rightSeen = max(b.seen, b.personalSeen)
+            if leftSeen != rightSeen { return leftSeen > rightSeen }
             if a.personalSeen != b.personalSeen { return a.personalSeen > b.personalSeen }
-            return a.seen == b.seen ? a.id.localizedStandardCompare(b.id) == .orderedAscending : a.seen > b.seen
+            return a.id.localizedStandardCompare(b.id) == .orderedAscending
         }
         let scopedEntities = Dictionary(grouping: frequencyOrder.filter(\.isScopedEntity), by: { $0.section + ":" + $0.entityID })
             .mapValues { rows in
                 rows.sorted { a, b in
+                    let leftSeen = max(a.seen, a.personalSeen), rightSeen = max(b.seen, b.personalSeen)
+                    if leftSeen != rightSeen { return leftSeen > rightSeen }
                     if a.personalSeen != b.personalSeen { return a.personalSeen > b.personalSeen }
-                    if a.seen != b.seen { return a.seen > b.seen }
                     let left = a.displayNumber ?? a.interviewRank ?? Int.max, right = b.displayNumber ?? b.interviewRank ?? Int.max
                     return left == right ? a.id.localizedStandardCompare(b.id) == .orderedAscending : left < right
                 }
@@ -207,9 +210,9 @@ enum InterviewBankCatalog {
             return "按 CodeTop 企业常考排名升序排列，自定义算法题按编号接续。"
         }
         if questions.contains(where: \.isAlgorithm) {
-            return "有个人面经次数的题优先置顶，其次按面经次数降序、同次数按编号排列；算法题按 CodeTop 排名排列。"
+            return "按面经次数降序排列（同次数时含个人面经优先，其余按编号）；算法题按 CodeTop 排名排列。"
         }
-        return "有个人面经次数的题优先置顶，其次按面经次数降序、同次数按编号排列；暂无面经的题按编号等待累计。"
+        return "按面经次数降序排列（同次数时含个人面经优先，其余按编号）；暂无面经的题按编号等待累计。"
     }
     static func component(_ value: String) -> String {
         let value = InterviewDocuments.safeName(value).trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
@@ -226,13 +229,13 @@ enum InterviewBankExport {
     static let projectsDirectory = "03_项目题库"
     static let knowledgeDirectory = "04_八股题库"
     static let memorizationDirectory = "05_背诵题库"
-    static let listsDirectory = "06_背诵清单"
+    static let listsDirectory = "06_背诵与复盘"
     static let personalInterviewsDirectory = "07_个人面经"
     static let experiencesDirectory = "08_实习正职题库"
     static let experienceDocsDirectory = "09_实习正职文档"
     static let directories = ["01_总题库", projectsDirectory, knowledgeDirectory, memorizationDirectory, experiencesDirectory]
     static let studyDirectories = directories + [listsDirectory]
-    static let legacyDirectories = ["总题库", "项目题库", "八股题库", "背诵题库", "02_项目题库", "03_八股题库", "03_背诵题库", "04_背诵题库", "04_题库完整版", "05_背诵清单"]
+    static let legacyDirectories = ["总题库", "项目题库", "八股题库", "背诵题库", "02_项目题库", "03_八股题库", "03_背诵题库", "04_背诵题库", "04_题库完整版", "05_背诵清单", "06_背诵清单"]
     static let manifest = ".way2offer-banks.json"
     static let archiveDirectory = ".way2offer-archive"
 
@@ -316,6 +319,39 @@ enum InterviewBankExport {
         }
         return base
     }
+    static func orderedSubcategories(
+        for rows: [InterviewQuestion],
+        family: String,
+        catalog: [String: [String]]
+    ) -> [(name: String, items: [InterviewQuestion])] {
+        var buckets: [String: [InterviewQuestion]] = [:]
+        var canonicalByKey: [String: String] = [:]
+        for q in rows {
+            let sub = InterviewDocuments.topicSubcategory(q.topic, catalog: catalog)
+            let key = InterviewBankCatalog.topicKey(sub)
+            if canonicalByKey[key] == nil { canonicalByKey[key] = sub }
+            buckets[key, default: []].append(q)
+        }
+        var ordered: [(name: String, items: [InterviewQuestion])] = []
+        var seen = Set<String>()
+        for configured in catalog[family] ?? [] {
+            let key = InterviewBankCatalog.topicKey(configured)
+            guard seen.insert(key).inserted, let items = buckets[key], !items.isEmpty else { continue }
+            ordered.append((name: configured, items: items))
+        }
+        for key in buckets.keys.sorted() where !seen.contains(key) {
+            if let items = buckets[key], !items.isEmpty {
+                ordered.append((name: canonicalByKey[key] ?? key, items: items))
+            }
+        }
+        return ordered
+    }
+    static func subcategoryFolderName(_ name: String, index: Int, allNames: [String]) -> String {
+        let comp = InterviewBankCatalog.component(name)
+        let collisions = Dictionary(grouping: allNames, by: { InterviewBankCatalog.component($0).lowercased() })
+        let base = comp + ((collisions[comp.lowercased()]?.count ?? 0) > 1 ? "-" + InterviewBankCatalog.suffix(name) : "")
+        return String(format: "%02d_", index + 1) + base
+    }
     static func questionFilename(for question: InterviewQuestion, in questions: [InterviewQuestion]) -> String {
         let questionNames = Dictionary(grouping: questions, by: { InterviewBankCatalog.component($0.displayID).lowercased() })
         let base = InterviewBankCatalog.component(question.displayID)
@@ -365,6 +401,35 @@ enum InterviewBankExport {
             for group in visibleGroups {
                 let rows = InterviewBankCatalog.ranked(grouped[group]!, customOrder: questionOrder[group.id] ?? [], pinnedIDs: pinnedQuestionIDs)
                 let groupFolder = folderName(for: group, in: visibleGroups)
+                if group.section == "八股" {
+                    let subGroups = orderedSubcategories(for: rows, family: group.title, catalog: catalog)
+                    let subNames = subGroups.map(\.name)
+                    if directory == memorizationDirectory {
+                        for (subIdx, sub) in subGroups.enumerated() {
+                            let subFile = subcategoryFolderName(sub.name, index: subIdx, allNames: subNames) + ".md"
+                            let notes = Dictionary(uniqueKeysWithValues: sub.items.map { ($0.id, $0.frequencyLabel) })
+                            files[directory + "/" + groupFolder + "/" + subFile] = InterviewDocuments.frontmatter(kind: "bank-collection") + "共 \(sub.items.count) 题。\(InterviewBankCatalog.orderingDescription(sub.items))\n\n" + InterviewDocuments.cards(sub.items, tag: tag, notes: notes, numbered: true)
+                        }
+                        continue
+                    }
+                    index += "- [\(label(group.folder))](\(link(groupFolder + "/_目录.md")))（\(rows.count) 题 · \(subGroups.count) 个小类）\n"
+                    var groupIndex = InterviewDocuments.frontmatter(kind: "bank-index") + "# \(group.folder)\n\n共 \(rows.count) 题，含 \(subGroups.count) 个小类。\(InterviewBankCatalog.orderingDescription(rows))\n\n"
+                    for (subIdx, sub) in subGroups.enumerated() {
+                        let subFolder = subcategoryFolderName(sub.name, index: subIdx, allNames: subNames)
+                        groupIndex += "- [\(label(sub.name))](\(link(subFolder + "/_目录.md")))（\(sub.items.count) 题）\n"
+                        var subIndex = InterviewDocuments.frontmatter(kind: "bank-index") + "# \(group.title) · \(sub.name)\n\n共 \(sub.items.count) 题。\(InterviewBankCatalog.orderingDescription(sub.items))\n\n"
+                        for (offset, q) in sub.items.enumerated() {
+                            let filename = name(q)
+                            let meta = q.frequencyLabel
+                            let metaSuffix = meta.isEmpty ? "" : " · \(meta)"
+                            subIndex += "\(offset + 1). [\(label(q.displayID + " · " + q.title))](\(link(filename)))\(metaSuffix)\n"
+                            files[directory + "/" + groupFolder + "/" + subFolder + "/" + filename] = InterviewDocuments.frontmatter(kind: "bank-card") + "分类：\(group.folder) / \(sub.name) · 第 \(offset + 1)/\(sub.items.count) 题\(metaSuffix)\n\n" + InterviewDocuments.cards([q], tag: tag) + "\n[返回小类目录](_目录.md)\n"
+                        }
+                        files[directory + "/" + groupFolder + "/" + subFolder + "/_目录.md"] = subIndex + "\n[返回大类目录](../_目录.md)\n"
+                    }
+                    files[directory + "/" + groupFolder + "/_目录.md"] = groupIndex + "\n[返回题库目录](../_目录.md)\n"
+                    continue
+                }
                 if directory == memorizationDirectory {
                     let notes = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.isAlgorithm ? $0.algorithmMetaLabel : $0.frequencyLabel) })
                     files[directory + "/" + groupFolder + ".md"] = InterviewDocuments.frontmatter(kind: "bank-collection") + "共 \(rows.count) 题。\(InterviewBankCatalog.orderingDescription(rows))\n\n" + InterviewDocuments.cards(rows, tag: tag, notes: notes, numbered: true)
@@ -417,7 +482,7 @@ enum InterviewBankExport {
                         let heading = item.rawQuestion.isEmpty ? (linked.first?.title ?? "题目 \(idx + 1)") : item.rawQuestion
                         md += "### \(String(format: "%02d", idx + 1)). \(heading)\n\n"
                         if !item.rawQuestion.isEmpty {
-                            md += "- 面试官原问：\(item.rawQuestion)\n"
+                            md += "- 面试官主问：\(item.rawQuestion)\n"
                         }
                         let tagLabels = item.projectIDs.compactMap { projNameMap[$0] } + item.experienceIDs.compactMap { expNameMap[$0] }
                         if !tagLabels.isEmpty {
@@ -428,6 +493,12 @@ enum InterviewBankExport {
                                 md += "\n**个人回答 / 复盘笔记**\n\n\(item.note)\n\n"
                             } else {
                                 md += "- 个人回答 / 备注：\(item.note)\n"
+                            }
+                        }
+                        for (fIdx, fu) in item.followups.enumerated() {
+                            md += "#### 追问 \(fIdx + 1)：\(fu.q)\n\n"
+                            if !fu.a.isEmpty {
+                                md += "\(fu.a)\n\n"
                             }
                         }
                         if linked.isEmpty {
@@ -445,7 +516,7 @@ enum InterviewBankExport {
     }
     static func isBankPath(_ relative: String) -> Bool {
         let parts = relative.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        return (parts.count == 2 || parts.count == 3) && (directories + [personalInterviewsDirectory] + legacyDirectories).contains(parts[0]) &&
+        return (2...4).contains(parts.count) && (directories + [personalInterviewsDirectory] + legacyDirectories).contains(parts[0]) &&
             parts.allSatisfy { !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains("\\") } && parts.last!.hasSuffix(".md")
     }
     static func file(_ relative: String, in root: URL) throws -> URL {
@@ -536,11 +607,16 @@ enum InterviewBankExport {
     }
     static func prune(_ obsolete: Set<String>, in root: URL) throws {
         let fm = FileManager.default
+        let resolvedRoot = root.resolvingSymlinksInPath().standardizedFileURL
         for relative in obsolete.sorted() {
             let url = try file(relative, in: root)
             if fm.fileExists(atPath: url.path), owned(try String(contentsOf: url, encoding: .utf8)) { try fm.removeItem(at: url) }
-            let parent = url.deletingLastPathComponent()
-            if parent != root, parent.deletingLastPathComponent() != root, let names = try? fm.contentsOfDirectory(atPath: parent.path), names.isEmpty { try fm.removeItem(at: parent) }
+            var parent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+            while parent != resolvedRoot && parent.deletingLastPathComponent() != resolvedRoot {
+                guard let names = try? fm.contentsOfDirectory(atPath: parent.path), names.isEmpty else { break }
+                try fm.removeItem(at: parent)
+                parent = parent.deletingLastPathComponent()
+            }
         }
     }
     /// Removes untracked software-generated cards (such as iCloud "* 2.md" conflict copies
@@ -567,10 +643,14 @@ enum InterviewBankExport {
                     touchedParents.insert(resolved.deletingLastPathComponent())
                 }
             }
-            for parent in touchedParents where parent != dirURL && parent != base {
-                guard let names = try? fm.contentsOfDirectory(atPath: parent.path) else { continue }
-                if names.allSatisfy({ $0 == ".DS_Store" }) {
-                    try? fm.removeItem(at: parent)
+            for parent in touchedParents {
+                var currentParent = parent.resolvingSymlinksInPath().standardizedFileURL
+                let resolvedDir = dirURL.resolvingSymlinksInPath().standardizedFileURL
+                while currentParent != resolvedDir && currentParent != base {
+                    guard let names = try? fm.contentsOfDirectory(atPath: currentParent.path),
+                          names.allSatisfy({ $0 == ".DS_Store" }) else { break }
+                    try? fm.removeItem(at: currentParent)
+                    currentParent = currentParent.deletingLastPathComponent()
                 }
             }
         }
@@ -592,6 +672,7 @@ enum InterviewBankExport {
     static func retireLegacy(in root: URL, banks: Bool = true) throws {
         let fm = FileManager.default
         let mappings: [(String, String)] = [
+            ("06_背诵清单", listsDirectory),
             ("05_背诵清单", listsDirectory),
             ("04_背诵题库", memorizationDirectory),
             ("03_八股题库", knowledgeDirectory),

@@ -86,8 +86,6 @@ struct MergeTasksSheet: View {
                 .background(DQStyle.surface)
         }
         .background(DQStyle.canvas)
-        .animation(DQStyle.spring, value: draft.isValid)
-        .animation(DQStyle.spring, value: categoryError)
         .onAppear { nameFocused = true }
     }
 

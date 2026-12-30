@@ -58,7 +58,8 @@ export function clampFloatingWindow(win: FloatingNoteWindow, vw: number, vh: num
   const margin = vw < 480 ? 8 : 16
   const maxW = Math.max(240, vw - margin * 2)
   const maxH = Math.max(220, vh - margin * 2)
-  const width = Math.min(Math.max(260, win.width), maxW)
+  const minW = Math.min(380, maxW)
+  const width = Math.min(Math.max(minW, win.width), maxW)
   const height = Math.min(Math.max(220, win.height), maxH)
   const effW = win.collapsed ? Math.min(Math.max(220, width), maxW) : width
   const effH = win.collapsed ? 40 : height
@@ -321,10 +322,10 @@ export const useQuickNotesStore = create<QuickNotesStoreState>((set, get) => {
       const win = clampFloatingWindow(
         {
           noteId,
-          x: Math.round(vw / 2 + 100 + offset),
-          y: Math.round(vh / 2 - 180 + offset),
-          width: 400,
-          height: 390,
+          x: Math.round(vw / 2 + 60 + offset),
+          y: Math.round(vh / 2 - 200 + offset),
+          width: 480,
+          height: 420,
           collapsed: false,
           zIndex: topZ + 1,
         },

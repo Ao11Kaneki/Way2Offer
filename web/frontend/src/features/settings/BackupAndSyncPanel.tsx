@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, HardDrive } from 'lucide-react'
 import { DQButton, DQCard, DQDialog, DQSwitch } from '@/components/dq'
 import {
+  ALL_BACKUP_PARTS,
+  BACKUP_PART_META_MAP,
   backupApi,
   type BackupImportResult,
   type BackupInspection,
-  type BackupOptions,
+  type BackupPartId,
   type BackupSnapshotInfo,
 } from '@/lib/backupApi'
 import { useAppStore, useT } from '@/stores/useAppStore'
@@ -13,6 +15,9 @@ import { useInterviewStore } from '@/stores/useInterviewStore'
 import { useLibraryStore } from '@/stores/useLibraryStore'
 import { useQuickNotesStore } from '@/stores/useQuickNotesStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
+import { BackupPartSelector } from './BackupPartSelector'
+
+const SENSITIVE_PARTS: BackupPartId[] = ['resumes', 'experience_bank', 'experience_docs']
 
 export function BackupAndSyncPanel() {
   const dataDir = useAppStore((s) => s.dataDir)
@@ -20,26 +25,21 @@ export function BackupAndSyncPanel() {
   const reinitApp = useAppStore((s) => s.init)
   const t = useT()
 
-  const [exportOpts, setExportOpts] = useState<BackupOptions>({
-    includeWorkspace: true,
-    includeQuickNotes: true,
-    includeInterviewLibrary: true,
-    includePreferences: true,
-    excludeSensitive: false,
-  })
   const [snapshots, setSnapshots] = useState<BackupSnapshotInfo[]>([])
+
+  // Export dialog state
+  const [exportOpen, setExportOpen] = useState(false)
+  const [exportCounts, setExportCounts] = useState<Record<string, number> | undefined>(undefined)
+  const [loadingCounts, setLoadingCounts] = useState(false)
+  const [exportParts, setExportParts] = useState<BackupPartId[]>(ALL_BACKUP_PARTS)
+  const [excludeSensitive, setExcludeSensitive] = useState(false)
 
   // Import dialog state
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [inspecting, setInspecting] = useState(false)
   const [pendingFile, setPendingFile] = useState<File | null>(null)
   const [inspection, setInspection] = useState<BackupInspection | null>(null)
-  const [importScopes, setImportScopes] = useState({
-    includeWorkspace: true,
-    includeQuickNotes: true,
-    includeInterviewLibrary: true,
-    includePreferences: true,
-  })
+  const [importParts, setImportParts] = useState<BackupPartId[]>([])
   const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState<string | null>(null)
   const [importResult, setImportResult] = useState<BackupImportResult | null>(null)
@@ -55,22 +55,42 @@ export function BackupAndSyncPanel() {
     refreshSnapshots()
   }, [])
 
-  const hasExportScope =
-    exportOpts.includeWorkspace ||
-    exportOpts.includeQuickNotes ||
-    exportOpts.includeInterviewLibrary ||
-    exportOpts.includePreferences
+  const openExportDialog = () => {
+    setExportOpen(true)
+    setLoadingCounts(true)
+    backupApi
+      .content()
+      .then((res) => setExportCounts(res.counts))
+      .catch(() => setExportCounts(undefined))
+      .finally(() => setLoadingCounts(false))
+  }
+
+  const sensitiveApplicable = exportParts.some((p) => SENSITIVE_PARTS.includes(p))
+  const effectiveExportParts = exportParts.filter((p) => !(excludeSensitive && p === 'resumes'))
+  const isPartialExport = exportParts.length < ALL_BACKUP_PARTS.length
 
   const handleExport = () => {
-    if (!hasExportScope) return
-    const url = backupApi.exportURL(exportOpts)
+    if (effectiveExportParts.length === 0) return
+    const url = backupApi.exportURL({
+      parts: exportParts,
+      excludeSensitive: excludeSensitive && sensitiveApplicable,
+    })
     const a = document.createElement('a')
     a.href = url
     a.download = ''
     document.body.appendChild(a)
     a.click()
     a.remove()
-    showToast(t('已开始下载 .w2obackup 统一备份包', 'Started downloading .w2obackup archive'), 'success')
+    setExportOpen(false)
+    showToast(
+      isPartialExport
+        ? t(
+            `已开始下载部分备份包（${effectiveExportParts.length} 项）`,
+            `Started downloading partial backup (${effectiveExportParts.length} parts)`,
+          )
+        : t('已开始下载 .w2obackup 统一备份包', 'Started downloading .w2obackup archive'),
+      'success',
+    )
   }
 
   const handleChooseImportFile = async (file: File | undefined) => {
@@ -82,12 +102,7 @@ export function BackupAndSyncPanel() {
       const insp = await backupApi.inspect(file)
       setPendingFile(file)
       setInspection(insp)
-      setImportScopes({
-        includeWorkspace: insp.containsWorkspace,
-        includeQuickNotes: insp.containsQuickNotes,
-        includeInterviewLibrary: insp.containsInterviewLibrary,
-        includePreferences: insp.containsPreferences,
-      })
+      setImportParts(insp.availableParts ?? [])
     } catch (e) {
       showToast(e instanceof Error ? e.message : t('备份校验失败', 'Backup inspection failed'), 'failure')
     } finally {
@@ -97,14 +112,13 @@ export function BackupAndSyncPanel() {
   }
 
   const handleConfirmImport = async () => {
-    if (!pendingFile) return
+    if (!pendingFile || importParts.length === 0) return
     setImporting(true)
     setImportError(null)
     try {
-      const res = await backupApi.importArchive(pendingFile, importScopes)
+      const res = await backupApi.importArchive(pendingFile, importParts)
       setImportResult(res)
       refreshSnapshots()
-      // Reload all client stores so restored data is live immediately
       await Promise.allSettled([
         reinitApp(),
         useQuotaStore.getState().load(),
@@ -126,8 +140,21 @@ export function BackupAndSyncPanel() {
   const closeImportDialog = () => {
     setPendingFile(null)
     setInspection(null)
+    setImportParts([])
     setImportResult(null)
     setImportError(null)
+  }
+
+  const restoredLabel = (res: BackupImportResult) => {
+    if (res.restoredParts && res.restoredParts.length > 0) {
+      return res.restoredParts
+        .map((id) => {
+          const meta = BACKUP_PART_META_MAP[id]
+          return meta ? t(meta.zh, meta.en) : id
+        })
+        .join('、')
+    }
+    return res.restoredScopes.join(' / ')
   }
 
   return (
@@ -140,53 +167,10 @@ export function BackupAndSyncPanel() {
         <div className="truncate font-mono text-[12px] text-dq-secondary" title={dataDir}>
           {dataDir || '/data'}
         </div>
-        <details>
-          <summary className="cursor-pointer text-[12px] text-dq-secondary">
-            {t('备份选项', 'Backup options')}
-          </summary>
-          <div className="grid grid-cols-1 mt-2 gap-2 rounded-[10px] border border-dq-line bg-dq-canvas p-3 text-[12px] sm:grid-cols-2">
-            <label className="flex items-center justify-between gap-2">
-              <span className="text-dq-ink">{t('学习工作区与打卡历史', 'Workspace & History')}</span>
-              <DQSwitch
-                checked={exportOpts.includeWorkspace}
-                onChange={(v) => setExportOpts((o) => ({ ...o, includeWorkspace: v }))}
-              />
-            </label>
-            <label className="flex items-center justify-between gap-2">
-              <span className="text-dq-ink">{t('随手便签', 'Quick Notes')}</span>
-              <DQSwitch
-                checked={exportOpts.includeQuickNotes}
-                onChange={(v) => setExportOpts((o) => ({ ...o, includeQuickNotes: v }))}
-              />
-            </label>
-            <label className="flex items-center justify-between gap-2">
-              <span className="text-dq-ink">{t('面试知识库与练习复盘', 'Library & Interviews')}</span>
-              <DQSwitch
-                checked={exportOpts.includeInterviewLibrary}
-                onChange={(v) => setExportOpts((o) => ({ ...o, includeInterviewLibrary: v }))}
-              />
-            </label>
-            <label className="flex items-center justify-between gap-2">
-              <span className="text-dq-ink">{t('外观与 AI 配置', 'Prefs & AI')}</span>
-              <DQSwitch
-                checked={exportOpts.includePreferences}
-                onChange={(v) => setExportOpts((o) => ({ ...o, includePreferences: v }))}
-              />
-            </label>
-            <label className="flex items-center justify-between gap-2 border-t border-dq-line pt-2 sm:col-span-2">
-              <span className="text-dq-secondary">{t('脱敏导出', 'Sanitized export')}</span>
-              <DQSwitch
-                checked={exportOpts.excludeSensitive}
-                disabled={!exportOpts.includeInterviewLibrary}
-                onChange={(v) => setExportOpts((o) => ({ ...o, excludeSensitive: v }))}
-              />
-            </label>
-          </div>
-        </details>
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <div className="flex flex-wrap items-center gap-2">
-            <DQButton disabled={!hasExportScope} onClick={handleExport}>
-              {t('导出统一备份…', 'Export .w2obackup')}
+            <DQButton onClick={openExportDialog}>
+              {t('导出统一备份…', 'Export .w2obackup…')}
             </DQButton>
             <DQButton disabled={inspecting} onClick={() => fileInputRef.current?.click()}>
               {inspecting ? t('校验归档中…', 'Inspecting…') : t('导入 / 恢复备份…', 'Import .w2obackup…')}
@@ -209,10 +193,59 @@ export function BackupAndSyncPanel() {
       </div>
 
       <DQDialog
+        open={exportOpen}
+        title={t('导出统一备份（.w2obackup）', 'Export Backup (.w2obackup)')}
+        onClose={() => setExportOpen(false)}
+        width={600}
+        canvasBody
+        footer={
+          <div className="flex w-full items-center justify-between gap-3">
+            <span className="text-[11px] text-dq-secondary">
+              {isPartialExport
+                ? t('将导出部分备份（导入时仅替换所选模块）', 'Partial backup (replaces only selected modules on import)')
+                : t('将导出完整备份（兼容旧版导入）', 'Full backup (compatible with older versions)')}
+            </span>
+            <div className="flex items-center gap-2">
+              <DQButton onClick={() => setExportOpen(false)}>{t('取消', 'Cancel')}</DQButton>
+              <DQButton prominent disabled={effectiveExportParts.length === 0} onClick={handleExport}>
+                {t('下载备份包…', 'Download .w2obackup')}
+              </DQButton>
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <BackupPartSelector
+            availableParts={ALL_BACKUP_PARTS}
+            counts={exportCounts}
+            selectedParts={exportParts}
+            onChange={setExportParts}
+            sanitizedResumes={excludeSensitive}
+            loadingCounts={loadingCounts}
+          />
+          <DQCard radius={10} className="p-3">
+            <label className={`flex items-center justify-between gap-3 text-[12px] ${sensitiveApplicable ? '' : 'opacity-50'}`}>
+              <span className="text-dq-ink">
+                {t(
+                  '脱敏导出（排除个人简历，隐藏严格脱敏经历的公司名与文档）',
+                  'Sanitized export (omit resumes & redact strict-confidentiality experiences)',
+                )}
+              </span>
+              <DQSwitch
+                checked={excludeSensitive}
+                disabled={!sensitiveApplicable}
+                onChange={setExcludeSensitive}
+              />
+            </label>
+          </DQCard>
+        </div>
+      </DQDialog>
+
+      <DQDialog
         open={Boolean(inspection)}
         title={t('导入统一备份（.w2obackup）', 'Import Unified Backup (.w2obackup)')}
         onClose={closeImportDialog}
-        width={500}
+        width={600}
         canvasBody
         footer={
           importResult ? (
@@ -224,18 +257,10 @@ export function BackupAndSyncPanel() {
               <DQButton onClick={closeImportDialog}>{t('取消', 'Cancel')}</DQButton>
               <DQButton
                 prominent
-                disabled={
-                  importing ||
-                  !(
-                    importScopes.includeWorkspace ||
-                    importScopes.includeQuickNotes ||
-                    importScopes.includeInterviewLibrary ||
-                    importScopes.includePreferences
-                  )
-                }
+                disabled={importing || importParts.length === 0}
                 onClick={() => void handleConfirmImport()}
               >
-                {importing ? t('正在恢复…', 'Restoring…') : t('确认导入并覆盖', 'Confirm Import')}
+                {importing ? t('正在恢复…', 'Restoring…') : t('确认导入并覆盖所选', 'Import Selected')}
               </DQButton>
             </>
           )
@@ -256,8 +281,8 @@ export function BackupAndSyncPanel() {
                   <span>{t('导入完成', 'Import Complete')}</span>
                 </div>
                 <div className="text-[12px] text-dq-ink">
-                  {t('已恢复范围：', 'Restored scopes: ')}
-                  {importResult.restoredScopes.join(' / ')}
+                  {t('已恢复模块：', 'Restored modules: ')}
+                  {restoredLabel(importResult)}
                 </div>
                 {importResult.rollbackBackupFile && (
                   <div className="break-all text-[11.5px] text-dq-secondary">
@@ -291,51 +316,18 @@ export function BackupAndSyncPanel() {
               </div>
             ) : (
               <>
-                <DQCard radius={10} className="space-y-2.5 p-3.5">
-                  {inspection.containsWorkspace && (
-                    <label className="flex items-center justify-between gap-2">
-                      <span>
-                        {t(
-                          '学习工作区（将覆盖当前目标、任务与历史）',
-                          'Workspace (replaces goals, tasks & history)',
-                        )}
-                      </span>
-                      <DQSwitch
-                        checked={importScopes.includeWorkspace}
-                        onChange={(v) => setImportScopes((s) => ({ ...s, includeWorkspace: v }))}
-                      />
-                    </label>
+                <div className="text-[11.5px] text-dq-secondary">
+                  {t(
+                    '仅替换下方勾选的模块，未包含或未勾选的模块将保持原样；导入前会自动生成完整回滚快照。',
+                    'Only checked modules will be replaced; unselected or absent modules stay intact. A full rollback snapshot is saved automatically.',
                   )}
-                  {inspection.containsQuickNotes && (
-                    <label className="flex items-center justify-between gap-2">
-                      <span>{t('随手便签（将覆盖当前便签）', 'Quick Notes (replaces current notes)')}</span>
-                      <DQSwitch
-                        checked={importScopes.includeQuickNotes}
-                        onChange={(v) => setImportScopes((s) => ({ ...s, includeQuickNotes: v }))}
-                      />
-                    </label>
-                  )}
-                  {inspection.containsInterviewLibrary && (
-                    <label className="flex items-center justify-between gap-2">
-                      <span>{t('面试知识库与练习记录', 'Interview Library & History')}</span>
-                      <DQSwitch
-                        checked={importScopes.includeInterviewLibrary}
-                        onChange={(v) => setImportScopes((s) => ({ ...s, includeInterviewLibrary: v }))}
-                      />
-                    </label>
-                  )}
-                  {inspection.containsPreferences && (
-                    <label className="flex items-center justify-between gap-2">
-                      <span>
-                        {t('界面外观与 AI 服务商配置（不含密钥）', 'Appearance & AI Profiles (no keys)')}
-                      </span>
-                      <DQSwitch
-                        checked={importScopes.includePreferences}
-                        onChange={(v) => setImportScopes((s) => ({ ...s, includePreferences: v }))}
-                      />
-                    </label>
-                  )}
-                </DQCard>
+                </div>
+                <BackupPartSelector
+                  availableParts={inspection.availableParts ?? []}
+                  counts={inspection.partCounts}
+                  selectedParts={importParts}
+                  onChange={setImportParts}
+                />
                 {importError && <div className="text-[12px] text-dq-danger">{importError}</div>}
               </>
             )}

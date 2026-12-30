@@ -117,6 +117,8 @@ struct FeishuOptionCellButton: View {
     var showStagePickerOnCreate: Bool = false
     var triggerOnDoubleClick: Bool = false
     var fillCell: Bool = false
+    var outcomeContext: JobBoardSchema.EditableStatusOutcomeContext? = nil
+    var onSelectOutcome: ((String?) -> Void)? = nil
     let onSelect: (String?) -> Void
     let onAddOption: ((JobBoardOption) -> Void)?
 
@@ -161,7 +163,45 @@ struct FeishuOptionCellButton: View {
         .onHover { hovering = $0 }
         .popover(isPresented: $open, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("选择选项")
+                if let ctx = outcomeContext, let onSelectOutcome {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(ctx.stageLabel)结果")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(DQStyle.secondary)
+                        let items: [(String?, String, JobBoardPalette)] = ctx.isOfferStage
+                            ? [
+                                (nil, "已获", .green),
+                                ("pending", "待审批", .amber),
+                                ("pass", "已接受", .green),
+                                ("fail", "未过", .red),
+                                ("declined", "已拒绝", .gray)
+                            ]
+                            : (ctx.isAutoAwaiting ? [] : [(nil, "进行中", .gray)]) + [
+                                ("pending", "待结果", .amber),
+                                ("pass", "通过", .green),
+                                ("fail", "挂", .red),
+                                ("declined", "已拒绝", .gray)
+                            ]
+                        FeishuWrapLayout(spacing: 4, lineSpacing: 4) {
+                            ForEach(items, id: \.1) { val, title, pal in
+                                let active = ctx.effectiveOutcome == val
+                                Button {
+                                    onSelectOutcome(val)
+                                    open = false
+                                } label: {
+                                    Text(title)
+                                        .font(.system(size: 11, weight: active ? .semibold : .medium))
+                                        .foregroundStyle(active ? pal.fg : DQStyle.secondary)
+                                        .padding(.horizontal, 7.5).padding(.vertical, 3.5)
+                                        .background(active ? pal.bg : DQStyle.canvas, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    Divider()
+                }
+                Text(outcomeContext != nil ? "切换阶段" : "选择选项")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(DQStyle.secondary)
                 ScrollView {
@@ -209,7 +249,7 @@ struct FeishuOptionCellButton: View {
                     }
                     .padding(.trailing, 8)
                 }
-                .frame(maxHeight: 220)
+                .frame(maxHeight: outcomeContext != nil ? 184 : 220)
 
                 if let onAddOption {
                     Divider()

@@ -37,7 +37,7 @@ struct WindowMaximizationTests {
     }
 
     @Test func quickNoteCollapseKeepsTopEdgeAndRestoresHeight() {
-        let original = NSRect(x: 200, y: 300, width: 400, height: 390)
+        let original = NSRect(x: 200, y: 300, width: 480, height: 420)
         let collapsed = QuickNoteWindowGeometry.collapsedFrame(from: original)
         #expect(collapsed.height == QuickNoteWindowGeometry.collapsedHeight)
         #expect(collapsed.maxY == original.maxY)
@@ -338,5 +338,28 @@ struct SecondaryWindowLevelTests {
         win.contentView = container
         #expect(scroll.scrollerStyle == .overlay)
         #expect(scroll.autohidesScrollers == true)
+    }
+
+    @Test func presentedSheetUpdatesDoNotBroadcastQuotaStoreObjectWillChange() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sheet-iso-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = QuotaStore(storageURL: dir.appendingPathComponent("workspace.json"), preferences: nil)
+        var quotaEmits = 0
+        var sheetEmits = 0
+        let c1 = store.objectWillChange.sink { _ in quotaEmits += 1 }
+        let c2 = store.sheetState.objectWillChange.sink { _ in sheetEmits += 1 }
+        defer { c1.cancel(); c2.cancel() }
+
+        store.sheet = .newTask
+        #expect(store.sheet?.id == PresentedSheet.newTask.id)
+        #expect(sheetEmits == 1)
+        #expect(quotaEmits == 0)
+
+        store.sheet = nil
+        #expect(store.sheet == nil)
+        #expect(sheetEmits == 2)
+        #expect(quotaEmits == 0)
     }
 }

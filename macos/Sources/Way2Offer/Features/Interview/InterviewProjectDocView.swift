@@ -19,6 +19,7 @@ struct InterviewProjectDocView: View {
     let doc: InterviewProjectDoc
     @ObservedObject var store: InterviewStore
     @Binding var focusDetail: Bool
+    var showFocusToggle: Bool = true
     var initialScrollY: Double
     var onScrollYChange: (Double) -> Void
     var onOpenQuestionByDisplayID: (String) -> Void
@@ -124,13 +125,15 @@ struct InterviewProjectDocView: View {
                 .buttonStyle(DQIconButtonStyle())
                 .disabled(loadedDoc == nil)
                 .help("回到顶部")
-                Button {
-                    focusDetail.toggle()
-                } label: {
-                    Image(systemName: focusDetail ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                if showFocusToggle {
+                    Button {
+                        focusDetail.toggle()
+                    } label: {
+                        Image(systemName: focusDetail ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    }
+                    .buttonStyle(DQIconButtonStyle())
+                    .help(focusDetail ? "还原三栏视图" : "宽屏专注查看")
                 }
-                .buttonStyle(DQIconButtonStyle())
-                .help(focusDetail ? "还原三栏视图" : "宽屏专注查看")
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
             Rectangle().fill(DQStyle.line).frame(height: 1)
@@ -175,8 +178,9 @@ struct InterviewProjectDocView: View {
             }
         }
         .frame(minWidth: 250, maxWidth: .infinity, maxHeight: .infinity)
-        .onReceive(NotificationCenter.default.publisher(for: .way2offerFindInDoc)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .way2offerFindInDoc)) { note in
             guard isPaneVisible else { return }
+            if let target = note.object as? String, target != doc.id { return }
             showFindBar = true
             findFocused = true
         }
@@ -609,6 +613,7 @@ struct InterviewExperienceDocView: View {
     let doc: InterviewExperienceDoc
     @ObservedObject var store: InterviewStore
     @Binding var focusDetail: Bool
+    var showFocusToggle: Bool = true
     var initialScrollY: Double
     var onScrollYChange: (Double) -> Void
     var onOpenQuestionByDisplayID: (String) -> Void
@@ -710,9 +715,11 @@ struct InterviewExperienceDocView: View {
                 .buttonStyle(DQIconButtonStyle())
                 .disabled(loadedDoc == nil)
                 .help("回到顶部")
-                Button { focusDetail.toggle() } label: {
-                    Image(systemName: focusDetail ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                }.buttonStyle(DQIconButtonStyle()).help(focusDetail ? "还原三栏视图" : "宽屏专注查看")
+                if showFocusToggle {
+                    Button { focusDetail.toggle() } label: {
+                        Image(systemName: focusDetail ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    }.buttonStyle(DQIconButtonStyle()).help(focusDetail ? "还原三栏视图" : "宽屏专注查看")
+                }
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
             Rectangle().fill(DQStyle.line).frame(height: 1)
@@ -747,8 +754,9 @@ struct InterviewExperienceDocView: View {
             }
         }
         .frame(minWidth: 250, maxWidth: .infinity, maxHeight: .infinity)
-        .onReceive(NotificationCenter.default.publisher(for: .way2offerFindInDoc)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .way2offerFindInDoc)) { note in
             guard isPaneVisible else { return }
+            if let target = note.object as? String, target != "exp:" + doc.id { return }
             showFindBar = true
             findFocused = true
         }

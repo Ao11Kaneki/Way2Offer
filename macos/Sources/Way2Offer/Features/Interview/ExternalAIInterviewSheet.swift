@@ -36,6 +36,7 @@ struct ExternalAIInterviewSheet: View {
     @State private var extraFocus = ""
     @State private var activeExternalInterview: ExternalInterview? = nil
     @State private var activeExternalRawText = ""
+    @State private var countedExternalExamIDs = Set<String>()
 
     @State private var extractedPayload: ExternalInterviewResumePayload = .requiresUpload(title: nil, reason: "")
     @State private var importingResume = false
@@ -897,6 +898,12 @@ private extension ExternalAIInterviewSheet {
         )
     }
 
+    private func recordExternalInterviewPracticeIfNeeded() {
+        guard let ext = activeExternalInterview, !countedExternalExamIDs.contains(ext.id) else { return }
+        countedExternalExamIDs.insert(ext.id)
+        _ = try? store.adjustExternalInterviewPracticeCount(id: ext.id, delta: 1)
+    }
+
     func startInAppInterview() {
         guard resumeReadyForInApp else {
             localError = "软件内直连需要可提取文本的软件内简历；当前为手动上传或扫描件，请点「复制给外部 AI」。"
@@ -912,6 +919,7 @@ private extension ExternalAIInterviewSheet {
                 jobDescriptionID: selectedSavedJD?.id,
                 previousSessionID: selectedPreviousSessionID.isEmpty ? nil : selectedPreviousSessionID
             )
+            recordExternalInterviewPracticeIfNeeded()
             dismiss()
         } catch {
             localError = error.localizedDescription
@@ -961,6 +969,7 @@ private extension ExternalAIInterviewSheet {
         let ok = NSPasteboard.general.setString(generatedPrompt, forType: .string)
         copied = ok
         if ok {
+            recordExternalInterviewPracticeIfNeeded()
             store.notice = config.hasJobDescription
                 ? "已复制提示词并保存 JD，面试结束后可点「导入外部回执」归档复盘"
                 : "已复制外部 AI 提示词，面试结束后可点「导入外部回执」归档复盘"

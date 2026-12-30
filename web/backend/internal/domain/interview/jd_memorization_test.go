@@ -140,3 +140,125 @@ func TestSelectJDQuestionsTwoStageFunnelAndEmptyStage1(t *testing.T) {
 		t.Fatalf("unexpected two-stage result (calls=%d): %+v", calls, res)
 	}
 }
+
+func TestAIGenerateRelevanceRankingChineseBigramsSkipCatalogAndStage1(t *testing.T) {
+	qs := []any{
+		map[string]any{
+			"id": "PR-OLD", "section": "项目", "project_id": "p1", "topic": "电商/秒杀",
+			"title": "秒杀系统如何防止库存超卖？", "answer": "使用 Lua 扣减库存。",
+			"personal_seen_in": []any{"一面", "二面"},
+		},
+		map[string]any{
+			"id": "BG-ALGO", "section": "八股", "topic": "算法基础",
+			"title": "MongoDB 与 algorithm 索引结构", "answer": "讨论 mongo 索引。",
+		},
+		map[string]any{
+			"id": "BG-GO", "section": "八股", "topic": "Go/并发",
+			"title": "Go 协程调度与高并发链路优化", "answer": "GMP 模型与背压控制。",
+		},
+		map[string]any{
+			"id": "BG-SYNC", "section": "八股", "topic": "分布式/数据同步",
+			"title": "增量数据同步与车云实时传输如何保障低延迟与可靠性？",
+			"answer": "通过 WebSocket 长连接与版本号实现浏览器实时推送。",
+		},
+		map[string]any{
+			"id": "BG-SCHED", "section": "八股", "topic": "分布式/调度",
+			"title": "任务调度分配与版本流转状态机如何设计？",
+			"answer": "基于 DAG 调度与版本比对。",
+		},
+	}
+	for i := 1; i <= 70; i++ {
+		topic := "JVM/垃圾回收"
+		if i > 35 {
+			topic = "前端/CSS布局"
+		}
+		var personal []any
+		if i <= 10 {
+			personal = []any{"旧面经"}
+		}
+		ans := "探讨分代回收与盒模型排版细节。"
+		if i == 1 {
+			ans = "JDK 8 版本下的分代回收机制。"
+		}
+		qs = append(qs, map[string]any{
+			"id": fmt.Sprintf("NOISE-%02d", i), "section": "八股", "topic": topic,
+			"title": fmt.Sprintf("无关题目 %d 关于 %s", i, topic), "answer": ans,
+			"personal_seen_in": personal,
+		})
+	}
+	bank := library.Record{
+		"projects": []any{map[string]any{
+			"id": "p1", "name": "实时消息平台",
+			"stacks": []any{"Go", "Redis", "Kafka"},
+			"summary": "负责长连接推送与高并发消息链路",
+		}},
+		"experiences": []any{},
+		"questions":   qs,
+	}
+	jd := "参与地图采建制发验全链路开发，负责建图调度、发版流转与版本管理；参与动态图层服务与增量数据同步；参与车云实时链路与浏览器实时数据传输，熟悉 Go。"
+
+	// 1. External prompt with reference ranking: relevant Chinese/Go items rank ahead of unrelated project/personal-seen items, and noise is trimmed
+	built, err := BuildJDExternalPrompt(JDSelectionInput{
+		Company: "新石器慧通", Role: "地图平台研发实习生", JobDescription: jd,
+		CustomRequirement: "结合岗位职责扩充知识", Bank: bank,
+		Sections: []string{"项目", "八股"}, ProjectIDs: []string{"p1"},
+		MaxCount: 8, SelectionKind: "custom", GenerationMode: "generate", CandidatePool: "all",
+	})
+	if err != nil {
+		t.Fatalf("build external prompt failed: %v", err)
+	}
+	if built.MatchedCount != 3 || built.CandidateCount > 26 {
+		t.Fatalf("expected trimmed relevant refs, got candidateCount=%d matchedCount=%d", built.CandidateCount, built.MatchedCount)
+	}
+	highPart, _, hasSplit := strings.Cut(built.Prompt, "【已选项目与题库背景锚点")
+	if !hasSplit {
+		t.Fatalf("expected prompt to split high-relevance catalog and background anchors")
+	}
+	for _, must := range []string{"[BG-SYNC]", "[BG-SCHED]", "[BG-GO]", "知识库高相关参考目录"} {
+		if !strings.Contains(highPart, must) {
+			t.Fatalf("expected high-relevance section to contain %q", must)
+		}
+	}
+	for _, forbid := range []string{"[BG-ALGO]", "[PR-OLD]", "[NOISE-01]"} {
+		if strings.Contains(highPart, forbid) {
+			t.Fatalf("high-relevance section must not include %q", forbid)
+		}
+	}
+
+	// 2. CandidatePool == "none" skips catalog cleanly even with empty sections
+	skipBuilt, err := BuildJDExternalPrompt(JDSelectionInput{
+		Company: "新石器慧通", Role: "地图平台研发实习生", JobDescription: jd,
+		CustomRequirement: "岗位业务扩充，不出八股", Bank: bank,
+		Sections: nil, ProjectIDs: []string{"p1"},
+		MaxCount: 6, SelectionKind: "custom", GenerationMode: "generate", CandidatePool: "none",
+	})
+	if err != nil {
+		t.Fatalf("skip catalog prompt failed: %v", err)
+	}
+	if skipBuilt.CandidateCount != 0 || skipBuilt.MatchedCount != 0 || strings.Contains(skipBuilt.Prompt, "[NOISE-01]") || !strings.Contains(skipBuilt.Prompt, "未附带知识库原题目录") {
+		t.Fatalf("unexpected skip-catalog prompt result: count=%d matched=%d", skipBuilt.CandidateCount, skipBuilt.MatchedCount)
+	}
+
+	// 3. Direct-AI generate runs Stage 1 (> 60 eligible) and gracefully generates original questions when Stage 1 selects []
+	calls := 0
+	var stage2Payload string
+	res, err := SelectJDQuestions(context.Background(), JDSelectionInput{
+		Company: "新石器慧通", Role: "地图平台研发实习生", JobDescription: jd,
+		CustomRequirement: "围绕岗位职责原创场景题", Bank: bank,
+		Sections: []string{"项目", "八股"}, ProjectIDs: []string{"p1"},
+		MaxCount: 2, SelectionKind: "custom", GenerationMode: "generate", CandidatePool: "all",
+	}, func(_ context.Context, _, payload string) (string, error) {
+		calls++
+		if calls == 1 {
+			return `{"jd_summary":"地图平台与车云实时链路","core_requirements":["车云实时传输","动态图层增量同步"],"excluded_stacks":["JVM","CSS"],"selected_groups":[],"keywords":["实时传输","增量同步","Go"]}`, nil
+		}
+		stage2Payload = payload
+		return `{"paper_title":"地图平台岗位专题","jd_summary":"聚焦车云实时链路","core_requirements":["车云实时传输"],"questions":[{"title":"车云实时地图推送链路如何设计？","topic":"车云实时链路×Go","section":"岗位专题","answer":"按接入网关、增量订阅和断线补推三层设计。","followups":[{"q":"弱网断线怎么补齐？","a":"按版本号做增量断点续传。"}],"related_ids":[],"score":96,"jd_requirement":"车云实时链路","reason":"直击岗位职责"}],"gaps":[]}`, nil
+	})
+	if err != nil {
+		t.Fatalf("direct AI generate with Stage 1 failed: %v", err)
+	}
+	if calls != 2 || len(res.QuestionIDs) != 1 || !strings.Contains(stage2Payload, "车云实时传输") || strings.Contains(stage2Payload, "[NOISE-01]") {
+		t.Fatalf("unexpected Stage 1 generate behavior: calls=%d ids=%v", calls, res.QuestionIDs)
+	}
+}

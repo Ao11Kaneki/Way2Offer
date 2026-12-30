@@ -275,8 +275,25 @@ export function ResumeDetailColumn({
   const [textContent, setTextContent] = useState('')
   const [textError, setTextError] = useState<string | null>(null)
   const [textLoading, setTextLoading] = useState(false)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const tabKey = resume ? detailTabKey({ kind: 'resume', id: resume.id }) : null
   const ext = resume?.file_extension.toLowerCase() ?? ''
   const fileUrl = resume ? `/api/library/resumes/${encodeURIComponent(resume.id)}/file` : ''
+
+  const restoreScroll = () => {
+    if (!tabKey) return
+    const saved = useLibraryStore.getState().tabScrollPositions[tabKey]
+    if (typeof saved === 'number' && saved > 0) {
+      requestAnimationFrame(() => {
+        if (scrollRef.current) scrollRef.current.scrollTop = saved
+      })
+    }
+  }
+
+  useEffect(() => {
+    if (!tabKey || textLoading) return
+    restoreScroll()
+  }, [tabKey, textLoading, textContent])
 
   useEffect(() => {
     if (!resume || !TEXT_EXTS.has(ext)) {
@@ -366,10 +383,17 @@ export function ResumeDetailColumn({
             className="h-full w-full border-0"
           />
         ) : IMG_EXTS.has(ext) ? (
-          <div className="flex h-full justify-center overflow-y-auto p-5">
+          <div
+            ref={scrollRef}
+            onScroll={(e) => {
+              if (tabKey) useLibraryStore.getState().setTabScrollPosition(tabKey, e.currentTarget.scrollTop)
+            }}
+            className="flex h-full justify-center overflow-y-auto p-5"
+          >
             <img
               src={fileUrl}
               alt={resume.title}
+              onLoad={restoreScroll}
               className="h-fit max-w-[880px] rounded-[10px] border border-dq-line bg-white shadow-md"
             />
           </div>
@@ -382,7 +406,13 @@ export function ResumeDetailColumn({
             {textError}
           </div>
         ) : (
-          <div className="h-full overflow-y-auto p-6">
+          <div
+            ref={scrollRef}
+            onScroll={(e) => {
+              if (tabKey) useLibraryStore.getState().setTabScrollPosition(tabKey, e.currentTarget.scrollTop)
+            }}
+            className="h-full overflow-y-auto p-6"
+          >
             <div className="mx-auto max-w-[820px] rounded-[12px] border border-dq-line bg-dq-surface p-6">
               <MarkdownRenderer markdown={textContent} />
             </div>

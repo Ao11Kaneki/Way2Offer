@@ -56,7 +56,7 @@ struct HistoryTaskRow: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 62)
         .background(RoundedRectangle(cornerRadius: 12).fill(DQStyle.surface)
-            .shadow(color: Color.black.opacity(hovering ? 0.06 : 0.03), radius: hovering ? 5 : 2, y: hovering ? 2 : 1))
+            .shadow(color: Color.black.opacity(0.03), radius: 2, y: 1))
         .overlay(alignment: .leading) {
             if isDone {
                 Capsule().fill(barTint).frame(width: 3).padding(.vertical, 14).padding(.leading, 1)
@@ -66,12 +66,11 @@ struct HistoryTaskRow: View {
             .stroke(hovering ? DQStyle.accent.opacity(0.45) : DQStyle.line).allowsHitTesting(false))
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: hovering)
         .contextMenu { menuItems }
         .confirmationDialog(store.text("删除「\(row.title)」当天的学习记录？", "Delete this day's learning record for “\(row.title)”?") ,
                             isPresented: $confirmDelete, titleVisibility: .visible) {
             Button(store.text("删除", "Delete"), role: .destructive) {
-                withAnimation(DQStyle.spring) { _ = store.deleteLearningRecord(for: row.id, on: date) }
+                _ = store.deleteLearningRecord(for: row.id, on: date)
             }
             Button(store.text("取消", "Cancel"), role: .cancel) { }
         } message: {

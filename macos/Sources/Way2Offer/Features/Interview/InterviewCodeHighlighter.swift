@@ -175,6 +175,7 @@ struct HighlightedCodeBlock: View {
                     .monospacedDigit()
                     .multilineTextAlignment(.trailing)
                     .foregroundStyle(DQStyle.secondary.opacity(0.55))
+                    .textSelection(.disabled)
                     .fixedSize(horizontal: true, vertical: true)
                     .padding(.trailing, 8)
                     .overlay(alignment: .trailing) {

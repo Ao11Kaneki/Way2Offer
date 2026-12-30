@@ -137,14 +137,25 @@ func TestBankSchemaPropertiesClassified(t *testing.T) {
 	checkProps("PersonalInterview", piProps)
 	piItemProps := piProps["items"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
 	checkProps("PersonalInterviewItem", piItemProps)
+	if pf, ok := piItemProps["followups"].(map[string]any); ok {
+		if oneOf, ok := pf["items"].(map[string]any)["oneOf"].([]any); ok {
+			for _, opt := range oneOf {
+				if om, ok := opt.(map[string]any); ok {
+					if fp, ok := om["properties"].(map[string]any); ok {
+						checkProps("PersonalInterviewFollowup", fp)
+					}
+				}
+			}
+		}
+	}
 	if lf, ok := piItemProps["linked_followups"].(map[string]any); ok {
 		checkProps("PersonalInterviewFollowupRef", lf["items"].(map[string]any)["properties"].(map[string]any))
 	}
 }
 
 func TestImportRecordTimestampFieldsClassified(t *testing.T) {
-	raw := []byte(`{"workflow_version":2,"imported_at":"2026-09-01T10:00:00+08:00","source":{"name":"2026-09 华为 一面","company":"华为","kind":"interview"},"question_ids":[],"coverage":[],"reviews":[]}`)
+	raw := []byte(`{"workflow_version":2,"imported_at":"2026-09-01T10:00:00+08:00","practice_count":3,"source":{"name":"2026-09 华为 一面","company":"华为","kind":"interview"},"question_ids":[],"coverage":[],"reviews":[]}`)
 	if err := syncproto.ValidateDocument("ImportRecord", raw); err != nil {
-		t.Fatalf("expected ImportRecord with imported_at to validate: %v", err)
+		t.Fatalf("expected ImportRecord with imported_at and practice_count to validate: %v", err)
 	}
 }

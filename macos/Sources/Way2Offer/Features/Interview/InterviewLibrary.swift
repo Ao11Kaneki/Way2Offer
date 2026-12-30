@@ -683,9 +683,9 @@ enum InterviewLibrary {
             let topic = questions[index].text("topic")
             let subject = topic.components(separatedBy: "/")[0]
             let valid = InterviewBankCatalog.validTopicName(subject)
-            let theme = valid ? subject : "业务场景设计"
+            let theme = valid ? subject : "业务场景"
             if !catalog.values.flatMap({ $0 }).contains(theme) {
-                let family = catalog[theme] != nil ? theme : "场景设计"
+                let family = catalog[theme] != nil ? theme : (catalog["场景题"] != nil ? "场景题" : "场景设计")
                 catalog[family, default: []].append(theme)
             }
             questions[index]["section"] = .string("八股")

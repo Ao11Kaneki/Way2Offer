@@ -189,11 +189,11 @@ class LibraryToolTests(unittest.TestCase):
         before = (self.root / 'data/bank.json').read_bytes()
         self.run_tool('import', str(self.root / 'packet.json'), success=False)
         self.assertEqual((self.root / 'data/bank.json').read_bytes(), before)
-        self.packet(section='八股', topic='协作与复盘')
+        self.packet(section='八股', topic='业务场景')
         self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
         saved = self.read('data/bank.json')['questions'][0]
         self.assertEqual(saved['section'], '八股')
-        self.assertEqual(saved['topic'], '协作与复盘')
+        self.assertEqual(saved['topic'], '业务场景')
     def test_user_managed_catalog_is_authoritative_and_survives_import_and_finalize(self):
         bank = self.read('data/bank.json')
         bank['topic_catalog'] = {'存储引擎':['LSM Tree'], '空大类':[]}
@@ -227,9 +227,9 @@ class LibraryToolTests(unittest.TestCase):
         result = self.run_tool('import', str(self.root / 'packet.json'), '--dry-run', success=False)
         self.assertIn('topics.json', result.stderr)
         self.assertEqual((self.root / 'data/bank.json').read_bytes(), before)
-        self.packet(title='ThreadLocal 的原理与内存泄漏风险是什么？', topic='Java 并发/ThreadLocal')
+        self.packet(title='ThreadLocal 的原理与内存泄漏风险是什么？', topic='Java并发/ThreadLocal')
         self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
-        self.assertEqual(self.read('data/bank.json')['questions'][0]['topic'], 'Java 并发/ThreadLocal')
+        self.assertEqual(self.read('data/bank.json')['questions'][0]['topic'], 'Java并发/ThreadLocal')
     def test_topic_only_update_is_validated_without_changing_answers(self):
         self.packet(); self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
         original = self.read('data/bank.json')['questions'][0]
@@ -237,14 +237,14 @@ class LibraryToolTests(unittest.TestCase):
         before = (self.root / 'data/bank.json').read_bytes()
         self.run_tool('import', str(self.root / 'packet.json'), success=False)
         self.assertEqual((self.root / 'data/bank.json').read_bytes(), before)
-        self.packet(id=original['id'], topic='缓存/一致性')
+        self.packet(id=original['id'], topic='Redis/一致性')
         self.run_tool('import', str(self.root / 'packet.json')); self.run_tool('finalize')
         updated = self.read('data/bank.json')['questions'][0]
         self.assertEqual(updated['answer'], original['answer'])
         self.assertEqual(updated['seen_in'], original['seen_in'])
-        self.assertEqual(updated['topic'], '缓存/一致性')
+        self.assertEqual(updated['topic'], 'Redis/一致性')
     def test_topic_only_finalize_checks_ids_and_preserves_legacy_answers(self):
-        self.write('data/bank.json', {'projects':[], 'questions':[{'id':'BG-002','title':'ThreadLocal','section':'八股','topic':'Java 并发/ThreadLocal','answer':'历史答案'}]})
+        self.write('data/bank.json', {'projects':[], 'questions':[{'id':'BG-002','title':'ThreadLocal','section':'八股','topic':'Java并发/ThreadLocal','answer':'历史答案'}]})
         self.write('data/.export-pending.json', {'question_ids':[], 'topic_question_ids':['BG-missing']})
         self.run_tool('finalize', success=False)
         self.assertTrue((self.root / 'data/.export-pending.json').exists())
@@ -331,7 +331,7 @@ class LibraryToolTests(unittest.TestCase):
                 'raw_text': '1. 讲一下缓存穿透\n2. 聊一下你印象最深的线上故障'
             },
             'items': [
-                {'id': 'item-1', 'raw_question': '讲一下缓存穿透', 'linked_question_ids': [existing_id], 'note': '追问了布隆过滤器'},
+                {'id': 'item-1', 'raw_question': '讲一下缓存穿透', 'followups': [{'q': '布隆过滤器误判怎么办？', 'a': '配合空值缓存兜底'}, {'q': '空值缓存 TTL 怎么设？', 'a': '一般设 30-60 秒短 TTL'}], 'linked_question_ids': [existing_id], 'note': '缓存穿透主回答'},
                 {'id': 'item-2', 'raw_question': '聊一下你印象最深的线上故障', 'linked_question_ids': []}
             ]
         }
@@ -349,6 +349,8 @@ class LibraryToolTests(unittest.TestCase):
         self.assertEqual(iv['role'], '后端开发')
         self.assertEqual(len(iv['items']), 2)
         self.assertEqual(iv['items'][0]['question_id'], existing_id)
+        self.assertEqual(iv['items'][0]['followups'], [{'q': '布隆过滤器误判怎么办？', 'a': '配合空值缓存兜底'}, {'q': '空值缓存 TTL 怎么设？', 'a': '一般设 30-60 秒短 TTL'}])
+        self.assertNotIn('followups', iv['items'][1])
         self.assertEqual(iv['items'][1]['question_id'], '')
         self.assertEqual(iv['items'][1]['raw_question'], '聊一下你印象最深的线上故障')
 
@@ -671,7 +673,7 @@ class LibraryToolTests(unittest.TestCase):
         self.write('data/bank.json', {
             'projects': [],
             'questions': [
-                {'id': 'BG-001', 'title': 'Kafka 如何保证消息不丢失与幂等', 'section': '八股', 'topic': '消息队列', 'answer': '生产者确认、Broker 多副本、消费者手动提交加唯一键幂等。'},
+                {'id': 'BG-001', 'title': 'Kafka 如何保证消息不丢失与幂等', 'section': '八股', 'topic': 'Kafka', 'answer': '生产者确认、Broker 多副本、消费者手动提交加唯一键幂等。'},
             ],
             'interviews': [],
         })

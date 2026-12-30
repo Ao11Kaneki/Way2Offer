@@ -16,12 +16,110 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T
 }
 
+export type BackupPartId =
+  | 'workspace'
+  | 'quick_notes'
+  | 'knowledge_bank'
+  | 'algorithm_bank'
+  | 'project_bank'
+  | 'project_docs'
+  | 'experience_bank'
+  | 'experience_docs'
+  | 'personal_interviews'
+  | 'external_interviews'
+  | 'interview_sessions'
+  | 'free_sessions'
+  | 'memorization_lists'
+  | 'interview_plans'
+  | 'resumes'
+  | 'job_descriptions'
+  | 'job_board'
+  | 'preferences'
+  | 'coach_config'
+
+export interface BackupPartMeta {
+  id: BackupPartId
+  zh: string
+  en: string
+  isConfig?: boolean
+}
+
+export interface BackupPartGroupMeta {
+  id: string
+  zh: string
+  en: string
+  parts: BackupPartMeta[]
+}
+
+export const BACKUP_PART_GROUPS: BackupPartGroupMeta[] = [
+  {
+    id: 'workspace',
+    zh: '学习与便签',
+    en: 'Workspace & Notes',
+    parts: [
+      { id: 'workspace', zh: '学习工作区', en: 'Workspace' },
+      { id: 'quick_notes', zh: '随手便签', en: 'Quick Notes' },
+    ],
+  },
+  {
+    id: 'knowledge',
+    zh: '知识库',
+    en: 'Knowledge Base',
+    parts: [
+      { id: 'knowledge_bank', zh: '八股题库', en: 'Fundamentals' },
+      { id: 'algorithm_bank', zh: '算法题库', en: 'Algorithms' },
+      { id: 'project_bank', zh: '项目题库', en: 'Project Q&A' },
+      { id: 'project_docs', zh: '项目文档', en: 'Project Docs' },
+      { id: 'experience_bank', zh: '实习/正职题库', en: 'Experience Q&A' },
+      { id: 'experience_docs', zh: '实习/正职文档', en: 'Experience Docs' },
+      { id: 'personal_interviews', zh: '个人面经', en: 'Personal Interviews' },
+      { id: 'external_interviews', zh: '外部面经与原文', en: 'External Interviews' },
+    ],
+  },
+  {
+    id: 'practice',
+    zh: '模拟面试与复盘',
+    en: 'Mock & Reviews',
+    parts: [
+      { id: 'interview_sessions', zh: '题库模拟复盘', en: 'Mock Reviews' },
+      { id: 'free_sessions', zh: '自由模拟复盘', en: 'Free AI Reviews' },
+      { id: 'memorization_lists', zh: '每日背诵清单', en: 'Study Lists' },
+      { id: 'interview_plans', zh: '专项组卷/试卷', en: 'Exam Plans' },
+    ],
+  },
+  {
+    id: 'career',
+    zh: '求职与投递',
+    en: 'Resume & Jobs',
+    parts: [
+      { id: 'resumes', zh: '个人简历', en: 'Resumes' },
+      { id: 'job_descriptions', zh: '岗位 JD 库', en: 'Job Descriptions' },
+      { id: 'job_board', zh: '投递进度看板', en: 'Job Tracker' },
+    ],
+  },
+  {
+    id: 'settings',
+    zh: '应用配置',
+    en: 'Preferences',
+    parts: [
+      { id: 'preferences', zh: '外观与 AI 配置', en: 'Appearance & AI', isConfig: true },
+      { id: 'coach_config', zh: '题库与同步偏好', en: 'Library Prefs', isConfig: true },
+    ],
+  },
+]
+
+export const ALL_BACKUP_PARTS: BackupPartId[] = BACKUP_PART_GROUPS.flatMap((g) => g.parts.map((p) => p.id))
+export const BACKUP_PART_META_MAP: Record<BackupPartId, BackupPartMeta> = Object.fromEntries(
+  BACKUP_PART_GROUPS.flatMap((g) => g.parts.map((p) => [p.id, p])),
+) as Record<BackupPartId, BackupPartMeta>
+
 export interface BackupOptions {
-  includeWorkspace: boolean
-  includeQuickNotes: boolean
-  includeInterviewLibrary: boolean
-  includePreferences: boolean
+  includeWorkspace?: boolean
+  includeQuickNotes?: boolean
+  includeInterviewLibrary?: boolean
+  includePreferences?: boolean
   excludeSensitive: boolean
+  parts?: BackupPartId[]
 }
 
 export interface BackupManifest {
@@ -29,6 +127,8 @@ export interface BackupManifest {
   appVersion: string
   exportedAt: string
   includedScopes: string[]
+  includedParts?: BackupPartId[]
+  partCounts?: Record<string, number>
   sanitizedExport: boolean
   checksums: Record<string, string>
 }
@@ -39,11 +139,15 @@ export interface BackupInspection {
   containsQuickNotes: boolean
   containsInterviewLibrary: boolean
   containsPreferences: boolean
+  availableParts: BackupPartId[]
+  partCounts: Record<string, number>
+  isLegacyFullInterview?: boolean
   fileCount: number
 }
 
 export interface BackupImportResult {
   restoredScopes: string[]
+  restoredParts?: BackupPartId[]
   missingLocalPaths: string[]
   requiresAPIKeyReentry: boolean
   rollbackBackupFile?: string
@@ -106,14 +210,20 @@ export interface ImportMarkdownResponse {
 }
 
 export const backupApi = {
+  content: () => req<{ counts: Record<string, number> }>('/api/backup/content'),
+
   exportURL(opts: BackupOptions): string {
     const q = new URLSearchParams({
-      workspace: opts.includeWorkspace ? '1' : '0',
-      quickNotes: opts.includeQuickNotes ? '1' : '0',
-      interview: opts.includeInterviewLibrary ? '1' : '0',
-      preferences: opts.includePreferences ? '1' : '0',
       excludeSensitive: opts.excludeSensitive ? '1' : '0',
     })
+    if (opts.parts && opts.parts.length > 0) {
+      q.set('parts', opts.parts.join(','))
+    } else {
+      q.set('workspace', opts.includeWorkspace ? '1' : '0')
+      q.set('quickNotes', opts.includeQuickNotes ? '1' : '0')
+      q.set('interview', opts.includeInterviewLibrary ? '1' : '0')
+      q.set('preferences', opts.includePreferences ? '1' : '0')
+    }
     return `/api/backup/export?${q.toString()}`
   },
 
@@ -128,14 +238,11 @@ export const backupApi = {
 
   async importArchive(
     file: File,
-    scopes: Pick<BackupOptions, 'includeWorkspace' | 'includeQuickNotes' | 'includeInterviewLibrary' | 'includePreferences'>,
+    parts: BackupPartId[],
   ): Promise<BackupImportResult> {
     const fd = new FormData()
     fd.append('file', file)
-    fd.append('workspace', scopes.includeWorkspace ? 'true' : 'false')
-    fd.append('quickNotes', scopes.includeQuickNotes ? 'true' : 'false')
-    fd.append('interview', scopes.includeInterviewLibrary ? 'true' : 'false')
-    fd.append('preferences', scopes.includePreferences ? 'true' : 'false')
+    fd.append('parts', parts.join(','))
     return req<BackupImportResult>('/api/backup/import', {
       method: 'POST',
       body: fd,

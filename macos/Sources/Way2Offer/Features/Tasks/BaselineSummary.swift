@@ -82,6 +82,7 @@ struct StudyDaysSummary: View {
 struct BaselineSummary: View {
     @EnvironmentObject private var store: QuotaStore
     var dayRecord: LearningHistoryDay? = nil
+    var backfillDraft: InlineBackfillDraft? = nil
 
     private struct SummaryState {
         let done: Int
@@ -120,21 +121,42 @@ struct BaselineSummary: View {
             return SummaryState(done: done, total: tasks.count, progress: progress, tint: tint,
                                 showCheckmark: isExcellent || allDone, showLeaveIcon: false, showRestIcon: false, subtitle: subtitle)
         }
-        let record = dayRecord.record
+        let record = backfillDraft?.record ?? dayRecord.record
         let required = record?.tasks.filter { $0.isRequired && ($0.baseline > 0 || $0.totalTarget > 0) } ?? []
+        let completedFor: (DayTaskRecord) -> Int? = { row in
+            if let backfillDraft {
+                return backfillDraft.currentCompleted(for: row)
+            }
+            guard let record, record.hasProgress(for: row) else { return nil }
+            return row.completed
+        }
         let done = required.filter { row in
-            guard let record else { return false }
-            return record.hasProgress(for: row) && row.completed >= row.totalTarget
+            guard let c = completedFor(row) else { return false }
+            return c >= row.totalTarget
         }.count
         let progress: Double = if required.isEmpty {
             0
         } else {
             required.reduce(0.0) { sum, row in
-                guard let record, record.hasProgress(for: row) else { return sum }
-                return sum + min(1.0, Double(row.completed) / Double(max(1, row.totalTarget)))
+                guard let c = completedFor(row) else { return sum }
+                return sum + min(1.0, Double(c) / Double(max(1, row.totalTarget)))
             } / Double(required.count)
         }
-        let status = dayRecord.status
+        let status: DayStatus = {
+            guard backfillDraft != nil else { return dayRecord.status }
+            if dayRecord.status == .leave || dayRecord.status == .rest {
+                return dayRecord.status
+            }
+            if required.isEmpty { return .neutral }
+            if done == required.count {
+                let goalRows = required.filter { $0.totalGoal != nil }
+                let allGoalsMet = !goalRows.isEmpty && goalRows.allSatisfy { row in
+                    (completedFor(row) ?? 0) >= (row.totalGoal ?? Int.max)
+                }
+                return allGoalsMet ? .excellent : .complete
+            }
+            return .missed
+        }()
         let tint: Color = switch status {
         case .excellent: DayStatus.excellent.color
         case .complete: DQStyle.accent

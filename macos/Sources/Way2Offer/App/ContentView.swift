@@ -7,6 +7,7 @@ struct ContentView: View {
     @EnvironmentObject private var interview: InterviewStore
     @EnvironmentObject private var updates: AppUpdateStore
     @StateObject private var noteWindows = QuickNoteWindowManager()
+    @StateObject private var detailWindows = InterviewDetailWindowManager()
     @State private var dayMonitor = DayBoundaryMonitor()
     @State private var toast: DQToast?
     @State private var libraryVisited = false
@@ -53,7 +54,7 @@ struct ContentView: View {
 
                 if applicationsVisited || store.route == .applications {
                     let visible = store.route == .applications
-                    JobApplicationsRootView(interview: interview)
+                    JobApplicationsRootView(interview: interview, quota: store, widgetRequest: store.interviewWidgetRequest)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(DQStyle.canvas)
                         .opacity(visible ? 1 : 0)
@@ -65,7 +66,7 @@ struct ContentView: View {
 
                 if interviewVisited || store.route == .interview {
                     let visible = store.route == .interview
-                    InterviewView(interview: interview)
+                    InterviewView(interview: interview, quota: store, widgetRequest: store.interviewWidgetRequest)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(DQStyle.canvas)
                         .opacity(visible ? 1 : 0)
@@ -77,7 +78,7 @@ struct ContentView: View {
 
                 if libraryVisited || store.route == .library {
                     let visible = store.route == .library
-                    InterviewLibraryRootView(interview: interview)
+                    InterviewLibraryRootView(interview: interview, quota: store, isVisible: visible)
                         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                         .background(DQStyle.canvas)
                         .clipped()
@@ -90,7 +91,7 @@ struct ContentView: View {
 
                 if notesVisited || store.route == .notes {
                     let visible = store.route == .notes
-                    QuickNotesView()
+                    QuickNotesView(quota: store)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(DQStyle.canvas)
                         .opacity(visible ? 1 : 0)
@@ -120,6 +121,8 @@ struct ContentView: View {
         .environmentObject(interview)
         .environmentObject(noteStore)
         .environmentObject(noteWindows)
+        .environmentObject(detailWindows)
+        .environmentObject(store.sheetState)
         .environment(\.interviewLibraryRoot, interview.root)
         .foregroundStyle(DQStyle.ink)
         // Window-level toast: pinned to the top of the window so pages with
@@ -170,7 +173,7 @@ struct ContentView: View {
                 updates.showModal = true
             }
         }
-        .modifier(SubwindowPresenter(store: store))
+        .modifier(SubwindowPresenter(store: store, sheetState: store.sheetState))
         .background(RouteFocusReset(route: store.route).frame(width: 0, height: 0))
         .modifier(WorkspaceErrorAlert())
         .modifier(DayRefreshModifier(store: store, dayMonitor: dayMonitor))

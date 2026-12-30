@@ -7,6 +7,7 @@ struct ExternalInterviewListColumn: View {
     @Binding var selectedID: String?
     @Binding var search: String
     var onOpenInNewTab: ((String) -> Void)? = nil
+    var onAdjustPracticeCount: ((String, Int) -> Void)? = nil
     var onCollapse: (() -> Void)? = nil
 
     @State private var companyFilter = ""
@@ -209,10 +210,18 @@ struct ExternalInterviewListColumn: View {
         let active = selectedID == item.id
         let activeLinkedCount = item.linkedQuestionIDs.filter { questionsByID[$0] != nil }.count
         return VStack(alignment: .leading, spacing: 5) {
-            Text(item.displayTitle)
-                .font(.system(size: 13, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? DQStyle.accent : DQStyle.ink)
-                .lineLimit(1)
+            HStack(spacing: 6) {
+                Text(item.displayTitle)
+                    .font(.system(size: 13, weight: active ? .semibold : .medium))
+                    .foregroundStyle(active ? DQStyle.accent : DQStyle.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text("已练 \(item.practiceCount) 次")
+                    .font(.system(size: 11, weight: item.practiceCount > 0 ? .medium : .regular))
+                    .foregroundStyle(item.practiceCount > 0 ? DQStyle.accent : DQStyle.secondary.opacity(0.75))
+                    .monospacedDigit()
+                    .fixedSize()
+            }
             HStack(spacing: 6) {
                 Text(item.subtitle)
                     .font(.system(size: 11))
@@ -245,6 +254,13 @@ struct ExternalInterviewListColumn: View {
         .accessibilityAddTraits(.isButton)
         .help("单击切换 · 双击在新标签页打开")
         .contextMenu {
+            if let onAdjustPracticeCount {
+                Button("练习次数 +1") { onAdjustPracticeCount(item.id, 1) }
+                if item.practiceCount > 0 {
+                    Button("练习次数 -1") { onAdjustPracticeCount(item.id, -1) }
+                }
+                Divider()
+            }
             if let onOpenInNewTab {
                 Button("在新标签页打开") { onOpenInNewTab(item.id) }
             }
@@ -257,6 +273,7 @@ struct ExternalInterviewDetailColumn: View {
     let interview: ExternalInterview?
     let questionsByID: [String: InterviewQuestion]
     @Binding var focusDetail: Bool
+    var showFocusToggle: Bool = true
     var onJumpToQuestion: (String) -> Void
     var onStartExam: (ExternalInterview) -> Void
 
@@ -303,12 +320,30 @@ struct ExternalInterviewDetailColumn: View {
     }
 
     private func header(_ item: ExternalInterview, linkedCount: Int) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text(item.displayTitle)
                     .font(.system(size: 20, weight: .semibold))
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
+
+                DQFlowLayout(spacing: 6, lineSpacing: 6) {
+                    if !item.company.isEmpty && item.company != "未知" {
+                        metaChip(icon: "building.2", text: item.company)
+                    }
+                    if !item.normalizedDate.isEmpty {
+                        metaChip(icon: "calendar", text: item.normalizedDate)
+                    }
+                    if !item.round.isEmpty {
+                        metaChip(icon: "flag", text: item.round)
+                    }
+                    if linkedCount > 0 {
+                        metaChip(icon: "books.vertical", text: "关联 \(linkedCount) 道题库题")
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(alignment: .top, spacing: 8) {
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(rawTextCache, forType: .string)
@@ -318,35 +353,29 @@ struct ExternalInterviewDetailColumn: View {
                 }
                 .buttonStyle(DQButtonStyle())
                 .disabled(rawTextCache.isEmpty)
-                Button {
-                    onStartExam(item)
-                } label: {
-                    Label("用这场面经开考", systemImage: "play.fill")
-                }
-                .buttonStyle(DQButtonStyle())
-                .fixedSize()
-                .help("把这场完整真实面经载入自由 AI / 外部 AI 模拟面试")
-                Button {
-                    focusDetail.toggle()
-                } label: {
-                    Image(systemName: focusDetail ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                }
-                .buttonStyle(DQIconButtonStyle())
-                .help(focusDetail ? "还原三栏视图" : "宽屏专注查看")
-            }
 
-            DQFlowLayout(spacing: 6, lineSpacing: 6) {
-                if !item.company.isEmpty && item.company != "未知" {
-                    metaChip(icon: "building.2", text: item.company)
+                VStack(spacing: 6) {
+                    Button {
+                        onStartExam(item)
+                    } label: {
+                        Label("用这场面经开考", systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(DQButtonStyle())
+                    .help("把这场完整真实面经载入自由 AI / 外部 AI 模拟面试")
+
+                    practiceCountButton(item)
                 }
-                if !item.normalizedDate.isEmpty {
-                    metaChip(icon: "calendar", text: item.normalizedDate)
-                }
-                if !item.round.isEmpty {
-                    metaChip(icon: "flag", text: item.round)
-                }
-                if linkedCount > 0 {
-                    metaChip(icon: "books.vertical", text: "关联 \(linkedCount) 道题库题")
+                .fixedSize(horizontal: true, vertical: false)
+
+                if showFocusToggle {
+                    Button {
+                        focusDetail.toggle()
+                    } label: {
+                        Image(systemName: focusDetail ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    }
+                    .buttonStyle(DQIconButtonStyle())
+                    .help(focusDetail ? "还原三栏视图" : "宽屏专注查看")
                 }
             }
         }
@@ -486,6 +515,66 @@ struct ExternalInterviewDetailColumn: View {
         .padding(.horizontal, 14).padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .dqCard(radius: 10)
+    }
+
+    @ViewBuilder
+    private func practiceCountButton(_ item: ExternalInterview) -> some View {
+        let count = item.practiceCount
+        if count == 0 {
+            Button {
+                store.perform { _ = try store.adjustExternalInterviewPracticeCount(id: item.id, delta: 1) }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("已练 0 次").monospacedDigit()
+                    Image(systemName: "plus").font(.system(size: 10.5, weight: .semibold))
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(DQButtonStyle())
+            .help("累计练习次数（用这场面经开考会自动 +1，点击手动 +1）")
+        } else {
+            HStack(spacing: 0) {
+                Button {
+                    store.perform { _ = try store.adjustExternalInterviewPracticeCount(id: item.id, delta: -1) }
+                } label: {
+                    Image(systemName: "minus")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(DQStyle.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("练习次数 -1")
+
+                Button {
+                    store.perform { _ = try store.adjustExternalInterviewPracticeCount(id: item.id, delta: 1) }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("已练 \(count) 次")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(DQStyle.accent)
+                            .monospacedDigit()
+                        Image(systemName: "plus")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(DQStyle.accent)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .padding(.trailing, 10)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("练习次数 +1")
+            }
+            .frame(maxWidth: .infinity)
+            .background {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(DQStyle.surface)
+                    .shadow(color: DQStyle.shadow, radius: 2, y: 1)
+            }
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(DQStyle.line, lineWidth: 1))
+            .help("累计练习次数（用这场面经开考会自动 +1，也可手动增减）")
+        }
     }
 
     private func metaChip(icon: String, text: String) -> some View {

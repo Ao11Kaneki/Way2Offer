@@ -266,4 +266,55 @@ struct HistoryCorrectionTests {
         #expect(store.tasks[0].carryOver == 0)
         #expect(store.tasks[0].completed == 2)
     }
+
+    @Test func inlineBackfillDraftStepTaskSupportsDecrementAndOptionFallback() {
+        let opt1 = TaskOption(title: "复习")
+        let opt2 = TaskOption(title: "做题")
+        var task = LearningTask(
+            title: "CodeTop",
+            unit: .count,
+            target: 6,
+            daily: true,
+            scheduledDate: start,
+            createdAt: start,
+            activeTarget: 6,
+            options: [opt1, opt2],
+            selectedOptionID: opt2.id
+        )
+        task.completed = 3
+        task.optionCompleted = [opt1.id: 2]
+        let row = DayTaskRecord(task: task)
+        let record = DayLearningRecord(date: start, tasks: [row], onLeave: false, skipFreshQuota: false)
+        var draft = InlineBackfillDraft(
+            date: start,
+            record: record,
+            optionInputs: [
+                row.id: InlineBackfillDraft.OptionInputs(
+                    options: [opt1, opt2],
+                    amounts: [opt1.id: "2", opt2.id: "0"],
+                    unassigned: "1"
+                )
+            ],
+            selectedOptions: [row.id: opt2.id]
+        )
+
+        // Active option opt2 is 0; decrementing falls back to unassigned first, then non-zero opt1.
+        draft.stepTask(row, delta: -1)
+        #expect(draft.currentCompleted(for: row) == 2)
+        #expect(draft.optionInputs[row.id]?.unassigned == "0")
+
+        draft.stepTask(row, delta: -1)
+        #expect(draft.currentCompleted(for: row) == 1)
+        #expect(draft.optionInputs[row.id]?.amounts[opt1.id] == "1")
+
+        // Incrementing adds to the selected active option opt2.
+        draft.stepTask(row, delta: 1)
+        #expect(draft.currentCompleted(for: row) == 2)
+        #expect(draft.optionInputs[row.id]?.amounts[opt2.id] == "1")
+
+        // Decrementing now targets active non-zero opt2 first.
+        draft.stepTask(row, delta: -1)
+        #expect(draft.currentCompleted(for: row) == 1)
+        #expect(draft.optionInputs[row.id]?.amounts[opt2.id] == "0")
+    }
 }

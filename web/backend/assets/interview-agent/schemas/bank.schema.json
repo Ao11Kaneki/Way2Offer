@@ -199,6 +199,22 @@
               "properties": {
                 "id": { "type": "string" },
                 "raw_question": { "type": "string" },
+                "followups": {
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      { "type": "string" },
+                      {
+                        "type": "object",
+                        "required": ["q"],
+                        "properties": {
+                          "q": { "type": "string" },
+                          "a": { "type": "string" }
+                        }
+                      }
+                    ]
+                  }
+                },
                 "question_id": { "type": "string" },
                 "linked_question_ids": { "type": "array", "items": { "type": "string" } },
                 "linked_followups": {

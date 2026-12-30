@@ -136,7 +136,7 @@ final class AppUpdateStore: ObservableObject {
     }
 
     init(
-        currentVersion: String = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.4.2",
+        currentVersion: String = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.5.0",
         preferences: UserDefaults = .standard,
         endpoint: URL = AppUpdateStore.defaultReleaseURL,
         fallbackEndpoint: URL = AppUpdateStore.defaultWebReleaseURL,

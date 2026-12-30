@@ -167,12 +167,25 @@ enum InterviewProjectDocs {
         catalog: [String: [String]] = InterviewBankCatalog.topics,
         groupOrder: [String] = []
     ) -> [String: String] {
-        let allGroups = InterviewBankCatalog.groups(questions, projects: projects, experiences: experiences, catalog: catalog, groupOrder: groupOrder)
+        let activeQuestions = questions.filter { !$0.isDeprecated }
+        let allGroups = InterviewBankCatalog.groups(activeQuestions, projects: projects, experiences: experiences, catalog: catalog, groupOrder: groupOrder)
         let experienceGroups = allGroups.filter { $0.section == "实习/正职" }
         let projectGroups = allGroups.filter { $0.section == "项目" }
         let knowledgeGroups = allGroups.filter { $0.section == "八股" }
+        let knowledgeGrouped = Dictionary(grouping: activeQuestions.filter { $0.section == "八股" }, by: {
+            InterviewBankCatalog.group($0, projects: projects, experiences: experiences, catalog: catalog)
+        })
+        var subFolderLookup: [String: String] = [:]
+        for g in knowledgeGroups {
+            let subs = InterviewBankExport.orderedSubcategories(for: knowledgeGrouped[g] ?? [], family: g.title, catalog: catalog)
+            let subNames = subs.map(\.name)
+            for (idx, sub) in subs.enumerated() {
+                let sf = InterviewBankExport.subcategoryFolderName(sub.name, index: idx, allNames: subNames)
+                for q in sub.items { subFolderLookup[q.id] = sf }
+            }
+        }
         var map: [String: String] = [:]
-        for question in questions {
+        for question in activeQuestions {
             let key = question.displayID.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !key.isEmpty, map[key] == nil else { continue }
             let group = InterviewBankCatalog.group(question, projects: projects, experiences: experiences, catalog: catalog)
@@ -193,9 +206,13 @@ enum InterviewProjectDocs {
                 scopedGroups = allGroups
             }
             let folder = InterviewBankExport.folderName(for: group, in: scopedGroups)
-            let filename = InterviewBankExport.questionFilename(for: question, in: questions)
+            let filename = InterviewBankExport.questionFilename(for: question, in: activeQuestions)
             let stem = filename.hasSuffix(".md") ? String(filename.dropLast(3)) : filename
-            map[key] = "\(rootDir)/\(folder)/\(stem)"
+            if question.section == "八股", let subFolder = subFolderLookup[question.id] {
+                map[key] = "\(rootDir)/\(folder)/\(subFolder)/\(stem)"
+            } else {
+                map[key] = "\(rootDir)/\(folder)/\(stem)"
+            }
         }
         return map
     }
@@ -529,7 +546,7 @@ enum InterviewProjectDocs {
             "",
             "# 项目文档快捷入口",
             "",
-            "本文件由 Way2Offer 自动维护（不受清空面试历史影响），方便在背诵清单目录中直接跳回各项目全景文档。",
+            "本文件由 Way2Offer 自动维护（不受清空面试历史影响），方便在背诵与复盘目录中直接跳回各项目全景文档。",
             ""
         ]
         if docs.isEmpty {
@@ -654,7 +671,7 @@ enum InterviewProjectDocs {
         let parts = relative.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         if parts.count == 2, parts[1].hasSuffix(".md"), isSafePathSegment(parts[1]) {
             if parts[0] == InterviewBankExport.projectDocsDirectory { return true }
-            if [InterviewBankExport.listsDirectory, "05_背诵清单"].contains(parts[0]), parts[1] == listsEntryFilename { return true }
+            if [InterviewBankExport.listsDirectory, "06_背诵清单", "05_背诵清单"].contains(parts[0]), parts[1] == listsEntryFilename { return true }
             return false
         }
         if parts.count == 4,

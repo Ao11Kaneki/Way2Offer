@@ -24,8 +24,11 @@ func TestCatalogGroupingRankingAndDuplicates(t *testing.T) {
 	if groups[0].Section != "实习/正职" || groups[1].Section != "项目" || groups[2].Section != "八股" {
 		t.Fatalf("unexpected section ordering: %+v", groups)
 	}
-	if groups[2].Title != "缓存与Redis" {
-		t.Fatalf("expected Redis/缓存 mapped to 缓存与Redis, got %s", groups[2].Title)
+	if groups[2].Title != "数据库与缓存" {
+		t.Fatalf("expected Redis/缓存 mapped to 数据库与缓存, got %s", groups[2].Title)
+	}
+	if sub := TopicSubcategory("Redis/缓存", TopicCatalog(bank)); sub != "Redis" {
+		t.Fatalf("expected Redis/缓存 subcategory Redis, got %s", sub)
 	}
 	qs := bank.Records("questions")
 	if got := DisplayID(qs[1]); got != "OF-002" {
@@ -34,6 +37,20 @@ func TestCatalogGroupingRankingAndDuplicates(t *testing.T) {
 	dups := FindDuplicates("缓存穿透、击穿、雪崩的区别？", qs, "")
 	if len(dups) == 0 || !dups[0].Exact {
 		t.Fatalf("expected exact duplicate match, got %+v", dups)
+	}
+
+	ranked := RankQuestions([]Record{
+		{"id": "BG-733", "section": "八股", "seen_in": []any{}},
+		{"id": "BG-347", "section": "八股", "seen_in": []any{"e1", "e2"}},
+		{"id": "BG-485", "section": "八股", "seen_in": []any{"e1", "p1"}, "personal_seen_in": []any{"p1"}},
+		{"id": "BG-732", "section": "八股", "seen_in": []any{}, "personal_seen_in": []any{"p1"}},
+		{"id": "BG-740", "section": "八股", "seen_in": []any{"e1", "e2", "e3", "e4", "e5"}},
+	})
+	want := []string{"BG-740", "BG-485", "BG-347", "BG-732", "BG-733"}
+	for i, id := range want {
+		if ranked[i].Str("id") != id {
+			t.Fatalf("RankQuestions[%d] = %s, want %s", i, ranked[i].Str("id"), id)
+		}
 	}
 }
 

@@ -269,7 +269,7 @@ export const interviewApi = {
     role?: string
     jobDescription?: string
     requirement?: string
-    candidatePool?: 'all' | 'memorization' | 'starred'
+    candidatePool?: 'all' | 'memorization' | 'starred' | 'none'
     sections: string[]
     projectIds: string[]
     experienceIds: string[]
@@ -283,13 +283,13 @@ export const interviewApi = {
     role?: string
     jobDescription?: string
     requirement?: string
-    candidatePool?: 'all' | 'memorization' | 'starred'
+    candidatePool?: 'all' | 'memorization' | 'starred' | 'none'
     sections: string[]
     projectIds: string[]
     experienceIds: string[]
     maxTotal: number
   }) =>
-    req<{ prompt: string; candidateCount: number; totalEligibleCount: number; charCount: number }>(
+    req<{ prompt: string; candidateCount: number; totalEligibleCount: number; charCount: number; matchedCount?: number }>(
       '/api/interview/memorizations/custom/prompt',
       'POST',
       payload,
@@ -303,7 +303,7 @@ export const interviewApi = {
     role?: string
     jobDescription?: string
     requirement?: string
-    candidatePool?: 'all' | 'memorization' | 'starred'
+    candidatePool?: 'all' | 'memorization' | 'starred' | 'none'
     sections: string[]
     projectIds: string[]
     experienceIds: string[]

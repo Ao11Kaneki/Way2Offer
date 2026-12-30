@@ -126,6 +126,7 @@ enum InterviewQuestionAnswerGenerator {
 
     static func generatePersonalAnswer(
         rawQuestion: String,
+        followups: [String] = [],
         existingDraft: String,
         company: String,
         role: String,
@@ -147,8 +148,10 @@ enum InterviewQuestionAnswerGenerator {
         guard !question.isEmpty else {
             throw InterviewError.message("问题内容为空，无法生成参考回答。")
         }
+        let cleanFollowups = followups.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let searchQuery = ([question] + cleanFollowups).joined(separator: " ")
         let ctx = buildPersonalAnswerContext(
-            rawQuestion: question,
+            rawQuestion: searchQuery,
             projectIDs: projectIDs,
             experienceIDs: experienceIDs,
             linkedQuestionIDs: linkedQuestionIDs,
@@ -173,6 +176,9 @@ enum InterviewQuestionAnswerGenerator {
         5. 直接输出干净 Markdown 正文（不要输出 JSON，不要包裹外层代码块）。
         """
         var payloadObj: [String: String] = ["question": question]
+        if !cleanFollowups.isEmpty {
+            payloadObj["followups"] = cleanFollowups.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+        }
         let meta = [company, role, round].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " · ")
         if !meta.isEmpty { payloadObj["interview_context"] = meta }
         if !ctx.explicitProjects.isEmpty { payloadObj["explicit_projects"] = ctx.explicitProjects.joined(separator: "、") }
@@ -198,6 +204,7 @@ enum InterviewQuestionAnswerGenerator {
 
     static func externalPersonalAnswerPrompt(
         rawQuestion: String,
+        followups: [String] = [],
         company: String,
         role: String,
         round: String,
@@ -213,8 +220,15 @@ enum InterviewQuestionAnswerGenerator {
             "请结合我在 Way2Offer 资料库「\(rootPath)」里已登记的个人简历（`个人简历/`）、项目/经历文档（`项目文档/`）以及 `data/bank.json` 中对应的项目题与八股题，帮我为下面这道真实面试问题写一份上场可直接开口说的第一人称口述直答版参考回答（单点题 250-450 字、多追问或八股+项目综合题 450-800 字；先直给结论，再用 2-4 个自然连贯的口语短段融合底层八股原理与真实项目落地，忌「一、二、三」模板大纲与生硬清单体；**必须像八股答案一样用 `**加粗**` 精准标出每段的核心结论、关键机制与量化指标**，每题约 4-9 处短词组方便扫读，类名/命令/复杂度用反引号且中文引号括号放 `**` 外防裸星号；严禁编造或硬凑未涉及的项目，缺事实处用 `[补充：...]` 标出）：",
             "",
             "- 面试场次：\(meta.isEmpty ? "个人面经" : meta)",
-            "- 面试官原问：\(rawQuestion)"
+            "- 面试官主问：\(rawQuestion)"
         ]
+        let cleanFollowups = followups.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if !cleanFollowups.isEmpty {
+            lines.append("- 现场追问（需在口述回答中逐一自然回应）：")
+            for (i, fq) in cleanFollowups.enumerated() {
+                lines.append("  \(i + 1). \(fq)")
+            }
+        }
         if !projectNames.isEmpty { lines.append("- 涉及项目：\(projectNames.joined(separator: "、"))（须结合真实实现、配置与指标佐证）") }
         if !experienceNames.isEmpty { lines.append("- 涉及经历：\(experienceNames.joined(separator: "、"))") }
         if !linkedQuestionSummaries.isEmpty { lines.append("- 关联题库卡（可直接在 data/bank.json 核对原理与项目事实）：\(linkedQuestionSummaries.joined(separator: "；"))") }

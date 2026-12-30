@@ -4,14 +4,15 @@ struct QuickNotesView: View {
     @EnvironmentObject private var noteStore: QuickNoteStore
     @EnvironmentObject private var noteWindows: QuickNoteWindowManager
     @EnvironmentObject private var interview: InterviewStore
-    @EnvironmentObject private var quota: QuotaStore
+    let quota: QuotaStore
 
     @State private var search = ""
     @State private var activeNoteID: UUID?
     @State private var checkedNoteIDs: Set<UUID> = []
     @State private var pendingDeleteNote: QuickNote?
     @State private var confirmBatchDelete = false
-    @State private var previewMarkdown = false
+    @State private var isEditingBody = false
+    @State private var syncedNoteID: UUID?
     @State private var focusBridge = QuickNoteFocusBridge()
 
     private var pinnedNotes: [QuickNote] {
@@ -82,6 +83,10 @@ struct QuickNotesView: View {
         .background(DQStyle.canvas)
         .onAppear {
             syncActiveSelection()
+            syncEditingMode(for: activeNote, force: true)
+        }
+        .onChange(of: activeNote?.id) { _, _ in
+            syncEditingMode(for: activeNote)
         }
         .onChange(of: noteStore.notes.map(\.id)) { _, ids in
             let idSet = Set(ids)
@@ -91,6 +96,7 @@ struct QuickNotesView: View {
             } else if activeNoteID == nil {
                 syncActiveSelection()
             }
+            syncEditingMode(for: activeNote)
         }
         .confirmationDialog(
             "删除这条便签？",
@@ -357,12 +363,7 @@ struct QuickNotesView: View {
                     .help(note.pinned ? "取消置顶此便签" : "将此便签置顶到列表最上方")
 
                     Button {
-                        if previewMarkdown {
-                            previewMarkdown = false
-                            DispatchQueue.main.async { focusBridge.insertCodeBlock() }
-                        } else {
-                            focusBridge.insertCodeBlock()
-                        }
+                        focusBridge.insertCodeBlock()
                     } label: {
                         Label("代码块", systemImage: "chevron.left.forwardslash.chevron.right")
                             .font(.system(size: 12))
@@ -371,17 +372,6 @@ struct QuickNotesView: View {
                     .buttonStyle(DQButtonStyle())
                     .fixedSize()
                     .help("插入 Markdown 代码块（支持 ```语言 与 Tab 缩进）")
-
-                    Button {
-                        previewMarkdown.toggle()
-                    } label: {
-                        Label(previewMarkdown ? "编辑" : "预览", systemImage: previewMarkdown ? "pencil" : "eye")
-                            .font(.system(size: 12))
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(DQButtonStyle(prominent: previewMarkdown))
-                    .fixedSize()
-                    .help(previewMarkdown ? "返回 Markdown 编辑" : "预览 Markdown 与代码块高亮效果")
 
                     Button {
                         noteWindows.openWindow(
@@ -440,12 +430,7 @@ struct QuickNotesView: View {
                         )
                     },
                     onSubmit: {
-                        if previewMarkdown {
-                            previewMarkdown = false
-                            DispatchQueue.main.async { focusBridge.focusBody() }
-                        } else {
-                            focusBridge.focusBody()
-                        }
+                        focusBridge.focusBody()
                     }
                 )
                 .padding(.horizontal, 22)
@@ -454,50 +439,26 @@ struct QuickNotesView: View {
 
                 Divider().padding(.horizontal, 22)
 
-                if previewMarkdown {
-                    ScrollView {
-                        Group {
-                            if note.trimmedContent.isEmpty {
-                                Text("暂无内容")
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(DQStyle.secondary.opacity(0.6))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            } else {
-                                InterviewMarkdownView(text: note.content, fontSize: 14, libraryRoot: interview.root)
-                                    .textSelection(.enabled)
-                            }
-                        }
-                        .padding(.horizontal, 22)
-                        .padding(.vertical, 14)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ZStack(alignment: .topLeading) {
-                        if note.content.isEmpty {
-                            Text("支持 Markdown 语法与 ``` 代码块，随手记录学习想法或待查知识点…")
-                                .font(.system(size: 14))
-                                .foregroundStyle(DQStyle.secondary.opacity(0.5))
-                                .padding(.horizontal, 23)
-                                .padding(.top, 12)
-                                .allowsHitTesting(false)
-                        }
-                        QuickNoteBodyEditor(
-                            text: note.content,
-                            fontSize: 14,
-                            lineSpacing: 5,
-                            contentInset: NSSize(width: 18, height: 12),
-                            focusBridge: focusBridge,
-                            onTextChange: { newValue in
-                                noteStore.updateNote(id: noteID, content: newValue)
-                                noteWindows.updateWindowTitle(
-                                    for: noteID,
-                                    title: noteStore.note(id: noteID)?.displayTitle ?? "便签"
-                                )
-                            }
+                QuickNoteMarkdownEditor(
+                    text: note.content,
+                    placeholder: "支持 Markdown 语法与 ``` 代码块，随手记录学习想法或待查知识点…",
+                    fontSize: 14,
+                    lineSpacing: 5,
+                    contentInset: NSSize(width: 18, height: 12),
+                    previewHorizontalPadding: 22,
+                    previewVerticalPadding: 14,
+                    libraryRoot: interview.root,
+                    focusBridge: focusBridge,
+                    isEditing: $isEditingBody,
+                    onTextChange: { newValue in
+                        noteStore.updateNote(id: noteID, content: newValue)
+                        noteWindows.updateWindowTitle(
+                            for: noteID,
+                            title: noteStore.note(id: noteID)?.displayTitle ?? "便签"
                         )
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 Rectangle().fill(DQStyle.line).frame(height: 1)
                 HStack {
@@ -511,6 +472,10 @@ struct QuickNotesView: View {
                 .padding(.horizontal, 22)
                 .padding(.vertical, 8)
                 .background(DQStyle.surface.opacity(0.45))
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                }
             }
             .id(noteID)
         } else {
@@ -549,6 +514,13 @@ struct QuickNotesView: View {
         if activeNoteID == nil {
             activeNoteID = pinnedNotes.first?.id ?? groups.first?.notes.first?.id ?? noteStore.notes.first?.id
         }
+    }
+
+    private func syncEditingMode(for note: QuickNote?, force: Bool = false) {
+        let id = note?.id
+        guard force || id != syncedNoteID else { return }
+        syncedNoteID = id
+        isEditingBody = note?.trimmedContent.isEmpty ?? true
     }
 }
 

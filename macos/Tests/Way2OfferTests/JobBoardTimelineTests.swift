@@ -432,4 +432,88 @@ struct JobBoardTimelineTests {
         )
         #expect(board.resolvedDisplayStatusOption(for: plannedClosedRec).label == "未通过")
     }
+
+    @Test func inlineStatusOutcomeContextAndApplyCoverPendingPassFailRecoverMaterializeAndOffer() throws {
+        let board = makeBoard()
+        let now = try #require(InterviewClock.parse("2026-12-24T14:00:00+08:00"))
+        let today = "2026-12-24"
+
+        // 1. Past interview auto-awaiting -> effectiveOutcome is "pending", isAutoAwaiting is true
+        var rec = JobApplicationRecord(
+            id: "r1", sheetId: "sheet-daily", company: "字节", role: "后端", status: "interview_1",
+            nextInterviewDate: "2026-12-23 15:00",
+            timeline: [JobApplicationTimelineEntry(id: "e1", date: "2026-12-23 15:00", label: "一面", statusId: "interview_1")],
+            createdAt: "2026-12-20T00:00:00Z", updatedAt: "2026-12-23T00:00:00Z"
+        )
+        let ctx1 = try #require(board.editableStatusOutcomeContext(for: rec, now: now))
+        #expect(ctx1.stageLabel == "一面")
+        #expect(ctx1.isAutoAwaiting == true)
+        #expect(ctx1.effectiveOutcome == "pending")
+
+        // 2. Mark pass -> stays interview_1, shows "一面通过" with green dot
+        board.applyStatusOutcome(to: &rec, outcome: "pass", today: today, now: now)
+        #expect(rec.status == "interview_1")
+        #expect(rec.timeline?.last?.outcome == "pass")
+        let passDisp = board.resolvedDisplayStatus(for: rec, now: now)
+        #expect(passDisp.option.label == "一面通过")
+        #expect(passDisp.dotPalette == .green)
+
+        // 3. Mark fail -> derives rejected, clears nextInterviewDate, shows "一面挂", and remains recoverable
+        board.applyStatusOutcome(to: &rec, outcome: "fail", today: today, now: now)
+        #expect(rec.status == "rejected")
+        #expect(rec.nextInterviewDate == nil)
+        #expect(board.resolvedDisplayStatusOption(for: rec, now: now).label == "一面挂")
+        let failCtx = try #require(board.editableStatusOutcomeContext(for: rec, now: now))
+        #expect(failCtx.stageLabel == "一面")
+        #expect(failCtx.currentOutcome == "fail")
+
+        // 4. Recover from "一面挂" back to pass -> restores interview_1
+        board.applyStatusOutcome(to: &rec, outcome: "pass", today: today, now: now)
+        #expect(rec.status == "interview_1")
+        #expect(board.resolvedDisplayStatusOption(for: rec, now: now).label == "一面通过")
+
+        // 5. Planned and separate closed node hide outcome strip
+        let plannedRec = JobApplicationRecord(
+            id: "r2", sheetId: "sheet-daily", company: "A", role: "后端", status: "planned",
+            createdAt: "2026-12-20T00:00:00Z", updatedAt: "2026-12-20T00:00:00Z"
+        )
+        #expect(board.editableStatusOutcomeContext(for: plannedRec, now: now) == nil)
+        let separateClosedRec = JobApplicationRecord(
+            id: "r3", sheetId: "sheet-daily", company: "B", role: "后端", status: "rejected",
+            timeline: [
+                JobApplicationTimelineEntry(id: "c1", date: "2026-12-20", label: "一面", statusId: "interview_1"),
+                JobApplicationTimelineEntry(id: "c2", date: "2026-12-23", label: "未通过", statusId: "rejected")
+            ],
+            createdAt: "2026-12-20T00:00:00Z", updatedAt: "2026-12-23T00:00:00Z"
+        )
+        #expect(board.editableStatusOutcomeContext(for: separateClosedRec, now: now) == nil)
+
+        // 6. Legacy record without timeline materializes node preserving nextInterviewDate
+        var legacy = JobApplicationRecord(
+            id: "r4", sheetId: "sheet-daily", company: "美团", role: "后端", status: "interview_1",
+            nextInterviewDate: "2026-12-22 10:00",
+            createdAt: "2026-12-20T00:00:00Z", updatedAt: "2026-12-20T00:00:00Z"
+        )
+        let legacyCtx = try #require(board.editableStatusOutcomeContext(for: legacy, now: now))
+        #expect(legacyCtx.targetEntryID == nil)
+        #expect(legacyCtx.isAutoAwaiting == true)
+        board.applyStatusOutcome(to: &legacy, outcome: "pass", today: today, now: now)
+        #expect(legacy.timeline?.count == 1)
+        #expect(legacy.timeline?.first?.date == "2026-12-22 10:00")
+        #expect(legacy.timeline?.first?.outcome == "pass")
+
+        // 7. Offer stage exposes offer outcomes and keeps offer funnel on decline
+        var offerRec = JobApplicationRecord(
+            id: "r5", sheetId: "sheet-daily", company: "腾讯", role: "后端", status: "offer",
+            timeline: [JobApplicationTimelineEntry(id: "o1", date: "2026-12-24", label: "Offer", statusId: "offer")],
+            createdAt: "2026-12-20T00:00:00Z", updatedAt: "2026-12-24T00:00:00Z"
+        )
+        let offerCtx = try #require(board.editableStatusOutcomeContext(for: offerRec, now: now))
+        #expect(offerCtx.isOfferStage == true)
+        board.applyStatusOutcome(to: &offerRec, outcome: "pass", today: today, now: now)
+        #expect(board.resolvedDisplayStatusOption(for: offerRec, now: now).label == "Offer·已接受")
+        board.applyStatusOutcome(to: &offerRec, outcome: "declined", today: today, now: now)
+        #expect(offerRec.status == "offer")
+        #expect(board.resolvedDisplayStatusOption(for: offerRec, now: now).label == "Offer·已拒绝")
+    }
 }

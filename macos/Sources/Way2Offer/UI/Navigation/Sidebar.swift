@@ -87,7 +87,6 @@ struct Sidebar: View {
                         shortcutHelp: store.text("设置 (⌘,)", "Settings (⌘,)"))
                 .padding(.bottom, 16)
         }.frame(width: 180).background(DQStyle.surface.ignoresSafeArea())
-            .animation(DQStyle.spring, value: store.categories)
             .confirmationDialog(
                 store.text("删除集合「\(pendingDelete?.name ?? "")」？", "Delete “\(pendingDelete?.name ?? "")”?"),
                 isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
@@ -156,9 +155,8 @@ private struct SidebarItem: View {
             }
         }.padding(.horizontal, 10)
             .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovering)
-            .animation(.easeOut(duration: 0.12), value: selected)
-            .animation(DQStyle.spring, value: count)
+            .animation(DQStyle.fast, value: selected)
+            .animation(DQStyle.fast, value: count)
             .help(shortcutHelp ?? title)
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -245,7 +243,6 @@ private struct SidebarProgressCard: View {
         .padding(.horizontal, 12).padding(.bottom, 12)
         .help(helpText)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }
 
@@ -283,6 +280,5 @@ private struct AppearanceOptionButton: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }

@@ -18,6 +18,27 @@ func canonicalizeImportRecord(m FieldManifest, path string, raw []byte) (map[str
 		}
 		biz["source"] = sb
 	}
+	if rawCount, ok := biz["practice_count"]; ok {
+		switch v := rawCount.(type) {
+		case nil:
+			delete(biz, "practice_count")
+		case float64:
+			n := int(v)
+			if n <= 0 {
+				delete(biz, "practice_count")
+			} else {
+				biz["practice_count"] = float64(n)
+			}
+		case int:
+			if v <= 0 {
+				delete(biz, "practice_count")
+			} else {
+				biz["practice_count"] = float64(v)
+			}
+		default:
+			return nil, fmt.Errorf("%s.practice_count must be an integer", path)
+		}
+	}
 	if err := canonicalizeList(m, biz, "coverage", "ImportRecordCoverage", path, func(_ map[string]any, _ string) error {
 		return nil
 	}); err != nil {

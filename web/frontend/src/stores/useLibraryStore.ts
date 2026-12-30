@@ -55,6 +55,8 @@ interface LibraryStoreState {
   loading: boolean
   defaultScopeApplied: boolean
   scope: LibraryScope
+  selectedSubtopic: string | null
+  expandedKnowledgeFamilies: Record<string, boolean>
   memorizationOnly: boolean
   starredOnly: boolean
   algoSolvedFilter: 'all' | 'solved' | 'unsolved'
@@ -83,9 +85,13 @@ interface LibraryStoreState {
   load: () => Promise<void>
   loadExternalInterviews: (force?: boolean) => Promise<void>
   loadExternalInterviewDetail: (id: string) => Promise<ExternalInterviewDetail | null>
+  adjustExternalInterviewPracticeCount: (id: string, delta: number) => Promise<number | null>
   applySnapshot: (snap: LibrarySnapshot) => void
   run: (op: () => Promise<LibrarySnapshot>, toast?: string) => Promise<LibrarySnapshot | null>
   setScope: (scope: LibraryScope) => void
+  setSelectedSubtopic: (sub: string | null) => void
+  selectSubtopic: (groupId: string, sub: string) => void
+  toggleKnowledgeFamily: (groupId: string) => void
   setMemorizationOnly: (v: boolean) => void
   setStarredOnly: (v: boolean) => void
   setAlgoSolvedFilter: (v: 'all' | 'solved' | 'unsolved') => void
@@ -119,6 +125,8 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
   loading: false,
   defaultScopeApplied: false,
   scope: { kind: 'all' },
+  selectedSubtopic: null,
+  expandedKnowledgeFamilies: {},
   memorizationOnly: false,
   starredOnly: false,
   algoSolvedFilter: 'all',
@@ -190,6 +198,9 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
       snapshot: snap,
       defaultScopeApplied: true,
       scope: nextScope,
+      ...(nextScope.kind !== 'group' || (curScope.kind === 'group' && curScope.id !== nextScope.id)
+        ? { selectedSubtopic: null }
+        : {}),
       ...(applyDefaultMemo ? { memorizationOnly: true } : {}),
       tabs: validTabs,
       activeTabKey: nextActive,
@@ -218,6 +229,7 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
       const res = await libraryApi.listExternalInterviews()
       const list = res.interviews ?? []
       const validExtIDs = new Set(list.map((x) => x.id))
+      const summaryById = new Map(list.map((x) => [x.id, x]))
       set((s) => {
         const nextTabs = s.tabs.filter((t) => t.kind !== 'externalInterview' || validExtIDs.has(t.id))
         const nextActive =
@@ -228,7 +240,9 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
             : s.activeTabKey
         const prunedDetails: Record<string, ExternalInterviewDetail> = {}
         for (const [k, v] of Object.entries(s.externalInterviewDetails)) {
-          if (validExtIDs.has(k)) prunedDetails[k] = v
+          if (validExtIDs.has(k)) {
+            prunedDetails[k] = { ...v, practiceCount: summaryById.get(k)?.practiceCount ?? v.practiceCount }
+          }
         }
         return {
           externalInterviews: list,
@@ -265,6 +279,28 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
     }
   },
 
+  adjustExternalInterviewPracticeCount: async (id, delta) => {
+    try {
+      const res = await libraryApi.adjustExternalInterviewPractice(id, delta)
+      const next = res.practiceCount ?? 0
+      set((s) => ({
+        externalInterviews: s.externalInterviews.map((iv) =>
+          iv.id === id ? { ...iv, practiceCount: next } : iv,
+        ),
+        externalInterviewDetails: s.externalInterviewDetails[id]
+          ? {
+              ...s.externalInterviewDetails,
+              [id]: { ...s.externalInterviewDetails[id], practiceCount: next },
+            }
+          : s.externalInterviewDetails,
+      }))
+      return next
+    } catch (err) {
+      useAppStore.getState().showToast(err instanceof Error ? err.message : '更新练习次数失败', 'failure')
+      return null
+    }
+  },
+
   run: async (op, toast) => {
     try {
       const snap = await op()
@@ -280,18 +316,18 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
   setScope: (scope) => {
     const state = get()
     if (scope.kind === 'memorization') {
-      set({ scope, memorizationOnly: true, defaultScopeApplied: true, focusDetail: false })
+      set({ scope, selectedSubtopic: null, memorizationOnly: true, defaultScopeApplied: true, focusDetail: false })
     } else if (scope.kind === 'all') {
-      set({ scope, memorizationOnly: false, defaultScopeApplied: true, focusDetail: false })
+      set({ scope, selectedSubtopic: null, memorizationOnly: false, defaultScopeApplied: true, focusDetail: false })
     } else if (scope.kind === 'personalInterviews') {
-      set({ scope, defaultScopeApplied: true, focusDetail: false })
+      set({ scope, selectedSubtopic: null, defaultScopeApplied: true, focusDetail: false })
       const active = state.tabs.find((t) => detailTabKey(t) === state.activeTabKey)
       if (!active || active.kind !== 'personalInterview') {
         const targetId = state.selectedPersonalInterviewId ?? state.snapshot?.bank.personal_interviews?.[0]?.id
         if (targetId) get().openTab({ kind: 'personalInterview', id: targetId }, { newTab: true })
       }
     } else if (scope.kind === 'externalInterviews') {
-      set({ scope, defaultScopeApplied: true, focusDetail: false })
+      set({ scope, selectedSubtopic: null, defaultScopeApplied: true, focusDetail: false })
       if (!state.externalInterviewsLoaded) void get().loadExternalInterviews()
       const active = state.tabs.find((t) => detailTabKey(t) === state.activeTabKey)
       if (!active || active.kind !== 'externalInterview') {
@@ -299,16 +335,33 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
         if (targetId) get().openTab({ kind: 'externalInterview', id: targetId }, { newTab: true })
       }
     } else if (scope.kind === 'resumes') {
-      set({ scope, defaultScopeApplied: true, focusDetail: false })
+      set({ scope, selectedSubtopic: null, defaultScopeApplied: true, focusDetail: false })
       const active = state.tabs.find((t) => detailTabKey(t) === state.activeTabKey)
       if (!active || active.kind !== 'resume') {
         const targetId = state.selectedResumeId ?? state.snapshot?.resumes?.[0]?.id
         if (targetId) get().openTab({ kind: 'resume', id: targetId }, { newTab: true })
       }
     } else {
-      set({ scope, defaultScopeApplied: true, focusDetail: false })
+      set({ scope, selectedSubtopic: null, defaultScopeApplied: true, focusDetail: false })
     }
   },
+
+  setSelectedSubtopic: (selectedSubtopic) => set({ selectedSubtopic }),
+  selectSubtopic: (groupId, sub) =>
+    set((s) => ({
+      scope: { kind: 'group', id: groupId },
+      selectedSubtopic: sub,
+      defaultScopeApplied: true,
+      focusDetail: false,
+      expandedKnowledgeFamilies: { ...s.expandedKnowledgeFamilies, [groupId]: true },
+    })),
+  toggleKnowledgeFamily: (groupId) =>
+    set((s) => ({
+      expandedKnowledgeFamilies: {
+        ...s.expandedKnowledgeFamilies,
+        [groupId]: !s.expandedKnowledgeFamilies[groupId],
+      },
+    })),
 
   setMemorizationOnly: (memorizationOnly) => set({ memorizationOnly }),
   setStarredOnly: (starredOnly) => set({ starredOnly }),
@@ -419,7 +472,7 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
   },
 
   closeTab: (key) => {
-    const { tabs, activeTabKey, dirtyTabKey } = get()
+    const { tabs, activeTabKey, dirtyTabKey, tabScrollPositions } = get()
     if (dirtyTabKey && dirtyTabKey === key) {
       if (!window.confirm('该标签页有未保存的编辑，关闭将放弃修改，确定继续吗？')) return
     }
@@ -431,45 +484,56 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
       const neighbor = next[Math.min(idx, next.length - 1)]
       nextActive = neighbor ? detailTabKey(neighbor) : null
     }
+    const nextScroll = { ...tabScrollPositions }
+    delete nextScroll[key]
     set({
       tabs: next,
       activeTabKey: nextActive,
+      tabScrollPositions: nextScroll,
       ...(dirtyTabKey === key ? { dirtyTabKey: null } : {}),
       ...(next.length === 0 ? { focusDetail: false } : {}),
     })
   },
 
   closeOtherTabs: (key) => {
-    const { dirtyTabKey } = get()
+    const { dirtyTabKey, tabScrollPositions } = get()
     if (dirtyTabKey && dirtyTabKey !== key) {
       if (!window.confirm('其他标签页有未保存的编辑，关闭将放弃修改，确定继续吗？')) return
     }
     const kept = get().tabs.filter((t) => detailTabKey(t) === key)
+    const nextScroll = kept[0] && key in tabScrollPositions ? { [key]: tabScrollPositions[key] } : {}
     set({
       tabs: kept,
       activeTabKey: kept[0] ? key : null,
+      tabScrollPositions: nextScroll,
       ...(dirtyTabKey && dirtyTabKey !== key ? { dirtyTabKey: null } : {}),
     })
   },
 
   closeRightTabs: (key) => {
-    const { tabs, activeTabKey, dirtyTabKey } = get()
+    const { tabs, activeTabKey, dirtyTabKey, tabScrollPositions } = get()
     const idx = tabs.findIndex((t) => detailTabKey(t) === key)
     if (idx < 0) return
     const next = tabs.slice(0, idx + 1)
     const dirtyRemoved = Boolean(dirtyTabKey && !next.some((t) => detailTabKey(t) === dirtyTabKey))
     if (dirtyRemoved && !window.confirm('右侧标签页有未保存的编辑，关闭将放弃修改，确定继续吗？')) return
     const stillHas = next.some((t) => detailTabKey(t) === activeTabKey)
+    const liveKeys = new Set(next.map(detailTabKey))
+    const nextScroll: Record<string, number> = {}
+    for (const [k, v] of Object.entries(tabScrollPositions)) {
+      if (liveKeys.has(k)) nextScroll[k] = v
+    }
     set({
       tabs: next,
       activeTabKey: stillHas ? activeTabKey : key,
+      tabScrollPositions: nextScroll,
       ...(dirtyRemoved ? { dirtyTabKey: null } : {}),
     })
   },
 
   closeAllTabs: () => {
     if (get().dirtyTabKey && !window.confirm('当前标签页有未保存的编辑，关闭全部将放弃修改，确定继续吗？')) return
-    set({ tabs: [], activeTabKey: null, dirtyTabKey: null, focusDetail: false })
+    set({ tabs: [], activeTabKey: null, dirtyTabKey: null, focusDetail: false, tabScrollPositions: {} })
   },
 
   moveTab: (from, to) => {

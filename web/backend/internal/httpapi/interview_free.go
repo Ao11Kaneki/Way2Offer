@@ -391,6 +391,9 @@ func (s *Server) handleStreamFreeSession(w http.ResponseWriter, r *http.Request)
 		fs.ResultSummary = &parsed.Summary
 	}
 	_ = s.store.SaveFreeSession(fs)
+	if !fs.Active {
+		s.scheduleObsidianAutoSync()
+	}
 	rev := s.notifyInterviewMutated()
 	writeSSEEvent(w, flusher, "done", map[string]any{"session": fs, "revision": strconv.FormatUint(rev, 10)})
 }
@@ -451,6 +454,7 @@ func (s *Server) handleFinishFreeSession(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 			return
 		}
+		s.scheduleObsidianAutoSync()
 	}
 	s.respondInterviewMutated(w, r, map[string]any{"freeSession": fs})
 }
@@ -460,6 +464,7 @@ func (s *Server) handleDeleteFreeSession(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
+	s.scheduleObsidianAutoSync()
 	s.respondInterviewMutated(w, r, nil)
 }
 
@@ -563,6 +568,7 @@ func (s *Server) handleImportExternalReceipt(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
+	s.scheduleObsidianAutoSync()
 	s.respondInterviewMutated(w, r, map[string]any{"importedSessionId": fs.ID, "freeSession": fs})
 }
 

@@ -10,7 +10,7 @@ const folders = [
   ['项目题库', 'Projects'],
   ['八股题库', 'Fundamentals'],
   ['背诵题库', 'Memorization'],
-  ['背诵清单', 'Study lists'],
+  ['背诵与复盘', 'Study & reviews'],
   ['个人面经', 'Interviews'],
   ['实习/正职题库', 'Experience'],
   ['实习/正职文档', 'Work docs'],

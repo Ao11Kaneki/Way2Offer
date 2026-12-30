@@ -10,6 +10,7 @@ struct ExternalInterview: Identifiable, Equatable, Sendable {
     let rawFile: String
     let linkedQuestionIDs: [String]
     let searchText: String
+    var practiceCount: Int = 0
 
     var normalizedDate: String {
         let trimmed = interviewDate.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -138,6 +139,7 @@ enum ExternalInterviewLoader {
         let question_ids: [String]?
         let coverage: [RawCoverage]?
         let reviews: [RawReview]?
+        let practice_count: Int?
     }
 
     private struct RawSource: Decodable {
@@ -246,7 +248,8 @@ enum ExternalInterviewLoader {
             }
 
             let company = (src.company ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let interview = ExternalInterview(
+            let practiceCount = max(0, rec.practice_count ?? 0)
+            var interview = ExternalInterview(
                 id: file.deletingPathExtension().lastPathComponent,
                 name: rawName,
                 company: company.isEmpty ? "未知" : company,
@@ -255,12 +258,51 @@ enum ExternalInterviewLoader {
                 interviewDate: (src.interview_date ?? src.date ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
                 rawFile: rawFile,
                 linkedQuestionIDs: orderedQIDs,
-                searchText: snippetParts.joined(separator: " ")
+                searchText: snippetParts.joined(separator: " "),
+                practiceCount: practiceCount
             )
-            if let existing = byName[rawName], existing.linkedQuestionIDs.count >= interview.linkedQuestionIDs.count { continue }
+            if var existing = byName[rawName] {
+                if existing.linkedQuestionIDs.count >= interview.linkedQuestionIDs.count {
+                    if practiceCount > existing.practiceCount {
+                        existing.practiceCount = practiceCount
+                        byName[rawName] = existing
+                    }
+                    continue
+                }
+                interview.practiceCount = max(interview.practiceCount, existing.practiceCount)
+            }
             byName[rawName] = interview
         }
         return byName.values.sorted { $0.sortKey > $1.sortKey }
+    }
+
+    @discardableResult
+    static func updatePracticeCount(id: String, delta: Int, libraryRoot: URL) throws -> Int {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains("/"), !trimmed.contains("\\"), !trimmed.contains("..") else {
+            throw InterviewError.message("无效的外部面经 ID。")
+        }
+        let recDir = libraryRoot.appendingPathComponent("面经/导入记录", isDirectory: true).standardizedFileURL
+        let target = recDir.appendingPathComponent("\(trimmed).json").standardizedFileURL
+        guard target.path.hasPrefix(recDir.path + "/"),
+              FileManager.default.fileExists(atPath: target.path) else {
+            throw InterviewError.message("未找到对应的外部面经记录文件。")
+        }
+        let raw = try Data(contentsOf: target)
+        guard var obj = try JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
+            throw InterviewError.message("外部面经记录格式异常。")
+        }
+        let current = max(0, (obj["practice_count"] as? NSNumber)?.intValue ?? 0)
+        let next = max(0, current + delta)
+        if next > 0 {
+            obj["practice_count"] = next
+        } else {
+            obj.removeValue(forKey: "practice_count")
+        }
+        let encoded = try JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes])
+        try encoded.write(to: target, options: .atomic)
+        return next
     }
 
     static func loadRawText(for interview: ExternalInterview, libraryRoot: URL) -> String {

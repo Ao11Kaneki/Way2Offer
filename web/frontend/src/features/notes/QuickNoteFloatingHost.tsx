@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, Code2, Eye, Pencil, Pin, Sparkles, Trash2, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, Code2, Pin, Sparkles, Trash2, X } from 'lucide-react'
 import { MarkdownRenderer } from '@/features/library/MarkdownRenderer'
 import { quickNoteDisplayTitle } from '@/lib/libraryTypes'
-import { handleMarkdownTabKey, insertCodeFenceAtCursor } from '@/lib/markdownEditorUtils'
+import { handleMarkdownTabKey, insertCodeFenceAtCursor, shouldEnterMarkdownEdit } from '@/lib/markdownEditorUtils'
 import { useQuickNotesStore, type FloatingNoteWindow } from '@/stores/useQuickNotesStore'
 
 export function QuickNoteFloatingHost() {
@@ -44,7 +44,15 @@ function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
   const dragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null)
   const bodyRef = useRef<HTMLTextAreaElement>(null)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
-  const [previewMarkdown, setPreviewMarkdown] = useState(false)
+  const [isEditingBody, setIsEditingBody] = useState(() => !Boolean(note?.content.trim()))
+  const initializedNoteRef = useRef<string | null>(note?.id ?? null)
+
+  useEffect(() => {
+    if (note && initializedNoteRef.current !== note.id) {
+      initializedNoteRef.current = note.id
+      setIsEditingBody(!Boolean(note.content.trim()))
+    }
+  }, [note])
 
   if (!note) return null
 
@@ -80,8 +88,8 @@ function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
     const sh = win.height
     const onMove = (ev: PointerEvent) => {
       updateFloating(win.noteId, {
-        width: Math.max(260, Math.min(720, sw + (ev.clientX - sx))),
-        height: Math.max(220, Math.min(700, sh + (ev.clientY - sy))),
+        width: Math.max(380, Math.min(760, sw + (ev.clientX - sx))),
+        height: Math.max(240, Math.min(720, sh + (ev.clientY - sy))),
       })
     }
     const onUp = () => {
@@ -138,7 +146,7 @@ function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
               {quickNoteDisplayTitle(note)}
             </span>
           ) : (
-            <span className="dq-tabular rounded-full bg-dq-soft px-2 py-0.5 text-[10.5px] font-medium text-dq-accent">
+            <span className="dq-tabular shrink-0 whitespace-nowrap rounded-full bg-dq-soft px-2 py-0.5 text-[10.5px] font-medium text-dq-accent">
               {note.dayKey}
             </span>
           )}
@@ -178,9 +186,10 @@ function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
                   </button>
                   <button
                     type="button"
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => {
-                      if (previewMarkdown) {
-                        setPreviewMarkdown(false)
+                      if (!isEditingBody && note.content.trim()) {
+                        setIsEditingBody(true)
                         requestAnimationFrame(() =>
                           insertCodeFenceAtCursor(bodyRef.current, note.content, (next) =>
                             updateNote(note.id, { content: next }),
@@ -197,23 +206,13 @@ function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
                   >
                     <Code2 className="h-3 w-3" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewMarkdown((v) => !v)}
-                    title={previewMarkdown ? '返回编辑' : '预览 Markdown'}
-                    className={`flex h-6 w-6 items-center justify-center rounded-[6px] cursor-pointer ${
-                      previewMarkdown ? 'text-dq-accent bg-dq-soft' : 'text-dq-secondary hover:bg-dq-hover hover:text-dq-ink'
-                    }`}
-                  >
-                    {previewMarkdown ? <Pencil className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
-                  </button>
                 </>
               )}
               <button
                 type="button"
                 onClick={() => openAgentPrompt({ scope: 'single', noteId: note.id })}
                 title="问外部 Agent（此条）"
-                className="flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[11px] text-dq-accent hover:bg-dq-soft cursor-pointer"
+                className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] px-1.5 text-[11px] text-dq-accent hover:bg-dq-soft cursor-pointer"
               >
                 <Sparkles className="h-3 w-3" />
                 {!win.collapsed && <span>问 Agent</span>}
@@ -238,25 +237,44 @@ function FloatingNoteCard({ win }: { win: FloatingNoteWindow }) {
           <input
             value={note.title}
             onChange={(e) => updateNote(note.id, { title: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                setIsEditingBody(true)
+                requestAnimationFrame(() => bodyRef.current?.focus())
+              }
+            }}
             placeholder="便签标题…"
             className="border-b border-dq-line/60 bg-transparent px-3 py-2 text-[15px] font-semibold text-dq-ink outline-none placeholder:text-dq-secondary/60"
           />
-          {previewMarkdown ? (
-            <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
-              {note.content.trim() ? (
-                <MarkdownRenderer markdown={note.content} compact />
-              ) : (
-                <p className="text-[13px] text-dq-secondary/50">暂无内容</p>
-              )}
+          {!isEditingBody && note.content.trim() ? (
+            <div
+              onClick={(e) => {
+                if (!shouldEnterMarkdownEdit(e)) return
+                setIsEditingBody(true)
+                requestAnimationFrame(() => bodyRef.current?.focus())
+              }}
+              className="min-h-0 flex-1 cursor-text overflow-y-auto px-3 py-2"
+            >
+              <MarkdownRenderer markdown={note.content} compact />
             </div>
           ) : (
             <textarea
               ref={bodyRef}
               value={note.content}
               onChange={(e) => updateNote(note.id, { content: e.target.value })}
-              onKeyDown={(e) =>
-                handleMarkdownTabKey(e, note.content, (next) => updateNote(note.id, { content: next }))
-              }
+              onBlur={() => {
+                if (note.content.trim()) setIsEditingBody(false)
+              }}
+              onKeyDown={(e) => {
+                if (handleMarkdownTabKey(e, note.content, (next) => updateNote(note.id, { content: next }))) {
+                  return
+                }
+                if (e.key === 'Escape' && !e.nativeEvent.isComposing && note.content.trim()) {
+                  e.preventDefault()
+                  e.currentTarget.blur()
+                }
+              }}
               placeholder="支持 Markdown 与 ``` 代码块，随手记录灵感或待核查知识点…"
               className="min-h-0 flex-1 resize-none bg-transparent px-3 py-2 text-[13px] leading-[1.6] text-dq-ink outline-none placeholder:text-dq-secondary/50"
             />

@@ -63,6 +63,29 @@ func TopicCatalog(bank Record) map[string][]string {
 	return out
 }
 
+func TopicSubcategory(topic string, catalog map[string][]string) string {
+	trimmed := strings.TrimSpace(topic)
+	if trimmed == "" {
+		return "其他"
+	}
+	primary := trimmed
+	if idx := strings.Index(trimmed, "/"); idx >= 0 {
+		primary = strings.TrimSpace(trimmed[:idx])
+	}
+	if primary == "" {
+		return "其他"
+	}
+	key := strings.ToLower(primary)
+	for _, subjects := range catalog {
+		for _, sub := range subjects {
+			if strings.ToLower(strings.TrimSpace(sub)) == key {
+				return sub
+			}
+		}
+	}
+	return primary
+}
+
 func TopicFamily(topic string, catalog map[string][]string) string {
 	trimmed := strings.TrimSpace(topic)
 	if trimmed == "" {
@@ -146,12 +169,12 @@ func RankQuestions(questions []Record) []Record {
 			return a.Str("id") < b.Str("id")
 		}
 		pa, pb := PersonalSeenCount(a), PersonalSeenCount(b)
-		if pa != pb {
-			return pa > pb
-		}
-		sa, sb := SeenCount(a), SeenCount(b)
+		sa, sb := max(SeenCount(a), pa), max(SeenCount(b), pb)
 		if sa != sb {
 			return sa > sb
+		}
+		if pa != pb {
+			return pa > pb
 		}
 		if (a.Str("section") == "项目" || a.Str("section") == "实习/正职") && a.Str("section") == b.Str("section") {
 			na, okA := a.Int("display_number")

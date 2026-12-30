@@ -30,7 +30,7 @@ enum InterviewArchive {
     static func recordFiles(in folder: URL) throws -> [URL] {
         let fm = FileManager.default
         guard fm.fileExists(atPath: folder.path) else { return [] }
-        let listDirs: Set<String> = [InterviewBankExport.listsDirectory, "05_背诵清单", "背诵清单", "01_每日背诵", "每日背诵"]
+        let listDirs: Set<String> = [InterviewBankExport.listsDirectory, "06_背诵清单", "05_背诵清单", "背诵清单", "01_每日背诵", "每日背诵"]
         var results: [URL] = []
         for file in try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
             let name = file.lastPathComponent

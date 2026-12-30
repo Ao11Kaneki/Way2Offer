@@ -23,11 +23,20 @@ struct InterviewWidgetRequest: Identifiable, Equatable, Sendable {
 }
 
 @MainActor
+final class PresentedSheetState: ObservableObject {
+    @Published var sheet: PresentedSheet?
+}
+
+@MainActor
 final class QuotaStore: ObservableObject {
     @Published var route: Route = .workspace
     @Published private(set) var interviewWidgetRequest: InterviewWidgetRequest?
     @Published private(set) var interviewEntryRequest: InterviewEntryRequest?
-    @Published var sheet: PresentedSheet?
+    let sheetState = PresentedSheetState()
+    var sheet: PresentedSheet? {
+        get { sheetState.sheet }
+        set { sheetState.sheet = newValue }
+    }
     @Published private(set) var data = WorkspaceData() {
         didSet {
             cachedAccumulatedWork = nil
@@ -107,6 +116,8 @@ final class QuotaStore: ObservableObject {
     private let widgetPublisher: any WidgetPublishing
     private var lastSavedData: WorkspaceData?
     private var lastPublishedData: WorkspaceData?
+    private var lastDailyBackupDayKey: String?
+    private var widgetPublishTask: Task<Void, Never>?
     private var canSave = true
     var onTaskProgressIntent: ((SyncTaskIntent) -> Void)?
     var onWorkspaceSaved: (() -> Void)?
@@ -301,7 +312,10 @@ final class QuotaStore: ObservableObject {
         if widgetPublisher is SystemWidgetPublisher,
            let goalID = activeGoal?.id ?? data.selectedGoalID,
            let folder = WidgetWorkspace.containerURL() {
-            WidgetActionQueue.clearTask(goalID: goalID, taskID: id, day: Self.dayKey(data.currentDay), in: folder)
+            let day = Self.dayKey(data.currentDay)
+            SystemWidgetPublisher.backgroundQueue.async {
+                WidgetActionQueue.clearTask(goalID: goalID, taskID: id, day: day, in: folder)
+            }
         }
         return true
     }
@@ -369,7 +383,10 @@ final class QuotaStore: ObservableObject {
         } else if widgetPublisher is SystemWidgetPublisher,
                   let goalID = activeGoal?.id ?? data.selectedGoalID,
                   let folder = WidgetWorkspace.containerURL() {
-            WidgetActionQueue.clearTask(goalID: goalID, taskID: id, day: Self.dayKey(data.currentDay), in: folder)
+            let day = Self.dayKey(data.currentDay)
+            SystemWidgetPublisher.backgroundQueue.async {
+                WidgetActionQueue.clearTask(goalID: goalID, taskID: id, day: day, in: folder)
+            }
         }
     }
 
@@ -835,9 +852,10 @@ final class QuotaStore: ObservableObject {
         }
         try repository.write(data, to: destination)
         lastSavedData = data
+        lastDailyBackupDayKey = nil
         storageURL = destination
         preferences?.set(folder.path, forKey: Self.locationKey)
-        publishWidgets()
+        publishWidgets(immediate: true)
     }
 
     func applyRemoteWorkspace(_ workspace: WorkspaceData) {
@@ -853,8 +871,11 @@ final class QuotaStore: ObservableObject {
         guard canSave else { return false }
         guard data != lastSavedData else { publishWidgets(); return true }
         do {
-            if lastSavedData != nil || FileManager.default.fileExists(atPath: storageURL.path) {
+            let backupKey = WorkspaceData.dayKey(Date())
+            if lastDailyBackupDayKey != backupKey,
+               lastSavedData != nil || FileManager.default.fileExists(atPath: storageURL.path) {
                 WorkspaceBackupManager.createDailyBackupIfNeeded(for: storageURL)
+                lastDailyBackupDayKey = backupKey
             }
             try repository.write(data, to: storageURL)
             lastSavedData = data
@@ -868,9 +889,35 @@ final class QuotaStore: ObservableObject {
             return false
         }
     }
-    private func publishWidgets() {
+
+    func flushPendingWidgets() {
+        widgetPublishTask?.cancel()
+        widgetPublishTask = nil
+        publishWidgets(immediate: true)
+    }
+
+    private func publishWidgets(immediate: Bool = false) {
         guard canSave, data != lastPublishedData else { return }
         if let lastSavedData, data != lastSavedData { return }
+        if widgetPublisher is SystemWidgetPublisher, !immediate {
+            guard SystemWidgetPublisher.isEnabled else {
+                lastPublishedData = data
+                return
+            }
+            widgetPublishTask?.cancel()
+            widgetPublishTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(280))
+                guard !Task.isCancelled, let self else { return }
+                guard self.canSave, self.data != self.lastPublishedData else { return }
+                if let lastSaved = self.lastSavedData, self.data != lastSaved { return }
+                guard let folder = WidgetWorkspace.containerURL() else { return }
+                let snapshot = self.data
+                guard let encoded = try? JSONEncoder().encode(WidgetGoalCatalog(workspace: snapshot)) else { return }
+                self.lastPublishedData = snapshot
+                SystemWidgetPublisher.writeAndReloadAsync(catalogData: encoded, folder: folder)
+            }
+            return
+        }
         do {
             try widgetPublisher.publish(data)
             lastPublishedData = data
