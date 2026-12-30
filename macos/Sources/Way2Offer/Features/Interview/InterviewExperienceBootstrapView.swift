@@ -285,8 +285,8 @@ struct InterviewExperienceBootstrapSection: View {
                     }
                     Toggle("核对简历防穿帮", isOn: $options.alignResume)
                         .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
-                    if options.stage == .docs || (options.stage == .allInOne && bootstrapMode != .bankOnly) {
-                        Toggle("动画 SVG", isOn: $options.includeSVG)
+                    if options.stage == .outline || options.stage == .docs || (options.stage == .allInOne && bootstrapMode != .bankOnly) {
+                        Toggle("生成动画 SVG", isOn: $options.includeSVG)
                             .toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
                     }
                     Spacer()

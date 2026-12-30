@@ -47,7 +47,12 @@ export type LibraryModal =
   | { kind: 'newExperience' }
   | { kind: 'newDoc'; docKind: 'project' | 'experience'; defaultEntityId?: string }
   | { kind: 'newPersonalInterview'; previousInterviewId?: string }
-  | { kind: 'importWorkbench'; optimize?: boolean; personal?:boolean }
+  | {
+      kind: 'importWorkbench'
+      optimize?: boolean
+      scenario?: 'project' | 'experience' | 'knowledge' | 'interview'
+      personal?: boolean
+    }
   | null
 
 interface LibraryStoreState {

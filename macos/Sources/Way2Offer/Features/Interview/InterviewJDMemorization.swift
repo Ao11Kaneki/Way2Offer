@@ -1673,16 +1673,12 @@ extension InterviewMemorization {
     var isTargetedPaper: Bool { isAISelected || isAIGenerated }
     var isJDTargeted: Bool { sourceMode == "jd" || (isTargetedPaper && !jdID.isEmpty) }
     var isCustomTargeted: Bool { sourceMode == "custom" || isAIGenerated || (sourceMode == "ai_select" && jdID.isEmpty) }
-    var modeBadge: String {
-        if isAIGenerated { return "AI 出题" }
-        if isTargetedPaper { return "AI 精选" }
-        return "背诵"
-    }
+    var modeBadge: String { "背诵" }
     var modeDetailSuffix: String {
-        if isAIGenerated { return "联动出题" }
+        if isAIGenerated { return "AI 出题" }
         if isJDTargeted { return "JD 精选" }
         if isTargetedPaper { return "题库精选" }
-        return ""
+        return "每日背诵"
     }
     var jdID: String { raw.text("jd_id") }
     var jdTitle: String {

@@ -138,8 +138,8 @@ function HistoryRecordsSplit() {
         kind: 'free',
         createdAt: f.createdAt || f.id,
         title: f.companyName ? `${f.companyName} · ${f.role}` : f.role,
-        subtitle: `${f.roundTitle}${sc != null ? ` · ${sc} 分` : f.active ? ' · 进行中' : ''}`,
-        badge: isExt ? '外部 AI' : '自由 AI',
+        subtitle: `${isExt ? '外部回执 · ' : ''}${f.roundTitle}${sc != null ? ` · ${sc} 分` : f.active ? ' · 进行中' : ''}`,
+        badge: 'AI 面试',
         data: f,
       })
     }
@@ -154,11 +154,11 @@ function HistoryRecordsSplit() {
         createdAt: m.created_at || m.day,
         title: isTargeted ? m.jd_title || m.title || `${m.role} 试卷` : `${m.role} 背诵清单`,
         subtitle: isGen
-          ? `${(m.questions ?? []).length} 题 · 联动出题`
+          ? `${(m.questions ?? []).length} 题 · AI 出题`
           : isTargeted
             ? `${(m.questions ?? []).length} 题 · ${hasJD ? 'JD 精选' : '题库精选'}`
-            : `${(m.questions ?? []).length} 题 · ${m.day}`,
-        badge: isGen ? 'AI 出题' : isTargeted ? 'AI 精选' : '背诵',
+            : `${(m.questions ?? []).length} 题 · 每日背诵`,
+        badge: '背诵',
         data: m,
       })
     }
@@ -229,7 +229,7 @@ function HistoryRecordsSplit() {
             [
               ['all', '全部'],
               ['bank', '知识库'],
-              ['free', 'AI 面'],
+              ['free', 'AI 面试'],
               ['mem', '背诵'],
             ] as const
           ).map(([k, label]) => (
@@ -557,7 +557,7 @@ function FreeSessionReview({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-full bg-dq-soft px-2 py-0.5 text-[11px] font-semibold text-dq-accent">
-              {session.source === 'externalReceipt' ? '外部 AI 回执' : '自由 AI 面试'}
+              {session.source === 'externalReceipt' ? 'AI 面试 · 外部回执' : 'AI 面试'}
             </span>
             <span className="text-[11.5px] text-dq-secondary">
               {session.providerName} · {session.roundTitle}
@@ -1235,7 +1235,7 @@ function DueAndWeakPanel() {
                     <span
                       className={`rounded-full px-1.5 py-[1px] text-[10px] font-medium ${sel ? 'bg-white/20 text-white' : 'bg-dq-soft text-dq-accent'}`}
                     >
-                      {w.source === 'bank' ? '题库' : w.source === 'external' ? '外部 AI' : '自由 AI'}
+                      {w.source === 'bank' ? '知识库' : 'AI 面试'}
                     </span>
                     <span
                       className={`dq-tabular text-[11px] font-semibold ${sel ? 'text-white' : 'text-dq-warning'}`}

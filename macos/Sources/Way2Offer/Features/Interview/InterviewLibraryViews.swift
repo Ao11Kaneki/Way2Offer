@@ -374,6 +374,9 @@ struct InterviewBankView: View {
     @State private var collapsedGroups = Set<String>()
     @State private var guide = false
     @State private var agentWorkspace = false
+    @State private var agentWorkspaceTab: AgentBootstrapTab = .project
+    @State private var registeringExperience = false
+    @State private var registeringProject = false
     @State private var editing = false
     @State private var managingTopics = false
     @State private var showCodeTopPicker = false
@@ -792,7 +795,15 @@ struct InterviewBankView: View {
                 openInNewTab(.personalInterview(created.id))
             }
         }
-        .sheet(isPresented: $agentWorkspace) { InterviewAgentWorkspaceSheet(store: store) }
+        .sheet(isPresented: $agentWorkspace) {
+            InterviewAgentWorkspaceSheet(store: store, initialTab: agentWorkspaceTab)
+        }
+        .sheet(isPresented: $registeringExperience) {
+            InterviewExperienceRegistrationSheet(store: store)
+        }
+        .sheet(isPresented: $registeringProject) {
+            InterviewProjectRegistrationSheet(store: store)
+        }
         .sheet(isPresented: $managingTopics) { InterviewTopicManager(store: store) }
         .sheet(isPresented: $creatingQuestion, onDismiss: { createQuestionSeed = nil }) {
             let defaults = createQuestionSeed ?? newQuestionDefaults
@@ -956,12 +967,15 @@ struct InterviewBankView: View {
             .buttonStyle(DQButtonStyle(prominent: editing))
             .fixedSize()
             .disabled(store.syncing)
-            Button { agentWorkspace = true } label: {
-                Label("Agent 优化", systemImage: "sparkles")
+            Button {
+                agentWorkspaceTab = .project
+                agentWorkspace = true
+            } label: {
+                Label("建库与 Skill", systemImage: "sparkles")
             }
             .buttonStyle(DQButtonStyle())
             .fixedSize()
-            .help("用外部 Agent 批量优化答案、给八股补充项目实战联动、建库或查看软件个性化拓展提示")
+            .help("项目建库、实习/正职建库、八股建库与优化、内置 Skill 管理")
             InterviewImportActions(store: store) { guide = true }
         }
         let actionsGroup = HStack(spacing: 8) {
@@ -1214,15 +1228,77 @@ struct InterviewBankView: View {
                     navRow(title: "外部面经", icon: "doc.text.magnifyingglass", count: store.externalInterviews.count, target: .externalInterviews)
                     navRow(title: "个人简历", icon: "doc.text", count: store.resumes.count, target: .resumes)
 
-                    if !experienceGroups.isEmpty {
+                    HStack(spacing: 4) {
                         navSectionHeader(memorizationOnly ? "背诵 · 实习/正职" : "实习/正职", count: experienceGroups.count)
-                            .padding(.top, 10)
+                        Spacer()
+                        Button {
+                            registeringExperience = true
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(DQStyle.secondary)
+                                .frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(.plain)
+                        .help("登记实习/正职并初始化素材工作区")
+                        Button {
+                            agentWorkspaceTab = .experience
+                            agentWorkspace = true
+                        } label: {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(DQStyle.secondary)
+                                .frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(.plain)
+                        .help("打开实习/正职建库与复盘 Skill")
+                        .padding(.trailing, 6)
+                    }
+                    .padding(.top, 10)
+                    if !experienceGroups.isEmpty {
                         draggableGroupNavRows(experienceGroups, sectionKey: "nav-exp", icon: "briefcase")
+                    } else if !memorizationOnly {
+                        Button {
+                            if store.experiences.isEmpty {
+                                registeringExperience = true
+                            } else {
+                                agentWorkspaceTab = .experience
+                                agentWorkspace = true
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: store.experiences.isEmpty ? "plus.circle" : "sparkles")
+                                    .font(.system(size: 11.5))
+                                Text(store.experiences.isEmpty ? "登记 / 初始化实习正职…" : "AI 生成实习复盘与题库…")
+                                    .font(.system(size: 11.5))
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                            .foregroundStyle(DQStyle.secondary)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
 
-                    if !expDocs.isEmpty {
-                        navSectionHeader("实习/正职文档", count: expDocs.count)
-                            .padding(.top, 10)
+                    if !expDocs.isEmpty || !store.experiences.isEmpty {
+                        HStack(spacing: 4) {
+                            navSectionHeader("实习/正职文档", count: expDocs.count)
+                            Spacer()
+                            Button {
+                                agentWorkspaceTab = .experience
+                                agentWorkspace = true
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(DQStyle.secondary)
+                                    .frame(width: 18, height: 18)
+                            }
+                            .buttonStyle(.plain)
+                            .help("添加或生成实习/正职全景复盘文档")
+                            .padding(.trailing, 6)
+                        }
+                        .padding(.top, 10)
                         ForEach(expDocs) { doc in
                             experienceDocNavRow(doc, showDragGrip: editing && expDocs.count > 1)
                                 .dragReorderable(
@@ -1239,15 +1315,77 @@ struct InterviewBankView: View {
                         }
                     }
 
-                    if !projectGroups.isEmpty {
+                    HStack(spacing: 4) {
                         navSectionHeader(memorizationOnly ? "背诵 · 项目" : "项目", count: projectGroups.count)
-                            .padding(.top, 10)
+                        Spacer()
+                        Button {
+                            registeringProject = true
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(DQStyle.secondary)
+                                .frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(.plain)
+                        .help("登记项目源码目录")
+                        Button {
+                            agentWorkspaceTab = .project
+                            agentWorkspace = true
+                        } label: {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(DQStyle.secondary)
+                                .frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(.plain)
+                        .help("打开项目源码建库 Skill")
+                        .padding(.trailing, 6)
+                    }
+                    .padding(.top, 10)
+                    if !projectGroups.isEmpty {
                         draggableGroupNavRows(projectGroups, sectionKey: "nav-proj", icon: "cube")
+                    } else if !memorizationOnly {
+                        Button {
+                            if store.projects.isEmpty {
+                                registeringProject = true
+                            } else {
+                                agentWorkspaceTab = .project
+                                agentWorkspace = true
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: store.projects.isEmpty ? "plus.circle" : "sparkles")
+                                    .font(.system(size: 11.5))
+                                Text(store.projects.isEmpty ? "登记项目…" : "AI 生成项目文档与题库…")
+                                    .font(.system(size: 11.5))
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                            .foregroundStyle(DQStyle.secondary)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
 
-                    if !projDocs.isEmpty {
-                        navSectionHeader("项目文档", count: projDocs.count)
-                            .padding(.top, 10)
+                    if !projDocs.isEmpty || !store.projects.isEmpty {
+                        HStack(spacing: 4) {
+                            navSectionHeader("项目文档", count: projDocs.count)
+                            Spacer()
+                            Button {
+                                agentWorkspaceTab = .project
+                                agentWorkspace = true
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(DQStyle.secondary)
+                                    .frame(width: 18, height: 18)
+                            }
+                            .buttonStyle(.plain)
+                            .help("添加或生成项目全景学习文档")
+                            .padding(.trailing, 6)
+                        }
+                        .padding(.top, 10)
                         ForEach(projDocs) { doc in
                             projectDocNavRow(doc, showDragGrip: editing && projDocs.count > 1)
                                 .dragReorderable(
@@ -3380,7 +3518,8 @@ private enum InterviewHistoryItem: Identifiable {
             let avg = session.average.map { "\(Int($0.rounded()))分" } ?? "未评分"
             return "\(session.events.count) 题 · \(avg)"
         case .freeSession(let session):
-            return session.compactMetricsSubtitle
+            let metrics = session.compactMetricsSubtitle
+            return session.isExternalReceipt ? "外部回执 · \(metrics)" : metrics
         case .memorization(let list):
             return list.modeDetailSuffix.isEmpty ? "\(list.questions.count) 题" : "\(list.questions.count) 题 · \(list.modeDetailSuffix)"
         }
@@ -3441,7 +3580,7 @@ struct InterviewHistoryView: View {
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DQStyle.line))
 
                     HStack(spacing: 4) {
-                        ForEach([("all", "全部"), ("bank", "知识库"), ("free", "AI 面"), ("mem", "背诵")], id: \.0) { key, label in
+                        ForEach([("all", "全部"), ("bank", "知识库"), ("free", "AI 面试"), ("mem", "背诵")], id: \.0) { key, label in
                             let on = kindFilter == key
                             Button(label) { kindFilter = key }
                                 .buttonStyle(.plain)

@@ -27,7 +27,7 @@ struct InterviewZeroBankOnboardingCard: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("从 0 建立你的专属题库").font(.system(size: 16, weight: .semibold))
-                Text("推荐顺序：登记项目 → 生成或导入题库")
+                Text("推荐顺序：登记项目 / 实习正职 → 生成或导入题库（日常入口在「知识库」页顶部与左侧分类栏）")
                     .font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
             }
             stepRow(
@@ -231,7 +231,7 @@ struct InterviewProjectRegistrationSheet: View {
     }
 }
 
-private enum AgentBootstrapTab: String, CaseIterable, Identifiable {
+enum AgentBootstrapTab: String, CaseIterable, Identifiable {
     case project
     case experience
     case knowledge
@@ -246,13 +246,18 @@ private enum AgentBootstrapTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// Visual workspace inside the Mock Interview module surfacing project registration,
-/// inline Agent bootstrap prompt, project study docs management, and built-in Agent Skills.
+/// Visual workspace inside the Knowledge Base surfacing project/experience registration,
+/// inline Agent bootstrap prompt, study docs management, and built-in Agent Skills.
 struct InterviewAgentWorkspaceSheet: View {
     @ObservedObject var store: InterviewStore
     @Environment(\.dismiss) private var dismiss
-    @State private var activeTab: AgentBootstrapTab = .project
+    @State private var activeTab: AgentBootstrapTab
     @State private var registeringProject = false
+
+    init(store: InterviewStore, initialTab: AgentBootstrapTab = .project) {
+        self.store = store
+        _activeTab = State(initialValue: initialTab)
+    }
     @State private var selectedProjectID: String?
     @State private var bootstrapMode: InterviewProjectBootstrapMode = .docsAndBank
     @State private var bootstrapOptions = InterviewBootstrapOptions()
@@ -276,7 +281,7 @@ struct InterviewAgentWorkspaceSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("建库内置 Skill").font(.system(size: 20, weight: .semibold))
+                Text("建库与 Skill").font(.system(size: 20, weight: .semibold))
                 Spacer()
                 Button { dismiss() } label: { Image(systemName: "xmark") }
                     .buttonStyle(DQIconButtonStyle()).help("关闭")

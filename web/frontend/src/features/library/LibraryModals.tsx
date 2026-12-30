@@ -70,7 +70,14 @@ export function LibraryModals() {
           onClose={() => setModal(null)}
         />
       )}
-      {modal.kind === 'importWorkbench' && <ImportWorkbenchModal open initialScenario={modal.optimize?'project':'interview'} personal={modal.personal} onClose={() => setModal(null)} />}
+      {modal.kind === 'importWorkbench' && (
+        <ImportWorkbenchModal
+          open
+          initialScenario={modal.scenario ?? (modal.optimize ? 'project' : 'interview')}
+          personal={modal.personal}
+          onClose={() => setModal(null)}
+        />
+      )}
     </>
   )
 }

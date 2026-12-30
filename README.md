@@ -123,12 +123,12 @@ docker compose -f web/docker-compose.yml up -d --build
 
 ## AI 建库与面经导入
 
-软件内置三套 Agent Skill 模板（在「模拟面试 → 建库内置 Skill」或「知识库 → Agent 优化」获取指令），让外部 AI Agent 直接读写本地资料库，使用前请先脱敏：
+软件内置三套 Agent Skill 模板（在「知识库 → 建库与 Skill / 导入面经」或左侧「实习/正职」「项目」旁快捷入口获取指令），让外部 AI Agent 直接读写本地资料库，使用前请先脱敏：
 
 | 手头的材料 | 内置 Skill | 产出内容 |
 | --- | --- | --- |
-| **项目源码** | `way2offer-project-bootstrap` | 全景学习文档（架构图 / 业务链路图）+ 带源码依据的项目题与追问，支持增量更新 |
-| **实习 / 工作材料** | `way2offer-experience-bootstrap` | 个人职责与技术决策复盘文档 + 针对性经历深挖题 |
+| **项目源码** | `way2offer-project-bootstrap` | 全景学习文档（架构图 / 业务链路图 / 动画 SVG）+ 带源码依据的项目题与追问，支持增量更新 |
+| **实习 / 工作材料** | `way2offer-experience-bootstrap` | 按输入素材定制化架构的脱敏复盘文档（Mermaid 链路图 + 循环动画 SVG）+ 配齐口述速答与详细解析的经历深挖题 |
 | **面经文字 / 截图 / 文件** | `way2offer-import` | 检索防重、双层口述速答与追问频次累计，个人面经导入即生成带锚点口述参考回答 |
 
 <details>

@@ -74,6 +74,7 @@ final class InterviewExperienceAndSyncTests: XCTestCase {
         XCTAssertEqual(plan.items.first, "SX1-001", "Experience questions should come before project questions in realistic order")
         XCTAssertTrue(plan.items.contains("DP-001"))
 
+        XCTAssertTrue(InterviewExperienceBootstrapOptions().includeSVG)
         let prompt = try XCTUnwrap(store.experienceBootstrapPrompt(experienceID: expID))
         XCTAssertTrue(prompt.contains("way2offer-experience-bootstrap/SKILL.md"))
         XCTAssertTrue(prompt.contains("experience-docs.schema.json"))
@@ -85,6 +86,16 @@ final class InterviewExperienceAndSyncTests: XCTestCase {
         XCTAssertTrue(outline.contains("跳过简历核对与映射表"))
         let task = try XCTUnwrap(outline.components(separatedBy: "- 具体任务：").last)
         XCTAssertFalse(task.contains("简历映射表"))
+        let docsPrompt = try XCTUnwrap(store.experienceBootstrapPrompt(
+            experienceID: expID, options: .init(stage: .docs)
+        ))
+        XCTAssertTrue(docsPrompt.contains("循环动画 SVG"))
+        XCTAssertTrue(docsPrompt.contains("不复刻“置身事内/置身事外”"))
+        let bankPrompt = try XCTUnwrap(store.experienceBootstrapPrompt(
+            experienceID: expID, options: .init(stage: .bank)
+        ))
+        XCTAssertTrue(bankPrompt.contains("memorization_answer"))
+        XCTAssertTrue(bankPrompt.contains("口述速答"))
     }
 
     @MainActor

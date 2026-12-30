@@ -15,7 +15,7 @@ import (
 	"way2offer-web/internal/syncengine"
 )
 
-const AppVersion = "1.5.0"
+const AppVersion = "1.5.1"
 
 // Server exposes REST endpoints and serves the embedded React SPA.
 type Server struct {

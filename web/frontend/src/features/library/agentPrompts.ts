@@ -13,7 +13,7 @@ export const defaults = (experience = false) => ({
   stage: stages[0],
   domain: 'backend',
   count: experience ? 12 : 15,
-  svg: !experience,
+  svg: true,
   mode: '文档 + 题库',
   focus: '',
   mix: '实战均衡',
@@ -161,7 +161,7 @@ export function promptFor(
     const docs =
       '依据真实材料生成全景文档。' +
       (exp
-        ? '按 templates/实习正职复盘文档模板.md 脱敏复盘。'
+        ? '参考 templates/实习正职复盘文档模板.md 的细节深度与排版规范，但严格按输入素材的真实业务与技术脉络自由定制章节架构（严禁复刻项目文档“置身事内/置身事外”结构，不强凑不存在的章节）。对齐项目文档的可视化与细节标准：配脱敏 Mermaid 架构/链路/时序图、核心机制反问与 Trade-off、素材含脱敏代码或配置时摘录 3-8 行配单行注释、每块末尾附指标/状态速查小表、严守五级标题与空行规范，并以标准 > 📌 **面试呼应** 卡片 100% 覆盖全部活跃题号。'
         : '按 templates/项目学习文档模板.md，用同一个业务案例贯穿主链路，标注真实代码位置，附关键代码与状态速查表。第二部分含模块边界、核心机制对比、排障速查和项目通用问题。') +
       '按 schemas/' +
       kind +
@@ -170,10 +170,13 @@ export function promptFor(
       '-docs.json。copied 模式 stored_file 相对 ' +
       folder +
       '/，包含 added_at。保留已有 ID 和图片路径。'
-    const write =
-      '按单答案规范生成 ' +
-      b.count +
-      ' 道题，逐题核验，写入 data/bank.json，已有文档按 > 📌 **面试呼应** 格式覆盖全部活跃题号。'
+    const write = exp
+      ? '严格按 AGENT.md「双层答案规范」生成 ' +
+        b.count +
+        ' 道「实习/正职」题，同步写齐 memorization_answer（口述速答：约 220-320 字口语当量第一人称自然口语短段，约 1 分钟说完、忌大纲体）、answer（详细解析：300-900 字，末尾附 **注意** 或 **复盘**）与至少 2 条深挖追问 followups，逐题核验写入 data/bank.json，已有文档按 > 📌 **面试呼应** 格式覆盖全部活跃题号。'
+      : '按双层答案规范生成 ' +
+        b.count +
+        ' 道题，逐题核验，写入 data/bank.json，已有文档按 > 📌 **面试呼应** 格式覆盖全部活跃题号。'
     lines.push(
       '使用 .agents/skills/way2offer-' +
         kind +
@@ -187,7 +190,13 @@ export function promptFor(
       b.stage,
     )
     const tasks = [
-      '仅测绘主链路，规划 ' + b.count + ' 个考点，保存至 ' + folder + '/<名称>-测绘大纲.md，不改题库，等待确认。',
+      exp
+        ? '仅测绘输入素材，按素材脉络自由定制最契合的文档章节架构（不复刻“置身事内/置身事外”结构），同步规划 Mermaid 链路/时序图、动画 SVG 落点与 ' +
+          b.count +
+          ' 个考点及待确认事实清单，保存至 ' +
+          folder +
+          '/<名称>-测绘大纲.md，不改题库，等待确认。'
+        : '仅测绘主链路，规划 ' + b.count + ' 个考点，保存至 ' + folder + '/<名称>-测绘大纲.md，不改题库，等待确认。',
       docs + '只生成文档，不改题库。',
       write,
       '先测绘，再执行「' +
@@ -197,14 +206,18 @@ export function promptFor(
         (b.mode !== '仅文档' ? write : ''),
       '对照 ' +
         (exp ? 'last_synced_at 和工作区变更' : 'last_synced_commit 和 git diff') +
-        ' 增量更新。保留未变题，复用原 ID，user_edited 先确认，新题 id 和 display_number 分别从当前最大值递增，失效题标 status 为 deprecated 并移除相应卡片。复用文档 ID，仅更新受影响章节和配图，复核已优化的联动八股，更新同步基线、updated_at。',
+        ' 增量更新。保留未变题，复用原 ID，user_edited 先确认，' +
+        (exp ? '既有实习/正职题若缺少 memorization_answer 口述速答须同步按双层答案规范补齐，' : '') +
+        '新题 id 和 display_number 分别从当前最大值递增' +
+        (exp ? '（写齐口述速答、详细解析与追问）' : '') +
+        '，失效题标 status 为 deprecated 并移除相应卡片。复用文档 ID，仅更新受影响章节和配图（清理废弃 SVG），复核已优化的联动八股，更新同步基线、updated_at。',
     ]
     lines.push(
       tasks[stages.indexOf(b.stage)],
-      b.stage === stages[1] || (b.stage === stages[3] && b.mode !== '仅题库')
+      b.stage === stages[0] || b.stage === stages[1] || (b.stage === stages[3] && b.mode !== '仅题库')
         ? b.svg
-          ? '生成手写动画 SVG，放在同级 assets/。'
-          : '仅使用 Mermaid 与文本。'
+          ? '开启手写动画 SVG：参考 templates/assets/ 示范图手写纯标准脱敏循环动画 SVG，放在同级 assets/，Markdown 用 ./assets/xxx.svg 引用。'
+          : '仅使用纵向 Mermaid 链路/时序图与文本表格。'
         : '',
       b.focus,
       verify,

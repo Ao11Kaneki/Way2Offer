@@ -308,17 +308,12 @@ enum FreeAIInterviewSource: String, Codable, Equatable, Sendable {
     case inApp
     case externalReceipt
 
-    var shortTag: String {
-        switch self {
-        case .inApp: "自由 AI"
-        case .externalReceipt: "外部 AI"
-        }
-    }
+    var shortTag: String { "AI 面试" }
 
     var badgeTitle: String {
         switch self {
-        case .inApp: "自由 AI 面试"
-        case .externalReceipt: "外部 AI 回执"
+        case .inApp: "AI 面试"
+        case .externalReceipt: "AI 面试 · 外部回执"
         }
     }
 }

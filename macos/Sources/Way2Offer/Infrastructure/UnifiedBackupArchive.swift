@@ -270,7 +270,7 @@ enum UnifiedBackupArchive {
         interviewRoot: URL?,
         preferences: UnifiedBackupPreferences?,
         options: UnifiedBackupOptions = .full,
-        appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.0"
+        appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.1"
     ) throws -> UnifiedBackupManifest {
         let effectiveParts = options.effectiveParts
         guard !effectiveParts.isEmpty else {

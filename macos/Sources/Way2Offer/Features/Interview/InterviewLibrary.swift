@@ -481,6 +481,9 @@ enum InterviewLibrary {
         let paths = [
             "tools/library.py",
             ".agents/skills/way2offer-import/SKILL.md",
+            ".agents/skills/way2offer-project-bootstrap/SKILL.md",
+            ".agents/skills/way2offer-experience-bootstrap/SKILL.md",
+            "templates/实习正职复盘文档模板.md",
             "AGENT.md",
             "资料格式.md",
         ]

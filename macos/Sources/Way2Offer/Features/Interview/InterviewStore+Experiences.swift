@@ -7,7 +7,7 @@ struct InterviewExperienceBootstrapOptions: Equatable, Sendable {
     var questionCount: Int = 12
     var focusMix: InterviewExperienceFocusMix = .balanced
     var alignResume: Bool = true
-    var includeSVG: Bool = false
+    var includeSVG: Bool = true
     var extraFocus: String = ""
 }
 
@@ -326,7 +326,7 @@ extension InterviewStore {
         let expDocsSchemaPath = root.appendingPathComponent("schemas/experience-docs.schema.json").path
         let count = min(max(options.questionCount, 5), 30)
         let focus = options.extraFocus.trimmingCharacters(in: .whitespacesAndNewlines)
-        let svgLine = options.includeSVG ? "开启（手写脱敏原理动画 SVG，存同级 assets/）" : "关闭（统一使用纵向 Mermaid flowchart TD 与文字表格，加快执行）"
+        let svgLine = options.includeSVG ? "开启（参考 templates/assets/ 手写脱敏循环动画 SVG，存同级 assets/，Markdown 用 ./assets/xxx.svg 引用）" : "关闭（仅用纵向 Mermaid 链路/时序图与文字表格，加快执行）"
         let resumeLine = options.alignResume ? "开启（核对工作区简历片段或「个人简历/」，输出简历 Bullet ↔ 题号映射表）" : "关闭（跳过简历核对与映射表）"
         let confNote = targets.count == 1
             ? (InterviewExperienceConfidentiality(rawValue: targets[0].text("confidentiality")) ?? .sanitized).guidance
@@ -334,15 +334,15 @@ extension InterviewStore {
 
         let stageGoal: String = switch options.stage {
         case .outline:
-            "仅执行「阶段 1 · 材料测绘与产出大纲」：只读扫描工作区全部素材（方案、周报答辩稿、脱敏代码/PR、压测与故障复盘），输出核心产出拆解、\(count) 题规划及「待确认事实清单」，保存至「实习正职文档/<名称>-测绘大纲.md」，本步不改 bank.json，等我确认后再继续。"
+            "仅执行「阶段 1 · 材料测绘与定制化大纲」：只读扫描工作区全部素材（方案、周报答辩稿、脱敏代码/PR、压测与故障复盘），基于输入素材的真实业务与技术脉络自由定制最契合的文档章节架构（不套用固定框、不复刻项目文档“置身事内/置身事外”结构），同步规划 Mermaid 链路/时序图、动画 SVG 落点（\(svgLine)）、\(count) 题清单及「待确认事实清单」，保存至「实习正职文档/<名称>-测绘大纲.md」，本步不改 bank.json，等我确认后再继续。"
         case .docs:
-            "仅执行「阶段 2 · 全景复盘文档」：结合大纲与素材按 templates/实习正职复盘文档模板.md 撰写全景复盘文档（全部活跃题号含第三部分抗压复盘题均须有对应讲解与 `📌 面试呼应`）并按 schemas/experience-docs.schema.json 登记到 data/experience-docs.json（copied 模式 stored_file 仅填相对实习正职文档/的文件名且含 added_at），动画 SVG：\(svgLine)。"
+            "仅执行「阶段 2 · 定制化全景复盘文档」：结合大纲与输入素材自由组织文档章节架构（参考 templates/实习正职复盘文档模板.md 的细节深度与排版规范，不复刻“置身事内/置身事外”结构，完全按素材定制）；对齐项目文档的细节与可视化标准——配脱敏 Mermaid 架构/链路/时序图、核心机制反问与 Trade-off、素材含脱敏代码/配置时摘录 3–8 行配单行中文注释、每块末尾附指标/状态速查小表、用标准 `> 📌 **面试呼应**` 卡片 100% 覆盖全部活跃题号并严守防撞号五级标题与空行规范；按 schemas/experience-docs.schema.json 登记到 data/experience-docs.json（copied 模式 stored_file 仅填相对实习正职文档/的文件名且含 added_at），动画 SVG：\(svgLine)。"
         case .bank:
-            "仅执行「阶段 3 · 取证写入同级题库与验收」：生成 \(count) 道高质量背诵版「实习/正职」题写入 data/bank.json（section 为 \"实习/正职\"，填 experience_id，project_id 为 null，seen_in 为 []，至少 2 条深挖追问；先备份且不写 .export-pending.json）；若已登记文档缺少对应章节与 `📌 面试呼应` 须同步补齐，最后运行 python3 tools/library.py validate --check-doc-coverage 校验通过。"
+            "仅执行「阶段 3 · 取证写入双层题库与验收」：生成 \(count) 道高质量「实习/正职」题写入 data/bank.json（section 为 \"实习/正职\"，填 experience_id，project_id 为 null，seen_in 为 []）；严格按 AGENT.md 双层答案规范同步写齐 `memorization_answer`（口述速答：220–320 字口语当量第一人称自然口语短段，约 1 分钟说完、忌大纲体）与 `answer`（详细解析：300–900 字，末尾附 `**注意**` 或 `**复盘**`）及至少 2 条深挖追问 `followups`（先备份且不写 .export-pending.json）；若已登记文档缺少对应章节与 `> 📌 **面试呼应**` 卡片须同步补齐，最后运行 python3 tools/library.py validate --check-doc-coverage 校验通过。"
         case .allInOne:
-            "执行「一步全流程（\(mode.title)）」：按顺序完成材料测绘、\(mode == .bankOnly ? "写入 \(count) 道实习/正职题" : mode == .docsOnly ? "生成/对齐全景复盘文档（全量活跃题均嵌 `📌 面试呼应`）" : "生成全景复盘文档 + 写入 \(count) 道互嵌题号的实习/正职题（100% 覆盖 `📌 面试呼应`）")（动画 SVG：\(svgLine)），写前备份并运行 python3 tools/library.py validate --check-doc-coverage 验收。"
+            "执行「一步全流程（\(mode.title)）」：按顺序完成材料测绘、\(mode == .bankOnly ? "按 AGENT.md 双层答案规范写齐 `memorization_answer` 口述速答 + `answer` 详细解析 + 追问，写入 \(count) 道实习/正职题" : mode == .docsOnly ? "按输入素材定制架构生成/对齐全景复盘文档（含脱敏 Mermaid 链路/时序图、机制深潜与速查小表，全量活跃题 100% 嵌 `> 📌 **面试呼应**` 卡片）" : "按输入素材定制架构生成全景复盘文档（含脱敏 Mermaid 链路/时序图、机制深潜与速查小表，不复刻“置身事内/事外”）+ 按 AGENT.md 双层答案规范写齐 `memorization_answer` 口述速答 + `answer` 详细解析 + 追问，写入 \(count) 道互嵌题号的实习/正职题（100% 覆盖 `📌 面试呼应`）")（动画 SVG：\(svgLine)），写前备份并运行 python3 tools/library.py validate --check-doc-coverage 验收。"
         case .incrementalUpdate:
-            "执行「经历产出更新与增量同步（严禁覆盖重跑）」：扫描工作区新增素材与最新简历（优先读 data/resumes.json），复用已有文档 id 按受影响章节增量修订并更新 updated_at；既有题卡保原 id 与复习历史（user_edited 先列 diff 确认），新增考点从 max+1 分配 id 与 display_number 并同步补入文档章节与 `📌 面试呼应`，不再讲述的旧题标 status:\"deprecated\" 绝不硬删并移除文档呼应；更新 experiences[].last_synced_at 后运行 python3 tools/library.py validate --check-doc-coverage。"
+            "执行「经历产出更新与增量同步（严禁覆盖重跑）」：扫描工作区新增素材与最新简历（优先读 data/resumes.json），复用已有文档 id 按受影响章节增量修订（清理废弃 SVG 资产）并更新 updated_at；既有题卡保原 id 与复习历史（user_edited 先列 diff 确认；若既有题缺少 `memorization_answer` 口述速答则同步按双层答案规范补齐），新增考点从 max+1 分配 id 与 display_number（同步写齐口述速答、详细解析与追问）并补入文档章节与 `> 📌 **面试呼应**` 卡片，不再讲述的旧题标 status:\"deprecated\" 绝不硬删并移除文档呼应；更新 experiences[].last_synced_at 后运行 python3 tools/library.py validate --check-doc-coverage。"
         }
         let focusLine = focus.isEmpty ? "" : "\n- 额外考察重点：\(focus)"
 
@@ -352,7 +352,7 @@ extension InterviewStore {
         请严格按以下 Skill、领域专精指南与库内规范执行（无需额外安装，直接读取文件即可）：
         - 主流程 Skill：\(skillPath)
         - 领域专精指南（\(options.domain.title)）：\(profilePath)
-        - 业务与单答案排版规范：\(agentRulePath)
+        - 业务与双层答案排版规范：\(agentRulePath)
         - 数据格式与 Schema：\(formatRulePath)、\(bankSchemaPath)、\(expDocsSchemaPath)
 
         目标实习/正职档案：

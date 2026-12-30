@@ -172,12 +172,13 @@ export function ImportWorkbenchModal({
 }: {
   open: boolean
   onClose: () => void
-  initialScenario?: 'project' | 'experience' | 'interview' | 'existingBank'
+  initialScenario?: 'project' | 'experience' | 'knowledge' | 'interview' | 'existingBank'
   personal?: boolean
 }) {
   const snapshot = useLibraryStore((s) => s.snapshot)
   const load = useLibraryStore((s) => s.load)
-  const bootstrap = initialScenario === 'project' || initialScenario === 'experience'
+  const bootstrap =
+    initialScenario === 'project' || initialScenario === 'experience' || initialScenario === 'knowledge'
   const [tab, setTab] = useState<Scenario>(initialScenario === 'existingBank' ? 'bulk' : initialScenario)
   const projectSettings = useState(() => ({ ...defaults(), mode: defaultDocumentMode(snapshot, 'project') }))
   const experienceSettings = useState(defaults(true))
@@ -243,7 +244,7 @@ export function ImportWorkbenchModal({
   const entities = tab === 'experience' ? bank.experiences : bank.projects
   const docs = tab === 'experience' ? snapshot.experienceDocs : snapshot.projectDocs
 
-  const title = bootstrap ? '建库内置 Skill' : '导入面经与资料'
+  const title = bootstrap ? '建库与 Skill' : '导入面经与资料'
   function choose(t: Scenario) {
     setTab(t)
     setManageEntity('')
@@ -567,7 +568,7 @@ export function ImportWorkbenchModal({
                       onChange={(resume) => setB({ ...b, resume })}
                     />
                   )}
-                  {(b.stage === stages[1] || (b.stage === stages[3] && b.mode !== '仅题库')) && (
+                  {(b.stage === stages[0] || b.stage === stages[1] || (b.stage === stages[3] && b.mode !== '仅题库')) && (
                     <Toggle label="生成动画 SVG" checked={b.svg} onChange={(svg) => setB({ ...b, svg })} />
                   )}
                 </div>

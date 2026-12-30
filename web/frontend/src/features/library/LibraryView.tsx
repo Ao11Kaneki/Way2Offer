@@ -413,9 +413,13 @@ export function LibraryView() {
             {editMode ? '完成编辑' : '编辑题库'}
           </DQButton>
 
-          <DQButton icon={<Sparkles className="size-3.5" />}
-            onClick={() => setModal({ kind: 'importWorkbench', optimize: true })}>
-            Agent 优化
+          <DQButton
+            icon={<Sparkles className="size-3.5" />}
+            title="项目建库、实习/正职建库、八股建库与优化、内置 Skill 管理"
+            onClick={() => setModal({ kind: 'importWorkbench', scenario: 'project' })}
+            className="!text-[13px]"
+          >
+            建库与 Skill
           </DQButton>
           <DQButton
             icon={<Upload className="h-3.5 w-3.5" />}

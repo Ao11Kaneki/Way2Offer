@@ -1,5 +1,5 @@
 import { BooksIcon } from '@/components/dq/NavigationIcons'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 import {
   ArrowUpRight,
   BookText,
@@ -7,17 +7,15 @@ import {
   Briefcase,
   ChevronRight,
   History,
-  Download,
   MessageSquareQuote,
   MessagesSquare,
   Play,
   RefreshCw,
-  Sparkles,
+  TrendingUp,
 } from 'lucide-react'
 import { DQButton, DQCard, DQIconButton, DQSegmented, ProgressBar } from '@/components/dq'
-import { ImportWorkbenchModal } from '@/features/library/ImportWorkbenchModal'
 import { QuickNoteEntryButton } from '@/features/notes/QuickNoteEntryButton'
-import { bankSessionAverage, interviewAttentionCount } from '@/lib/interviewTypes'
+import { bankSessionAverage, interviewAttentionCount, jdDisplayTitle } from '@/lib/interviewTypes'
 import { useAppStore } from '@/stores/useAppStore'
 import { useInterviewStore } from '@/stores/useInterviewStore'
 import { useLibraryStore } from '@/stores/useLibraryStore'
@@ -43,7 +41,6 @@ export function InterviewView() {
   const libSnapshot = useLibraryStore((s) => s.snapshot)
   const loadLib = useLibraryStore((s) => s.load)
   const setRoute = useAppStore((s) => s.setRoute)
-  const [workbench, setWorkbench] = useState<'project' | 'interview' | null>(null)
 
   useEffect(() => {
     if (!overview && !loading) void load()
@@ -92,11 +89,12 @@ export function InterviewView() {
     for (const f of overview.freeSessions) {
       if (f.active) continue
       const ts = f.finishedAt || f.createdAt
+      const isExt = f.source === 'externalReceipt'
       items.push({
         key: `free:${f.id}`,
-        badge: f.source === 'externalReceipt' ? '外部 AI' : '自由 AI',
+        badge: 'AI 面试',
         title: f.companyName ? `${f.companyName} · ${f.role}` : f.role,
-        meta: `${f.roundTitle}${f.resultSummary?.overallScore != null ? ` · ${f.resultSummary.overallScore} 分` : ''}`,
+        meta: `${isExt ? '外部回执 · ' : ''}${f.roundTitle}${f.resultSummary?.overallScore != null ? ` · ${f.resultSummary.overallScore} 分` : ''}`,
         date: ts.slice(5, 10),
         sortKey: ts,
       })
@@ -108,13 +106,13 @@ export function InterviewView() {
       const hasJD = Boolean(m.jd_id) || sm === 'jd'
       items.push({
         key: `mem:${m.memorization_id}`,
-        badge: isGen ? 'AI 出题' : isTargeted ? 'AI 精选' : '背诵',
+        badge: '背诵',
         title: isTargeted ? m.jd_title || m.title || `${m.role} 试卷` : `${m.role} 背诵清单`,
         meta: isGen
-          ? `${(m.questions ?? []).length} 题 · 联动出题`
+          ? `${(m.questions ?? []).length} 题 · AI 出题`
           : isTargeted
             ? `${(m.questions ?? []).length} 题 · ${hasJD ? 'JD 精选' : '题库精选'}`
-            : `${(m.questions ?? []).length} 题`,
+            : `${(m.questions ?? []).length} 题 · 每日背诵`,
         date: m.day.slice(5, 10),
         sortKey: m.created_at || m.day,
       })
@@ -124,6 +122,45 @@ export function InterviewView() {
 
   const questionCount = libSnapshot?.bank.questions.length ?? 0
   const attentionCount = interviewAttentionCount(overview)
+  const passScore = overview?.config?.pass_score ?? 60
+  const reviewBreakdown = useMemo(() => {
+    if (!overview) return { due: 0, weak: 0 }
+    const dueIds = new Set(overview.due.map((d) => d.questionID))
+    const weak = overview.weak.filter((w) => w.source !== 'bank' || !dueIds.has(w.id)).length
+    return { due: overview.due.length, weak }
+  }, [overview])
+  const topJDs = useMemo(() => {
+    const list = [...(overview?.jobDescriptions ?? [])]
+    return list.sort((a, b) => {
+      const aHas = Boolean(a.content?.trim()) ? 1 : 0
+      const bHas = Boolean(b.content?.trim()) ? 1 : 0
+      if (aHas !== bHas) return bHas - aHas
+      return (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || '')
+    })
+  }, [overview?.jobDescriptions])
+  const scorePoints = useMemo(() => {
+    if (!overview) return [] as number[]
+    const rows: Array<{ sortKey: string; score: number }> = []
+    for (const s of overview.sessions) {
+      if (s.status !== 'finished') continue
+      const avg = bankSessionAverage(s)
+      if (avg !== null) rows.push({ sortKey: s.finished_at || s.created_at, score: Math.min(Math.max(avg, 0), 100) })
+    }
+    for (const f of overview.freeSessions) {
+      if (f.active) continue
+      const score = f.resultSummary?.overallScore
+      if (typeof score === 'number') {
+        rows.push({ sortKey: f.finishedAt || f.createdAt, score: Math.min(Math.max(score, 0), 100) })
+      }
+    }
+    return rows
+      .sort((a, b) => a.sortKey.localeCompare(b.sortKey))
+      .slice(-10)
+      .map((r) => r.score)
+  }, [overview])
+  const avgScore =
+    scorePoints.length > 0 ? Math.round(scorePoints.reduce((a, b) => a + b, 0) / scorePoints.length) : null
+  const passCount = scorePoints.filter((v) => v >= passScore).length
   const sections = (overview?.progress.sections ?? [])
     .filter((s) => s.total > 0 || s.section !== '实习/正职')
     .map((s) => ({ ...s, label: s.section === '实习/正职' ? s.section : s.section + '题' }))
@@ -295,26 +332,94 @@ export function InterviewView() {
               />
             </div>
 
-            {/* 3 Secondary Entry Cards (exact 124px height, 34x34 icon box) */}
+            {/* 3 Monochrome Native-Style Cards (134px height, aligned with page design language) */}
             <div className="grid grid-cols-1 gap-[14px] md:grid-cols-3">
-              <SecondaryModeCard
-                icon={<Download className="h-4 w-4" />}
-                title="导入面经"
-                subtitle="整理面经与存量题库，通过 Agent 核验入库"
-                onClick={() => setWorkbench('interview')}
-              />
-              <SecondaryModeCard
+              <SecondaryCardShell
                 icon={<Briefcase className="h-4 w-4" />}
                 title="岗位 JD 管理"
-                subtitle="维护目标岗位要求，一键发起针对性面试"
+                meta={topJDs.length > 0 ? `${topJDs.length} 份` : '新建'}
                 onClick={() => setModal({ kind: 'jds' })}
-              />
-              <SecondaryModeCard
-                icon={<Sparkles className="h-4 w-4" />}
-                title="建库内置 Skill"
-                subtitle="从项目源码或实习经历生成全景文档与题库"
-                onClick={() => setWorkbench('project')}
-              />
+              >
+                {topJDs.length === 0 ? (
+                  <div className="grid h-full grid-cols-2 gap-2">
+                    <MetricBox value="0" label="目标岗位" />
+                    <MetricBox value="—" label="定向题单" />
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-1.5">
+                    {topJDs.slice(0, 2).map((jd) => (
+                      <button
+                        key={jd.id}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setModal({ kind: 'jds', initialJdId: jd.id })
+                        }}
+                        title={`打开「${jdDisplayTitle(jd)}」`}
+                        className="flex w-full items-center gap-2 rounded-[8px] bg-dq-canvas px-2.5 py-[6.5px] text-left transition-colors hover:bg-dq-soft/70 cursor-pointer"
+                      >
+                        <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-dq-ink">
+                          {jdDisplayTitle(jd)}
+                        </span>
+                        <ChevronRight className="h-3 w-3 shrink-0 text-dq-secondary/65" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </SecondaryCardShell>
+
+              <SecondaryCardShell
+                icon={<History className="h-4 w-4" />}
+                title="待巩固复盘"
+                meta={`${attentionCount} 题`}
+                onClick={() => {
+                  setMainTab('history')
+                  setReviewSubTab('review')
+                }}
+              >
+                <div className="grid h-full grid-cols-2 gap-2">
+                  <MetricBox value={String(reviewBreakdown.due)} label="到期复述" accent={reviewBreakdown.due > 0} />
+                  <MetricBox value={String(reviewBreakdown.weak)} label="低分薄弱" accent={reviewBreakdown.weak > 0} />
+                </div>
+              </SecondaryCardShell>
+
+              <SecondaryCardShell
+                icon={<TrendingUp className="h-4 w-4" />}
+                title="近期面试表现"
+                meta={scorePoints.length === 0 ? '暂无' : `${scorePoints.length} 场`}
+                onClick={() => {
+                  setMainTab('history')
+                  setReviewSubTab('records')
+                }}
+              >
+                {scorePoints.length === 0 ? (
+                  <div className="grid h-full grid-cols-2 gap-2">
+                    <MetricBox value="—" label="最新得分" />
+                    <MetricBox value="0/0" label="达标场次" />
+                  </div>
+                ) : scorePoints.length === 1 ? (
+                  <div className="flex h-full flex-col gap-2">
+                    <div className="grid flex-1 grid-cols-2 gap-2">
+                      <MetricBox value={`${Math.round(scorePoints[0])} 分`} label="最新得分" accent />
+                      <MetricBox value={`${passCount}/1`} label="达标场次" />
+                    </div>
+                    <ProgressBar value={Math.min(Math.max(scorePoints[0] / 100, 0), 1)} height={4} />
+                  </div>
+                ) : (
+                  <div className="flex h-full gap-2">
+                    <div className="w-[96px] shrink-0">
+                      <MetricBox
+                        value={`${Math.round(scorePoints[scorePoints.length - 1])} 分`}
+                        label={`均分 ${avgScore}`}
+                        accent
+                      />
+                    </div>
+                    <div className="flex min-w-0 flex-1 items-center rounded-[8px] bg-dq-canvas px-1">
+                      <ScoreSparkline points={scorePoints} passScore={passScore} height={52} />
+                    </div>
+                  </div>
+                )}
+              </SecondaryCardShell>
             </div>
 
             {/* 2-Column Overview Panel */}
@@ -418,7 +523,6 @@ export function InterviewView() {
       </div>
 
       {busyLabel && <BusyOverlay label={busyLabel} />}
-      {workbench && <ImportWorkbenchModal open initialScenario={workbench} onClose={() => setWorkbench(null)} />}
     </div>
   )
 }
@@ -460,34 +564,105 @@ function PrimaryModeCard({
   )
 }
 
-function SecondaryModeCard({
+function SecondaryCardShell({
   icon,
   title,
-  subtitle,
+  meta,
   onClick,
+  children,
 }: {
   icon: React.ReactNode
   title: string
-  subtitle: string
+  meta: string
   onClick: () => void
+  children: React.ReactNode
 }) {
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onClick}
-      className="group flex min-h-[124px] flex-col gap-2 rounded-[13px] border border-dq-line bg-dq-surface p-[18px] text-left shadow-[var(--dq-card-shadow)] transition-all hover:border-[color-mix(in_srgb,var(--dq-accent)_35%,transparent)] hover:bg-[color-mix(in_srgb,var(--dq-soft)_30%,var(--dq-surface))] cursor-pointer"
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onClick()
+        }
+      }}
+      className="group flex min-h-[134px] flex-col gap-3 rounded-[13px] border border-dq-line bg-dq-surface px-4 py-3.5 text-left shadow-[var(--dq-card-shadow)] transition-all hover:border-[color-mix(in_srgb,var(--dq-accent)_32%,transparent)] hover:bg-[color-mix(in_srgb,var(--dq-soft)_24%,var(--dq-surface))] cursor-pointer"
     >
       <div className="flex items-center gap-2.5">
-        <div className="flex h-[34px] w-[34px] items-center justify-center rounded-[9px] bg-dq-soft text-dq-accent">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-dq-soft text-dq-accent">
           {icon}
         </div>
-        <span className="flex-1 text-[14px] font-semibold text-dq-ink">{title}</span>
-        <ChevronRight className="h-4 w-4 text-dq-secondary group-hover:text-dq-accent" />
+        <span className="min-w-0 flex-1 truncate text-[14.5px] font-semibold text-dq-ink">{title}</span>
+        {meta && <span className="dq-tabular shrink-0 text-[11.5px] font-medium text-dq-secondary">{meta}</span>}
+        <ChevronRight className="h-3 w-3 shrink-0 text-dq-secondary/75 transition-colors group-hover:text-dq-accent" />
       </div>
-      <div className="space-y-0.5">
-        <div className="text-[11.5px] leading-relaxed text-dq-secondary">{subtitle}</div>
+      <div className="flex-1">{children}</div>
+    </div>
+  )
+}
+
+function MetricBox({ value, label, accent = false }: { value: string; label: string; accent?: boolean }) {
+  return (
+    <div className="flex h-full flex-col justify-center rounded-[8px] bg-dq-canvas px-3 py-2">
+      <div className={`dq-tabular truncate text-[16px] font-semibold leading-snug ${accent ? 'text-dq-accent' : 'text-dq-ink'}`}>
+        {value}
       </div>
-    </button>
+      <div className="truncate text-[11px] text-dq-secondary">{label}</div>
+    </div>
+  )
+}
+
+function ScoreSparkline({ points, passScore, height }: { points: number[]; passScore: number; height: number }) {
+  if (points.length < 2) return null
+  const width = 180
+  const padX = 5
+  const padY = 5
+  const w = width - padX * 2
+  const h = height - padY * 2
+  const minVal = Math.min(...points)
+  const yMin = Math.max(0, Math.min(passScore - 15, minVal - 10))
+  const span = Math.max(100 - yMin, 20)
+  const yFor = (val: number) => padY + h * (1 - Math.min(Math.max((val - yMin) / span, 0), 1))
+  const passY = yFor(passScore)
+  const coords = points.map((score, idx) => ({
+    x: padX + (w * idx) / (points.length - 1),
+    y: yFor(score),
+  }))
+  const linePath = coords.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
+  const areaPath = `${linePath} L${coords[coords.length - 1].x.toFixed(1)},${(height - padY).toFixed(1)} L${coords[0].x.toFixed(1)},${(height - padY).toFixed(1)} Z`
+  const last = coords[coords.length - 1]
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} className="block w-full" style={{ height }} aria-hidden="true">
+      <defs>
+        <linearGradient id="w2o-score-grad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="var(--dq-accent)" stopOpacity="0.16" />
+          <stop offset="100%" stopColor="var(--dq-accent)" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <line
+        x1={padX}
+        y1={passY}
+        x2={width - padX}
+        y2={passY}
+        stroke="var(--dq-line)"
+        strokeWidth="1"
+        strokeDasharray="3 3"
+      />
+      <path d={areaPath} fill="url(#w2o-score-grad)" />
+      <path
+        d={linePath}
+        fill="none"
+        stroke="var(--dq-accent)"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx={last.x} cy={last.y} r={4.5} fill="var(--dq-surface)" />
+      <circle cx={last.x} cy={last.y} r={3} fill="var(--dq-accent)" />
+    </svg>
   )
 }
 

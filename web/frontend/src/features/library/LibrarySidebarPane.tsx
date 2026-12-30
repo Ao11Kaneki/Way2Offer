@@ -17,6 +17,7 @@ import {
   ListOrdered,
   Plus,
   Settings2,
+  Sparkles,
 } from 'lucide-react'
 import { DQIconButton } from '@/components/dq'
 import { SortableItem, SortableList } from '@/components/dq/SortableList'
@@ -277,16 +278,48 @@ export function LibrarySidebarPane({ onCollapse, availableCompanies: sharedCompa
           title={memorizationOnly ? '背诵 · 实习/正职' : '实习/正职'}
           count={expGroups.length}
           action={
-            <button
-              type="button"
-              onClick={() => setModal({ kind: 'newExperience' })}
-              title="新建实习/正职经历"
-              className="rounded p-0.5 text-dq-secondary hover:bg-dq-hover hover:text-dq-accent cursor-pointer"
-            >
-              <Plus className="h-3 w-3" />
-            </button>
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => setModal({ kind: 'newExperience' })}
+                title="登记实习/正职并初始化素材目录"
+                className="rounded p-0.5 text-dq-secondary hover:bg-dq-hover hover:text-dq-accent cursor-pointer"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: 'importWorkbench', scenario: 'experience' })}
+                title="打开实习/正职建库与复盘 Skill"
+                className="rounded p-0.5 text-dq-secondary hover:bg-dq-hover hover:text-dq-accent cursor-pointer"
+              >
+                <Sparkles className="h-3 w-3" />
+              </button>
+            </div>
           }
         />
+        {expGroups.length === 0 && !memorizationOnly && (
+          <button
+            type="button"
+            onClick={() =>
+              setModal(
+                (bank.experiences ?? []).length === 0
+                  ? { kind: 'newExperience' }
+                  : { kind: 'importWorkbench', scenario: 'experience' },
+              )
+            }
+            className="flex w-full items-center gap-1.5 rounded-[7px] px-2.5 py-[5px] text-left text-[11.5px] text-dq-secondary hover:bg-dq-hover hover:text-dq-accent cursor-pointer"
+          >
+            {(bank.experiences ?? []).length === 0 ? (
+              <Plus className="h-3 w-3 shrink-0" />
+            ) : (
+              <Sparkles className="h-3 w-3 shrink-0" />
+            )}
+            <span className="truncate">
+              {(bank.experiences ?? []).length === 0 ? '登记 / 初始化实习正职…' : 'AI 生成实习复盘与题库…'}
+            </span>
+          </button>
+        )}
         <SortableList
           ids={expGroups.map((g) => g.id)}
           onReorder={(nextIDs) => reorderSectionGroups(expGroups, nextIDs)}
@@ -364,16 +397,48 @@ export function LibrarySidebarPane({ onCollapse, availableCompanies: sharedCompa
           title={memorizationOnly ? '背诵 · 项目' : '项目'}
           count={projGroups.length}
           action={
-            <button
-              type="button"
-              onClick={() => setModal({ kind: 'newProject' })}
-              title="新建项目"
-              className="rounded p-0.5 text-dq-secondary hover:bg-dq-hover hover:text-dq-accent cursor-pointer"
-            >
-              <Plus className="h-3 w-3" />
-            </button>
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => setModal({ kind: 'newProject' })}
+                title="登记项目源码目录"
+                className="rounded p-0.5 text-dq-secondary hover:bg-dq-hover hover:text-dq-accent cursor-pointer"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: 'importWorkbench', scenario: 'project' })}
+                title="打开项目源码建库 Skill"
+                className="rounded p-0.5 text-dq-secondary hover:bg-dq-hover hover:text-dq-accent cursor-pointer"
+              >
+                <Sparkles className="h-3 w-3" />
+              </button>
+            </div>
           }
         />
+        {projGroups.length === 0 && !memorizationOnly && (
+          <button
+            type="button"
+            onClick={() =>
+              setModal(
+                (bank.projects ?? []).length === 0
+                  ? { kind: 'newProject' }
+                  : { kind: 'importWorkbench', scenario: 'project' },
+              )
+            }
+            className="flex w-full items-center gap-1.5 rounded-[7px] px-2.5 py-[5px] text-left text-[11.5px] text-dq-secondary hover:bg-dq-hover hover:text-dq-accent cursor-pointer"
+          >
+            {(bank.projects ?? []).length === 0 ? (
+              <Plus className="h-3 w-3 shrink-0" />
+            ) : (
+              <Sparkles className="h-3 w-3 shrink-0" />
+            )}
+            <span className="truncate">
+              {(bank.projects ?? []).length === 0 ? '登记项目…' : 'AI 生成项目文档与题库…'}
+            </span>
+          </button>
+        )}
         <SortableList
           ids={projGroups.map((g) => g.id)}
           onReorder={(nextIDs) => reorderSectionGroups(projGroups, nextIDs)}

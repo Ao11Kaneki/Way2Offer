@@ -38,7 +38,7 @@ struct InterviewView: View {
     @State private var guide = false
     @State private var agentWorkspace = false
     @State private var handledWidgetStartID: UUID?
-    private var reviewAttentionCount: Int {
+    private var reviewAttentionBreakdown: (due: Int, weak: Int, passScore: Int) {
         let passScore = interview.config.integer("pass_score", 60)
         let dueIDs = Set(interview.engine.due().map(\.id))
         let allowed = interview.memorizationBankIDs
@@ -48,7 +48,30 @@ struct InterviewView: View {
             guard !dueIDs.contains(q.id), let avg = interview.engine.history[q.id]?.average else { return false }
             return avg < Double(passScore)
         }.count
-        return dueIDs.count + extraBankWeak + interview.freeWeakQuestions(passScore: passScore).count
+        let weakCount = extraBankWeak + interview.freeWeakQuestions(passScore: passScore).count
+        return (dueIDs.count, weakCount, passScore)
+    }
+    private var reviewAttentionCount: Int {
+        let b = reviewAttentionBreakdown
+        return b.due + b.weak
+    }
+    private var recentScorePoints: [InterviewScorePoint] {
+        var rows: [(sortKey: String, score: Double)] = []
+        for s in interview.sessions where !s.active {
+            if let avg = s.average {
+                let ts = s.raw.text("finished_at", s.raw.text("created_at"))
+                rows.append((ts, min(max(avg, 0), 100)))
+            }
+        }
+        for f in interview.freeSessions where !f.active {
+            if let score = f.resultSummary?.overallScore {
+                let ts = f.finishedAt ?? f.createdAt
+                rows.append((ts, min(max(Double(score), 0), 100)))
+            }
+        }
+        return rows.sorted { $0.sortKey < $1.sortKey }.suffix(10).enumerated().map {
+            InterviewScorePoint(id: $0.offset, score: $0.element.score)
+        }
     }
     var body: some View {
         VStack(spacing: 0) {
@@ -371,8 +394,14 @@ struct InterviewView: View {
                             )
                         }
 
+                        let breakdown = reviewAttentionBreakdown
                         InterviewWelcomeCards(
                             canPractice: !interview.questions.isEmpty,
+                            jobDescriptions: interview.jobDescriptions,
+                            dueCount: breakdown.due,
+                            weakCount: breakdown.weak,
+                            passScore: breakdown.passScore,
+                            scorePoints: recentScorePoints,
                             choose: { kind in
                                 if kind == .memorize {
                                     openMemorizationSetup()
@@ -380,15 +409,20 @@ struct InterviewView: View {
                                     bankInterviewSheet = true
                                 }
                             },
-                            openImportGuide: {
-                                guide = true
-                            },
-                            openJobDescriptions: {
+                            openJobDescriptions: { jdID in
                                 interview.notice = nil
+                                initialJDManagementID = jdID
                                 jobDescriptionsSheet = true
                             },
-                            openAgentWorkspace: {
-                                agentWorkspace = true
+                            openConsolidation: {
+                                interview.notice = nil
+                                reviewMode = "review"
+                                tab = "history"
+                            },
+                            openHistory: {
+                                interview.notice = nil
+                                reviewMode = "records"
+                                tab = "history"
                             },
                             openExternalAI: {
                                 preselectedJDID = nil
@@ -462,15 +496,34 @@ private enum InterviewPracticeKind: String, Identifiable, CaseIterable {
     var actionTitle: String { self == .interview ? "配置并开始面试" : "生成背诵清单" }
 }
 
+private struct InterviewScorePoint: Identifiable {
+    let id: Int
+    let score: Double
+}
+
 private struct InterviewWelcomeCards: View {
     let canPractice: Bool
+    let jobDescriptions: [InterviewJobDescription]
+    let dueCount: Int
+    let weakCount: Int
+    let passScore: Int
+    let scorePoints: [InterviewScorePoint]
     let choose: (InterviewPracticeKind) -> Void
-    let openImportGuide: () -> Void
-    let openJobDescriptions: () -> Void
-    let openAgentWorkspace: () -> Void
+    let openJobDescriptions: (String?) -> Void
+    let openConsolidation: () -> Void
+    let openHistory: () -> Void
     let openExternalAI: () -> Void
 
+    private var topJDs: [InterviewJobDescription] {
+        jobDescriptions.sorted {
+            if $0.hasJDContent != $1.hasJDContent { return $0.hasJDContent }
+            return $0.updatedAt > $1.updatedAt
+        }
+    }
+
     var body: some View {
+        let attentionTotal = dueCount + weakCount
+        let avgScore: Int? = scorePoints.isEmpty ? nil : Int((scorePoints.map(\.score).reduce(0, +) / Double(scorePoints.count)).rounded())
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
                 InterviewModeCard(
@@ -497,77 +550,206 @@ private struct InterviewWelcomeCards: View {
                 ) { choose(.memorize) }
             }
             HStack(spacing: 14) {
-                InterviewSecondaryCard(
-                    icon: "square.and.arrow.down",
-                    title: "导入面经",
-                    subtitle: "整理面经与存量题库，通过 Agent 核验入库",
-                    action: openImportGuide
-                )
-                InterviewSecondaryCard(
-                    icon: "briefcase",
-                    title: "岗位 JD 管理",
-                    subtitle: "维护目标岗位要求，一键发起针对性面试",
-                    action: openJobDescriptions
-                )
-                InterviewSecondaryCard(
-                    icon: "sparkles",
-                    title: "建库内置 Skill",
-                    subtitle: "从项目源码或实习经历一键生成全景文档与题库",
-                    action: openAgentWorkspace
-                )
+                jdCard
+                consolidationCard(attentionTotal: attentionTotal)
+                trendCard(avgScore: avgScore)
             }
         }
     }
+
+    private var jdCard: some View {
+        InterviewSecondaryCardShell(
+            icon: "briefcase",
+            title: "岗位 JD 管理",
+            meta: jobDescriptions.isEmpty ? "新建" : "\(jobDescriptions.count) 份",
+            action: { openJobDescriptions(nil) }
+        ) {
+            if topJDs.isEmpty {
+                HStack(spacing: 8) {
+                    metricBox(value: "0", label: "目标岗位", accent: false)
+                    metricBox(value: "—", label: "定向题单", accent: false)
+                }
+            } else {
+                VStack(spacing: 6) {
+                    ForEach(Array(topJDs.prefix(2))) { jd in
+                        Button { openJobDescriptions(jd.id) } label: {
+                            HStack(spacing: 8) {
+                                Text(jd.displayTitle)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(DQStyle.ink)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(DQStyle.secondary.opacity(0.65))
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 6.5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+                        .help("打开「\(jd.displayTitle)」")
+                    }
+                    if topJDs.count == 1 {
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+        }
+    }
+
+    private func consolidationCard(attentionTotal: Int) -> some View {
+        InterviewSecondaryCardShell(
+            icon: "clock.arrow.circlepath",
+            title: "待巩固复盘",
+            meta: "\(attentionTotal) 题",
+            action: openConsolidation
+        ) {
+            HStack(spacing: 8) {
+                metricBox(value: "\(dueCount)", label: "到期复述", accent: dueCount > 0)
+                metricBox(value: "\(weakCount)", label: "低分薄弱", accent: weakCount > 0)
+            }
+        }
+    }
+
+    private func trendCard(avgScore: Int?) -> some View {
+        let passCount = scorePoints.filter { $0.score >= Double(passScore) }.count
+        let metaText: String = scorePoints.isEmpty ? "暂无" : "\(scorePoints.count) 场"
+        return InterviewSecondaryCardShell(
+            icon: "chart.xyaxis.line",
+            title: "近期面试表现",
+            meta: metaText,
+            action: openHistory
+        ) {
+            if scorePoints.isEmpty {
+                HStack(spacing: 8) {
+                    metricBox(value: "—", label: "最新得分", accent: false)
+                    metricBox(value: "0/0", label: "达标场次", accent: false)
+                }
+            } else if scorePoints.count == 1 {
+                let score = Int(scorePoints[0].score.rounded())
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        metricBox(value: "\(score) 分", label: "最新得分", accent: true)
+                        metricBox(value: "\(passCount)/1", label: "达标场次", accent: false)
+                    }
+                    ProgressBar(value: min(max(scorePoints[0].score / 100.0, 0), 1), tint: DQStyle.accent, height: 4)
+                }
+            } else {
+                let latest = Int((scorePoints.last?.score ?? 0).rounded())
+                HStack(spacing: 8) {
+                    metricBox(value: "\(latest) 分", label: "均分 \(avgScore ?? latest)", accent: true)
+                        .frame(width: 96)
+                    InterviewScoreSparkline(points: scorePoints, passScore: passScore)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+        }
+    }
+
+    private func metricBox(value: String, label: String, accent: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(value)
+                .font(.system(size: 16, weight: .semibold, design: .rounded)).monospacedDigit()
+                .foregroundStyle(accent ? DQStyle.accent : DQStyle.ink)
+                .lineLimit(1)
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(DQStyle.secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 11).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
+    }
 }
 
-private struct InterviewSecondaryCard: View {
+private struct InterviewSecondaryCardShell<Content: View>: View {
     let icon: String
     let title: String
-    let subtitle: String
+    let meta: String
     let action: () -> Void
+    @ViewBuilder let content: () -> Content
     @State private var hovering = false
 
     var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 10) {
-                    Image(systemName: icon)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(DQStyle.accent)
-                        .frame(width: 34, height: 34)
-                        .background(DQStyle.soft, in: RoundedRectangle(cornerRadius: 10))
-                    Text(title)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(DQStyle.ink)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(DQStyle.accent)
+                    .frame(width: 32, height: 32)
+                    .background(DQStyle.soft, in: RoundedRectangle(cornerRadius: 9))
+                Text(title)
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(DQStyle.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if !meta.isEmpty {
+                    Text(meta)
+                        .font(.system(size: 11.5, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(DQStyle.secondary)
                         .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(hovering ? DQStyle.accent : DQStyle.secondary)
                 }
-                Text(subtitle)
-                    .font(.system(size: 12))
-                    .foregroundStyle(DQStyle.secondary)
-                    .lineSpacing(3)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(hovering ? DQStyle.accent : DQStyle.secondary.opacity(0.75))
             }
-            .padding(18)
-            .frame(maxWidth: .infinity, minHeight: 124, maxHeight: 124, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: 13)
-                    .fill(hovering ? DQStyle.soft.opacity(0.32) : DQStyle.surface)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 13)
-                    .stroke(hovering ? DQStyle.accent.opacity(0.32) : DQStyle.line, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 13))
+            content()
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .frame(maxWidth: .infinity, minHeight: 134, maxHeight: 134, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 13).fill(hovering ? DQStyle.soft.opacity(0.24) : DQStyle.surface))
+        .overlay(RoundedRectangle(cornerRadius: 13).stroke(hovering ? DQStyle.accent.opacity(0.32) : DQStyle.line, lineWidth: 1))
+        .contentShape(RoundedRectangle(cornerRadius: 13))
+        .onTapGesture(perform: action)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.14), value: hovering)
+    }
+}
+
+private struct InterviewScoreSparkline: View {
+    let points: [InterviewScorePoint]
+    let passScore: Int
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard size.width > 8, size.height > 8, points.count > 1 else { return }
+            let padX: CGFloat = 5, padY: CGFloat = 5
+            let w = size.width - padX * 2, h = size.height - padY * 2
+            let minVal = points.map(\.score).min() ?? Double(passScore)
+            let yMin = max(0, min(Double(passScore) - 15, minVal - 10))
+            let span = max(100.0 - yMin, 20.0)
+            func yFor(_ val: Double) -> CGFloat { padY + h * (1 - CGFloat(min(max((val - yMin) / span, 0), 1))) }
+            let passY = yFor(Double(passScore))
+            var guide = Path()
+            guide.move(to: CGPoint(x: padX, y: passY))
+            guide.addLine(to: CGPoint(x: size.width - padX, y: passY))
+            ctx.stroke(guide, with: .color(DQStyle.line), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            let coords = points.enumerated().map { idx, pt in
+                CGPoint(x: padX + w * CGFloat(idx) / CGFloat(points.count - 1), y: yFor(pt.score))
+            }
+            var area = Path()
+            area.move(to: CGPoint(x: coords[0].x, y: size.height - padY))
+            for p in coords { area.addLine(to: p) }
+            area.addLine(to: CGPoint(x: coords[coords.count - 1].x, y: size.height - padY))
+            area.closeSubpath()
+            ctx.fill(area, with: .linearGradient(
+                Gradient(colors: [DQStyle.accent.opacity(0.16), DQStyle.accent.opacity(0.0)]),
+                startPoint: CGPoint(x: 0, y: padY), endPoint: CGPoint(x: 0, y: size.height - padY)
+            ))
+            var line = Path()
+            line.move(to: coords[0])
+            for p in coords.dropFirst() { line.addLine(to: p) }
+            ctx.stroke(line, with: .color(DQStyle.accent), style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+            if let last = coords.last {
+                ctx.fill(Path(ellipseIn: CGRect(x: last.x - 4.5, y: last.y - 4.5, width: 9, height: 9)), with: .color(DQStyle.surface))
+                ctx.fill(Path(ellipseIn: CGRect(x: last.x - 3, y: last.y - 3, width: 6, height: 6)), with: .color(DQStyle.accent))
+            }
+        }
     }
 }
 
@@ -620,11 +802,12 @@ private struct InterviewOverviewPanel: View {
         }
         for f in interview.freeSessions where !f.active {
             let key = f.finishedAt ?? f.createdAt
+            let metrics = f.compactMetricsSubtitle
             items.append(RecentItem(
                 id: "f-\(f.id)",
                 tag: f.effectiveSource.shortTag,
                 title: f.displayTitle,
-                detail: f.compactMetricsSubtitle,
+                detail: f.isExternalReceipt ? "外部回执 · \(metrics)" : metrics,
                 dateText: shortDate(key),
                 sortKey: key,
                 kind: .free(f.id)
