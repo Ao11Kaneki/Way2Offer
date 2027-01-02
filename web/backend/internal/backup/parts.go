@@ -159,41 +159,117 @@ func hasAny(set map[string]bool, target map[string]bool) bool {
 	return false
 }
 
-func filterBankForExport(bank library.Record, parts map[string]bool, refProjIDs, refExpIDs map[string]bool) library.Record {
+func filterBankForExport(bank library.Record, parts map[string]bool, opts Options, refProjIDs, refExpIDs, strictExpIDs map[string]bool) library.Record {
+	sanitized := opts.ExcludeSensitive || opts.ShareMode
+	piProjIDs, piExpIDs, personalSourceNames := collectPersonalEntityRefs(bank)
+
 	out := library.Record{"schema_version": 1}
 	if v, ok := bank["schema_version"]; ok {
 		out["schema_version"] = v
 	}
-	filteredQs := make([]any, 0)
+
+	rawKeptQs := make([]library.Record, 0)
 	exportedQIDs := map[string]bool{}
 	for _, q := range bank.Records("questions") {
-		if p := PartForQuestionSection(q.Str("section")); p != "" && parts[p] {
-			filteredQs = append(filteredQs, map[string]any(q))
-			exportedQIDs[q.Str("id")] = true
+		p := PartForQuestionSection(q.Str("section"))
+		if p == "" || !parts[p] {
+			continue
 		}
+		if sanitized && p == PartExperienceBank && strictExpIDs[q.Str("experience_id")] {
+			continue
+		}
+		rawKeptQs = append(rawKeptQs, q)
+		exportedQIDs[q.Str("id")] = true
 	}
-	out["questions"] = filteredQs
 
+	hasProjectContent := parts[PartProjectBank] || parts[PartProjectDocs]
+	hasExpContent := parts[PartExperienceBank] || parts[PartExperienceDocs]
+	includedProjIDs := map[string]bool{}
+	excludedProjNames := map[string]bool{}
 	keptProjs := make([]any, 0)
 	for _, proj := range bank.Records("projects") {
-		if parts[PartProjectBank] || (parts[PartProjectDocs] && refProjIDs[proj.Str("id")]) {
-			keptProjs = append(keptProjs, map[string]any(proj))
+		pid := proj.Str("id")
+		inContent := parts[PartProjectBank] || (parts[PartProjectDocs] && refProjIDs[pid])
+		inPersonal := parts[PartPersonalInterviews] && piProjIDs[pid]
+		if inContent {
+			includedProjIDs[pid] = true
+		} else if name := strings.TrimSpace(proj.Str("name")); name != "" {
+			excludedProjNames[name] = true
+		}
+		if inContent || inPersonal {
+			cp := library.Record(cloneAnyValue(map[string]any(proj)).(map[string]any))
+			if opts.ShareMode || !parts[PartProjectBank] {
+				delete(cp, "source_root")
+			}
+			keptProjs = append(keptProjs, map[string]any(cp))
 		}
 	}
 	out["projects"] = keptProjs
 
+	includedExpIDs := map[string]bool{}
+	excludedExpNames := map[string]bool{}
+	strictExpNames := map[string]bool{}
 	keptExps := make([]any, 0)
 	for _, exp := range bank.Records("experiences") {
-		if parts[PartExperienceBank] || (parts[PartExperienceDocs] && refExpIDs[exp.Str("id")]) {
-			keptExps = append(keptExps, map[string]any(exp))
+		eid := exp.Str("id")
+		isStrict := strictExpIDs[eid]
+		if isStrict {
+			if name := strings.TrimSpace(exp.Str("name")); name != "" {
+				strictExpNames[name] = true
+			}
+		}
+		inContent := (parts[PartExperienceBank] || (parts[PartExperienceDocs] && refExpIDs[eid])) && !(sanitized && isStrict)
+		inPersonal := parts[PartPersonalInterviews] && piExpIDs[eid] && !(sanitized && isStrict)
+		if inContent {
+			includedExpIDs[eid] = true
+		} else if name := strings.TrimSpace(exp.Str("name")); name != "" {
+			excludedExpNames[name] = true
+		}
+		if inContent || inPersonal || (parts[PartExperienceBank] && isStrict) {
+			cp := library.Record(cloneAnyValue(map[string]any(exp)).(map[string]any))
+			if sanitized && isStrict {
+				cp["company"] = ""
+				cp["team"] = ""
+			}
+			if opts.ShareMode || !parts[PartExperienceBank] || (sanitized && isStrict) {
+				delete(cp, "workspace_root")
+			}
+			keptExps = append(keptExps, map[string]any(cp))
 		}
 	}
 	if len(keptExps) > 0 || parts[PartExperienceBank] {
 		out["experiences"] = keptExps
 	}
+
+	ctx := exportSanitizeCtx{
+		exportedQIDs:           exportedQIDs,
+		pruneRelatedIDs:        !isSuperset(parts, questionBankPartSet) || (sanitized && len(strictExpIDs) > 0),
+		stripPersonalSeen:      !parts[PartPersonalInterviews] || opts.ShareMode,
+		shareMode:              opts.ShareMode,
+		sanitized:              sanitized,
+		includeUnexportedLinks: opts.IncludeUnexportedPracticeLinks,
+		hasProjectContent:      hasProjectContent,
+		hasExpContent:          hasExpContent,
+		includedProjIDs:        includedProjIDs,
+		includedExpIDs:         includedExpIDs,
+		strictExpIDs:           strictExpIDs,
+		excludedProjNames:      excludedProjNames,
+		excludedExpNames:       excludedExpNames,
+		strictExpNames:         strictExpNames,
+		personalSourceNames:    personalSourceNames,
+	}
+	filteredQs := make([]any, 0, len(rawKeptQs))
+	for _, q := range rawKeptQs {
+		filteredQs = append(filteredQs, map[string]any(sanitizeExportQuestion(q, ctx)))
+	}
+	out["questions"] = filteredQs
+
 	if parts[PartPersonalInterviews] {
 		if v, ok := bank["personal_interviews"]; ok {
 			out["personal_interviews"] = v
+		}
+		if v, ok := bank["personal_interview_categories"]; ok {
+			out["personal_interview_categories"] = v
 		}
 	}
 	if parts[PartExternalInterviews] {
@@ -253,19 +329,21 @@ func filterBankForExport(bank library.Record, parts map[string]bool, refProjIDs,
 			out["question_order"] = keptOrder
 		}
 	}
-	for _, key := range []string{"memorization_bank_ids", "pinned_question_ids", "starred_question_ids"} {
-		ids := bank.Strings(key)
-		if len(ids) == 0 {
-			continue
-		}
-		kept := make([]any, 0, len(ids))
-		for _, id := range ids {
-			if exportedQIDs[id] {
-				kept = append(kept, id)
+	if !opts.ShareMode {
+		for _, key := range []string{"memorization_bank_ids", "pinned_question_ids", "starred_question_ids"} {
+			ids := bank.Strings(key)
+			if len(ids) == 0 {
+				continue
 			}
-		}
-		if len(kept) > 0 {
-			out[key] = kept
+			kept := make([]any, 0, len(ids))
+			for _, id := range ids {
+				if exportedQIDs[id] {
+					kept = append(kept, id)
+				}
+			}
+			if len(kept) > 0 {
+				out[key] = kept
+			}
 		}
 	}
 	return out
@@ -291,7 +369,7 @@ func mergeBank(target, incoming library.Record, parts map[string]bool) library.R
 			arr[i] = map[string]any(p)
 		}
 		out["projects"] = arr
-	} else if parts[PartProjectDocs] {
+	} else if parts[PartProjectDocs] || parts[PartPersonalInterviews] {
 		merged := target.Records("projects")
 		existing := map[string]bool{}
 		for _, p := range merged {
@@ -317,7 +395,7 @@ func mergeBank(target, incoming library.Record, parts map[string]bool) library.R
 			arr[i] = map[string]any(e)
 		}
 		out["experiences"] = arr
-	} else if parts[PartExperienceDocs] {
+	} else if parts[PartExperienceDocs] || parts[PartPersonalInterviews] {
 		merged := target.Records("experiences")
 		existing := map[string]bool{}
 		for _, e := range merged {
@@ -447,6 +525,9 @@ func mergeBank(target, incoming library.Record, parts map[string]bool) library.R
 			out["personal_interviews"] = v
 		} else {
 			out["personal_interviews"] = []any{}
+		}
+		if v, ok := incoming["personal_interview_categories"]; ok {
+			out["personal_interview_categories"] = v
 		}
 	}
 	if parts[PartExternalInterviews] {
@@ -595,6 +676,21 @@ func ComputeStoreCounts(store *storage.Store) map[string]int {
 		return nil
 	})
 	return counts
+}
+
+// ComputeStoreLinkageStats returns linkage counts from bank.json for export UI hints.
+func ComputeStoreLinkageStats(store *storage.Store) ExportBankStats {
+	var stats ExportBankStats
+	_ = store.WithReadLock(func() error {
+		if raw, err := os.ReadFile(filepath.Join(store.LibraryDir(), "data", "bank.json")); err == nil {
+			var bank library.Record
+			if json.Unmarshal(raw, &bank) == nil {
+				stats = ComputeBankLinkageStats(bank)
+			}
+		}
+		return nil
+	})
+	return stats
 }
 
 func computeArchiveCounts(files map[string][]byte) map[string]int {

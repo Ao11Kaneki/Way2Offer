@@ -179,7 +179,7 @@ export interface BankSessionEvent {
   asked_at?: string
   reference_snapshot?: BankQuestion
   reference_answer?: string
-  disposition: '' | 'answered' | 'known' | 'unknown' | 'skipped'
+  disposition: '' | 'answered' | 'known' | 'vague' | 'unknown' | 'skipped'
   answer_text?: string
   assessed_at?: string
   grading_source?: string
@@ -196,6 +196,7 @@ export interface BankSession {
   record_version?: number
   session_id: string
   study_day?: number
+  quiz_day?: string
   status: 'active' | 'finished'
   created_at: string
   finished_at?: string
@@ -204,6 +205,58 @@ export interface BankSession {
   plan?: { title: string; items: string[]; reviews: string[] }
   summary?: string
   events: BankSessionEvent[]
+}
+
+export function isDailyQuizSession(s: Pick<BankSession, 'mode'> | null | undefined): boolean {
+  return s?.mode === 'daily_quiz' || s?.mode === 'daily_quiz_extra'
+}
+
+export function isDailyQuizCompleted(s: BankSession | null | undefined): boolean {
+  if (!s) return false
+  if (!isDailyQuizSession(s)) return s.status === 'finished'
+  const main = (s.events ?? []).filter((e) => e.section !== '追问')
+  return s.status === 'finished' && main.length > 0 && main.every((e) => Boolean(e.disposition))
+}
+
+export function dailyQuizDisplayTitle(s: Pick<BankSession, 'mode' | 'plan' | 'role'>): string {
+  if (!isDailyQuizSession(s)) return s.role || '知识库面试'
+  if (s.mode === 'daily_quiz_extra') {
+    if (s.plan?.title?.includes('薄弱专项')) return '每日小测 · 薄弱专项'
+    return '每日小测 · 加练'
+  }
+  return '每日小测'
+}
+
+export function dailyQuizMasteryCounts(s: Pick<BankSession, 'events'>): {
+  total: number
+  known: number
+  vague: number
+  unknown: number
+} {
+  const main = (s.events ?? []).filter((e) => e.section !== '追问')
+  let known = 0
+  let vague = 0
+  let unknown = 0
+  for (const ev of main) {
+    if (ev.disposition === 'known') known += 1
+    else if (ev.disposition === 'vague') vague += 1
+    else if (ev.disposition === 'unknown') unknown += 1
+    else if (ev.disposition === 'answered') {
+      if (typeof ev.score === 'number') {
+        if (ev.score >= 80) known += 1
+        else if (ev.score >= 60) vague += 1
+        else unknown += 1
+      } else {
+        known += 1
+      }
+    }
+  }
+  return { total: main.length, known, vague, unknown }
+}
+
+export function dailyQuizMasterySummary(s: Pick<BankSession, 'events'>): string {
+  const c = dailyQuizMasteryCounts(s)
+  return `${c.total} 题 · 熟练 ${c.known} / 模糊 ${c.vague} / 不会 ${c.unknown}`
 }
 
 export interface JDQuestionMatch {

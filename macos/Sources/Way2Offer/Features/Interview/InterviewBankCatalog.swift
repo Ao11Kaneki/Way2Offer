@@ -383,6 +383,15 @@ enum InterviewBankExport {
         if enabledSections == nil, activeQuestions.contains(where: \.isExperience) {
             targetDirectories.append(experiencesDirectory)
         }
+        let hasProjectContext = enabledSections == nil || enabledSections!.contains(.allBank) || enabledSections!.contains(.projectBank) || enabledSections!.contains(.projectDocs)
+        let hasExperienceContext = enabledSections == nil || enabledSections!.contains(.allBank) || enabledSections!.contains(.experienceBank) || enabledSections!.contains(.experienceDocs)
+        var excludedNames = Set<String>()
+        if !hasProjectContext {
+            excludedNames.formUnion(projects.map { $0.text("name").trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        }
+        if !hasExperienceContext {
+            excludedNames.formUnion(experiences.map { $0.text("name").trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        }
         var files: [String: String] = [:]
         for directory in targetDirectories {
             let pool = activeQuestions.filter {
@@ -408,7 +417,7 @@ enum InterviewBankExport {
                         for (subIdx, sub) in subGroups.enumerated() {
                             let subFile = subcategoryFolderName(sub.name, index: subIdx, allNames: subNames) + ".md"
                             let notes = Dictionary(uniqueKeysWithValues: sub.items.map { ($0.id, $0.frequencyLabel) })
-                            files[directory + "/" + groupFolder + "/" + subFile] = InterviewDocuments.frontmatter(kind: "bank-collection") + "共 \(sub.items.count) 题。\(InterviewBankCatalog.orderingDescription(sub.items))\n\n" + InterviewDocuments.cards(sub.items, tag: tag, notes: notes, numbered: true)
+                            files[directory + "/" + groupFolder + "/" + subFile] = InterviewDocuments.frontmatter(kind: "bank-collection") + "共 \(sub.items.count) 题。\(InterviewBankCatalog.orderingDescription(sub.items))\n\n" + InterviewDocuments.cards(sub.items, tag: tag, notes: notes, numbered: true, includeProjectLinks: hasProjectContext, includeExperienceLinks: hasExperienceContext, projects: projects, experiences: experiences, excludedEntityNames: excludedNames)
                         }
                         continue
                     }
@@ -423,7 +432,7 @@ enum InterviewBankExport {
                             let meta = q.frequencyLabel
                             let metaSuffix = meta.isEmpty ? "" : " · \(meta)"
                             subIndex += "\(offset + 1). [\(label(q.displayID + " · " + q.title))](\(link(filename)))\(metaSuffix)\n"
-                            files[directory + "/" + groupFolder + "/" + subFolder + "/" + filename] = InterviewDocuments.frontmatter(kind: "bank-card") + "分类：\(group.folder) / \(sub.name) · 第 \(offset + 1)/\(sub.items.count) 题\(metaSuffix)\n\n" + InterviewDocuments.cards([q], tag: tag) + "\n[返回小类目录](_目录.md)\n"
+                            files[directory + "/" + groupFolder + "/" + subFolder + "/" + filename] = InterviewDocuments.frontmatter(kind: "bank-card") + "分类：\(group.folder) / \(sub.name) · 第 \(offset + 1)/\(sub.items.count) 题\(metaSuffix)\n\n" + InterviewDocuments.cards([q], tag: tag, includeProjectLinks: hasProjectContext, includeExperienceLinks: hasExperienceContext, projects: projects, experiences: experiences, excludedEntityNames: excludedNames) + "\n[返回小类目录](_目录.md)\n"
                         }
                         files[directory + "/" + groupFolder + "/" + subFolder + "/_目录.md"] = subIndex + "\n[返回大类目录](../_目录.md)\n"
                     }
@@ -432,7 +441,7 @@ enum InterviewBankExport {
                 }
                 if directory == memorizationDirectory {
                     let notes = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.isAlgorithm ? $0.algorithmMetaLabel : $0.frequencyLabel) })
-                    files[directory + "/" + groupFolder + ".md"] = InterviewDocuments.frontmatter(kind: "bank-collection") + "共 \(rows.count) 题。\(InterviewBankCatalog.orderingDescription(rows))\n\n" + InterviewDocuments.cards(rows, tag: tag, notes: notes, numbered: true)
+                    files[directory + "/" + groupFolder + ".md"] = InterviewDocuments.frontmatter(kind: "bank-collection") + "共 \(rows.count) 题。\(InterviewBankCatalog.orderingDescription(rows))\n\n" + InterviewDocuments.cards(rows, tag: tag, notes: notes, numbered: true, includeProjectLinks: hasProjectContext, includeExperienceLinks: hasExperienceContext, projects: projects, experiences: experiences, excludedEntityNames: excludedNames)
                     continue
                 }
                 index += "- [\(label(group.folder))](\(link(groupFolder + "/_目录.md")))（\(rows.count) 题）\n"
@@ -442,7 +451,7 @@ enum InterviewBankExport {
                     let meta = q.isAlgorithm ? q.algorithmMetaLabel : q.frequencyLabel
                     let metaSuffix = meta.isEmpty ? "" : " · \(meta)"
                     groupIndex += "\(offset + 1). [\(label(q.displayID + " · " + q.title))](\(link(filename)))\(metaSuffix)\n"
-                    files[directory + "/" + groupFolder + "/" + filename] = InterviewDocuments.frontmatter(kind: "bank-card") + "分类：\(group.folder) · 第 \(offset + 1)/\(rows.count) 题\(metaSuffix)\n\n" + InterviewDocuments.cards([q], tag: tag) + "\n[返回分类目录](_目录.md)\n"
+                    files[directory + "/" + groupFolder + "/" + filename] = InterviewDocuments.frontmatter(kind: "bank-card") + "分类：\(group.folder) · 第 \(offset + 1)/\(rows.count) 题\(metaSuffix)\n\n" + InterviewDocuments.cards([q], tag: tag, includeProjectLinks: hasProjectContext, includeExperienceLinks: hasExperienceContext, projects: projects, experiences: experiences, excludedEntityNames: excludedNames) + "\n[返回分类目录](_目录.md)\n"
                 }
                 files[directory + "/" + groupFolder + "/_目录.md"] = groupIndex + "\n[返回题库目录](../_目录.md)\n"
             }
@@ -463,6 +472,7 @@ enum InterviewBankExport {
                 var md = InterviewDocuments.frontmatter(kind: "bank-collection")
                 md += "# \(interview.displayTitle)\n\n"
                 var meta: [String] = []
+                if !interview.category.isEmpty { meta.append("分类：\(interview.category)") }
                 if !interview.company.isEmpty { meta.append("企业：\(interview.company)") }
                 if !interview.role.isEmpty { meta.append("岗位：\(interview.role)") }
                 if !interview.round.isEmpty { meta.append("轮次：\(interview.round)") }
@@ -488,7 +498,17 @@ enum InterviewBankExport {
                         if !tagLabels.isEmpty {
                             md += "- 关联项目/经历：\(tagLabels.joined(separator: "、"))\n"
                         }
-                        if !item.note.isEmpty {
+                        if !item.coveredPoints.isEmpty || !item.missed.isEmpty {
+                    if !item.coveredPoints.isEmpty {
+                        md += "\n**答到的点**\n\n" + item.coveredPoints.map { "- ✓ \($0)" }.joined(separator: "\n") + "\n"
+                    }
+                    if !item.missed.isEmpty {
+                        md += "\n**答错与遗漏**\n\n" + item.missed.map { "- × \($0)" }.joined(separator: "\n") + "\n"
+                    }
+                } else if !item.isNonTechnicalQuestion {
+                    md += "- 原回答解析：无原文\n"
+                }
+                if !item.note.isEmpty {
                             if item.note.contains("\n") || item.note.count > 80 {
                                 md += "\n**个人回答 / 复盘笔记**\n\n\(item.note)\n\n"
                             } else {

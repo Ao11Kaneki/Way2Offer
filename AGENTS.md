@@ -22,3 +22,14 @@
 - **发布变更日志自动维护（`CHANGELOG.md`）**：仓库根目录 `CHANGELOG.md` 记录相邻 GitHub 版本之间的改动，供发版时直接用作 Release 说明。
   - 凡对 `macos/`、`web/`、共享模板/Skill 或同步协议做出面向用户的功能新增、问题修复、体验优化或重要文档变更时，**必须在完成改动前自动更新 `CHANGELOG.md` 顶部的 `## [Unreleased]` 段落**（无需用户提醒），按 `新增 / 修复 / 优化 / 文档` 归类；同一未发布功能有连续修改时合并精炼到对应条目，避免堆砌过程性碎记录。
   - 正式发布新版本（打 GitHub Tag / Release）时，将 `## [Unreleased]` 归档为 `## [vX.Y.Z] - YYYY-MM-DD`，并在顶部保留新的空 `## [Unreleased]` 段落。
+
+# 二级功能窗口与界面样式统一规范
+
+- **统一顶部关闭键（macOS + Web，便签浮窗与多标签详情窗除外）**：
+  - 凡功能型二级弹窗/Sheet（配置、看板、管理、导入、新建/编辑弹窗等），**必须统一在标题栏右上角使用 `✕` 关闭按钮**，与左侧标题齐平：
+    - macOS 端：`HStack(alignment: .center, spacing: 10) { FormHeading(title: ...); Spacer(); DQSheetCloseButton(action: { dismiss() }) }`（见 `DesignSystem.swift` 中的 `FormHeading` 与 `DQSheetCloseButton`）；
+    - Web 端：直接使用 `DQDialog` 自带右上角 `✕` 标题栏（推荐 `canvasBody workspace fitContent`），禁止 `hideTitleBar` 后漏掉关闭键。
+  - **禁止**在二级弹窗内用单独的文字「关闭」按钮（尤其是深蓝主色按钮）替代右上角 `✕`，也不要在仅靠右上角 `✕` 即可关闭的配置/展示窗口里再堆叠多余的「取消 / 关闭」按钮。
+- **同源组件与克制文案**：
+  - 嵌入现有板块的新卡片/行（如每日任务列表、知识库卡片等）必须直接复用同板块的容器内边距、纯白卡片底色（`DQStyle.surface` / `bg-dq-surface`）、边框阴影、调色板（`DQOptionPalette`）与按钮阶梯（次级操作用 `DQStyle.soft` / `QuickAddButton`，整页仅保留主 CTA 使用深蓝实心按钮）。
+  - 开关与配置项保持简洁直观，不在界面里堆砌解释性小字、括号兜底说明或冗余提示语。

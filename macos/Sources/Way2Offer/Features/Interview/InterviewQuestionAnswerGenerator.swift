@@ -1,9 +1,28 @@
 import Foundation
 
+struct InterviewGeneratedPracticeLink: Decodable, Sendable {
+    var kind: String?
+    var entityID: String?
+    var entityName: String?
+    var content: String
+    var oralHook: String?
+    var questionIDs: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case entityID = "entity_id"
+        case entityName = "entity_name"
+        case content
+        case oralHook = "oral_hook"
+        case questionIDs = "question_ids"
+    }
+}
+
 struct InterviewGeneratedAnswer: Decodable, Sendable {
     var answer: String
     var memorizationAnswer: String?
     var aliases: [String]?
+    var practiceLinks: [InterviewGeneratedPracticeLink]?
     var followup1: String?
     var followupAnswer1: String?
     var followup2: String?
@@ -12,7 +31,9 @@ struct InterviewGeneratedAnswer: Decodable, Sendable {
     enum CodingKeys: String, CodingKey {
         case answer
         case memorizationAnswer = "memorization_answer"
-        case aliases, followup1, followupAnswer1, followup2, followupAnswer2
+        case aliases
+        case practiceLinks = "practice_links"
+        case followup1, followupAnswer1, followup2, followupAnswer2
     }
 }
 
@@ -104,7 +125,7 @@ enum InterviewQuestionAnswerGenerator {
             targetDesc = "\(draft.section)题（主题：\(draft.topic)）"
         }
         let projectLinkageLine = (draft.section == "八股" && !projects.isEmpty)
-            ? "\n- 项目联动：若该八股考点命中已登记项目（\(projects.map { $0.text("name") }.joined(separator: "、"))）的真实源码或文档落点，请在答案末尾按 AGENT.md 追加 2–4 句「**项目实战联动（<项目名>）**」，未命中则不强行添加。"
+            ? "\n- 项目联动：若该八股考点命中已登记项目（\(projects.map { $0.text("name") }.joined(separator: "、"))）的真实源码或文档落点，请保持通用 `answer` 与 `memorization_answer` 纯净，并将 2–4 句实战落点写入结构化 `practice_links`（含 `kind`/`entity_id`/`entity_name`/`content`/`oral_hook`/`question_ids`），未命中则留空不硬凑。"
             : ""
         return """
         在 Way2Offer 资料库目录「\(rootPath)」内，自动使用内置 way2offer-import Skill 为以下新建题目编写高质量双层答案（`memorization_answer` 口述速答 + `answer` 详细解析）并入库（或输出 Markdown 供我粘贴）：
@@ -247,7 +268,7 @@ extension InterviewQuestionAnswerGenerator {
               """
         } else if hasProjectContext {
             projectExtra = """
-              这是八股/场景题：聚焦高频面试必答主线、核心机制与工程取舍，追问字段可选（无上限，通常留空，仅在有密切相关但主答案未直接覆盖的延伸追问时补充）。如果提供的 project_context 中某个已登记项目确实真实落地了该考点，请在末尾追加 2–4 句「**项目实战联动（<项目名>）**：...」（写清场景、真实配置/选型与兜底）；若 project_context 中没有该技术点的真实依据，严禁硬凑或编造，直接输出干净通用答案即可。
+              这是八股/场景题：聚焦高频面试必答主线、核心机制与工程取舍，追问字段可选（无上限，通常留空，仅在有密切相关但主答案未直接覆盖的延伸追问时补充）。`answer` 与 `memorization_answer` 保持纯通用、不混入具体项目名；如果提供的 project_context 中某个已登记项目确实真实落地了该考点，请放入返回 JSON 的 `practice_links` 数组（`{"kind":"project","entity_name":"<项目名>","content":"2-4句场景/配置/兜底","oral_hook":"1句自然口语衔接"}`），无真实依据时留空数组 `[]`，严禁硬凑或编造。
               """
         } else {
             projectExtra = "这是八股/场景题：聚焦高频面试必答主线、核心机制与工程取舍，追问字段可选（无上限，通常留空，仅在有密切相关但主答案未直接覆盖的延伸追问时补充）。"
@@ -255,12 +276,12 @@ extension InterviewQuestionAnswerGenerator {
 
         return """
         你是 Way2Offer 题库内置编写专家，必须严格遵循下方 Way2Offer 内置 Skill（way2offer-import）与 AGENT.md 的「双层答案规范」生成内容：
-        1. `answer`（详细解析）：第一段（1-2 句）用大白话说清“解决什么痛点 + 核心思路是什么”；主体按题量弹性展开（单点小题 250-450 字；综合大题 600-950 字，命中项目联动可至约 1100 字），综合大题用 `**一、...**` / `**二、...**` 拆成 2-3 个紧凑小块，并列用 `- **关键词**：说明`，流程用 `1. **阶段名**：说明`，每条分点限 1-2 句，抽象机制配极简小例子并讲清高频“为什么”，关键术语加粗 `**...**`，代码/类/命令用反引号 `` `...` ``（中文引号与括号放 `**` 外，行内代码一般不套 `**`，防裸星号）；结尾用 1 句「**避坑**：...」或「**注意**：...」收口；
+        1. `answer`（详细解析）：第一段（1-2 句）用大白话说清“解决什么痛点 + 核心思路是什么”；主体按题量弹性展开（单点小题 250-450 字；综合大题 600-950 字），综合大题用 `**一、...**` / `**二、...**` 拆成 2-3 个紧凑小块，并列用 `- **关键词**：说明`，流程用 `1. **阶段名**：说明`，每条分点限 1-2 句，抽象机制配极简小例子并讲清高频“为什么”，关键术语加粗 `**...**`，代码/类/命令用反引号 `` `...` ``（中文引号与括号放 `**` 外，行内代码一般不套 `**`，防裸星号）；结尾用 1 句「**避坑**：...」或「**注意**：...」收口；
         2. `memorization_answer`（口述速答，八股题必填、项目/经历题可选）：基于 `answer` 提炼 220–320 字口语当量（约 55–75 秒说完）的第一人称自然口语短段（2–3 段），固定「1 句总括结论 + 自然串联关键机制/核心参数与因果细节 + 1 句收口或留追问钩子」，严禁“一、二、三”大纲或干瘪电报体；
         3. \(projectExtra)
 
         只返回严格 JSON（不要附加解释文字）：
-        {"memorization_answer":"220-320字口语当量第一人称口述速答","answer":"Markdown详细解析","aliases":["常见等价问法1","常见等价问法2"],"followup1":"","followupAnswer1":"","followup2":"","followupAnswer2":""}
+        {"memorization_answer":"220-320字口语当量第一人称口述速答","answer":"Markdown详细解析","aliases":["常见等价问法1","常见等价问法2"],"practice_links":[],"followup1":"","followupAnswer1":"","followup2":"","followupAnswer2":""}
 
         --- 以下为 Way2Offer 内置 way2offer-import Skill 规范参考 ---
         \(skillExcerpt)

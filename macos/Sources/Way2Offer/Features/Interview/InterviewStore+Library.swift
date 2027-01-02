@@ -362,7 +362,8 @@ extension InterviewStore {
         items: [PersonalInterviewItem],
         projectReviewStatus: String = "confirmed",
         jdID: String = "",
-        previousInterviewID: String = ""
+        previousInterviewID: String = "",
+        category: String = ""
     ) throws -> PersonalInterview {
         let cleanItems = items.compactMap { item -> PersonalInterviewItem? in
             let rq = item.rawQuestion.importTrimmed
@@ -421,6 +422,7 @@ extension InterviewStore {
         let allExperienceIDs = storeOrderedIDs(Set(validatedItems.flatMap(\.experienceIDs)), from: bankOriginal.records("experiences"))
         let cleanPrevID = previousInterviewID.importTrimmed
         var resolvedJDID = jdID.importTrimmed
+        var resolvedCategory = category.importTrimmed
         if !cleanPrevID.isEmpty {
             let parsedExisting = interviews.map(PersonalInterview.init(raw:))
             guard let parent = parsedExisting.first(where: { $0.id == cleanPrevID }) else {
@@ -428,6 +430,9 @@ extension InterviewStore {
             }
             if resolvedJDID.isEmpty && !parent.jdID.isEmpty {
                 resolvedJDID = parent.jdID
+            }
+            if resolvedCategory.isEmpty && !parent.category.isEmpty {
+                resolvedCategory = parent.category
             }
         }
         let newID = "PI-" + InterviewClock.identifier()
@@ -438,6 +443,7 @@ extension InterviewStore {
             "role": .string(cleanRole),
             "round": .string(cleanRound),
             "date": .string(cleanDate),
+            "category": .string(resolvedCategory),
             "result": .string(cleanResult),
             "jd_id": .string(resolvedJDID),
             "previous_interview_id": .string(cleanPrevID),
@@ -452,6 +458,7 @@ extension InterviewStore {
         interviews.append(record)
         var bank = bankOriginal
         bank["personal_interviews"] = .array(interviews.map(InterviewValue.object))
+        Self.ensurePersonalCategoryRegistered(resolvedCategory, in: &bank)
         Self.reconcilePersonalSeenIn(for: sourceName, in: &bank)
         try saveBank(bank, reason: .edit, repository: repo)
         let linkedCount = Set(validatedItems.flatMap(\.linkedQuestionIDs)).count
@@ -523,7 +530,7 @@ extension InterviewStore {
         bankDidChange(message: "已更新个人面经题目关联与项目标记。")
     }
 
-    func updatePersonalInterview(_ original: PersonalInterview, company: String, role: String, round: String, date: String, result: String, notes: String, rawText: String? = nil, jdID: String? = nil, previousInterviewID: String? = nil) throws {
+    func updatePersonalInterview(_ original: PersonalInterview, company: String, role: String, round: String, date: String, result: String, notes: String, rawText: String? = nil, jdID: String? = nil, previousInterviewID: String? = nil, category: String? = nil) throws {
         let (repo, bankOriginal) = try editableBank()
         var interviews = bankOriginal.records("personal_interviews")
         guard let index = interviews.firstIndex(where: { PersonalInterview(raw: $0).id == original.id }),
@@ -535,6 +542,9 @@ extension InterviewStore {
         updated["role"] = .string(role.importTrimmed)
         updated["round"] = .string(round.importTrimmed)
         updated["date"] = .string(date.importTrimmed)
+        if let category {
+            updated["category"] = .string(category.importTrimmed)
+        }
         updated["result"] = .string(result.importTrimmed.isEmpty ? "待结果" : result.importTrimmed)
         updated["notes"] = .string(notes.trimmingCharacters(in: .whitespacesAndNewlines))
         if let rawText {
@@ -563,8 +573,99 @@ extension InterviewStore {
         interviews[index] = updated
         var bank = bankOriginal
         bank["personal_interviews"] = .array(interviews.map(InterviewValue.object))
+        if let category {
+            Self.ensurePersonalCategoryRegistered(category.importTrimmed, in: &bank)
+        }
         try saveBank(bank, reason: .edit, repository: repo)
         bankDidChange(message: "个人面经复盘已保存。")
+    }
+
+    func updatePersonalInterviewCategory(_ original: PersonalInterview, category: String) throws {
+        let (repo, bankOriginal) = try editableBank()
+        var interviews = bankOriginal.records("personal_interviews")
+        guard let index = interviews.firstIndex(where: { PersonalInterview(raw: $0).id == original.id }),
+              interviews[index] == original.raw else {
+            throw InterviewError.message("个人面经已被修改，请刷新后重试。")
+        }
+        var updated = interviews[index]
+        let cleanCat = category.importTrimmed
+        updated["category"] = .string(cleanCat)
+        if updated == interviews[index] { return }
+        interviews[index] = updated
+        var bank = bankOriginal
+        bank["personal_interviews"] = .array(interviews.map(InterviewValue.object))
+        Self.ensurePersonalCategoryRegistered(cleanCat, in: &bank)
+        try saveBank(bank, reason: .edit, repository: repo)
+        bankDidChange(message: cleanCat.isEmpty ? "已移出分类。" : "已归入分类「\(cleanCat)」。")
+    }
+
+    func addPersonalInterviewCategory(_ name: String) throws {
+        let clean = name.importTrimmed
+        guard !clean.isEmpty else { throw InterviewError.message("分类名称不能为空。") }
+        let (repo, bankOriginal) = try editableBank()
+        let parsed = bankOriginal.records("personal_interviews").map(PersonalInterview.init(raw:))
+        var cats = PersonalInterview.resolvedCategories(in: bankOriginal, interviews: parsed)
+        if cats.contains(clean) { throw InterviewError.message("分类「\(clean)」已存在。") }
+        cats.append(clean)
+        var bank = bankOriginal
+        bank["personal_interview_categories"] = .strings(cats)
+        try saveBank(bank, reason: .edit, repository: repo)
+        bankDidChange(message: "已新建分类「\(clean)」。")
+    }
+
+    func renamePersonalInterviewCategory(from oldName: String, to newName: String) throws {
+        let from = oldName.importTrimmed
+        let to = newName.importTrimmed
+        guard !from.isEmpty, !to.isEmpty else { throw InterviewError.message("分类名称不能为空。") }
+        if from == to { return }
+        let (repo, bankOriginal) = try editableBank()
+        var interviews = bankOriginal.records("personal_interviews")
+        let parsed = interviews.map(PersonalInterview.init(raw:))
+        let existing = PersonalInterview.resolvedCategories(in: bankOriginal, interviews: parsed)
+        var nextCats: [String] = []
+        for c in existing {
+            let mapped = (c == from) ? to : c
+            if !nextCats.contains(mapped) { nextCats.append(mapped) }
+        }
+        if !nextCats.contains(to) { nextCats.append(to) }
+        for i in interviews.indices where interviews[i].text("category").importTrimmed == from {
+            interviews[i]["category"] = .string(to)
+        }
+        var bank = bankOriginal
+        bank["personal_interview_categories"] = .strings(nextCats)
+        bank["personal_interviews"] = .array(interviews.map(InterviewValue.object))
+        try saveBank(bank, reason: .edit, repository: repo)
+        bankDidChange(message: "已将分类「\(from)」重命名为「\(to)」。")
+    }
+
+    func deletePersonalInterviewCategory(_ name: String) throws {
+        let target = name.importTrimmed
+        guard !target.isEmpty else { return }
+        let (repo, bankOriginal) = try editableBank()
+        var interviews = bankOriginal.records("personal_interviews")
+        let parsed = interviews.map(PersonalInterview.init(raw:))
+        let nextCats = PersonalInterview.resolvedCategories(in: bankOriginal, interviews: parsed).filter { $0 != target }
+        for i in interviews.indices where interviews[i].text("category").importTrimmed == target {
+            interviews[i]["category"] = .string("")
+        }
+        var bank = bankOriginal
+        bank["personal_interview_categories"] = .strings(nextCats)
+        bank["personal_interviews"] = .array(interviews.map(InterviewValue.object))
+        try saveBank(bank, reason: .edit, repository: repo)
+        bankDidChange(message: "已删除分类「\(target)」，原分类下的面经已保留为未分类。")
+    }
+
+    private static func ensurePersonalCategoryRegistered(_ category: String, in bank: inout InterviewRecord) {
+        let clean = category.importTrimmed
+        guard !clean.isEmpty else { return }
+        let parsed = bank.records("personal_interviews").map(PersonalInterview.init(raw:))
+        var cats = PersonalInterview.resolvedCategories(in: bank, interviews: parsed)
+        if !cats.contains(clean) {
+            cats.append(clean)
+            bank["personal_interview_categories"] = .strings(cats)
+        } else if bank["personal_interview_categories"] == nil {
+            bank["personal_interview_categories"] = .strings(cats)
+        }
     }
 
     func updatePersonalInterviewJD(_ original: PersonalInterview, jdID: String) throws {
@@ -1570,15 +1671,15 @@ extension InterviewStore {
 
         let stageGoal: String = switch options.stage {
         case .outline:
-            "仅执行「阶段 1 · 源码测绘与考点大纲」：通读真实源码，输出端到端主链路与 \(count) 个核心面试考点规划（一次性含主链路专精题与高阶通用题）并保存至「项目文档/<项目名>-测绘大纲.md」，本步不改 bank.json，等我确认后再进入下一步。"
+            "仅执行「阶段 1 · 源码测绘与考点大纲」：通读真实源码与现有压测/评测/复盘文档，输出端到端主链路与 \(count) 个核心面试考点规划（一次性兼顾微观主链路专精题与业务 Leader 面宏观/高阶通用题：立项需求分析、调研与方案选型、核心踩坑防线、量化结果口径、架构权衡、扩容演进、项目复盘方法论与 AI 工程兜底）并保存至「项目文档/<项目名>-测绘大纲.md」，本步不改 bank.json，等我确认后再进入下一步。"
         case .docs:
-            "仅执行「阶段 2 · 系统全景学习文档」：结合测绘大纲（如有）与真实源码撰写全景学习文档——开篇写一句话核心价值与「内外相看」导读，第一部分绑定贯穿全程的具体一号业务案例与代号、落点精确到文件路径/方法/行号、核心状态流转/关键算法/并发原子控制或 SQL 摘录 3–8 行真实代码并配单行注释、每段旅程末尾附核心数据/状态/存储速查小表；第二部分固定只留 1. 模块边界表、2. 核心机制/状态机对比、3. 全局排障速查表、4. 项目通用问题（第 4 节直接逐题排列标准 `> 📌 **面试呼应**` 卡片，不写冗长复盘大段，确保所有活跃题号 100% 覆盖），按 schemas/project-docs.schema.json 登记到 data/project-docs.json（copied 模式 stored_file 仅填相对项目文档/的文件名且必含 added_at），动画 SVG：\(svgLine)。"
+            "仅执行「阶段 2 · 系统全景学习文档」：结合测绘大纲（如有）与真实源码撰写全景学习文档——开篇写一句话核心价值与「内外相看」导读，第一部分绑定贯穿全程的具体一号业务案例与代号、落点精确到文件路径/方法/行号、核心状态流转/关键算法/并发原子控制或 SQL 摘录 3–8 行真实代码并配单行注释、每段旅程末尾附核心数据/状态/存储速查小表；第二部分固定 5 节：1. 模块边界表、2. 核心机制/状态机对比、3. 全局排障速查表、4. 宏观视角与业务 Leader 面复盘（4.1 立项背景与主动需求分析、4.2 竞品调研与技术方案选型、4.3 核心踩坑与长效防线复盘、4.4 量化结果与统计口径总览、4.5 项目复盘与方法论沉淀）、5. 项目通用与高阶问题（集中排列标准 `> 📌 **面试呼应**` 卡片，确保所有活跃题号 100% 覆盖），按 schemas/project-docs.schema.json 登记到 data/project-docs.json（copied 模式 stored_file 仅填相对项目文档/的文件名且必含 added_at），动画 SVG：\(svgLine)。"
         case .bank:
-            "仅执行「阶段 3 · 源码取证写入题库与验收」：严格依据真实源码与文档，按 AGENT.md 单答案规范（300–900 字、优先带具体数字或场景样例演活机制、对齐面试易混口径并坦诚已知工程边界）生成 \(count) 道高质量背诵版项目题写入 data/bank.json（先备份，不写 .export-pending.json）；若已登记文档缺少新增或高阶题，主链路题补对应旅程 `📌 面试呼应` 卡片、高阶/通用题补入「4. 项目通用问题」`> 📌 **面试呼应**` 卡片，最后运行 python3 tools/library.py validate --check-doc-coverage 校验通过。"
+            "仅执行「阶段 3 · 源码取证写入题库与验收」：严格依据真实源码与文档，按 AGENT.md 双层答案规范（详细解析 300–900 字、推荐配齐 220–320 字自然口述速答 `memorization_answer`，宏观题以「痛点目标 → 调研决策 → 量化口径 → 复盘沉淀」作答并坦诚工程边界）生成 \(count) 道项目题写入 data/bank.json（先备份，不写 .export-pending.json）；若已登记文档缺少新增或宏观/高阶题，主链路题补对应旅程 `📌 面试呼应` 卡片、宏观/高阶题同步补入「宏观视角与业务 Leader 面复盘」及末节「项目通用与高阶问题」`> 📌 **面试呼应**` 卡片，最后运行 python3 tools/library.py validate --check-doc-coverage 校验通过。"
         case .allInOne:
-            "执行「一步全流程（\(selectedMode.title)）」：按顺序完成源码测绘、\(selectedMode == .bankOnly ? "按 AGENT.md 单答案规范（300–900 字、带具体数字/场景样例并坦诚边界）写入 \(count) 道项目题" : selectedMode == .docsOnly ? "生成/对齐全景学习文档（开篇内外相看导读 + 贯穿全程一号案例 + 行号级源码落点 + 3–8 行关键代码摘录 + 旅程尾核心数据/状态/存储小表；第二部分只留 1–3 与「4. 项目通用问题」`📌 面试呼应` 卡片，100% 覆盖活跃题）" : "生成全景学习文档（开篇内外相看导读 + 贯穿全程一号案例 + 行号级源码落点 + 3–8 行关键代码摘录 + 旅程尾核心数据/状态/存储小表）+ 按 AGENT.md 单答案规范（300–900 字、带具体数字/场景样例）写入 \(count) 道互嵌题号项目题（主链路与第二部分「4. 项目通用问题」均以 `📌 面试呼应` 卡片 100% 覆盖）")（动画 SVG：\(svgLine)），写入前备份（不写 .export-pending.json）并运行 python3 tools/library.py validate --check-doc-coverage 验收。"
+            "执行「一步全流程（\(selectedMode.title)）」：按顺序完成源码测绘、\(selectedMode == .bankOnly ? "按 AGENT.md 双层答案规范（兼顾微观主链路与业务 Leader 面宏观题）写入 \(count) 道项目题" : selectedMode == .docsOnly ? "生成/对齐全景学习文档（开篇内外相看导读 + 贯穿全程一号案例 + 行号级源码落点 + 3–8 行关键代码摘录 + 旅程尾核心数据/状态/存储小表；第二部分含 1–3、4. 宏观视角与业务 Leader 面复盘及 5. 项目通用与高阶问题 `📌 面试呼应` 卡片，100% 覆盖活跃题）" : "生成全景学习文档（开篇内外相看导读 + 贯穿全程一号案例 + 行号级源码落点 + 3–8 行关键代码摘录 + 旅程尾核心数据/状态/存储小表 + 第二部分宏观视角与业务 Leader 面复盘）+ 按 AGENT.md 双层答案规范（兼顾微观主链路与宏观 Leader 面题型）写入 \(count) 道互嵌题号项目题（主链路与第二部分末节均以 `📌 面试呼应` 卡片 100% 覆盖）")（动画 SVG：\(svgLine)），写入前备份（不写 .export-pending.json）并运行 python3 tools/library.py validate --check-doc-coverage 验收。"
         case .incrementalUpdate:
-            "执行「项目更新后的增量同步（严禁覆盖重跑）」：先对照 last_synced_commit 做 git diff 评估受影响模块；复用已有文档 id 按受影响章节增量修订（清理废弃 SVG，仅架构推倒重写才备份后重绘）；题库严格四分类处理——未受影响旧题保留原样、实现变化旧题保原 id 与历史（user_edited 题先列 diff 确认）、新增考点从 max+1 分配 id 与 display_number 并同步补入对应旅程或「4. 项目通用问题」的 `> 📌 **面试呼应**` 卡片、已删除代码对应旧题标 status:\"deprecated\" 绝不硬删并移除文档卡片；同时按 linked_project_ids 复核受影响的联动八股（含已标 answer_optimized 的题）；更新 last_synced_commit / updated_at 后运行 python3 tools/library.py validate --check-doc-coverage。"
+            "执行「项目更新后的增量同步（严禁覆盖重跑）」：先对照 last_synced_commit 做 git diff 评估受影响模块；复用已有文档 id 按受影响章节增量修订（清理废弃 SVG，并同步更新第二部分「宏观视角与业务 Leader 面复盘」中的选型、踩坑、量化与复盘结论，仅架构推倒重写才备份后重绘）；题库严格四分类处理——未受影响旧题保留原样、实现变化旧题保原 id 与历史（user_edited 题先列 diff 确认）、新增考点从 max+1 分配 id 与 display_number 并同步补入对应旅程或末节「项目通用与高阶问题」的 `> 📌 **面试呼应**` 卡片、已删除代码对应旧题标 status:\"deprecated\" 绝不硬删并移除文档卡片；同时按 linked_project_ids 复核受影响的联动八股（含已标 answer_optimized 的题）；更新 last_synced_commit / updated_at 后运行 python3 tools/library.py validate --check-doc-coverage。"
         }
         let existingBlock = (options.stage == .incrementalUpdate && !existingContext.isEmpty) ? "\n\n现有建库基线（增量同步严禁覆写旧 ID）：\n\(existingContext)" : ""
         let focusLine = focus.isEmpty ? "" : "\n- 额外考察重点：\(focus)"
@@ -1675,7 +1776,7 @@ extension InterviewStore {
                 extras.append("请先给我看拆分与匹配预览（复用哪些旧题、拟新增哪些题、哪些跳过不建卡），等我批准后再正式入库。")
             }
             if linkProjects && (!projects.isEmpty || !experiences.isEmpty) {
-                extras.append("本次导入产生的八股题，若命中已登记项目或实习/正职的真实落点，请在答案末尾按 AGENT.md 追加「**项目实战联动（<名称>）**」或「**实习/正职实战联动（<名称>）**」（未命中不硬凑，不改变原分类）。")
+                extras.append("本次导入产生的八股题，保持通用 `answer` 与 `memorization_answer` 纯净；若命中已登记项目或实习/正职的真实落点，按 AGENT.md 写入结构化 `practice_links`（含 `kind`/`entity_id`/`entity_name`/`content`/`oral_hook`/`question_ids`）并同步 `linked_project_ids`/`linked_experience_ids`（未命中不硬凑，不改变原分类）。")
             }
         }
         if !extras.isEmpty, let range = base.range(of: "以下是本次面经：") {
@@ -1762,7 +1863,7 @@ extension InterviewStore {
             ? "原笔记已有答案时，保留其正确核心内容，按 Way2Offer 单一背诵版 Markdown（结论先行、结构化分点、末尾 1 句 **注意/边界**；项目题与实习/正职题至少附 2 条深挖追问，八股题按需配置无上限追问以承接相关但主答案未直接覆盖的延伸问题）清洗整理；缺失答案时再补全。"
             : "统一按 Way2Offer 单一背诵版 Markdown 口径重写精炼答案（结论先行、结构化分点、末尾 1 句 **注意/边界**；项目题与实习/正职题至少附 2 条深挖追问，八股题按需配置无上限追问以承接相关但主答案未直接覆盖的延伸问题）。"
         let linkageRule = linkProjects
-            ? "\n7. **八股联动已登记项目与实习/正职实战**：先盘点已登记项目的 `source_root`、实习/正职工作区与已登记文档/题目；对导入的八股题，仅当某经历真实落地了该技术点时，在答案末尾追加 2–4 句 `**项目实战联动（<名称>）**：...` 或 `**实习/正职实战联动（<名称>）**：...`（真实类/配置用行内代码），严禁硬凑或编造，且不改变八股的 `section`/`topic`。"
+            ? "\n7. **八股项目实战联动与实习/正职联动（结构化 `practice_links`）**：先盘点已登记项目的 `source_root`、实习/正职工作区与已登记文档/题目；保持通用 `answer` 与 `memorization_answer` 纯净，仅当某经历真实落地了该技术点时，写入结构化 `practice_links`（含 `kind`/`entity_id`/`entity_name`/`content`/`oral_hook`/`question_ids`，真实类/配置用行内代码）并同步 `linked_project_ids`/`linked_experience_ids`，严禁硬凑或编造，且不改变八股的 `section`/`topic`。"
             : ""
         return """
         请在 Way2Offer 资料库目录「\(root.path)」内，帮我把已有的存量题库（八股题 / 项目题 / 笔记）批量导入到 data/bank.json。
@@ -1856,7 +1957,7 @@ extension InterviewStore {
             1. **先盘点项目真实技术落点**：只读上述项目的 `source_root` 源码、已登记项目文档及已有项目题，整理一份「项目技术栈与真实落点清单」（例如线程池参数配置、Kafka 分区与防消息堆积、Redis 缓存/分布式锁、状态机/幂等、RAG/Agent 调度等具体落点与真实代码符号）。
             2. **按单答案规范润色、精准联动并打标**：逐批审阅范围内的目标八股题（每批建议 15–25 题）：
                - 严格按 `AGENT.md`「双层答案规范」同步写齐 `answer`（详细解析）与 `memorization_answer`（口述速答）：`answer` 保持通俗讲透、篇幅克制（单点小题 250–450 字、综合大题 600–950 字、含项目联动可至约 1100 字）、覆盖题干与 `aliases` 全部子问、分点限 1–2 句、抽象机制配极简小例子并讲清高频“为什么”、末尾 1 句 `**避坑**`/`**注意**` 收口（移除旧 `boundaries`）；同时基于 `answer` 提炼 220–320 字口语当量（约 55–75 秒说完）的第一人称自然口语短段写入 `memorization_answer`（1 句总括 + 自然串联关键机制/核心参数与因果细节 + 1 句收口/留追问钩子，忌“一、二、三”大纲体），均严格遵守 CommonMark 防裸星号铁律。
-               - **仅当**某已登记项目在真实源码/文档中确实落地了该八股考点时，在末尾追加 2–4 句 `**项目实战联动（<项目名>）**：...`（讲清业务场景、关键配置/选型参数与兜底方式，可顺带标注对应项目题号）。
+               - **仅当**某已登记项目在真实源码/文档中确实落地了该八股考点时，保持通用 `answer` 与 `memorization_answer` 纯净，并将 2–4 句实战落点写入结构化 `practice_links`（含 `kind: "project"`、`entity_id`、`entity_name`、`content`、1 句 `oral_hook` 口述收口与可选 `question_ids`），同时维护 `linked_project_ids`（若为历史内联联动，可先运行 `python3 tools/library.py migrate-practice-links`）。
                - **严禁硬凑与编造**：项目未用到的技术点坚决不加联动段；所有参数、类名与配置必须有源码/文档依据。
                - **写入优化状态标记**：每完成一道题的优化（无论是否命中项目联动），均在该题写入 `"answer_optimized": true` 与 `"answer_optimized_at": "<今天日期 YYYY-MM-DD>"`，以便后续全局优化自动跳过。
                - **分类不串味**：保留原题 `id`、`seen_in`、`section: "八股"`、`project_id: null`、`topic` 与用户 `memorization_bank_ids`。
@@ -1913,7 +2014,7 @@ extension InterviewStore {
             2. **先出大纲再分批写入**：围绕「岗位高频主线 + 项目真实用到的中间件/并发/框架底层」规划约 \(safeCount) 道题（与现有题库语义去重），按每批 15–20 题分批写入 `data/bank.json`（先备份到 `data/backups/`，不写 `.export-pending.json`），每批结束后运行 `python3 tools/library.py validate`。
             3. **双层答案（口述速答 + 详细解析）+ 项目实战联动 + 优化标记**：
                - 通用部分严格按 `AGENT.md`「双层答案规范」同步编写 `answer`（详细解析）与 `memorization_answer`（220–320 字口语当量的第一人称口述速答，约 1 分钟说完、带关键机制细节、忌大纲体）。
-               - 命中已登记项目真实落点的题目，在末尾自然追加 2–4 句 `**项目实战联动（<项目名>）**：...`（写清场景、真实配置/选型与兜底，绝不硬凑或编造）。
+               - 命中已登记项目真实落点的题目，保持通用 `answer` 与 `memorization_answer` 纯净，将 2–4 句实战落点与 1 句 `oral_hook` 写入结构化 `practice_links` 并同步 `linked_project_ids`（写清场景、真实配置/选型与兜底，绝不硬凑或编造）。
                - 所有初次生成的八股题 `section` 为 `"八股"`、`project_id` 为 `null`、`seen_in` 固定为 `[]`（绝不伪造面经次数），并写入 `"answer_optimized": true` 与 `"answer_optimized_at": "<今天日期 YYYY-MM-DD>"`。
 
             完成后汇总：新增题数、分类分布、含项目实战联动的题号清单及 `validate` 结果，并提示我回 Way2Offer 点「刷新」。

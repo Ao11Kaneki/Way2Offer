@@ -20,6 +20,9 @@ func canonicalizeBank(m FieldManifest, raw []byte) (map[string]any, error) {
 	if v, ok := biz["starred_question_ids"]; ok {
 		biz["starred_question_ids"] = sortStringList(dedupeOrderedStringList(v), false)
 	}
+	if v, ok := biz["personal_interview_categories"]; ok {
+		biz["personal_interview_categories"] = dedupeOrderedStringList(v)
+	}
 	if err := canonicalizeList(m, biz, "projects", "BankProject", "bank", func(p map[string]any, path string) error {
 		return normISOKeys(p, path, "last_synced_at")
 	}); err != nil {
@@ -122,6 +125,19 @@ func canonicalizeBankQuestion(m FieldManifest, q map[string]any, path string) er
 			}
 		}
 		q["followups"] = res
+	}
+	if err := canonicalizeList(m, q, "practice_links", "BankPracticeLink", path, func(pl map[string]any, _ string) error {
+		if v, ok := pl["question_ids"]; ok {
+			deduped := dedupeOrderedStringList(v)
+			if arr, ok := deduped.([]any); ok && len(arr) == 0 {
+				delete(pl, "question_ids")
+			} else {
+				pl["question_ids"] = deduped
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	return nil
 }

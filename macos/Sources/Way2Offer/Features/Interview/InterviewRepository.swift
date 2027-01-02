@@ -173,7 +173,18 @@ enum InterviewDocuments {
     }
     /// Unified answer layout used by every study document: 总结 (memorization) → 详细 (full answer) → 边界,
     /// with project follow-ups after the boundaries. No collapsible sections: folded Markdown cannot render paragraphs.
-    static func cards(_ questions: [InterviewQuestion], tag: String, reviewIDs: Set<String> = [], notes: [String: String] = [:], numbered: Bool = false) -> String {
+    static func cards(
+        _ questions: [InterviewQuestion],
+        tag: String,
+        reviewIDs: Set<String> = [],
+        notes: [String: String] = [:],
+        numbered: Bool = false,
+        includeProjectLinks: Bool = true,
+        includeExperienceLinks: Bool = true,
+        projects: [InterviewRecord] = [],
+        experiences: [InterviewRecord] = [],
+        excludedEntityNames: Set<String> = []
+    ) -> String {
         let total = questions.count
         let width = total >= 100 ? 3 : (total >= 10 ? 2 : 1)
         return questions.enumerated().map { offset, q in
@@ -206,15 +217,44 @@ enum InterviewDocuments {
             let posSuffix = position.isEmpty ? "" : " · \(position)"
             let head = "### \(prefix)\(q.title)\n\n`\(q.displayID)` · \(q.section) · \(q.topic)\(posSuffix)\n\n" + (notes[q.id].flatMap { $0.isEmpty ? nil : "> \($0)\n\n" } ?? "")
             var body = reviewIDs.contains(q.id) ? "> 复述：一句结论、一个关键名词、一个边界。\n\n" : ""
+
+            let allLinks = q.practiceLinks
+            let keptLinks = allLinks.filter { link in
+                link.isExperience ? includeExperienceLinks : includeProjectLinks
+            }
+            var memText = q.memorizationAnswer
+            var ansText = q.answer
+            if allLinks.isEmpty && (q.section == "八股" || q.section == "业务") && (!includeProjectLinks || !includeExperienceLinks) {
+                ansText = InterviewPracticeLink.stripLegacyLinkageParagraphs(
+                    in: ansText,
+                    stripProjects: !includeProjectLinks,
+                    stripExperiences: !includeExperienceLinks
+                )
+                if !memText.isEmpty && !excludedEntityNames.isEmpty {
+                    memText = InterviewPracticeLink.stripLegacyOralTrailingMention(in: memText, excludedNames: excludedEntityNames)
+                }
+            }
+            let hooks = keptLinks.map(\.oralHook).filter { !$0.isEmpty }
+            if !memText.isEmpty && !hooks.isEmpty {
+                memText += "\n\n" + hooks.joined(separator: "\n\n")
+            }
+
             if q.hasLegacyBoundaries {
-                body += "**总结**\n\n\(q.memorizationAnswer.isEmpty ? "总结待补充，可先读详细。" : q.memorizationAnswer)\n\n"
-                body += "**详细**\n\n\(q.answer.isEmpty ? "详细待补充。" : q.answer)\n\n"
+                body += "**总结**\n\n\(memText.isEmpty ? "总结待补充，可先读详细。" : memText)\n\n"
+                body += "**详细**\n\n\(ansText.isEmpty ? "详细待补充。" : ansText)\n\n"
                 if !q.boundaries.isEmpty { body += "**边界**\n\n" + q.boundaries.map { "- " + $0 }.joined(separator: "\n") + "\n\n" }
-            } else if q.hasOralAnswer {
-                body += "**口述速答**\n\n\(q.memorizationAnswer)\n\n"
-                body += "**详细解析**\n\n\(q.answer.isEmpty ? "详细待补充。" : q.answer)\n\n"
+            } else if !memText.isEmpty {
+                body += "**口述速答**\n\n\(memText)\n\n"
+                body += "**详细解析**\n\n\(ansText.isEmpty ? "详细待补充。" : ansText)\n\n"
             } else {
-                body += "\(q.answer.isEmpty ? "答案待补充。" : q.answer)\n\n"
+                body += "\(ansText.isEmpty ? "答案待补充。" : ansText)\n\n"
+            }
+            for link in keptLinks {
+                let name = link.displayName(projects: projects, experiences: experiences)
+                let title = link.isExperience ? "实习/正职实战联动" : "项目实战联动"
+                let missingQIDs = link.questionIDs.filter { !link.content.contains($0) }.map { "`\($0)`" }
+                let qSuffix = missingQIDs.isEmpty ? "" : "（关联题号：\(missingQIDs.joined(separator: "、"))）"
+                body += "**\(title)（\(name)）**：\(link.content)\(qSuffix)\n\n"
             }
             for (n, followup) in q.followups.enumerated() {
                 let freq = followup.frequencyLabel.isEmpty ? "" : "（\(followup.frequencyLabel)）"

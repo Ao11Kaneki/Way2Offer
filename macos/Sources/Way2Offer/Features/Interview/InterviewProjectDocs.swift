@@ -165,7 +165,8 @@ enum InterviewProjectDocs {
         projects: [InterviewRecord],
         experiences: [InterviewRecord] = [],
         catalog: [String: [String]] = InterviewBankCatalog.topics,
-        groupOrder: [String] = []
+        groupOrder: [String] = [],
+        enabledSections: Set<InterviewSyncSection>? = nil
     ) -> [String: String] {
         let activeQuestions = questions.filter { !$0.isDeprecated }
         let allGroups = InterviewBankCatalog.groups(activeQuestions, projects: projects, experiences: experiences, catalog: catalog, groupOrder: groupOrder)
@@ -184,6 +185,10 @@ enum InterviewProjectDocs {
                 for q in sub.items { subFolderLookup[q.id] = sf }
             }
         }
+        let allowsAll = enabledSections == nil || enabledSections!.contains(.allBank)
+        let allowsProj = enabledSections == nil || enabledSections!.contains(.projectBank)
+        let allowsExp = enabledSections == nil || enabledSections!.contains(.experienceBank)
+        let allowsKB = enabledSections == nil || enabledSections!.contains(.knowledgeBank)
         var map: [String: String] = [:]
         for question in activeQuestions {
             let key = question.displayID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -193,15 +198,19 @@ enum InterviewProjectDocs {
             let scopedGroups: [InterviewBankGroup]
             switch question.section {
             case "实习/正职":
-                rootDir = InterviewBankExport.experiencesDirectory
-                scopedGroups = experienceGroups
+                if allowsExp { rootDir = InterviewBankExport.experiencesDirectory; scopedGroups = experienceGroups }
+                else if allowsAll { rootDir = "01_总题库"; scopedGroups = allGroups }
+                else { continue }
             case "项目":
-                rootDir = InterviewBankExport.projectsDirectory
-                scopedGroups = projectGroups
+                if allowsProj { rootDir = InterviewBankExport.projectsDirectory; scopedGroups = projectGroups }
+                else if allowsAll { rootDir = "01_总题库"; scopedGroups = allGroups }
+                else { continue }
             case "八股":
-                rootDir = InterviewBankExport.knowledgeDirectory
-                scopedGroups = knowledgeGroups
+                if allowsKB { rootDir = InterviewBankExport.knowledgeDirectory; scopedGroups = knowledgeGroups }
+                else if allowsAll { rootDir = "01_总题库"; scopedGroups = allGroups }
+                else { continue }
             default:
+                guard allowsAll else { continue }
                 rootDir = "01_总题库"
                 scopedGroups = allGroups
             }
@@ -381,7 +390,8 @@ enum InterviewProjectDocs {
         experiences: [InterviewRecord] = [],
         catalog: [String: [String]] = InterviewBankCatalog.topics,
         groupOrder: [String] = [],
-        includeListsEntry: Bool = true
+        includeListsEntry: Bool = true,
+        enabledSections: Set<InterviewSyncSection>? = nil
     ) throws -> SyncOutcome {
         let fm = FileManager.default
         let oldPaths = try loadManifest(in: destination)
@@ -399,7 +409,7 @@ enum InterviewProjectDocs {
             let url = URL(fileURLWithPath: (raw as NSString).expandingTildeInPath).resolvingSymlinksInPath().standardizedFileURL
             return (p.text("id"), url)
         })
-        let linkMap = registry.linkQuestions ? wikilinkMap(questions: questions, projects: projects, experiences: experiences, catalog: catalog, groupOrder: groupOrder) : [:]
+        let linkMap = registry.linkQuestions ? wikilinkMap(questions: questions, projects: projects, experiences: experiences, catalog: catalog, groupOrder: groupOrder, enabledSections: enabledSections) : [:]
 
         var desiredFiles: [String: String] = [:]
         var desiredAssets: [String: URL] = [:]

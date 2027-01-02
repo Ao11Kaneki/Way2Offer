@@ -43,7 +43,12 @@ import {
   type HistoryDayResponse,
 } from '@/lib/quotaTypes'
 import { useAppStore, useT } from '@/stores/useAppStore'
+import { useDailyQuizStore } from '@/stores/useDailyQuizStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
+import { DailyQuizAnalyticsModal } from './DailyQuizAnalyticsModal'
+import { DailyQuizConfigModal } from './DailyQuizConfigModal'
+import { DailyQuizSessionModal } from './DailyQuizSessionModal'
+import { DailyQuizTaskCard } from './DailyQuizTaskCard'
 import { HistoryTaskRow } from './HistoryTaskRow'
 import {
   buildBackfillPayload,
@@ -66,6 +71,28 @@ export function TaskListView() {
 
   const applyWorkspace = useQuotaStore((s) => s.applyWorkspace)
   const showToast = useAppStore((s) => s.showToast)
+  const loadDailyQuiz = useDailyQuizStore((s) => s.load)
+  const [quizInviteDismissed, setQuizInviteDismissed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('way2offer.dailyQuizInviteDismissed') === '1'
+    } catch {
+      return false
+    }
+  })
+
+  const dismissQuizInvite = () => {
+    setQuizInviteDismissed(true)
+    try {
+      window.localStorage.setItem('way2offer.dailyQuizInviteDismissed', '1')
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  useEffect(() => {
+    if (!workspace) return
+    void loadDailyQuiz(true)
+  }, [workspace?.selectedGoalID, workspace?.currentDayKey, loadDailyQuiz])
 
   const [filter, setFilter] = useState<'all' | 'incomplete'>('all')
   const [query, setQuery] = useState('')
@@ -270,10 +297,19 @@ export function TaskListView() {
       (filter === 'all' || !task.isDone) &&
       (!trimmed || task.title.toLowerCase().includes(trimmed)),
   )
+  const dailyQuizTask = !isCategory ? baseTasks.find((x) => x.dailyQuiz != null) ?? null : null
+  const pausedDailyQuiz = !isCategory ? workspace.archivedTasks.find((x) => x.dailyQuiz != null) ?? null : null
+  const showPinnedQuizCard =
+    !isCategory &&
+    (dailyQuizTask
+      ? (filter === 'all' || !dailyQuizTask.isDone) &&
+        (!trimmed || dailyQuizTask.title.toLowerCase().includes(trimmed))
+      : !quizInviteDismissed && !pausedDailyQuiz && filter === 'all' && !trimmed)
+  const regularShown = !isCategory ? shown.filter((x) => x.dailyQuiz == null) : shown
 
   const hasActivePhase = !isCategory && Boolean(workspace.activePhaseID)
-  const primaryTasks = hasActivePhase ? shown.filter((x) => x.isActiveInPhase) : shown
-  const offPhaseTasks = hasActivePhase ? shown.filter((x) => !x.isActiveInPhase) : []
+  const primaryTasks = hasActivePhase ? regularShown.filter((x) => x.isActiveInPhase) : regularShown
+  const offPhaseTasks = hasActivePhase ? regularShown.filter((x) => !x.isActiveInPhase) : []
 
   const primaryIds = primaryTasks.map((x) => x.id)
   const offPhaseIds = offPhaseTasks.map((x) => x.id)
@@ -711,20 +747,24 @@ export function TaskListView() {
         <div className="min-h-0 flex-1 overflow-y-auto px-[1px] py-[2px]">
           {isViewingToday ? (
             baseTasks.length === 0 ? (
-              <EmptyState
-                icon={<SquarePen className="h-[22px] w-[22px] stroke-[1.6]" />}
-                title={t('暂无任务', 'No tasks')}
-                subtitle={t(
-                  '设定一个每日基本量，坚持完成就能点亮日历。',
-                  'Set a daily baseline. Each day you meet it lights up the calendar.',
-                )}
-                button={t('新建待办', 'New task')}
-                onAction={() =>
-                  setSheet({ kind: 'newTask', defaultCategoryId: isCategory ? route.id : null })
-                }
-              />
+              <div className="space-y-2">
+                {showPinnedQuizCard && <DailyQuizTaskCard task={dailyQuizTask} onDismissInvite={dismissQuizInvite} />}
+                <EmptyState
+                  icon={<SquarePen className="h-[22px] w-[22px] stroke-[1.6]" />}
+                  title={t('暂无任务', 'No tasks')}
+                  subtitle={t(
+                    '设定一个每日基本量，坚持完成就能点亮日历。',
+                    'Set a daily baseline. Each day you meet it lights up the calendar.',
+                  )}
+                  button={t('新建待办', 'New task')}
+                  onAction={() =>
+                    setSheet({ kind: 'newTask', defaultCategoryId: isCategory ? route.id : null })
+                  }
+                />
+              </div>
             ) : shown.length === 0 ? (
               <div className="space-y-1.5">
+                {showPinnedQuizCard && <DailyQuizTaskCard task={dailyQuizTask} onDismissInvite={dismissQuizInvite} />}
                 <div className="flex flex-col items-center gap-2 py-8 text-[13px] text-dq-secondary">
                   {trimmed ? (
                     <>
@@ -752,6 +792,13 @@ export function TaskListView() {
               </div>
             ) : (
               <div className="space-y-[6px] pb-2">
+                {showPinnedQuizCard && (
+                  <DailyQuizTaskCard
+                    task={dailyQuizTask}
+                    alignWithReorderHandle={primaryIds.length > 1}
+                    onDismissInvite={dismissQuizInvite}
+                  />
+                )}
                 <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd(primaryIds)}>
                   <SortableContext items={primaryIds} strategy={verticalListSortingStrategy}>
                     {primaryTasks.map((task) => (
@@ -958,6 +1005,9 @@ export function TaskListView() {
           />
         )}
       </div>
+      <DailyQuizConfigModal />
+      <DailyQuizSessionModal />
+      <DailyQuizAnalyticsModal />
     </div>
   )
 }

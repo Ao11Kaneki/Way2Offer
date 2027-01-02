@@ -171,6 +171,11 @@ struct InterviewQuestion: Identifiable, Sendable {
     }
     var isDeprecated: Bool { raw.text("status").lowercased() == "deprecated" }
     var linkedProjectIDs: [String] { raw.strings("linked_project_ids") }
+    var linkedExperienceIDs: [String] { raw.strings("linked_experience_ids") }
+    var practiceLinks: [InterviewPracticeLink] {
+        guard !isAlgorithm else { return [] }
+        return raw.records("practice_links").compactMap(InterviewPracticeLink.init(raw:))
+    }
     var prepared: Bool {
         !isDeprecated && (isAlgorithm ? !solutions.isEmpty : !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
@@ -216,6 +221,126 @@ struct InterviewFollowup: Equatable, Hashable, Sendable {
         if !seenIn.isEmpty { obj["seen_in"] = .strings(seenIn) }
         if !personalSeenIn.isEmpty { obj["personal_seen_in"] = .strings(personalSeenIn) }
         return .object(obj)
+    }
+}
+
+struct InterviewPracticeLink: Equatable, Hashable, Sendable {
+    var kind: String // "project" | "experience"
+    var entityID: String = ""
+    var entityName: String = ""
+    var content: String
+    var oralHook: String = ""
+    var questionIDs: [String] = []
+
+    var isExperience: Bool { kind == "experience" }
+    var kindLabel: String { isExperience ? "实习/正职" : "项目" }
+
+    func displayName(projects: [InterviewRecord] = [], experiences: [InterviewRecord] = []) -> String {
+        if !entityName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return entityName.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if !entityID.isEmpty {
+            let list = isExperience ? experiences : projects
+            if let hit = list.first(where: { $0.text("id") == entityID })?.text("name"), !hit.isEmpty {
+                return hit
+            }
+            return entityID
+        }
+        return kindLabel
+    }
+
+    init(kind: String = "project", entityID: String = "", entityName: String = "", content: String, oralHook: String = "", questionIDs: [String] = []) {
+        self.kind = kind == "experience" ? "experience" : "project"
+        self.entityID = entityID
+        self.entityName = entityName
+        self.content = content
+        self.oralHook = oralHook
+        self.questionIDs = questionIDs
+    }
+
+    init?(raw: InterviewRecord) {
+        let content = raw.text("content").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !content.isEmpty else { return nil }
+        let rawKind = raw.text("kind").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.kind = rawKind == "experience" ? "experience" : "project"
+        self.entityID = raw.text("entity_id").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.entityName = raw.text("entity_name").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.content = content
+        self.oralHook = raw.text("oral_hook").trimmingCharacters(in: .whitespacesAndNewlines)
+        var seen = Set<String>()
+        self.questionIDs = raw.strings("question_ids")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    var rawValue: InterviewValue {
+        var obj: InterviewRecord = ["kind": .string(kind), "content": .string(content.trimmingCharacters(in: .whitespacesAndNewlines))]
+        let eid = entityID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !eid.isEmpty { obj["entity_id"] = .string(eid) }
+        let ename = entityName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !ename.isEmpty { obj["entity_name"] = .string(ename) }
+        let hook = oralHook.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !hook.isEmpty { obj["oral_hook"] = .string(hook) }
+        var seen = Set<String>()
+        let qids = questionIDs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty && seen.insert($0).inserted }
+        if !qids.isEmpty { obj["question_ids"] = .strings(qids) }
+        return .object(obj)
+    }
+
+    static let legacyProjectPattern = #"(?m)^(?:\*\*|###?\s*)?(?:项目实战联动|项目联动)(?:[（(][^）)\n]+[）)])?(?:\*\*)?[：:]"#
+    static let legacyExperiencePattern = #"(?m)^(?:\*\*|###?\s*)?(?:实习/正职实战联动|实习实战联动|正职实战联动|经历实战联动|实习/正职联动|经历联动)(?:[（(][^）)\n]+[）)])?(?:\*\*)?[：:]"#
+
+    static func hasLegacyLinkage(in answer: String, kind: String) -> Bool {
+        let pat = kind == "experience" ? legacyExperiencePattern : legacyProjectPattern
+        return answer.range(of: pat, options: .regularExpression) != nil
+    }
+
+    static func stripLegacyLinkageParagraphs(in answer: String, stripProjects: Bool, stripExperiences: Bool, onlyMatchingNames: Set<String> = []) -> String {
+        guard !answer.isEmpty, stripProjects || stripExperiences else { return answer }
+        let paras = answer.components(separatedBy: "\n\n")
+        let kept = paras.filter { p in
+            let t = p.trimmingCharacters(in: .whitespacesAndNewlines)
+            let isProj = stripProjects && t.range(of: legacyProjectPattern, options: .regularExpression) != nil
+            let isExp = stripExperiences && t.range(of: legacyExperiencePattern, options: .regularExpression) != nil
+            guard isProj || isExp else { return true }
+            if !onlyMatchingNames.isEmpty && !onlyMatchingNames.contains(where: { $0.count >= 2 && t.contains($0) }) {
+                return true
+            }
+            return false
+        }
+        return kept.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func stripLegacyOralTrailingMention(in mem: String, excludedNames: Set<String>) -> String {
+        let trimmed = mem.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, excludedNames.contains(where: { $0.count >= 2 && trimmed.contains($0) }) else { return mem }
+        var paras = trimmed.components(separatedBy: "\n\n")
+        guard let lastRaw = paras.last else { return mem }
+        let last = lastRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard excludedNames.contains(where: { $0.count >= 2 && last.contains($0) }) else { return mem }
+        var sents: [String] = []
+        var cur = ""
+        for ch in last {
+            cur.append(ch)
+            if ch == "。" || ch == "！" || ch == "？" || ch == "!" || ch == "?" {
+                sents.append(cur.trimmingCharacters(in: .whitespacesAndNewlines))
+                cur = ""
+            }
+        }
+        let rest = cur.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !rest.isEmpty { sents.append(rest) }
+        guard let lastSent = sents.last, excludedNames.contains(where: { $0.count >= 2 && lastSent.contains($0) }) else { return mem }
+        sents.removeLast()
+        let nextLast = sents.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        if nextLast.isEmpty {
+            if paras.count > 1 {
+                paras.removeLast()
+                return paras.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return mem
+        }
+        paras[paras.count - 1] = nextLast
+        return paras.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
@@ -338,11 +463,12 @@ struct InterviewEvent: Identifiable, Sendable {
     }
     var countsTowardScore: Bool { disposition == "answered" || disposition == "unknown" }
     // Self-reported familiarity affects scheduling without inventing an exam score.
-    var reviewScore: Int? { disposition == "known" ? 80 : score }
+    var reviewScore: Int? { disposition == "known" ? 80 : (disposition == "vague" ? 60 : score) }
     var statusText: String {
         switch disposition {
         case "answered": "已回答"
         case "known": "熟练（自评）"
+        case "vague": "模糊（自评）"
         case "unknown": "不会（自评）"
         case "skipped": "已跳过"
         default: "待回答"
@@ -352,11 +478,52 @@ struct InterviewEvent: Identifiable, Sendable {
     var isFollowup: Bool { raw.text("section") == "追问" }
 }
 enum InterviewSelfAssessment: String {
-    case known, unknown
+    case known, vague, unknown
 }
 struct InterviewSession: Identifiable, Sendable {
     var raw: InterviewRecord
     var id: String { raw.text("session_id") }
+    var mode: String { raw.text("mode") }
+    var isDailyQuiz: Bool { mode == "daily_quiz" || mode == "daily_quiz_extra" }
+    var isDailyQuizCompleted: Bool {
+        guard isDailyQuiz else { return !active }
+        let main = events.filter { !$0.isFollowup }
+        return !active && !main.isEmpty && main.allSatisfy { !$0.disposition.isEmpty }
+    }
+    var displayTitle: String {
+        guard isDailyQuiz else { return role }
+        if mode == "daily_quiz_extra" {
+            if let t = plan?.title, t.contains("薄弱专项") { return "每日小测 · 薄弱专项" }
+            return "每日小测 · 加练"
+        }
+        return "每日小测"
+    }
+    var dailyQuizMasteryCounts: (total: Int, known: Int, vague: Int, unknown: Int) {
+        let main = events.filter { !$0.isFollowup }
+        var known = 0, vague = 0, unknown = 0
+        for ev in main {
+            switch ev.disposition {
+            case "known": known += 1
+            case "vague": vague += 1
+            case "unknown": unknown += 1
+            case "answered":
+                if let sc = ev.score {
+                    if sc >= 80 { known += 1 } else if sc >= 60 { vague += 1 } else { unknown += 1 }
+                } else { known += 1 }
+            default: break
+            }
+        }
+        return (main.count, known, vague, unknown)
+    }
+    var dailyQuizMasterySummary: String {
+        let c = dailyQuizMasteryCounts
+        return "\(c.total) 题 · 熟练 \(c.known) / 模糊 \(c.vague) / 不会 \(c.unknown)"
+    }
+    var quizDay: String {
+        let qd = raw.text("quiz_day")
+        if qd.count == 10 { return qd }
+        return String(raw.text("created_at").prefix(10))
+    }
     var role: String { raw.text("role", "后端工程师") }
     var active: Bool { raw.text("status") == "active" }
     var events: [InterviewEvent] {
@@ -437,6 +604,8 @@ struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
     var linkedFollowups: [PersonalInterviewFollowupRef]
     var projectIDs: [String]
     var experienceIDs: [String]
+    var coveredPoints: [String]
+    var missed: [String]
     var note: String
 
     init(
@@ -448,6 +617,8 @@ struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
         linkedFollowups: [PersonalInterviewFollowupRef] = [],
         projectIDs: [String] = [],
         experienceIDs: [String] = [],
+        coveredPoints: [String] = [],
+        missed: [String] = [],
         note: String = ""
     ) {
         self.id = id
@@ -487,6 +658,10 @@ struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
         self.questionID = dedupLinks.first ?? ""
         self.projectIDs = Array(NSOrderedSet(array: projectIDs.filter { !$0.isEmpty })) as? [String] ?? projectIDs
         self.experienceIDs = Array(NSOrderedSet(array: experienceIDs.filter { !$0.isEmpty })) as? [String] ?? experienceIDs
+        let cleanCovered = coveredPoints.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let cleanMissed = missed.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        self.coveredPoints = Array(NSOrderedSet(array: cleanCovered)) as? [String] ?? cleanCovered
+        self.missed = Array(NSOrderedSet(array: cleanMissed)) as? [String] ?? cleanMissed
         self.note = note
     }
 
@@ -518,6 +693,8 @@ struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
         }
         let pids = raw.strings("project_ids")
         let eids = raw.strings("experience_ids")
+        let covered = raw.strings("covered_points")
+        let missedPts = raw.strings("missed")
         let noteText = raw.text("note")
         self.init(
             id: rawID.isEmpty ? UUID().uuidString : rawID,
@@ -528,8 +705,24 @@ struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
             linkedFollowups: fups,
             projectIDs: pids,
             experienceIDs: eids,
+            coveredPoints: covered,
+            missed: missedPts,
             note: noteText
         )
+    }
+
+    var isNonTechnicalQuestion: Bool {
+        let text = rawQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return false }
+        let markers = [
+            "自我介绍", "自我的介绍", "基本情况", "实习安排", "实习时长", "实习时间",
+            "到岗时间", "到岗情况", "开始实习", "过往实习", "实习经历", "毕业时间",
+            "专业课", "基础课程", "职业规划", "求职意向", "期望薪资", "反问",
+            "优缺点", "有什么优点", "有什么缺点", "需求来源", "真实客户需求",
+            "出于什么目的", "自己做的吗", "别的项目", "兴趣驱动", "实验室项目还是自己开发",
+            "往计算机", "更加擅长",
+        ]
+        return markers.contains { text.contains($0) }
     }
 
     var record: InterviewRecord {
@@ -543,6 +736,8 @@ struct PersonalInterviewItem: Equatable, Hashable, Identifiable, Sendable {
         if !linkedFollowups.isEmpty { out["linked_followups"] = .array(linkedFollowups.map { .object($0.record) }) }
         if !projectIDs.isEmpty { out["project_ids"] = .strings(projectIDs) }
         if !experienceIDs.isEmpty { out["experience_ids"] = .strings(experienceIDs) }
+        if !coveredPoints.isEmpty { out["covered_points"] = .strings(coveredPoints) }
+        if !missed.isEmpty { out["missed"] = .strings(missed) }
         if !note.isEmpty { out["note"] = .string(note) }
         return out
     }
@@ -556,6 +751,7 @@ struct PersonalInterview: Identifiable, Equatable, Sendable {
     var role: String { raw.text("role") }
     var round: String { raw.text("round") }
     var date: String { raw.text("date").isEmpty ? raw.text("interview_date") : raw.text("date") }
+    var category: String { raw.text("category") }
     var result: String { raw.text("result") }
     var jdID: String { raw.text("jd_id") }
     var previousInterviewID: String { raw.text("previous_interview_id") }
@@ -583,6 +779,21 @@ struct PersonalInterview: Identifiable, Equatable, Sendable {
     }
 
     static let resultOptions = ["待结果", "通过", "未通过"]
+    static let defaultCategories = ["日常实习", "暑期实习", "秋招", "春招", "社招"]
+
+    static func resolvedCategories(in bank: InterviewRecord, interviews: [PersonalInterview]) -> [String] {
+        var result: [String] = []
+        let base = bank["personal_interview_categories"] != nil ? bank.strings("personal_interview_categories") : defaultCategories
+        for raw in base {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && !result.contains(trimmed) { result.append(trimmed) }
+        }
+        for iv in interviews {
+            let trimmed = iv.category.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && !result.contains(trimmed) { result.append(trimmed) }
+        }
+        return result
+    }
 
     static func nextRoundLabel(after round: String) -> String {
         let r = round.trimmingCharacters(in: .whitespacesAndNewlines)

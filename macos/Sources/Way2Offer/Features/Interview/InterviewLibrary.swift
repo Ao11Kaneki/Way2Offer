@@ -483,6 +483,7 @@ enum InterviewLibrary {
             ".agents/skills/way2offer-import/SKILL.md",
             ".agents/skills/way2offer-project-bootstrap/SKILL.md",
             ".agents/skills/way2offer-experience-bootstrap/SKILL.md",
+            "templates/项目学习文档模板.md",
             "templates/实习正职复盘文档模板.md",
             "AGENT.md",
             "资料格式.md",
@@ -637,9 +638,23 @@ enum InterviewLibrary {
             if let answer = q["memorization_answer"], case .string = answer {} else if q["memorization_answer"] != nil {
                 throw InterviewError.message("\(id) 的 memorization_answer 必须是文本。")
             }
-            for key in ["key_points", "boundaries", "aliases", "related_ids", "seen_in", "archived_seen_in", "personal_seen_in"] where q[key] != nil {
+            for key in ["key_points", "boundaries", "aliases", "related_ids", "seen_in", "archived_seen_in", "personal_seen_in", "linked_project_ids", "linked_experience_ids"] where q[key] != nil {
                 guard case .array(let entries) = q[key], entries.allSatisfy({ if case .string = $0 { true } else { false } }) else {
                     throw InterviewError.message("\(id) 的 \(key) 必须是文本数组。")
+                }
+            }
+            if let practiceLinks = q["practice_links"] {
+                guard case .array(let entries) = practiceLinks, entries.allSatisfy({ v in
+                    guard case .object(let obj) = v else { return false }
+                    let kind = obj.text("kind")
+                    guard kind == "project" || kind == "experience" else { return false }
+                    guard !obj.text("content").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+                    if let qids = obj["question_ids"] {
+                        guard case .array(let arr) = qids, arr.allSatisfy({ if case .string = $0 { true } else { false } }) else { return false }
+                    }
+                    return true
+                }) else {
+                    throw InterviewError.message("\(id) 的 practice_links 格式无效，每项须含有效 kind 与非空 content。")
                 }
             }
             if let followups = q["followups"] {

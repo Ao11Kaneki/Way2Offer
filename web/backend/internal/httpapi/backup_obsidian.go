@@ -47,16 +47,22 @@ func parsePartsParam(raw string) []string {
 
 func (s *Server) handleBackupContent(w http.ResponseWriter, r *http.Request) {
 	counts := backup.ComputeStoreCounts(s.store)
-	writeJSON(w, http.StatusOK, map[string]any{"counts": counts})
+	linkageStats := backup.ComputeStoreLinkageStats(s.store)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"counts":       counts,
+		"linkageStats": linkageStats,
+	})
 }
 
 func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request) {
 	opts := backup.Options{
-		IncludeWorkspace:        parseQueryBool(r, "workspace", true),
-		IncludeQuickNotes:       parseQueryBool(r, "quickNotes", true),
-		IncludeInterviewLibrary: parseQueryBool(r, "interview", true),
-		IncludePreferences:      parseQueryBool(r, "preferences", true),
-		ExcludeSensitive:        parseQueryBool(r, "excludeSensitive", false),
+		IncludeWorkspace:               parseQueryBool(r, "workspace", true),
+		IncludeQuickNotes:              parseQueryBool(r, "quickNotes", true),
+		IncludeInterviewLibrary:        parseQueryBool(r, "interview", true),
+		IncludePreferences:             parseQueryBool(r, "preferences", true),
+		ExcludeSensitive:               parseQueryBool(r, "excludeSensitive", false),
+		ShareMode:                      parseQueryBool(r, "shareMode", false),
+		IncludeUnexportedPracticeLinks: parseQueryBool(r, "includeUnexportedPracticeLinks", false),
 	}
 	if rawParts := strings.TrimSpace(r.URL.Query().Get("parts")); rawParts != "" {
 		parsed := parsePartsParam(rawParts)
@@ -77,7 +83,9 @@ func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request) {
 	if len(backup.ResolveOptionsParts(opts)) < len(backup.AllParts) {
 		suffix += "-partial"
 	}
-	if opts.ExcludeSensitive {
+	if opts.ShareMode {
+		suffix += "-share"
+	} else if opts.ExcludeSensitive {
 		suffix += "-sanitized"
 	}
 	filename := fmt.Sprintf("Way2Offer-backup-%s%s.%s", day, suffix, backup.FileExtension)

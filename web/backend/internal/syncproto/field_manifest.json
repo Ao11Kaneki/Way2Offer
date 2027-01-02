@@ -141,7 +141,18 @@
       "selectedOptionID": "device_config",
       "optionCompleted": "business",
       "completionRequired": "business",
-      "phaseIDs": "business"
+      "phaseIDs": "business",
+      "dailyQuiz": "business"
+    },
+    "DailyQuizSpec": {
+      "projectQuota": "business",
+      "knowledgeQuota": "business",
+      "algorithmQuota": "business",
+      "experienceQuota": "business",
+      "reviewRatioCap": "business",
+      "onlyMemorizationBank": "business",
+      "projectIDs": "business",
+      "experienceIDs": "business"
     },
     "TaskOption": {
       "id": "business",
@@ -258,6 +269,7 @@
       "question_order": "business",
       "questions": "business",
       "interviews": "business",
+      "personal_interview_categories": "business",
       "personal_interviews": "business"
     },
     "BankProject": {
@@ -304,6 +316,7 @@
       "deprecated_reason": "business",
       "linked_project_ids": "business",
       "linked_experience_ids": "business",
+      "practice_links": "business",
       "user_edited": "business",
       "algorithm_set": "business",
       "codetop_rank": "business",
@@ -351,6 +364,14 @@
       "seen_in": "business",
       "personal_seen_in": "business"
     },
+    "BankPracticeLink": {
+      "kind": "business",
+      "entity_id": "business",
+      "entity_name": "business",
+      "content": "business",
+      "oral_hook": "business",
+      "question_ids": "business"
+    },
     "PersonalInterview": {
       "id": "business",
       "source_name": "business",
@@ -360,6 +381,7 @@
       "round": "business",
       "date": "business",
       "interview_date": "business",
+      "category": "business",
       "result": "business",
       "jd_id": "business",
       "previous_interview_id": "business",
@@ -381,6 +403,8 @@
       "linked_followups": "business",
       "project_ids": "business",
       "experience_ids": "business",
+      "covered_points": "business",
+      "missed": "business",
       "note": "business"
     },
     "PersonalInterviewFollowup": {
@@ -541,6 +565,7 @@
       "finished_at": "business",
       "role": "business",
       "study_day": "business",
+      "quiz_day": "business",
       "projects": "business",
       "project_ids": "business",
       "experience_ids": "business",

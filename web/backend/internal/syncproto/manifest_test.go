@@ -31,6 +31,7 @@ func TestAllGoPersistedStructFieldsClassified(t *testing.T) {
 		"GoalPhaseInterval":     reflect.TypeOf(quota.GoalPhaseInterval{}),
 		"TaskCategory":          reflect.TypeOf(quota.TaskCategory{}),
 		"LearningTask":          reflect.TypeOf(quota.LearningTask{}),
+		"DailyQuizSpec":         reflect.TypeOf(quota.DailyQuizSpec{}),
 		"TaskOption":            reflect.TypeOf(quota.TaskOption{}),
 		"TaskOptionProgress":    reflect.TypeOf(quota.TaskOptionProgress{}),
 		"TaskOptionAllocation":  reflect.TypeOf(quota.TaskOptionAllocation{}),
@@ -132,6 +133,9 @@ func TestBankSchemaPropertiesClassified(t *testing.T) {
 				}
 			}
 		}
+	}
+	if pl, ok := qProps["practice_links"].(map[string]any); ok {
+		checkProps("BankPracticeLink", pl["items"].(map[string]any)["properties"].(map[string]any))
 	}
 	piProps := props["personal_interviews"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
 	checkProps("PersonalInterview", piProps)

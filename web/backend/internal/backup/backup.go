@@ -51,12 +51,14 @@ var (
 
 // Options controls which scopes or granular parts are included in an export or import.
 type Options struct {
-	IncludeWorkspace        bool     `json:"includeWorkspace"`
-	IncludeQuickNotes       bool     `json:"includeQuickNotes"`
-	IncludeInterviewLibrary bool     `json:"includeInterviewLibrary"`
-	IncludePreferences      bool     `json:"includePreferences"`
-	ExcludeSensitive        bool     `json:"excludeSensitive"`
-	Parts                   []string `json:"parts,omitempty"`
+	IncludeWorkspace               bool     `json:"includeWorkspace"`
+	IncludeQuickNotes              bool     `json:"includeQuickNotes"`
+	IncludeInterviewLibrary        bool     `json:"includeInterviewLibrary"`
+	IncludePreferences             bool     `json:"includePreferences"`
+	ExcludeSensitive               bool     `json:"excludeSensitive"`
+	ShareMode                      bool     `json:"shareMode,omitempty"`
+	IncludeUnexportedPracticeLinks bool     `json:"includeUnexportedPracticeLinks,omitempty"`
+	Parts                          []string `json:"parts,omitempty"`
 }
 
 func FullOptions() Options {
@@ -114,9 +116,10 @@ func Export(store *storage.Store, opts Options, appVersion string) ([]byte, Mani
 	requestedParts := ResolveOptionsParts(opts)
 	isFullInterviewSelection := isSuperset(requestedParts, interviewPartSet)
 
+	sanitized := opts.ExcludeSensitive || opts.ShareMode
 	effectiveParts := make(map[string]bool, len(requestedParts))
 	for p := range requestedParts {
-		if opts.ExcludeSensitive && p == PartResumes {
+		if sanitized && p == PartResumes {
 			continue
 		}
 		effectiveParts[p] = true
@@ -152,7 +155,7 @@ func Export(store *storage.Store, opts Options, appVersion string) ([]byte, Mani
 			}
 		}
 		if len(effectiveInterviewParts) > 0 {
-			if err := collectInterviewFiles(store.LibraryDir(), effectiveInterviewParts, opts.ExcludeSensitive, files); err != nil {
+			if err := collectInterviewFiles(store.LibraryDir(), effectiveInterviewParts, opts, files); err != nil {
 				return err
 			}
 			scopes = append(scopes, "interview")
@@ -206,7 +209,7 @@ func Export(store *storage.Store, opts Options, appVersion string) ([]byte, Mani
 		IncludedScopes:  scopes,
 		IncludedParts:   orderedParts,
 		PartCounts:      partCounts,
-		SanitizedExport: opts.ExcludeSensitive,
+		SanitizedExport: sanitized,
 		Checksums:       checksums,
 	}
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
@@ -253,33 +256,20 @@ func collectPreferences(store *storage.Store) (BackupPreferences, error) {
 	return out, nil
 }
 
-func collectInterviewFiles(libRoot string, parts map[string]bool, excludeSensitive bool, out map[string][]byte) error {
+func collectInterviewFiles(libRoot string, parts map[string]bool, opts Options, out map[string][]byte) error {
 	if _, err := os.Stat(libRoot); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	sanitized := opts.ExcludeSensitive || opts.ShareMode
 	strictExpIDs := map[string]bool{}
 	var sourceBank library.Record
 	hasSourceBank := false
 	if raw, err := os.ReadFile(filepath.Join(libRoot, "data", "bank.json")); err == nil {
 		if json.Unmarshal(raw, &sourceBank) == nil {
 			hasSourceBank = true
-			if excludeSensitive {
-				exps := sourceBank.Records("experiences")
-				changed := false
-				for i := range exps {
-					if exps[i].Str("confidentiality") == "strict" {
-						strictExpIDs[exps[i].Str("id")] = true
-						exps[i]["company"] = ""
-						exps[i]["team"] = ""
-						changed = true
-					}
-				}
-				if changed {
-					arr := make([]any, len(exps))
-					for i, e := range exps {
-						arr[i] = map[string]any(e)
-					}
-					sourceBank["experiences"] = arr
+			for _, e := range sourceBank.Records("experiences") {
+				if e.Str("confidentiality") == "strict" {
+					strictExpIDs[e.Str("id")] = true
 				}
 			}
 		}
@@ -287,19 +277,38 @@ func collectInterviewFiles(libRoot string, parts map[string]bool, excludeSensiti
 
 	refProjIDs := map[string]bool{}
 	if parts[PartProjectDocs] {
+		if err := collectSafeDir(libRoot, "项目文档", nil, out); err != nil {
+			return err
+		}
 		if raw, err := os.ReadFile(filepath.Join(libRoot, "data", "project-docs.json")); err == nil {
 			var reg library.ProjectDocsRegistry
 			if json.Unmarshal(raw, &reg) == nil {
-				for _, d := range reg.Documents {
+				usedNames := collectLinkedDocUsedNames(reg.Documents, nil)
+				modified := false
+				for i := range reg.Documents {
+					d := &reg.Documents[i]
 					if d.ProjectID != "" {
 						refProjIDs[d.ProjectID] = true
+					}
+					if d.Mode == "linked" && d.SourcePath != nil && *d.SourcePath != "" {
+						if sf, ok := materializeLinkedDoc(*d.SourcePath, d.Title, d.ID, usedNames, "项目文档", out); ok {
+							d.Mode = "copied"
+							d.StoredFile = &sf
+							d.SourcePath = nil
+							modified = true
+						} else if sanitized {
+							d.SourcePath = nil
+							modified = true
+						}
+					}
+				}
+				if modified {
+					if b, err := json.MarshalIndent(reg, "", "  "); err == nil {
+						raw = append(b, '\n')
 					}
 				}
 			}
 			out["interview/data/project-docs.json"] = raw
-		}
-		if err := collectSafeDir(libRoot, "项目文档", nil, out); err != nil {
-			return err
 		}
 	}
 
@@ -307,10 +316,15 @@ func collectInterviewFiles(libRoot string, parts map[string]bool, excludeSensiti
 	excludedDocFiles := map[string]bool{}
 	excludedDocIDs := map[string]bool{}
 	if parts[PartExperienceDocs] {
+		var reg library.ExperienceDocsRegistry
+		hasReg := false
+		var regRaw []byte
 		if raw, err := os.ReadFile(filepath.Join(libRoot, "data", "experience-docs.json")); err == nil {
-			var reg library.ExperienceDocsRegistry
+			regRaw = raw
 			if json.Unmarshal(raw, &reg) == nil {
-				if excludeSensitive && len(strictExpIDs) > 0 {
+				hasReg = true
+				modified := false
+				if sanitized && len(strictExpIDs) > 0 {
 					kept := make([]library.ExperienceDoc, 0, len(reg.Documents))
 					for _, d := range reg.Documents {
 						if strictExpIDs[d.ExperienceID] {
@@ -323,20 +337,37 @@ func collectInterviewFiles(libRoot string, parts map[string]bool, excludeSensiti
 						kept = append(kept, d)
 					}
 					reg.Documents = kept
-					if b, err := json.MarshalIndent(reg, "", "  "); err == nil {
-						raw = append(b, '\n')
-					}
+					modified = true
 				}
-				for _, d := range reg.Documents {
+				usedNames := collectLinkedDocUsedNames(nil, reg.Documents)
+				for i := range reg.Documents {
+					d := &reg.Documents[i]
 					if d.ExperienceID != "" {
 						refExpIDs[d.ExperienceID] = true
 					}
+					if d.Mode == "linked" && d.SourcePath != nil && *d.SourcePath != "" {
+						if sf, ok := materializeLinkedDoc(*d.SourcePath, d.Title, d.ID, usedNames, "实习正职文档", out); ok {
+							d.Mode = "copied"
+							d.StoredFile = &sf
+							d.SourcePath = nil
+							modified = true
+						} else if sanitized {
+							d.SourcePath = nil
+							modified = true
+						}
+					}
+				}
+				if modified {
+					if b, err := json.MarshalIndent(reg, "", "  "); err == nil {
+						regRaw = append(b, '\n')
+					}
 				}
 			}
-			out["interview/data/experience-docs.json"] = raw
+			out["interview/data/experience-docs.json"] = regRaw
 		}
+		_ = hasReg
 		skipExpAsset := func(subSlash string) bool {
-			if !excludeSensitive {
+			if !sanitized {
 				return false
 			}
 			if excludedDocFiles[subSlash] {
@@ -356,10 +387,7 @@ func collectInterviewFiles(libRoot string, parts map[string]bool, excludeSensiti
 
 	var exportedBankBytes []byte
 	if hasSourceBank && (hasAny(parts, bankJSONPartSet) || len(refProjIDs) > 0 || len(refExpIDs) > 0) {
-		stagedBank := sourceBank
-		if !isSuperset(parts, bankJSONPartSet) {
-			stagedBank = filterBankForExport(sourceBank, parts, refProjIDs, refExpIDs)
-		}
+		stagedBank := filterBankForExport(sourceBank, parts, opts, refProjIDs, refExpIDs, strictExpIDs)
 		if b, err := json.MarshalIndent(stagedBank, "", "  "); err == nil {
 			exportedBankBytes = append(b, '\n')
 			out["interview/data/bank.json"] = exportedBankBytes
@@ -373,7 +401,7 @@ func collectInterviewFiles(libRoot string, parts map[string]bool, excludeSensiti
 		{PartCoachConfig, "data/coach-config.json"},
 	}
 	for _, fp := range filePairs {
-		if !parts[fp.part] || (excludeSensitive && fp.part == PartResumes) {
+		if !parts[fp.part] || (sanitized && fp.part == PartResumes) {
 			continue
 		}
 		if raw, err := os.ReadFile(filepath.Join(libRoot, filepath.FromSlash(fp.rel))); err == nil {
@@ -381,11 +409,18 @@ func collectInterviewFiles(libRoot string, parts map[string]bool, excludeSensiti
 		}
 	}
 
+	if parts[PartExternalInterviews] {
+		_, _, personalSourceNames := collectPersonalEntityRefs(sourceBank)
+		excludePersonalRaw := !parts[PartPersonalInterviews] || sanitized
+		if err := collectExternalInterviewFiles(libRoot, excludePersonalRaw, sanitized, personalSourceNames, out); err != nil {
+			return err
+		}
+	}
+
 	dirPairs := []struct {
 		part string
 		dirs []string
 	}{
-		{PartExternalInterviews, []string{"面经/原文", "面经/导入记录"}},
 		{PartInterviewSessions, []string{"练习记录/sessions"}},
 		{PartFreeSessions, []string{"练习记录/free_sessions"}},
 		{PartMemorizationLists, []string{"练习记录/memorization"}},
@@ -393,7 +428,7 @@ func collectInterviewFiles(libRoot string, parts map[string]bool, excludeSensiti
 		{PartResumes, []string{"个人简历"}},
 	}
 	for _, dp := range dirPairs {
-		if !parts[dp.part] || (excludeSensitive && dp.part == PartResumes) {
+		if !parts[dp.part] || (sanitized && dp.part == PartResumes) {
 			continue
 		}
 		for _, dirRel := range dp.dirs {
@@ -403,7 +438,7 @@ func collectInterviewFiles(libRoot string, parts map[string]bool, excludeSensiti
 		}
 	}
 
-	if isSuperset(parts, questionBankPartSet) {
+	if isSuperset(parts, questionBankPartSet) && !sanitized {
 		if err := collectSafeDir(libRoot, "题目图片", nil, out); err != nil {
 			return err
 		}

@@ -347,6 +347,118 @@ func TestPartialBackupExportInspectImportAndCounts(t *testing.T) {
 	}
 }
 
+func TestCrossModuleLinkagePruningAndPersonalLeakFix(t *testing.T) {
+	srcStore, err := storage.New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkedDocPath := filepath.Join(t.TempDir(), "external-arch.md")
+	_ = os.WriteFile(linkedDocPath, []byte("# 外部关联全景文档"), 0o644)
+
+	_, err = srcStore.MutateBank(func(bank library.Record) error {
+		bank["projects"] = []any{map[string]any{"id": "p1", "name": "OrderFlow", "prefix": "OF", "source_root": "/Users/me/secret-path"}}
+		bank["experiences"] = []any{map[string]any{"id": "e-strict", "name": "核心交易实习", "prefix": "ES", "company": "机密厂", "team": "核心组", "confidentiality": "strict", "workspace_root": "/Users/me/work"}}
+		bank["questions"] = []any{
+			map[string]any{
+				"id": "BG-001", "title": "缓存穿透", "section": "八股", "topic": "Redis",
+				"answer":              "使用布隆过滤器与空值缓存。",
+				"memorization_answer": "核心是布隆过滤器和空值缓存。",
+				"related_ids":         []any{"BG-002", "OF-001"},
+				"seen_in":             []any{"2026-03-01 公开面经", "2026-04-01 我的字节一面"},
+				"personal_seen_in":    []any{"2026-04-01 我的字节一面"},
+				"archived_seen_in":    []any{"2025-11-01 旧记录"},
+				"linked_project_ids":  []any{"p1"},
+				"practice_links": []any{
+					map[string]any{"kind": "project", "entity_id": "p1", "entity_name": "OrderFlow", "content": "OrderFlow 订单页用布隆拦截。", "oral_hook": "在我的 OrderFlow 里用布隆过滤。", "question_ids": []any{"OF-001"}},
+					map[string]any{"kind": "experience", "entity_id": "e-strict", "entity_name": "核心交易实习", "content": "机密实现细节"},
+				},
+			},
+			map[string]any{
+				"id": "BG-002", "title": "线程池参数", "section": "八股", "topic": "Java并发",
+				"answer":              "核心线程数、最大线程数。\n\n**项目实战联动（OrderFlow）**：OrderFlow 异步发券用了自定义线程池 OF-001。",
+				"memorization_answer": "线程池有七大核心参数。\n\n在我的 OrderFlow 项目里用它做了异步发券。",
+			},
+			map[string]any{"id": "OF-001", "title": "订单并发", "section": "项目", "project_id": "p1", "topic": "架构", "answer": "实现细节"},
+			map[string]any{"id": "ES-001", "title": "机密系统", "section": "实习/正职", "experience_id": "e-strict", "topic": "架构", "answer": "机密答案"},
+		}
+		bank["memorization_bank_ids"] = []any{"BG-001", "OF-001"}
+		bank["personal_interviews"] = []any{
+			map[string]any{"id": "pi-1", "source_name": "2026-04-01 我的字节一面", "company": "字节", "project_ids": []any{"p1"}},
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = storage.WriteJSONAtomic(srcStore.ProjectDocsRegistryPath(), library.ProjectDocsRegistry{
+		SchemaVersion: 1,
+		Documents:     []library.ProjectDoc{{ID: "d1", ProjectID: "p1", Title: "架构文档", Mode: "linked", SourcePath: &linkedDocPath}},
+	})
+	_ = storage.WriteFileAtomic(filepath.Join(srcStore.LibraryDir(), "面经", "导入记录", "pub.json"), []byte(`{"source":{"name":"2026-03-01 公开面经","is_personal":false,"raw_file":"面经/原文/pub.md"},"reviews":[{"evidence":[{"path":"/Users/me/src.go","symbol":"Foo"}]}]}`), 0o644)
+	_ = storage.WriteFileAtomic(filepath.Join(srcStore.LibraryDir(), "面经", "原文", "pub.md"), []byte("公开面经正文"), 0o644)
+	_ = storage.WriteFileAtomic(filepath.Join(srcStore.LibraryDir(), "面经", "导入记录", "priv.json"), []byte(`{"source":{"name":"2026-04-01 我的字节一面","is_personal":true,"raw_file":"面经/原文/priv.md"}}`), 0o644)
+	_ = storage.WriteFileAtomic(filepath.Join(srcStore.LibraryDir(), "面经", "原文", "priv.md"), []byte("个人真实面经隐私正文"), 0o644)
+
+	// 1. Knowledge-only share export strips practice_links, legacy inline linkage, oral tail, related project ID, personal_seen_in & memorization_bank_ids
+	z1, _, err := Export(srcStore, Options{Parts: []string{PartKnowledgeBank}, ShareMode: true}, "1.5.2")
+	if err != nil {
+		t.Fatalf("share knowledge export: %v", err)
+	}
+	f1, _, err := readAndValidateArchive(z1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bankStr := string(f1["interview/data/bank.json"])
+	for _, forbidden := range []string{"OrderFlow", "机密实现细节", "OF-001", "我的字节一面", "memorization_bank_ids", "archived_seen_in"} {
+		if strings.Contains(bankStr, forbidden) {
+			t.Fatalf("share knowledge export leaked %q:\n%s", forbidden, bankStr)
+		}
+	}
+	if !strings.Contains(bankStr, "2026-03-01 公开面经") || !strings.Contains(bankStr, "BG-002") {
+		t.Fatalf("share knowledge export should preserve external seen_in & in-scope related_ids:\n%s", bankStr)
+	}
+
+	// 2. includeUnexportedPracticeLinks keeps project practice_links but STILL blocks strict experience link when ExcludeSensitive=true
+	z2, _, err := Export(srcStore, Options{Parts: []string{PartKnowledgeBank}, ExcludeSensitive: true, IncludeUnexportedPracticeLinks: true}, "1.5.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f2, _, _ := readAndValidateArchive(z2)
+	b2 := string(f2["interview/data/bank.json"])
+	if !strings.Contains(b2, "OrderFlow 订单页用布隆拦截") || strings.Contains(b2, "机密实现细节") {
+		t.Fatalf("expected project practice link kept and strict experience link blocked:\n%s", b2)
+	}
+
+	// 3. External interviews without personal_interviews must NOT leak personal raw file or import record, and sanitized strips evidence path
+	z3, _, err := Export(srcStore, Options{Parts: []string{PartExternalInterviews}, ExcludeSensitive: true}, "1.5.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f3, _, _ := readAndValidateArchive(z3)
+	if _, leaked := f3["interview/面经/原文/priv.md"]; leaked {
+		t.Fatalf("external_interviews leaked personal raw interview file")
+	}
+	if _, leaked := f3["interview/面经/导入记录/priv.json"]; leaked {
+		t.Fatalf("external_interviews leaked personal import record")
+	}
+	if strings.Contains(string(f3["interview/面经/导入记录/pub.json"]), "/Users/me/src.go") {
+		t.Fatalf("sanitized external_interviews leaked local evidence path")
+	}
+
+	// 4. Linked project doc is materialized as copied file in archive
+	z4, _, err := Export(srcStore, Options{Parts: []string{PartProjectDocs}}, "1.5.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f4, _, _ := readAndValidateArchive(z4)
+	if _, ok := f4["interview/项目文档/external-arch.md"]; !ok {
+		t.Fatalf("expected linked doc to be materialized in archive")
+	}
+	if !strings.Contains(string(f4["interview/data/project-docs.json"]), `"mode": "copied"`) {
+		t.Fatalf("expected materialized doc mode=copied in project-docs.json")
+	}
+}
+
 func makeTamperedZIP(t *testing.T, orig []byte, targetName string, replacement []byte) []byte {
 	t.Helper()
 	zr, err := zip.NewReader(bytes.NewReader(orig), int64(len(orig)))

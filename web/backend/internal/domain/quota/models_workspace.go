@@ -60,6 +60,21 @@ type GoalWorkspace struct {
 	ActivePhaseID          *string                      `json:"activePhaseID,omitempty"`
 }
 
+type DailyQuizSpec struct {
+	ProjectQuota         int      `json:"projectQuota"`
+	KnowledgeQuota       int      `json:"knowledgeQuota"`
+	AlgorithmQuota       int      `json:"algorithmQuota"`
+	ExperienceQuota      int      `json:"experienceQuota"`
+	ReviewRatioCap       float64  `json:"reviewRatioCap"`
+	OnlyMemorizationBank bool     `json:"onlyMemorizationBank"`
+	ProjectIDs           []string `json:"projectIDs,omitempty"`
+	ExperienceIDs        []string `json:"experienceIDs,omitempty"`
+}
+
+func (s DailyQuizSpec) TotalQuota() int {
+	return max(0, s.ProjectQuota) + max(0, s.KnowledgeQuota) + max(0, s.AlgorithmQuota) + max(0, s.ExperienceQuota)
+}
+
 type LearningTask struct {
 	ID                 string             `json:"id"`
 	Title              string             `json:"title"`
@@ -85,7 +100,10 @@ type LearningTask struct {
 	OptionCompleted    UUIDIntMap         `json:"optionCompleted,omitempty"`
 	CompletionRequired *bool              `json:"completionRequired,omitempty"`
 	PhaseIDs           []string           `json:"phaseIDs,omitempty"`
+	DailyQuiz          *DailyQuizSpec     `json:"dailyQuiz,omitempty"`
 }
+
+func (t LearningTask) IsDailyQuiz() bool { return t.DailyQuiz != nil }
 
 type DayTaskRecord struct {
 	ID                 string               `json:"id"`

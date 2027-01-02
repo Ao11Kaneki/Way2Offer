@@ -7,6 +7,7 @@ import {
   backupApi,
   type BackupImportResult,
   type BackupInspection,
+  type BackupLinkageStats,
   type BackupPartId,
   type BackupSnapshotInfo,
 } from '@/lib/backupApi'
@@ -17,7 +18,8 @@ import { useQuickNotesStore } from '@/stores/useQuickNotesStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
 import { BackupPartSelector } from './BackupPartSelector'
 
-const SENSITIVE_PARTS: BackupPartId[] = ['resumes', 'experience_bank', 'experience_docs']
+const SENSITIVE_PARTS: BackupPartId[] = ['resumes', 'experience_bank', 'experience_docs', 'external_interviews', 'free_sessions']
+const SHARE_PRESET_PARTS: BackupPartId[] = ['knowledge_bank', 'algorithm_bank']
 
 export function BackupAndSyncPanel() {
   const dataDir = useAppStore((s) => s.dataDir)
@@ -30,9 +32,12 @@ export function BackupAndSyncPanel() {
   // Export dialog state
   const [exportOpen, setExportOpen] = useState(false)
   const [exportCounts, setExportCounts] = useState<Record<string, number> | undefined>(undefined)
+  const [linkageStats, setLinkageStats] = useState<BackupLinkageStats | undefined>(undefined)
   const [loadingCounts, setLoadingCounts] = useState(false)
   const [exportParts, setExportParts] = useState<BackupPartId[]>(ALL_BACKUP_PARTS)
   const [excludeSensitive, setExcludeSensitive] = useState(false)
+  const [shareMode, setShareMode] = useState(false)
+  const [includeUnexportedLinks, setIncludeUnexportedLinks] = useState(false)
 
   // Import dialog state
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -60,20 +65,68 @@ export function BackupAndSyncPanel() {
     setLoadingCounts(true)
     backupApi
       .content()
-      .then((res) => setExportCounts(res.counts))
+      .then((res) => {
+        setExportCounts(res.counts)
+        setLinkageStats(res.linkageStats)
+      })
       .catch(() => setExportCounts(undefined))
       .finally(() => setLoadingCounts(false))
   }
 
+  const switchExportMode = (nextShare: boolean) => {
+    setShareMode(nextShare)
+    if (nextShare) {
+      setExcludeSensitive(true)
+      setIncludeUnexportedLinks(false)
+      if (exportParts.length === ALL_BACKUP_PARTS.length) {
+        setExportParts(SHARE_PRESET_PARTS)
+      }
+    } else {
+      setExcludeSensitive(false)
+    }
+  }
+
+  const selectedSet = new Set(exportParts)
+  const sanitized = excludeSensitive || shareMode
   const sensitiveApplicable = exportParts.some((p) => SENSITIVE_PARTS.includes(p))
-  const effectiveExportParts = exportParts.filter((p) => !(excludeSensitive && p === 'resumes'))
+  const effectiveExportParts = exportParts.filter((p) => !(sanitized && p === 'resumes'))
   const isPartialExport = exportParts.length < ALL_BACKUP_PARTS.length
+  const hasKB = selectedSet.has('knowledge_bank')
+  const hasProj = selectedSet.has('project_bank') || selectedSet.has('project_docs')
+  const hasExp = selectedSet.has('experience_bank') || selectedSet.has('experience_docs')
+  const strippedProjCount = hasKB && !hasProj ? (linkageStats?.projectLinkedQuestions ?? 0) : 0
+  const strippedExpCount = hasKB && !hasExp ? (linkageStats?.experienceLinkedQuestions ?? 0) : 0
+  const hasUnexportedLinkage = strippedProjCount > 0 || strippedExpCount > 0
+
+  const dependencyHints: string[] = []
+  if (selectedSet.has('project_docs') && !selectedSet.has('project_bank')) {
+    dependencyHints.push(t('已选项目文档但未选项目题库，文档内「📌 面试呼应」题号将无法跳转。', 'Project docs without project Q&A will have unlinked question IDs.'))
+  }
+  if (selectedSet.has('experience_docs') && !selectedSet.has('experience_bank')) {
+    dependencyHints.push(t('已选经历文档但未选经历题库，文档内「📌 面试呼应」题号将无法跳转。', 'Experience docs without experience Q&A will have unlinked question IDs.'))
+  }
+  if (
+    selectedSet.has('interview_plans') &&
+    !(['knowledge_bank', 'algorithm_bank', 'project_bank', 'experience_bank'] as BackupPartId[]).some((p) =>
+      selectedSet.has(p),
+    )
+  ) {
+    dependencyHints.push(t('专项组卷仅存题号引用，建议同时勾选对应题库。', 'Exam plans reference question IDs only; include corresponding banks.'))
+  }
+  if (selectedSet.has('job_board') && (!selectedSet.has('job_descriptions') || !selectedSet.has('personal_interviews'))) {
+    dependencyHints.push(t('投递看板关联的岗位 JD 或个人面经未同时勾选，部分卡片跳转将隐藏。', 'Job tracker links to JDs or personal interviews not selected here.'))
+  }
+  if (sanitized && selectedSet.has('free_sessions')) {
+    dependencyHints.push(t('自由模拟复盘对话可能包含简历或项目细节，对外分享建议取消勾选。', 'Free AI mock transcripts may include resume or project details.'))
+  }
 
   const handleExport = () => {
     if (effectiveExportParts.length === 0) return
     const url = backupApi.exportURL({
       parts: exportParts,
-      excludeSensitive: excludeSensitive && sensitiveApplicable,
+      excludeSensitive: sanitized && sensitiveApplicable,
+      shareMode,
+      includeUnexportedPracticeLinks: includeUnexportedLinks,
     })
     const a = document.createElement('a')
     a.href = url
@@ -215,28 +268,77 @@ export function BackupAndSyncPanel() {
         }
       >
         <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-1.5 rounded-[10px] border border-dq-line bg-dq-surface p-1 text-[12px]">
+            <button
+              type="button"
+              onClick={() => switchExportMode(false)}
+              className={`cursor-pointer rounded-[7px] px-3 py-1.5 font-medium transition-colors ${
+                !shareMode ? 'bg-dq-accent text-white' : 'text-dq-secondary hover:text-dq-ink'
+              }`}
+            >
+              {t('完整备份 / 换机迁移', 'Full Backup / Migration')}
+            </button>
+            <button
+              type="button"
+              onClick={() => switchExportMode(true)}
+              className={`cursor-pointer rounded-[7px] px-3 py-1.5 font-medium transition-colors ${
+                shareMode ? 'bg-dq-accent text-white' : 'text-dq-secondary hover:text-dq-ink'
+              }`}
+            >
+              {t('分享给他人（纯净模式）', 'Share with Others (Clean)')}
+            </button>
+          </div>
+          {shareMode && (
+            <div className="rounded-[9px] border border-dq-accent/25 bg-dq-soft/60 px-3 py-2 text-[11.5px] text-dq-ink">
+              {t(
+                '纯净分享模式将自动剥离个人背诵收藏/置顶/星标、个人真实面经来源、本机源码路径及未导出项目的实战联动。',
+                'Clean share mode automatically strips personal bookmarks, personal interview origins, local paths, and unexported practice links.',
+              )}
+            </div>
+          )}
           <BackupPartSelector
             availableParts={ALL_BACKUP_PARTS}
             counts={exportCounts}
             selectedParts={exportParts}
             onChange={setExportParts}
-            sanitizedResumes={excludeSensitive}
+            sanitizedResumes={sanitized}
             loadingCounts={loadingCounts}
           />
-          <DQCard radius={10} className="p-3">
-            <label className={`flex items-center justify-between gap-3 text-[12px] ${sensitiveApplicable ? '' : 'opacity-50'}`}>
+          <DQCard radius={10} className="space-y-2.5 p-3">
+            <label className={`flex items-center justify-between gap-3 text-[12px] ${sensitiveApplicable || shareMode ? '' : 'opacity-50'}`}>
               <span className="text-dq-ink">
                 {t(
-                  '脱敏导出（排除个人简历，隐藏严格脱敏经历的公司名与文档）',
-                  'Sanitized export (omit resumes & redact strict-confidentiality experiences)',
+                  '脱敏导出（排除简历、严脱敏经历题与文档，并过滤本机路径与个人面经原文）',
+                  'Sanitized export (omit resumes, strict experiences, local paths & personal raw files)',
                 )}
               </span>
               <DQSwitch
-                checked={excludeSensitive}
-                disabled={!sensitiveApplicable}
+                checked={sanitized}
+                disabled={shareMode || !sensitiveApplicable}
                 onChange={setExcludeSensitive}
               />
             </label>
+            {hasUnexportedLinkage && (
+              <div className="space-y-1.5 border-t border-dq-line pt-2 text-[11.5px]">
+                <div className="text-dq-secondary">
+                  {t(
+                    `未勾选对应项目/经历：默认自动剥离 ${strippedProjCount + strippedExpCount} 道八股中的实战联动与口述项目收口，避免接收方看到无效上下文。`,
+                    `Unexported projects/experiences: automatically stripping practice links from ${strippedProjCount + strippedExpCount} fundamentals questions.`,
+                  )}
+                </div>
+                <label className="flex cursor-pointer items-center justify-between gap-3 text-dq-ink">
+                  <span>{t('仍保留未导出项目/经历的实战联动作为参考案例', 'Keep unexported practice links as reference examples')}</span>
+                  <DQSwitch checked={includeUnexportedLinks} onChange={setIncludeUnexportedLinks} />
+                </label>
+              </div>
+            )}
+            {dependencyHints.length > 0 && (
+              <div className="space-y-1 border-t border-dq-line pt-2 text-[11.5px] text-dq-warning">
+                {dependencyHints.map((hint, idx) => (
+                  <div key={idx}>• {hint}</div>
+                ))}
+              </div>
+            )}
           </DQCard>
         </div>
       </DQDialog>

@@ -323,6 +323,25 @@ struct FormHeading: View {
     }
 }
 
+/// Unified top-right close button shared by all secondary feature sheets/dialogs.
+struct DQSheetCloseButton: View {
+    let action: () -> Void
+    var label: String = "关闭"
+    var cancelShortcut: Bool = true
+    var body: some View {
+        if cancelShortcut {
+            Button(action: action) { Image(systemName: "xmark") }
+                .buttonStyle(DQIconButtonStyle())
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel(label)
+        } else {
+            Button(action: action) { Image(systemName: "xmark") }
+                .buttonStyle(DQIconButtonStyle())
+                .accessibilityLabel(label)
+        }
+    }
+}
+
 struct EmptyState: View {
     let icon: String
     let title: String

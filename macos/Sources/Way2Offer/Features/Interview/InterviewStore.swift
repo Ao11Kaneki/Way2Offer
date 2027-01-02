@@ -29,6 +29,7 @@ final class InterviewStore: ObservableObject {
     @Published private(set) var projects: [InterviewRecord] = []
     @Published private(set) var experiences: [InterviewRecord] = []
     @Published private(set) var personalInterviews: [PersonalInterview] = []
+    @Published private(set) var personalInterviewCategories: [String] = PersonalInterview.defaultCategories
     @Published private(set) var externalInterviews: [ExternalInterview] = []
     private var externalInterviewsLoadTask: Task<Void, Never>?
     @Published private(set) var cachedSourceCount: Int = 0
@@ -312,6 +313,7 @@ final class InterviewStore: ObservableObject {
         cachedMemorizationGroupCounts = memCounts
         cachedMemorizationRankedByGroup = memRankedMap
         personalInterviews = bank.records("personal_interviews").map { PersonalInterview(raw: $0) }.sorted { $0.sortKey > $1.sortKey }
+        personalInterviewCategories = PersonalInterview.resolvedCategories(in: bank, interviews: personalInterviews)
         cachedAvailableCompanies = InterviewCompanyCatalog.availableCompanies(questions: questions, personalInterviews: personalInterviews)
         lastBankFingerprint = bankFileFingerprint(in: repo)
         projectDocs = loadedProjectDocs; experienceDocs = loadedExperienceDocs; resumes = loadedResumes.resumes; config = cfg
@@ -328,7 +330,9 @@ final class InterviewStore: ObservableObject {
             config: config,
             allowedQuestionIDs: memorizationBankIDs.isEmpty ? nil : memorizationBankIDs
         )
-        if selectedSessionID == nil || !sessions.contains(where: { $0.id == selectedSessionID }) { selectedSessionID = sessions.first(where: \.active)?.id ?? sessions.first?.id }
+        if selectedSessionID == nil || !sessions.contains(where: { $0.id == selectedSessionID && !$0.isDailyQuiz }) {
+            selectedSessionID = sessions.first(where: { $0.active && !$0.isDailyQuiz })?.id ?? sessions.first(where: { !$0.isDailyQuiz })?.id
+        }
         reloadRevision &+= 1
         cachedCodeTopCatalogCount = InterviewLibrary.loadCodeTopCatalog(libraryRoot: repo.root).count
         scheduleExternalInterviewsLoad(root: repo.root)
@@ -490,15 +494,20 @@ final class InterviewStore: ObservableObject {
         publishWidgetSnapshot()
         onLibraryMutated?()
     }
-    private func save(_ session: InterviewSession, create: Bool = false) throws {
+    func saveSessionRecord(_ session: InterviewSession, create: Bool = false, selectForMock: Bool = true) throws {
         let repo = try requireRepository()
         try repo.write(session.raw, path: "练习记录/sessions/\(session.id).json", create: create)
         if let i = sessions.firstIndex(where: { $0.id == session.id }) { sessions[i] = session } else { sessions.insert(session, at: 0) }
         engine = InterviewEngine(questions: questions, sessions: sessions, config: config,
                                  allowedQuestionIDs: memorizationBankIDs.isEmpty ? nil : memorizationBankIDs)
-        selectedSessionID = session.id
+        if selectForMock && !session.isDailyQuiz {
+            selectedSessionID = session.id
+        }
         publishWidgetSnapshot()
         onLibraryMutated?()
+    }
+    private func save(_ session: InterviewSession, create: Bool = false) throws {
+        try saveSessionRecord(session, create: create, selectForMock: true)
     }
 
     func publishWidgetSnapshot() {
@@ -526,7 +535,7 @@ final class InterviewStore: ObservableObject {
                 showPractice = true
                 return true
             }
-            guard let active = sessions.first(where: \.active) else { return false }
+            guard let active = sessions.first(where: { $0.active && !$0.isDailyQuiz }) else { return false }
             selectedSessionID = active.id
             viewingWelcome = false
             showPractice = true
@@ -924,7 +933,7 @@ final class InterviewStore: ObservableObject {
             _ = try InterviewProjectDocs.sync(
                 registry: projectDocs, libraryRoot: repo.root, destination: target, questions: questions,
                 projects: projects, experiences: experiences, catalog: topicCatalog, groupOrder: groupOrder,
-                includeListsEntry: enabled.contains(.dailyLists)
+                includeListsEntry: enabled.contains(.dailyLists), enabledSections: enabled
             )
         } else {
             try InterviewProjectDocs.clearSynced(in: target)
@@ -932,7 +941,8 @@ final class InterviewStore: ObservableObject {
         if enabled.contains(.experienceDocs) {
             _ = try InterviewExperienceDocs.sync(
                 registry: experienceDocs, libraryRoot: repo.root, destination: target, questions: questions,
-                projects: projects, experiences: experiences, catalog: topicCatalog, groupOrder: groupOrder
+                projects: projects, experiences: experiences, catalog: topicCatalog, groupOrder: groupOrder,
+                enabledSections: enabled
             )
         } else {
             try InterviewExperienceDocs.clearSynced(in: target)
@@ -1115,7 +1125,7 @@ final class InterviewStore: ObservableObject {
                             registry: docsSnapshot, libraryRoot: libraryRoot, destination: target,
                             questions: questionsSnapshot, projects: projectsSnapshot, experiences: experiencesSnapshot,
                             catalog: catalogSnapshot, groupOrder: groupOrderSnapshot,
-                            includeListsEntry: enabled.contains(.dailyLists)
+                            includeListsEntry: enabled.contains(.dailyLists), enabledSections: enabled
                         )
                         missing += outcome.missingDocIDs.count
                     } else {
@@ -1125,7 +1135,7 @@ final class InterviewStore: ObservableObject {
                         let expOutcome = try InterviewExperienceDocs.sync(
                             registry: expDocsSnapshot, libraryRoot: libraryRoot, destination: target,
                             questions: questionsSnapshot, projects: projectsSnapshot, experiences: experiencesSnapshot,
-                            catalog: catalogSnapshot, groupOrder: groupOrderSnapshot
+                            catalog: catalogSnapshot, groupOrder: groupOrderSnapshot, enabledSections: enabled
                         )
                         missing += expOutcome.missingDocIDs.count
                     } else {

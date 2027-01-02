@@ -15,7 +15,7 @@ struct InterviewEngine {
         for s in sessions {
             for e in s.events where !e.questionID.isEmpty {
                 result[e.questionID, default: InterviewPractice()].asked += 1
-                if e.countsTowardScore || e.disposition == "known", let d = InterviewClock.parse(e.raw.text("assessed_at", e.raw.text("asked_at"))) {
+                if e.countsTowardScore || e.disposition == "known" || e.disposition == "vague", let d = InterviewClock.parse(e.raw.text("assessed_at", e.raw.text("asked_at"))) {
                     result[e.questionID, default: InterviewPractice()].records.append((d, e.countsTowardScore ? e.score : nil, e.reviewScore))
                 }
             }

@@ -1210,9 +1210,19 @@ struct JDMemorizationTests {
         let round2 = try store.createPersonalInterview(
             company: "字节跳动", role: "后端", round: "二面", date: "2026-12-16",
             result: "通过", notes: "", rawText: "1. 系统设计",
-            items: [PersonalInterviewItem(rawQuestion: "系统设计")],
-            previousInterviewID: relinkedPI.id
+            items: [PersonalInterviewItem(rawQuestion: "系统设计", coveredPoints: ["答清分片思路"], missed: ["漏答热点隔离"])],
+            previousInterviewID: relinkedPI.id,
+            category: "日常实习"
         )
+        #expect(round2.category == "日常实习")
+        #expect(round2.items.first?.coveredPoints == ["答清分片思路"])
+        #expect(round2.items.first?.missed == ["漏答热点隔离"])
+        try store.addPersonalInterviewCategory("秋招提前批")
+        #expect(store.personalInterviewCategories.contains("秋招提前批"))
+        try store.renamePersonalInterviewCategory(from: "秋招提前批", to: "提前批")
+        #expect(store.personalInterviewCategories.contains("提前批"))
+        try store.deletePersonalInterviewCategory("提前批")
+        #expect(!store.personalInterviewCategories.contains("提前批"))
         #expect(round2.previousInterviewID == relinkedPI.id)
         #expect(round2.jdID == savedJD.id) // inherited from round 1
         let round3 = try store.createPersonalInterview(
@@ -1232,9 +1242,9 @@ struct JDMemorizationTests {
         try store.deletePersonalInterview(latestRound2)
         let healedChain = PersonalInterview.chain(containing: round3.id, in: store.personalInterviews)
         #expect(healedChain.map(\.id) == [relinkedPI.id, round3.id])
-        // Total frequency precedes personal-only hits: BG1 (seen == 3) ranks ahead of BG2 (seen == 1, personalSeen == 1)
+        // Personal interview hits always take top priority: BG2 (personalSeen == 1) ranks ahead of BG1 (seen == 3, personalSeen == 0)
         let bgRanked = InterviewBankCatalog.ranked(store.questions.filter { $0.section == "八股" })
-        #expect(bgRanked.prefix(2).map(\.id) == ["BG1", "BG2"])
+        #expect(bgRanked.prefix(2).map(\.id) == ["BG2", "BG1"])
 
         // External JD prompt + response import works without API key
         let jdInput = InterviewJDSelectionInput(

@@ -184,6 +184,19 @@ def validate(bank):
                 for f_seen in ("seen_in", "personal_seen_in"):
                     if f_seen in v and (not isinstance(v[f_seen], list) or any(not isinstance(s, str) for s in v[f_seen])):
                         raise ValueError(q["id"] + "：followups." + f_seen + " 必须是字符串数组")
+        if "practice_links" in q:
+            if not isinstance(q["practice_links"], list):
+                raise ValueError(q["id"] + "：practice_links 必须是对象数组")
+            for pl in q["practice_links"]:
+                if not isinstance(pl, dict) or pl.get("kind") not in ("project", "experience"):
+                    raise ValueError(q["id"] + "：practice_links.kind 必须为 project 或 experience")
+                if not isinstance(pl.get("content"), str) or not pl["content"].strip():
+                    raise ValueError(q["id"] + "：practice_links.content 必须是非空字符串")
+                for opt in ("entity_id", "entity_name", "oral_hook"):
+                    if opt in pl and not isinstance(pl[opt], str):
+                        raise ValueError(q["id"] + "：practice_links." + opt + " 必须是字符串")
+                if "question_ids" in pl and (not isinstance(pl["question_ids"], list) or any(not isinstance(s, str) for s in pl["question_ids"])):
+                    raise ValueError(q["id"] + "：practice_links.question_ids 必须是字符串数组")
     if "memorization_bank_ids" in bank:
         selected = bank["memorization_bank_ids"]
         if not isinstance(selected, list) or any(not isinstance(i, str) or i not in ids for i in selected) or len(set(selected)) != len(selected):
@@ -196,6 +209,10 @@ def validate(bank):
         starred = bank["starred_question_ids"]
         if not isinstance(starred, list) or any(not isinstance(i, str) or not i.strip() for i in starred) or len(set(starred)) != len(starred):
             raise ValueError("starred_question_ids 必须是不重复的非空题号数组")
+    if "personal_interview_categories" in bank:
+        cats = bank["personal_interview_categories"]
+        if not isinstance(cats, list) or any(not isinstance(v, str) or not v.strip() for v in cats):
+            raise ValueError("personal_interview_categories 必须是非空字符串数组")
     if "personal_interviews" in bank:
         if not isinstance(bank["personal_interviews"], list):
             raise ValueError("personal_interviews 必须是数组")
@@ -205,6 +222,8 @@ def validate(bank):
             status = pi.get("project_review_status")
             if status is not None and status not in ("pending", "confirmed"):
                 raise ValueError("personal_interviews.project_review_status 只能为 pending 或 confirmed")
+            if "category" in pi and not isinstance(pi["category"], str):
+                raise ValueError("personal_interviews.category 必须是字符串")
             if "jd_id" in pi and not isinstance(pi["jd_id"], str):
                 raise ValueError("personal_interviews.jd_id 必须是字符串")
             if "previous_interview_id" in pi and not isinstance(pi["previous_interview_id"], str):
@@ -215,7 +234,7 @@ def validate(bank):
                 for entry in pi["items"]:
                     if not isinstance(entry, dict):
                         raise ValueError("personal_interviews.items 条目必须是对象")
-                    for list_key in ("linked_question_ids", "project_ids", "experience_ids"):
+                    for list_key in ("linked_question_ids", "project_ids", "experience_ids", "covered_points", "missed"):
                         if list_key in entry and (not isinstance(entry[list_key], list) or any(not isinstance(v, str) for v in entry[list_key])):
                             raise ValueError("personal_interviews.items." + list_key + " 必须是字符串数组")
                     if "followups" in entry:
@@ -554,7 +573,7 @@ RAW_STUB_PATTERNS = (
 RAW_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".heic", ".gif", ".bmp", ".pdf")
 ALLOWED_IMPORT_SOURCE_KEYS = {
     "name", "kind", "is_personal", "project_review_status",
-    "interview_date", "date", "company", "role", "round", "result",
+    "interview_date", "date", "company", "role", "round", "category", "result",
     "jd_id", "previous_interview_id", "notes", "post_time",
     "raw_text", "raw_file", "raw_sha256",
     "project_interview_id", "project_interview_ids",
@@ -581,7 +600,7 @@ def validate_source_meta(source):
     if unknown:
         raise ValueError(f"source 包含未登记字段（会破坏结构化存储与多端同步）：{', '.join(unknown)}")
     require_text(source.get("company"), "source.company（未知或匿名公司请明确填「未知」或「某小厂」）")
-    for field in ("round", "role", "result", "notes", "post_time", "jd_id", "previous_interview_id"):
+    for field in ("round", "role", "category", "result", "notes", "post_time", "jd_id", "previous_interview_id"):
         if field in source and source[field] is not None and not isinstance(source[field], str):
             raise ValueError(f"source.{field} 必须为字符串")
     for dfield in ("interview_date", "date"):
@@ -1272,6 +1291,14 @@ def import_personal_packet(
             item_out["project_ids"] = item_pids
         if item_eids:
             item_out["experience_ids"] = item_eids
+        for eval_key in ("covered_points", "missed"):
+            raw_pts = entry.get(eval_key)
+            if raw_pts is not None:
+                if not isinstance(raw_pts, list) or any(not isinstance(v, str) for v in raw_pts):
+                    raise ValueError(f"items[{idx}].{eval_key} 必须是字符串数组")
+                cleaned_pts = list(dict.fromkeys(v.strip() for v in raw_pts if v.strip()))
+                if cleaned_pts:
+                    item_out[eval_key] = cleaned_pts
         note = str(entry.get("note") or "").strip()
         if note:
             item_out["note"] = note
@@ -1306,6 +1333,14 @@ def import_personal_packet(
     iv_entry["role"] = str(source.get("role") or "").strip()
     iv_entry["round"] = str(source.get("round") or "").strip()
     iv_entry["date"] = str(source.get("interview_date") or source.get("date") or "").strip()
+    if "category" in source:
+        cat_val = str(source.get("category") or "").strip()
+        iv_entry["category"] = cat_val
+        if cat_val:
+            cur_cats = list(bank.get("personal_interview_categories") or ["日常实习", "暑期实习", "秋招", "春招", "社招"])
+            if cat_val not in cur_cats:
+                cur_cats.append(cat_val)
+                bank["personal_interview_categories"] = cur_cats
     iv_entry["result"] = str(source.get("result") or "待结果").strip() or "待结果"
     if "jd_id" in source:
         iv_entry["jd_id"] = str(source.get("jd_id") or "").strip()
@@ -2120,10 +2155,15 @@ def export_interviews(
         for s in items:
             row = dict(s)
             if with_answers:
-                row["linked_questions"] = [
-                    {"id": qid, "title": lookup[qid]["title"], "topic": lookup[qid].get("topic", ""), "answer": lookup[qid].get("answer", "")}
-                    for qid in s["linked_question_ids"] if qid in lookup
-                ]
+                linked_out = []
+                for qid in s["linked_question_ids"]:
+                    if qid not in lookup:
+                        continue
+                    ans = lookup[qid].get("answer", "")
+                    if shareable:
+                        ans = _strip_legacy_linkage_paragraphs(ans)
+                    linked_out.append({"id": qid, "title": lookup[qid]["title"], "topic": lookup[qid].get("topic", ""), "answer": ans})
+                row["linked_questions"] = linked_out
             enriched.append(row)
             all_enriched.append(row)
         if fmt in ("both", "json"):
@@ -2337,6 +2377,110 @@ def compact_storage(dry_run=False, keep_backups=15, clean_staging=False):
         print(f"提示：面经/原文/ 中另有 {img_bytes/1024/1024:.2f}MB 历史图片/PDF（未自动删除，可按需手动归档）。")
 
 
+_LEGACY_LINKAGE_PARA_RE = re.compile(
+    r"^(?:\*\*|###?\s*)?(?P<label>项目实战联动|项目联动|实习/正职实战联动|实习实战联动|正职实战联动|经历实战联动|实习/正职联动|经历联动)"
+    r"(?:[（(](?P<name>[^）)\n]+)[）)])?(?:\*\*)?[：:]\s*(?P<body>.+)$",
+    re.S,
+)
+
+
+def _strip_legacy_linkage_paragraphs(answer):
+    if not answer:
+        return answer
+    kept = [p for p in answer.split("\n\n") if not _LEGACY_LINKAGE_PARA_RE.match(p.strip())]
+    return "\n\n".join(kept).strip()
+
+
+def _extract_oral_hook(mem, entity_name):
+    mem = (mem or "").strip()
+    if not mem or not entity_name or len(entity_name) < 2 or entity_name not in mem:
+        return mem, ""
+    paras = mem.split("\n\n")
+    last = paras[-1].strip()
+    if entity_name not in last:
+        return mem, ""
+    sents = [s.strip() for s in re.findall(r"[^。！？!?]+[。！？!?]*", last) if s.strip()]
+    if not sents or entity_name not in sents[-1]:
+        return mem, ""
+    hook = sents.pop()
+    rest_last = "".join(sents).strip()
+    if rest_last:
+        paras[-1] = rest_last
+        return "\n\n".join(paras).strip(), hook
+    if len(paras) > 1:
+        return "\n\n".join(paras[:-1]).strip(), hook
+    return mem, ""
+
+
+def migrate_practice_links(bank, dry_run=False):
+    proj_by_name = {str(p.get("name", "")).strip(): p for p in bank.get("projects", []) if p.get("name")}
+    exp_by_name = {str(e.get("name", "")).strip(): e for e in bank.get("experiences", []) if e.get("name")}
+    prefixes = {str(x.get("prefix", "")).strip() for x in (bank.get("projects", []) + bank.get("experiences", [])) if x.get("prefix")}
+    qid_re = re.compile(r"\b(?:" + "|".join(re.escape(p) for p in sorted(prefixes)) + r")-\d{2,4}\b") if prefixes else None
+
+    migrated_q, extracted_links, extracted_hooks = 0, 0, 0
+    for q in bank.get("questions", []):
+        if q.get("status") == "deprecated" or q.get("section") not in ("八股", "业务") or q.get("practice_links"):
+            continue
+        ans = q.get("answer") or ""
+        paras = ans.split("\n\n")
+        kept_paras, new_links = [], []
+        mem = q.get("memorization_answer") or ""
+        for p in paras:
+            m = _LEGACY_LINKAGE_PARA_RE.match(p.strip())
+            if not m:
+                kept_paras.append(p)
+                continue
+            label = m.group("label")
+            name = (m.group("name") or "").strip()
+            body = m.group("body").strip()
+            kind = "experience" if any(k in label for k in ("实习", "正职", "经历")) else "project"
+            ent = (exp_by_name if kind == "experience" else proj_by_name).get(name)
+            if ent is None and name:
+                pool = exp_by_name if kind == "experience" else proj_by_name
+                ent = next((v for k, v in pool.items() if k in name or name in k), None)
+            pl = {"kind": kind, "content": body}
+            if ent and ent.get("id"):
+                pl["entity_id"] = ent["id"]
+                pl["entity_name"] = ent.get("name") or name
+            elif name:
+                pl["entity_name"] = name
+            if qid_re:
+                qids = list(dict.fromkeys(qid_re.findall(body)))
+                if qids:
+                    pl["question_ids"] = qids
+            match_name = pl.get("entity_name") or name
+            if match_name:
+                next_mem, hook = _extract_oral_hook(mem, match_name)
+                if hook:
+                    mem = next_mem
+                    pl["oral_hook"] = hook
+                    extracted_hooks += 1
+            new_links.append(pl)
+        if not new_links:
+            continue
+        migrated_q += 1
+        extracted_links += len(new_links)
+        q["answer"] = "\n\n".join(kept_paras).strip()
+        if mem != (q.get("memorization_answer") or ""):
+            q["memorization_answer"] = mem
+        q["practice_links"] = new_links
+        linked_proj = sorted({pl["entity_id"] for pl in new_links if pl["kind"] == "project" and pl.get("entity_id")})
+        linked_exp = sorted({pl["entity_id"] for pl in new_links if pl["kind"] == "experience" and pl.get("entity_id")})
+        if linked_proj:
+            q["linked_project_ids"] = linked_proj
+        if linked_exp:
+            q["linked_experience_ids"] = linked_exp
+
+    validate(bank)
+    prefix = "[DRY-RUN] " if dry_run else ""
+    if not dry_run and migrated_q > 0:
+        stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-migrate-practice-links"
+        write_backup(ROOT / "data/backups", stamp, BANK.read_bytes())
+        write(BANK, bank)
+    print(f"{prefix}实战联动结构化迁移完成：处理 {migrated_q} 道八股，拆分 {extracted_links} 条 practice_links、{extracted_hooks} 条口述实战收口（oral_hook）。")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -2357,8 +2501,10 @@ def main():
     cmp.add_argument("--dry-run", action="store_true")
     cmp.add_argument("--keep-backups", type=int, default=15)
     cmp.add_argument("--clean-staging", action="store_true")
+    mig = commands.add_parser("migrate-practice-links")
+    mig.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
-    if args.command in ("finalize", "rollback-pending") or (args.command in ("import", "compact-storage") and not args.dry_run):
+    if args.command in ("finalize", "rollback-pending") or (args.command in ("import", "compact-storage", "migrate-practice-links") and not args.dry_run):
         # Coordinate with Way2Offer's editor.
         (ROOT / "data").mkdir(parents=True, exist_ok=True)
         descriptor = os.open(ROOT / "data/.bank-write.lock", os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
@@ -2391,6 +2537,8 @@ def run(args):
         )
     elif args.command == "compact-storage":
         compact_storage(dry_run=args.dry_run, keep_backups=args.keep_backups, clean_staging=args.clean_staging)
+    elif args.command == "migrate-practice-links":
+        migrate_practice_links(bank, dry_run=args.dry_run)
     elif args.command == "rollback-pending":
         pending = ROOT / "data/.export-pending.json"
         if pending.exists():

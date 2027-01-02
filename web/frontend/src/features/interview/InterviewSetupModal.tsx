@@ -432,7 +432,8 @@ export function InterviewSetupModal({
     <DQDialog
       open
       canvasBody
-      hideTitleBar
+      workspace
+      fitContent
       title={modalTitle}
       width={560}
       maxHeight={isAIMode ? 'min(780px, 94dvh)' : 'min(580px, 92dvh)'}
@@ -441,9 +442,6 @@ export function InterviewSetupModal({
       }}
       footer={
         <div className="flex w-full flex-wrap items-center gap-2">
-          <DQButton disabled={busy} onClick={onClose}>
-            取消
-          </DQButton>
           <span className="flex-1" />
           {busy && isAIMode && (
             <span className="text-[11.5px] text-dq-secondary">
@@ -495,7 +493,6 @@ export function InterviewSetupModal({
       }
     >
       <fieldset disabled={busy} className="min-w-0 space-y-3.5 text-[13px]" onChange={() => setError('')}>
-        <h2 className="text-[20px] font-semibold">{modalTitle}</h2>
         <div className="flex items-center gap-2 rounded-[8px] bg-dq-soft/60 px-3 py-2 text-[11.5px] text-dq-secondary">
           {isAIMode ? (
             skipCatalog ? (

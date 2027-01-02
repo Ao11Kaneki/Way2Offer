@@ -90,7 +90,7 @@ func (l *recordLedger) hasActiveDeleteDominatedBy(origin opOrigin) bool {
 func needsMergeHistory(entityKind, field string) bool {
 	switch field {
 	case "content", "note", "objectID",
-		"memorization_bank_ids", "starred_question_ids", "personal_seen_in", "seen_in", "followups",
+		"memorization_bank_ids", "starred_question_ids", "personal_seen_in", "seen_in", "followups", "practice_links",
 		"reviews", "questions", "resultSummary", "events", "messages":
 		return true
 	}

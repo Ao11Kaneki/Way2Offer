@@ -89,8 +89,27 @@ struct InterviewQuestionDetail: View {
                         .background(DQStyle.soft.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
                 }
                 Divider().overlay(DQStyle.line)
+                let practiceLinks = question.practiceLinks
+                let oralHooks = practiceLinks.filter { !$0.oralHook.isEmpty }
                 if question.hasOralAnswer {
-                    passage("口述速答", question.memorizationAnswer, highlighted: true)
+                    VStack(alignment: .leading, spacing: 8) {
+                        passage("口述速答", question.memorizationAnswer, highlighted: true)
+                        if !oralHooks.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(Array(oralHooks.enumerated()), id: \.offset) { _, link in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("实战收口 · \(link.displayName(projects: store?.projects ?? [], experiences: store?.experiences ?? []))")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(DQStyle.accent)
+                                        InterviewMarkdownView(text: link.oralHook)
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(DQStyle.soft.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
                     passage("详细解析", question.answer.isEmpty ? "待补充" : question.answer)
                     if question.hasLegacyBoundaries {
                         passage("边界与取舍", question.boundaries.map { "· " + $0 }.joined(separator: "\n"))
@@ -101,6 +120,47 @@ struct InterviewQuestionDetail: View {
                     passage("边界与取舍", question.boundaries.map { "· " + $0 }.joined(separator: "\n"))
                 } else {
                     InterviewMarkdownView(text: question.answer.isEmpty ? "待补充" : question.answer)
+                }
+                if !practiceLinks.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("实战联动（\(practiceLinks.count)）")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(DQStyle.secondary)
+                        ForEach(Array(practiceLinks.enumerated()), id: \.offset) { _, link in
+                            let name = link.displayName(projects: store?.projects ?? [], experiences: store?.experiences ?? [])
+                            let activeQIDs = link.questionIDs.filter { id in
+                                relatedQuestions.isEmpty || relatedQuestions.contains(where: { ($0.id == id || $0.displayID == id) && !$0.isDeprecated })
+                            }
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 6) {
+                                    badge(link.isExperience ? "实习/正职实战联动" : "项目实战联动", prominent: true)
+                                    Text(name)
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundStyle(DQStyle.ink)
+                                    ForEach(activeQIDs, id: \.self) { qid in
+                                        if let onOpenRelated {
+                                            Button(qid) { onOpenRelated(qid) }
+                                                .buttonStyle(.plain)
+                                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                                .foregroundStyle(DQStyle.accent)
+                                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                                .background(DQStyle.surface, in: Capsule())
+                                                .overlay(Capsule().strokeBorder(DQStyle.accent.opacity(0.28)))
+                                        } else {
+                                            badge(qid)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                InterviewMarkdownView(text: link.content)
+                            }
+                            .padding(11)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(DQStyle.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 9))
+                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(DQStyle.accent.opacity(0.2)))
+                        }
+                    }
+                    .padding(.top, 2)
                 }
                 ForEach(Array(question.followups.enumerated()), id: \.offset) { n, f in
                     Divider().overlay(DQStyle.line)
@@ -588,6 +648,12 @@ struct InterviewBankView: View {
         }
         if q.raw.strings("aliases").contains(where: { $0.localizedCaseInsensitiveContains(search) }) { return true }
         if q.solutions.contains(where: { $0.name.localizedCaseInsensitiveContains(search) || $0.note.localizedCaseInsensitiveContains(search) }) { return true }
+        if q.practiceLinks.contains(where: {
+            $0.entityName.localizedCaseInsensitiveContains(search)
+                || $0.content.localizedCaseInsensitiveContains(search)
+                || $0.oralHook.localizedCaseInsensitiveContains(search)
+                || $0.questionIDs.contains(where: { $0.localizedCaseInsensitiveContains(search) })
+        }) { return true }
         return q.followups.contains(where: { $0.question.localizedCaseInsensitiveContains(search) || $0.answer.localizedCaseInsensitiveContains(search) })
     }
 
@@ -695,6 +761,7 @@ struct InterviewBankView: View {
                     if scope == .personalInterviews {
                         PersonalInterviewListColumn(
                             interviews: store.personalInterviews,
+                            categories: store.personalInterviewCategories,
                             questionsByID: store.cachedQuestionsByID,
                             selectedID: Binding(
                                 get: {
@@ -710,6 +777,18 @@ struct InterviewBankView: View {
                             },
                             onOpenInNewTab: { id in
                                 openTabInNewTab(.personalInterview(id))
+                            },
+                            onAddCategory: { name in
+                                store.perform { try store.addPersonalInterviewCategory(name) }
+                            },
+                            onRenameCategory: { oldName, newName in
+                                store.perform { try store.renamePersonalInterviewCategory(from: oldName, to: newName) }
+                            },
+                            onDeleteCategory: { name in
+                                store.perform { try store.deletePersonalInterviewCategory(name) }
+                            },
+                            onMoveCategory: { interview, cat in
+                                store.perform { try store.updatePersonalInterviewCategory(interview, category: cat) }
                             },
                             onCollapse: canCollapseMiddle ? { listCollapsed = true } : nil
                         )
@@ -3499,7 +3578,7 @@ private enum InterviewHistoryItem: Identifiable {
     }
     var title: String {
         switch self {
-        case .session(let session): session.role
+        case .session(let session): session.displayTitle
         case .freeSession(let session): session.displayTitle
         case .memorization(let list): list.isTargetedPaper ? list.jdTitle : "直接背诵"
         }
@@ -3514,6 +3593,7 @@ private enum InterviewHistoryItem: Identifiable {
     var subtitle: String {
         switch self {
         case .session(let session):
+            if session.isDailyQuiz { return session.dailyQuizMasterySummary }
             if session.active { return "进行中 · \(session.events.count) 题" }
             let avg = session.average.map { "\(Int($0.rounded()))分" } ?? "未评分"
             return "\(session.events.count) 题 · \(avg)"
@@ -3538,7 +3618,7 @@ struct InterviewHistoryView: View {
     @State private var deletingMemorization: InterviewMemorization?
     @State private var expandedReferences = Set<String>()
     private var items: [InterviewHistoryItem] {
-        (store.sessions.map(InterviewHistoryItem.session)
+        (store.sessions.filter { !$0.isDailyQuiz || $0.isDailyQuizCompleted }.map(InterviewHistoryItem.session)
          + store.freeSessions.map(InterviewHistoryItem.freeSession)
          + store.memorizationLists.map(InterviewHistoryItem.memorization))
             .sorted { $0.createdAt == $1.createdAt ? $0.id > $1.id : $0.createdAt > $1.createdAt }
@@ -3562,7 +3642,7 @@ struct InterviewHistoryView: View {
         let visibleItems = filteredItems
         let activeID = effectiveSelected
         VStack(alignment: .leading, spacing: 20) {
-            if store.sessions.isEmpty && store.freeSessions.isEmpty && store.memorizationLists.isEmpty { InterviewEmptyState(icon: "clock", title: "还没有练习记录", detail: "") }
+            if items.isEmpty { InterviewEmptyState(icon: "clock", title: "还没有练习记录", detail: "") }
             else { HSplitView {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
@@ -3841,9 +3921,9 @@ struct InterviewHistoryView: View {
             }
             .font(.system(size: 12.5, weight: .medium)).padding(12).dqCard(radius: 10)
         }
-        ForEach(structuredQuestions) { q in
-            Divider()
+        ForEach(Array(structuredQuestions.enumerated()), id: \.element.id) { idx, q in
             FreeAIQuestionReviewBlock(
+                index: idx + 1,
                 question: q,
                 passScore: passScore,
                 onCopyAnswer: { text in
@@ -3895,14 +3975,16 @@ struct InterviewHistoryView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
-                        Text("知识库面试").font(.system(size: 11, weight: .semibold))
+                        Text(s.isDailyQuiz ? "每日小测" : "知识库面试").font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(DQStyle.accent)
                             .padding(.horizontal, 8).padding(.vertical, 3)
                             .background(DQStyle.soft, in: Capsule())
                         Text(s.active ? "进行中" : "已完成").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                     }
-                    Text(s.role).font(.system(size: 22, weight: .medium))
-                    Text(s.active ? "进行中 · \(s.events.count) 次提问" : "\(s.events.count) 次提问 · 均分 \(s.average.map { String(format: "%.1f", $0) } ?? "未评分")")
+                    Text(s.displayTitle).font(.system(size: 22, weight: .medium))
+                    Text(s.isDailyQuiz
+                         ? s.dailyQuizMasterySummary
+                         : (s.active ? "进行中 · \(s.events.count) 次提问" : "\(s.events.count) 次提问 · 均分 \(s.average.map { String(format: "%.1f", $0) } ?? "未评分")"))
                         .font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                 }
                 Spacer()
@@ -3925,7 +4007,19 @@ struct InterviewHistoryView: View {
                 } label: { Image(systemName: "folder") }.buttonStyle(DQIconButtonStyle()).help("查看复盘文件").disabled(s.active)
                 if s.active { Button("继续") { store.resumeActiveSession(s.id); resume() }.buttonStyle(DQButtonStyle(prominent: true)) }
             }
-            if !s.active && (s.average != nil || !summaryText.isEmpty) {
+            if !s.active && s.isDailyQuiz {
+                let c = s.dailyQuizMasteryCounts
+                let pct = c.total > 0 ? Int((Double(c.known) * 100.0 / Double(c.total)).rounded()) : 0
+                HStack(spacing: 18) {
+                    summaryMetric("熟练率", value: "\(pct)%", color: DQStyle.accent)
+                    summaryMetric("总题数", value: "\(c.total) 题")
+                    summaryMetric("熟练", value: "\(c.known) 题", color: DQStyle.success)
+                    summaryMetric("模糊", value: "\(c.vague) 题", color: Color.orange)
+                    summaryMetric("不会", value: "\(c.unknown) 题", color: c.unknown > 0 ? Color.red : DQStyle.secondary)
+                    Spacer(minLength: 0)
+                }
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading).dqCard(radius: 10).textSelection(.enabled)
+            } else if !s.active && (s.average != nil || !summaryText.isEmpty) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 18) {
                         if let avg = s.average { summaryMetric("综合得分", value: "\(Int(avg.rounded()))", color: DQStyle.accent) }
@@ -3983,7 +4077,66 @@ struct InterviewHistoryView: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+struct InterviewAnswerEvaluationBlock: View {
+    let coveredPoints: [String]
+    let missed: [String]
+    var emptyPlaceholder: String? = nil
+
+    var body: some View {
+        if !coveredPoints.isEmpty || !missed.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                if !coveredPoints.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("答到的点")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(DQStyle.success)
+                        ForEach(Array(coveredPoints.enumerated()), id: \.offset) { _, point in
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text("✓")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(DQStyle.success)
+                                Text(InterviewDocuments.styledAnswer(point))
+                                    .font(.system(size: 12.5)).lineSpacing(4.5).foregroundStyle(DQStyle.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+                if !missed.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("答错与遗漏")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.orange)
+                        ForEach(Array(missed.enumerated()), id: \.offset) { _, point in
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text("×")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(Color.orange)
+                                Text(InterviewDocuments.styledAnswer(point))
+                                    .font(.system(size: 12.5)).lineSpacing(4.5).foregroundStyle(DQStyle.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if let emptyPlaceholder, !emptyPlaceholder.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("原回答解析")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(DQStyle.secondary)
+                Text(emptyPlaceholder)
+                    .font(.system(size: 12))
+                    .foregroundStyle(DQStyle.secondary.opacity(0.8))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 struct FreeAIQuestionReviewBlock: View {
+    var index: Int? = nil
     let question: FreeAIInterviewQuestionReview
     let passScore: Int
     var onCopyAnswer: ((String) -> Void)? = nil
@@ -3991,182 +4144,133 @@ struct FreeAIQuestionReviewBlock: View {
 
     var body: some View {
         let canToggleMastered = onToggleMastered != nil && (question.isMastered || (question.score ?? passScore) < passScore)
+        let fupItems = question.effectiveFollowUpItems
+        let covered = question.coveredPoints ?? []
+        let missed = question.missed ?? []
+        let asked = question.askedQuestion?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmedTitle = question.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasEvalBlock = !covered.isEmpty || !missed.isEmpty || (question.answerSummary?.isEmpty == false) || (question.feedback?.isEmpty == false)
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let topic = question.topic, !topic.isEmpty {
-                        Text(topic)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(DQStyle.accent)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(DQStyle.soft, in: Capsule())
-                    }
-                    Text(question.title)
-                        .font(.system(size: 16, weight: .medium))
-                        .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .center, spacing: 6) {
+                if let index {
+                    Text(String(format: "%02d", index))
+                        .font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(DQStyle.accent)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(DQStyle.soft, in: Capsule())
                 }
-                Spacer(minLength: 8)
-                HStack(spacing: 8) {
-                    if canToggleMastered, let onToggleMastered {
-                        Button {
-                            onToggleMastered(!question.isMastered)
-                        } label: {
-                            Label(
-                                question.isMastered ? "已掌握" : "标记已掌握",
-                                systemImage: question.isMastered ? "checkmark.circle.fill" : "checkmark.circle"
-                            )
+                if let topic = question.topic, !topic.isEmpty {
+                    Text(topic)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(DQStyle.secondary)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(DQStyle.canvas, in: Capsule())
+                        .overlay(Capsule().stroke(DQStyle.line, lineWidth: 0.8))
+                }
+                Spacer(minLength: 4)
+                if canToggleMastered, let onToggleMastered {
+                    Button { onToggleMastered(!question.isMastered) } label: {
+                        Label(question.isMastered ? "已掌握" : "标记已掌握", systemImage: question.isMastered ? "checkmark.circle.fill" : "checkmark.circle")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(question.isMastered ? DQStyle.success : DQStyle.secondary)
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(
-                                question.isMastered ? DQStyle.success.opacity(0.12) : DQStyle.canvas,
-                                in: Capsule()
-                            )
-                            .overlay(
-                                Capsule().strokeBorder(question.isMastered ? DQStyle.success.opacity(0.35) : DQStyle.line)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .help(question.isMastered ? "点击恢复到薄弱题列表" : "标记为已掌握并移出薄弱题列表")
+                            .padding(.horizontal, 8).padding(.vertical, 3.5)
+                            .background(question.isMastered ? DQStyle.success.opacity(0.12) : DQStyle.canvas, in: Capsule())
+                            .overlay(Capsule().strokeBorder(question.isMastered ? DQStyle.success.opacity(0.35) : DQStyle.line))
                     }
-                    if let score = question.score {
-                        Text("\(score)")
-                            .font(.system(size: 20, weight: .light))
-                            .foregroundStyle(score < passScore && !question.isMastered ? DQStyle.warning : DQStyle.accent)
-                            .monospacedDigit()
-                            .fixedSize()
-                    }
+                    .buttonStyle(.plain)
+                    .help(question.isMastered ? "点击恢复到薄弱题列表" : "标记为已掌握并移出薄弱题列表")
+                }
+                if let score = question.score {
+                    Text("\(score) 分")
+                        .font(.system(size: 11.5, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(score < passScore && !question.isMastered ? Color.orange : DQStyle.accent)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background((score < passScore && !question.isMastered ? Color.orange : DQStyle.accent).opacity(0.12), in: Capsule())
                 }
             }
 
-            let fupItems = question.effectiveFollowUpItems
-            if (question.askedQuestion?.isEmpty == false) || !fupItems.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let asked = question.askedQuestion, !asked.isEmpty {
-                        Text("面试官提问")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(DQStyle.secondary)
-                        Text(asked)
-                            .font(.system(size: 13.5)).lineSpacing(5)
-                            .foregroundStyle(DQStyle.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if !fupItems.isEmpty {
-                        Text("追问")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(DQStyle.secondary)
-                            .padding(.top, question.askedQuestion?.isEmpty == false ? 2 : 0)
-                        ForEach(Array(fupItems.enumerated()), id: \.offset) { idx, item in
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Text("\(idx + 1).").font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.secondary).monospacedDigit()
-                                Text(item.question).font(.system(size: 12.5)).lineSpacing(4).foregroundStyle(DQStyle.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                    }
-                }
-                .padding(11)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(DQStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DQStyle.line))
-            }
-
-            if let covered = question.coveredPoints, !covered.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("答到的点").font(.system(size: 11, weight: .semibold)).foregroundStyle(DQStyle.success)
-                    ForEach(covered, id: \.self) { point in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text("✓").font(.system(size: 11, weight: .semibold)).foregroundStyle(DQStyle.success)
-                            Text(InterviewDocuments.styledAnswer(point))
-                                .font(.system(size: 12.5)).lineSpacing(4.5).foregroundStyle(DQStyle.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-            } else if let ans = question.answerSummary, !ans.isEmpty {
-                Text(InterviewDocuments.styledAnswer(ans))
-                    .font(.system(size: 13.5)).lineSpacing(5.5).foregroundStyle(DQStyle.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(question.title)
+                    .font(.system(size: 16.5, weight: .semibold)).lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if let missed = question.missed, !missed.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("答错与遗漏").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.orange)
-                    ForEach(missed, id: \.self) { point in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text("×").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.orange)
-                            Text(InterviewDocuments.styledAnswer(point))
-                                .font(.system(size: 12.5)).lineSpacing(4.5).foregroundStyle(DQStyle.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !asked.isEmpty && asked != trimmedTitle {
+                    Text(asked)
+                        .font(.system(size: 13.5)).lineSpacing(4.5).foregroundStyle(DQStyle.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
 
-            if let fb = question.feedback, !fb.isEmpty {
-                Text(fb)
-                    .font(.system(size: 12)).lineSpacing(4.5)
-                    .foregroundStyle(DQStyle.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            if hasEvalBlock {
+                Divider().overlay(DQStyle.line.opacity(0.7))
+                if !covered.isEmpty || !missed.isEmpty {
+                    InterviewAnswerEvaluationBlock(coveredPoints: covered, missed: missed)
+                } else if let ans = question.answerSummary, !ans.isEmpty {
+                    Text(InterviewDocuments.styledAnswer(ans))
+                        .font(.system(size: 13.5)).lineSpacing(5.5).foregroundStyle(DQStyle.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let fb = question.feedback, !fb.isEmpty {
+                    Text(fb)
+                        .font(.system(size: 12.5)).lineSpacing(4.5).foregroundStyle(DQStyle.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
-            let answeredFollowUps = fupItems.enumerated().filter { !$0.element.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            if question.effectiveReferenceAnswer != nil || !answeredFollowUps.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    if let ref = question.effectiveReferenceAnswer {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(answeredFollowUps.isEmpty ? "标准答案" : "主问题标准答案")
-                                    .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(DQStyle.accent)
-                                Spacer()
-                                if let onCopyAnswer {
-                                    Button("复制") { onCopyAnswer(ref) }
-                                        .font(.system(size: 11))
-                                        .buttonStyle(.plain)
-                                        .foregroundStyle(DQStyle.accent)
-                                }
+            if let ref = question.effectiveReferenceAnswer {
+                Divider().overlay(DQStyle.line.opacity(0.7))
+                VStack(alignment: .leading, spacing: 8) {
+                    if let onCopyAnswer {
+                        HStack {
+                            Text(fupItems.isEmpty ? "参考回答" : "主问题参考回答")
+                                .font(.system(size: 11, weight: .semibold)).foregroundStyle(DQStyle.secondary)
+                            Spacer()
+                            Button { onCopyAnswer(ref) } label: {
+                                Image(systemName: "doc.on.doc").font(.system(size: 11, weight: .medium))
                             }
-                            InterviewMarkdownView(text: ref, fontSize: 13.5)
+                            .buttonStyle(DQIconButtonStyle())
+                            .help("复制参考回答")
                         }
                     }
-                    if !answeredFollowUps.isEmpty {
-                        if question.effectiveReferenceAnswer != nil {
-                            Divider().overlay(DQStyle.line)
-                        }
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("追问标准答案")
-                                .font(.system(size: 11.5, weight: .semibold))
+                    InterviewMarkdownView(text: ref, fontSize: 14)
+                }
+            }
+
+            if !fupItems.isEmpty {
+                ForEach(Array(fupItems.enumerated()), id: \.offset) { fIdx, fu in
+                    Divider().overlay(DQStyle.line.opacity(0.75))
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .center, spacing: 6) {
+                            Text("追问 \(fIdx + 1)")
+                                .font(.system(size: 11, weight: .semibold)).monospacedDigit()
                                 .foregroundStyle(DQStyle.accent)
-                            ForEach(answeredFollowUps, id: \.offset) { idx, fu in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                        Text("追问 \(idx + 1) · \(fu.question)")
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .foregroundStyle(DQStyle.ink)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                        Spacer(minLength: 6)
-                                        if let onCopyAnswer {
-                                            Button("复制") { onCopyAnswer(fu.answer) }
-                                                .font(.system(size: 10.5))
-                                                .buttonStyle(.plain)
-                                                .foregroundStyle(DQStyle.accent)
-                                        }
-                                    }
-                                    InterviewMarkdownView(text: fu.answer, fontSize: 13)
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(DQStyle.soft, in: Capsule())
+                            Spacer(minLength: 4)
+                            if let onCopyAnswer, !fu.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Button { onCopyAnswer(fu.answer) } label: {
+                                    Image(systemName: "doc.on.doc").font(.system(size: 11, weight: .medium))
                                 }
-                                .padding(9)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(DQStyle.canvas.opacity(0.85), in: RoundedRectangle(cornerRadius: 7))
-                                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(DQStyle.line.opacity(0.75)))
+                                .buttonStyle(DQIconButtonStyle())
+                                .help("复制追问参考回答")
                             }
+                        }
+                        Text(fu.question)
+                            .font(.system(size: 16.5, weight: .semibold)).lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if !fu.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            InterviewMarkdownView(text: fu.answer, fontSize: 14)
                         }
                     }
                 }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .dqCard(radius: 8)
             }
         }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DQStyle.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(DQStyle.line.opacity(0.75)))
         .textSelection(.enabled)
     }
 }

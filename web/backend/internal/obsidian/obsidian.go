@@ -100,6 +100,30 @@ func buildVaultFiles(store *storage.Store, sel Selection) (map[string][]byte, er
 	for _, e := range experiences {
 		expNames[e.Str("id")] = e.StrFallback("name", e.Str("id"))
 	}
+	hasProjContext := sel.includes(AllBankDir) || sel.includes(ProjectsDir) || sel.includes(ProjectDocsDir)
+	hasExpContext := sel.includes(AllBankDir) || sel.includes(ExperiencesDir) || sel.includes(ExperienceDocsDir)
+	excludedNames := map[string]bool{}
+	if !hasProjContext {
+		for _, n := range projNames {
+			if strings.TrimSpace(n) != "" {
+				excludedNames[strings.TrimSpace(n)] = true
+			}
+		}
+	}
+	if !hasExpContext {
+		for _, n := range expNames {
+			if strings.TrimSpace(n) != "" {
+				excludedNames[strings.TrimSpace(n)] = true
+			}
+		}
+	}
+	qRenderOpts := questionRenderOptions{
+		includeProjectLinks:    hasProjContext,
+		includeExperienceLinks: hasExpContext,
+		projNames:              projNames,
+		expNames:               expNames,
+		excludedNames:          excludedNames,
+	}
 	memoSet := map[string]bool{}
 	for _, id := range bank.Strings("memorization_bank_ids") {
 		memoSet[id] = true
@@ -166,7 +190,7 @@ func buildVaultFiles(store *storage.Store, sel Selection) (map[string][]byte, er
 					for _, q := range sub.items {
 						stem := questionStem(q)
 						relPath := fmt.Sprintf("%s/%s/%s/%s.md", t.dir, folder, subFolder, stem)
-						files[relPath] = []byte(renderQuestionMarkdown(q, g.title+" / "+sub.name))
+						files[relPath] = []byte(renderQuestionMarkdown(q, g.title+" / "+sub.name, qRenderOpts))
 						idx.WriteString(fmt.Sprintf("- [[%s/%s/%s/%s|%s · %s]]\n", t.dir, folder, subFolder, stem, q.StrFallback("display_id", q.Str("id")), q.Str("title")))
 						disp := strings.TrimSpace(q.StrFallback("display_id", q.Str("id")))
 						if disp != "" && (t.dir == KnowledgeDir || wikilinkMap[disp] == "") {
@@ -181,7 +205,7 @@ func buildVaultFiles(store *storage.Store, sel Selection) (map[string][]byte, er
 			for _, q := range g.items {
 				stem := questionStem(q)
 				relPath := fmt.Sprintf("%s/%s/%s.md", t.dir, folder, stem)
-				files[relPath] = []byte(renderQuestionMarkdown(q, g.title))
+				files[relPath] = []byte(renderQuestionMarkdown(q, g.title, qRenderOpts))
 				idx.WriteString(fmt.Sprintf("- [[%s/%s/%s|%s · %s]]\n", t.dir, folder, stem, q.StrFallback("display_id", q.Str("id")), q.Str("title")))
 				disp := strings.TrimSpace(q.StrFallback("display_id", q.Str("id")))
 				if disp != "" {
@@ -220,7 +244,7 @@ func buildVaultFiles(store *storage.Store, sel Selection) (map[string][]byte, er
 
 	// 3. Export Memorization Lists & Finished Mock Interviews (06_背诵与复盘)
 	if sel.includes(ListsDir) {
-		exportMemorizations(mems, files)
+		exportMemorizations(mems, qRenderOpts, files)
 		exportBankSessions(sessions, questions, files)
 		exportFreeSessions(freeSessions, files)
 	}

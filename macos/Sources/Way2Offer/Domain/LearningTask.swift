@@ -1,5 +1,29 @@
 import Foundation
 
+struct DailyQuizSpec: Codable, Equatable, Sendable {
+    static let sectionOrder = ["项目", "八股", "算法", "实习/正职"]
+    var projectQuota: Int = 3
+    var knowledgeQuota: Int = 5
+    var algorithmQuota: Int = 2
+    var experienceQuota: Int = 0
+    var reviewRatioCap: Double = 0.4
+    var onlyMemorizationBank: Bool = true
+    var projectIDs: [String]?
+    var experienceIDs: [String]?
+    var totalQuota: Int {
+        max(0, projectQuota) + max(0, knowledgeQuota) + max(0, algorithmQuota) + max(0, experienceQuota)
+    }
+    func quota(for section: String) -> Int {
+        switch section {
+        case "项目": projectQuota
+        case "八股": knowledgeQuota
+        case "算法": algorithmQuota
+        case "实习/正职": experienceQuota
+        default: 0
+        }
+    }
+}
+
 struct LearningTask: Codable, Identifiable, Equatable {
     var id = UUID()
     var title: String
@@ -28,6 +52,8 @@ struct LearningTask: Codable, Identifiable, Equatable {
     // Missing in older workspaces, where every scheduled task was required.
     var completionRequired: Bool?
     var phaseIDs: [UUID]?
+    var dailyQuiz: DailyQuizSpec?
+    var isDailyQuiz: Bool { dailyQuiz != nil }
     var isRequired: Bool { completionRequired ?? true }
     var selectedOption: TaskOption? {
         options?.first { $0.id == selectedOptionID } ?? options?.first
@@ -136,7 +162,7 @@ struct LearningTask: Codable, Identifiable, Equatable {
         case goalTarget = "recommendedTarget"
         case completed, carryOver, activeTarget, learningState, stateChangedAt, countUnit
         case advanceCredit, advanceDate, activeAdvance, advanceSent
-        case options, selectedOptionID, optionCompleted, completionRequired, phaseIDs
+        case options, selectedOptionID, optionCompleted, completionRequired, phaseIDs, dailyQuiz
     }
 }
 

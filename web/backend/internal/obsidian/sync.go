@@ -13,10 +13,99 @@ import (
 	"strings"
 	"time"
 
+	"way2offer-web/internal/backup"
 	"way2offer-web/internal/domain/interview"
 	"way2offer-web/internal/domain/library"
 	"way2offer-web/internal/storage"
 )
+
+type questionRenderOptions struct {
+	includeProjectLinks    bool
+	includeExperienceLinks bool
+	projNames              map[string]string
+	expNames               map[string]string
+	excludedNames          map[string]bool
+}
+
+func renderQuestionPracticeBody(q library.Record, opts questionRenderOptions) (oral, detail, practiceBlock string) {
+	mem := strings.TrimSpace(q.Str("memorization_answer"))
+	ans := strings.TrimSpace(q.Str("answer"))
+	var hooks []string
+	var blocks []string
+	hasStructured := false
+	if rawPLs, ok := q["practice_links"].([]any); ok && len(rawPLs) > 0 {
+		hasStructured = true
+		for _, entry := range rawPLs {
+			pl, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+			rec := library.Record(pl)
+			kind := strings.TrimSpace(rec.Str("kind"))
+			if kind == "" {
+				kind = "project"
+			}
+			if kind == "project" && !opts.includeProjectLinks {
+				continue
+			}
+			if kind == "experience" && !opts.includeExperienceLinks {
+				continue
+			}
+			content := strings.TrimSpace(rec.Str("content"))
+			if content == "" {
+				continue
+			}
+			eid := strings.TrimSpace(rec.Str("entity_id"))
+			name := strings.TrimSpace(rec.Str("entity_name"))
+			if name == "" && eid != "" {
+				if kind == "experience" {
+					name = opts.expNames[eid]
+				} else {
+					name = opts.projNames[eid]
+				}
+			}
+			if name == "" {
+				name = eid
+			}
+			label := "项目实战联动"
+			if kind == "experience" {
+				label = "实习/正职实战联动"
+			}
+			if name != "" {
+				label += "（" + name + "）"
+			}
+			qids := rec.Strings("question_ids")
+			suffix := ""
+			if len(qids) > 0 {
+				var missing []string
+				for _, qid := range qids {
+					if qid != "" && !strings.Contains(content, qid) {
+						missing = append(missing, "`"+qid+"`")
+					}
+				}
+				if len(missing) > 0 {
+					suffix = "（关联题号：" + strings.Join(missing, "、") + "）"
+				}
+			}
+			blocks = append(blocks, fmt.Sprintf("**%s**：%s%s", label, content, suffix))
+			if hook := strings.TrimSpace(rec.Str("oral_hook")); hook != "" {
+				hooks = append(hooks, hook)
+			}
+		}
+	}
+	if !hasStructured && (q.Str("section") == "八股" || q.Str("section") == "业务") {
+		if !opts.includeProjectLinks || !opts.includeExperienceLinks {
+			ans = backup.StripLegacyLinkageParagraphs(ans, !opts.includeProjectLinks, !opts.includeExperienceLinks, nil)
+			if mem != "" && len(opts.excludedNames) > 0 {
+				mem = backup.StripLegacyOralTrailingMention(mem, opts.excludedNames)
+			}
+		}
+	}
+	if mem != "" && len(hooks) > 0 {
+		mem = mem + "\n\n" + strings.Join(hooks, "\n\n")
+	}
+	return mem, ans, strings.Join(blocks, "\n\n")
+}
 
 type questionGroup struct {
 	id      string
@@ -136,7 +225,7 @@ func groupSubcategories(items []library.Record, family string, catalog map[strin
 	return out
 }
 
-func renderQuestionMarkdown(q library.Record, groupName string) string {
+func renderQuestionMarkdown(q library.Record, groupName string, opts questionRenderOptions) string {
 	var sb strings.Builder
 	disp := q.StrFallback("display_id", q.Str("id"))
 	sb.WriteString("---\n")
@@ -151,14 +240,16 @@ func renderQuestionMarkdown(q library.Record, groupName string) string {
 	}
 	sb.WriteString("---\n\n")
 	sb.WriteString(fmt.Sprintf("# %s · %s\n\n", disp, q.Str("title")))
-	mem := strings.TrimSpace(q.Str("memorization_answer"))
-	ans := strings.TrimSpace(q.Str("answer"))
+	mem, ans, practiceBlock := renderQuestionPracticeBody(q, opts)
 	if mem != "" && ans != "" {
 		sb.WriteString("**口述速答**\n\n" + mem + "\n\n**详细解析**\n\n" + ans + "\n\n")
 	} else if mem != "" {
 		sb.WriteString(mem + "\n\n")
 	} else if ans != "" {
 		sb.WriteString(ans + "\n\n")
+	}
+	if practiceBlock != "" {
+		sb.WriteString(practiceBlock + "\n\n")
 	}
 	if rawFups, ok := q["followups"].([]any); ok && len(rawFups) > 0 {
 		type parsedFu struct {
@@ -370,7 +461,7 @@ func sittingStamp(iso, fallbackID string) string {
 	return fallbackID
 }
 
-func exportMemorizations(mems []library.Record, out map[string][]byte) {
+func exportMemorizations(mems []library.Record, opts questionRenderOptions, out map[string][]byte) {
 	if len(mems) == 0 {
 		return
 	}
@@ -402,13 +493,15 @@ func exportMemorizations(mems []library.Record, out map[string][]byte) {
 			sb.WriteString("\n")
 		}
 		for i, q := range qs {
-			mem := strings.TrimSpace(q.Str("memorization_answer"))
-			ans := strings.TrimSpace(q.Str("answer"))
+			mem, ans, practiceBlock := renderQuestionPracticeBody(q, opts)
 			body := ans
 			if mem != "" && ans != "" {
 				body = "**口述速答**\n\n" + mem + "\n\n**详细解析**\n\n" + ans
 			} else if mem != "" {
 				body = mem
+			}
+			if practiceBlock != "" {
+				body = body + "\n\n" + practiceBlock
 			}
 			sb.WriteString(fmt.Sprintf("## %02d. %s %s\n\n%s\n\n",
 				i+1, q.StrFallback("display_id", q.Str("id")), q.Str("title"), body))
@@ -669,6 +762,28 @@ func exportFreeSessions(sessions []interview.FreeSession, out map[string][]byte)
 	}
 }
 
+var nonTechPersonalMarkers = []string{
+	"自我介绍", "自我的介绍", "基本情况", "实习安排", "实习时长", "实习时间",
+	"到岗时间", "到岗情况", "开始实习", "过往实习", "实习经历", "毕业时间",
+	"专业课", "基础课程", "职业规划", "求职意向", "期望薪资", "反问",
+	"优缺点", "有什么优点", "有什么缺点", "需求来源", "真实客户需求",
+	"出于什么目的", "自己做的吗", "别的项目", "兴趣驱动", "实验室项目还是自己开发",
+	"往计算机", "更加擅长",
+}
+
+func isNonTechnicalPersonalQuestion(rawQuestion string) bool {
+	text := strings.TrimSpace(rawQuestion)
+	if text == "" {
+		return false
+	}
+	for _, m := range nonTechPersonalMarkers {
+		if strings.Contains(text, m) {
+			return true
+		}
+	}
+	return false
+}
+
 func exportPersonalInterviews(
 	reviews []library.Record,
 	questions []library.Record,
@@ -693,6 +808,9 @@ func exportPersonalInterviews(
 		var sb strings.Builder
 		sb.WriteString("---\nway2offer: true\ntype: personal-interview\n---\n\n")
 		sb.WriteString(fmt.Sprintf("# %s · %s · %s\n\n", date, company, round))
+		if cat := strings.TrimSpace(r.Str("category")); cat != "" {
+			sb.WriteString(fmt.Sprintf("- 分类：%s\n", cat))
+		}
 		if role != "" {
 			sb.WriteString(fmt.Sprintf("- 岗位：%s\n", role))
 		}
@@ -744,6 +862,24 @@ func exportPersonalInterviews(
 				}
 				if len(tags) > 0 {
 					sb.WriteString("- 关联项目/经历：" + strings.Join(tags, "、") + "\n")
+				}
+				covered := it.Strings("covered_points")
+				missed := it.Strings("missed")
+				if len(covered) > 0 || len(missed) > 0 {
+					if len(covered) > 0 {
+						sb.WriteString("\n**答到的点**\n\n")
+						for _, p := range covered {
+							sb.WriteString("- ✓ " + p + "\n")
+						}
+					}
+					if len(missed) > 0 {
+						sb.WriteString("\n**答错与遗漏**\n\n")
+						for _, p := range missed {
+							sb.WriteString("- × " + p + "\n")
+						}
+					}
+				} else if !isNonTechnicalPersonalQuestion(rq) {
+					sb.WriteString("- 原回答解析：无原文\n")
 				}
 				if note := strings.TrimSpace(it.Str("note")); note != "" {
 					if strings.Contains(note, "\n") || len([]rune(note)) > 80 {

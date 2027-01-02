@@ -269,29 +269,103 @@ export function QuestionDetailPane({ question, position, companySources, onColla
             <AlgorithmNotesSection question={question} />
           ) : (
             <div className="space-y-4">
-              {hasOral && (
-                <div className="rounded-[11px] border border-dq-accent/20 bg-[color-mix(in_srgb,var(--dq-soft)_65%,transparent)] p-3.5 space-y-1.5">
-                  <div className="text-[12px] font-semibold text-dq-accent">口述速答</div>
-                  <MarkdownRenderer
-                    markdown={question.memorization_answer!}
-                    compact
-                    knownQuestionIDs={knownIDs}
-                    onOpenQuestion={openQuestionByDisplayID}
-                  />
-                </div>
-              )}
+              {(() => {
+                const practiceLinks = (question.practice_links ?? []).filter((pl) => pl.content?.trim())
+                const oralHooks = practiceLinks.filter((pl) => pl.oral_hook?.trim())
+                const projNameMap = new Map((snapshot.bank.projects ?? []).map((p) => [p.id, p.name]))
+                const expNameMap = new Map((snapshot.bank.experiences ?? []).map((e) => [e.id, e.name]))
+                const linkLabel = (pl: { kind?: string; entity_id?: string; entity_name?: string }) => {
+                  const n =
+                    pl.entity_name?.trim() ||
+                    (pl.entity_id
+                      ? (pl.kind === 'experience' ? expNameMap.get(pl.entity_id) : projNameMap.get(pl.entity_id)) ||
+                        pl.entity_id
+                      : '')
+                  return n || (pl.kind === 'experience' ? '实习/正职' : '项目')
+                }
+                return (
+                  <>
+                    {hasOral && (
+                      <div className="rounded-[11px] border border-dq-accent/20 bg-[color-mix(in_srgb,var(--dq-soft)_65%,transparent)] p-3.5 space-y-2">
+                        <div className="text-[12px] font-semibold text-dq-accent">口述速答</div>
+                        <MarkdownRenderer
+                          markdown={question.memorization_answer!}
+                          compact
+                          knownQuestionIDs={knownIDs}
+                          onOpenQuestion={openQuestionByDisplayID}
+                        />
+                        {oralHooks.length > 0 && (
+                          <div className="space-y-1.5 border-t border-dq-accent/15 pt-2">
+                            {oralHooks.map((pl, idx) => (
+                              <div key={idx} className="space-y-0.5 text-[12.5px]">
+                                <span className="inline-block rounded-full bg-dq-surface/90 px-2 py-0.5 text-[10.5px] font-semibold text-dq-accent">
+                                  实战收口 · {linkLabel(pl)}
+                                </span>
+                                <MarkdownRenderer
+                                  markdown={pl.oral_hook!}
+                                  compact
+                                  knownQuestionIDs={knownIDs}
+                                  onOpenQuestion={openQuestionByDisplayID}
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
-              {hasOral && <div className="text-[12px] font-semibold text-dq-secondary">详细解析</div>}
-              {question.answer?.trim() ? (
-                <MarkdownRenderer
-                  markdown={question.answer}
-                  className="w2o-question-md"
-                  knownQuestionIDs={knownIDs}
-                  onOpenQuestion={openQuestionByDisplayID}
-                />
-              ) : (
-                <p className="text-[13px] text-dq-secondary">暂无标准回答，点击「编辑题库 → 编辑此题」补充。</p>
-              )}
+                    {hasOral && <div className="text-[12px] font-semibold text-dq-secondary">详细解析</div>}
+                    {question.answer?.trim() ? (
+                      <MarkdownRenderer
+                        markdown={question.answer}
+                        className="w2o-question-md"
+                        knownQuestionIDs={knownIDs}
+                        onOpenQuestion={openQuestionByDisplayID}
+                      />
+                    ) : (
+                      <p className="text-[13px] text-dq-secondary">暂无标准回答，点击「编辑题库 → 编辑此题」补充。</p>
+                    )}
+
+                    {practiceLinks.length > 0 && (
+                      <div className="space-y-2 pt-1">
+                        <div className="text-[12px] font-semibold text-dq-secondary">
+                          实战联动（{practiceLinks.length}）
+                        </div>
+                        {practiceLinks.map((pl, idx) => {
+                          const isExp = pl.kind === 'experience'
+                          const activeQIDs = (pl.question_ids ?? []).filter((qid) => knownIDs.has(qid.toUpperCase()))
+                          return (
+                            <DQCard key={idx} radius={10} className="space-y-2 border-dq-accent/20 bg-dq-canvas/55 p-3.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="rounded-full bg-dq-soft px-2 py-[2px] text-[10.5px] font-semibold text-dq-accent">
+                                  {isExp ? '实习/正职实战联动' : '项目实战联动'}
+                                </span>
+                                <span className="text-[12.5px] font-semibold text-dq-ink">{linkLabel(pl)}</span>
+                                {activeQIDs.map((qid) => (
+                                  <button
+                                    key={qid}
+                                    type="button"
+                                    onClick={() => openQuestionByDisplayID(qid)}
+                                    className="rounded-full border border-dq-accent/25 bg-dq-surface px-2 py-0.5 font-mono text-[10.5px] font-semibold text-dq-accent hover:bg-dq-accent hover:text-white cursor-pointer transition-colors"
+                                  >
+                                    {qid}
+                                  </button>
+                                ))}
+                              </div>
+                              <MarkdownRenderer
+                                markdown={pl.content}
+                                compact
+                                knownQuestionIDs={knownIDs}
+                                onOpenQuestion={openQuestionByDisplayID}
+                              />
+                            </DQCard>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </>
+                )
+              })()}
 
               {hasLegacyBoundaries && (
                 <div className="space-y-1.5 rounded-[10px] border border-dq-line bg-dq-canvas/60 p-3.5">

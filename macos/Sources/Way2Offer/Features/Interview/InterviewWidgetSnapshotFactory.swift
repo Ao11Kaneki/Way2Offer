@@ -12,7 +12,8 @@ enum InterviewWidgetSnapshotFactory {
         jobBoard: JobBoardSchema? = nil,
         now: Date = Date()
     ) -> InterviewWidgetSnapshot {
-        let finished = sessions.filter { !$0.active }
+        let mockSessions = sessions.filter { !$0.isDailyQuiz }
+        let finished = mockSessions.filter { !$0.active }
         let finishedFree = freeSessions.filter { !$0.active }
         let activeFree = freeSessions.first(where: \.active)
         let monthStart = InterviewClock.calendar.dateInterval(of: .month, for: now)?.start ?? now
@@ -57,7 +58,7 @@ enum InterviewWidgetSnapshotFactory {
             monthSessions: monthBank,
             scoredAnswers: scores.count,
             averageScore: scores.isEmpty ? nil : Double(scores.reduce(0, +)) / Double(scores.count),
-            activeRole: sessions.first(where: \.active)?.role,
+            activeRole: mockSessions.first(where: \.active)?.role,
             latestRole: latestRole,
             latestAverage: latestAverage,
             latestDate: latestDate,

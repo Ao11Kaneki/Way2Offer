@@ -44,6 +44,47 @@ struct UnifiedBackupExportSheet: View {
         ]
     }
 
+    private var projectLinkedCount: Int {
+        interview.questions.filter { q in
+            !q.isDeprecated && (q.section == "八股" || q.section == "业务") &&
+            (q.practiceLinks.contains(where: { !$0.isExperience }) || !q.linkedProjectIDs.isEmpty || InterviewPracticeLink.hasLegacyLinkage(in: q.answer, kind: "project"))
+        }.count
+    }
+
+    private var experienceLinkedCount: Int {
+        interview.questions.filter { q in
+            !q.isDeprecated && (q.section == "八股" || q.section == "业务") &&
+            (q.practiceLinks.contains(where: \.isExperience) || !q.linkedExperienceIDs.isEmpty || InterviewPracticeLink.hasLegacyLinkage(in: q.answer, kind: "experience"))
+        }.count
+    }
+
+    private var strippedLinkageCount: Int {
+        guard options.parts.contains(.knowledgeBank) else { return 0 }
+        let hasProj = options.parts.contains(.projectBank) || options.parts.contains(.projectDocs)
+        let hasExp = options.parts.contains(.experienceBank) || options.parts.contains(.experienceDocs)
+        return (hasProj ? 0 : projectLinkedCount) + (hasExp ? 0 : experienceLinkedCount)
+    }
+
+    private var dependencyHints: [String] {
+        var hints: [String] = []
+        if options.parts.contains(.projectDocs) && !options.parts.contains(.projectBank) {
+            hints.append(store.text("已选项目文档但未选项目题库，文档内「📌 面试呼应」题号将无法跳转。", "Project docs without project Q&A will have unlinked question IDs."))
+        }
+        if options.parts.contains(.experienceDocs) && !options.parts.contains(.experienceBank) {
+            hints.append(store.text("已选经历文档但未选经历题库，文档内「📌 面试呼应」题号将无法跳转。", "Experience docs without experience Q&A will have unlinked question IDs."))
+        }
+        if options.parts.contains(.interviewPlans) && options.parts.intersection(UnifiedBackupPart.questionBankParts).isEmpty {
+            hints.append(store.text("专项组卷仅存题号引用，建议同时勾选对应题库。", "Exam plans store question IDs only; include corresponding banks."))
+        }
+        if options.parts.contains(.jobBoard) && (!options.parts.contains(.jobDescriptions) || !options.parts.contains(.personalInterviews)) {
+            hints.append(store.text("投递看板关联的岗位 JD 或个人面经未同时勾选，部分卡片跳转将隐藏。", "Job tracker references JDs or personal interviews not selected here."))
+        }
+        if options.isSanitized && options.parts.contains(.freeSessions) {
+            hints.append(store.text("自由模拟复盘对话可能包含简历或项目细节，对外分享建议取消勾选。", "Free AI transcripts may include resume or project details."))
+        }
+        return hints
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 10) {
@@ -54,26 +95,93 @@ struct UnifiedBackupExportSheet: View {
                     .accessibilityLabel(store.text("关闭", "Close"))
             }
 
+            Picker("", selection: Binding(
+                get: { options.shareMode },
+                set: { nextShare in
+                    options.shareMode = nextShare
+                    if nextShare {
+                        options.excludeSensitive = true
+                        options.includeUnexportedPracticeLinks = false
+                        if options.parts == Set(UnifiedBackupPart.allCases) {
+                            options.parts = [.knowledgeBank, .algorithmBank]
+                        }
+                    } else {
+                        options.excludeSensitive = false
+                    }
+                }
+            )) {
+                Text(store.text("完整备份 / 换机迁移", "Full Backup / Migration")).tag(false)
+                Text(store.text("分享给他人（纯净模式）", "Share with Others (Clean)")).tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            if options.shareMode {
+                Text(store.text(
+                    "纯净分享模式将自动剥离个人背诵收藏/置顶/星标、个人真实面经来源、本机源码路径及未导出项目的实战联动。",
+                    "Clean share mode strips personal bookmarks, personal interview origins, local paths, and unexported practice links."
+                ))
+                .font(.system(size: 11.5))
+                .foregroundStyle(DQStyle.ink)
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(DQStyle.soft.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+            }
+
             UnifiedBackupPartSectionsView(
                 availableParts: UnifiedBackupPart.allCases,
                 counts: liveCounts,
                 selectedParts: $options.parts,
-                sanitizedResumes: options.excludeSensitive,
+                sanitizedResumes: options.isSanitized,
                 isZH: isZH
             )
 
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle(isOn: $options.excludeSensitive) {
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(isOn: Binding(
+                    get: { options.isSanitized },
+                    set: { options.excludeSensitive = $0 }
+                )) {
                     Text(store.text(
-                        "脱敏导出（排除个人简历，隐藏严格脱敏经历的公司名与文档）",
-                        "Sanitized export (omit resumes & redact strict-confidentiality experiences)"
+                        "脱敏导出（排除简历、严脱敏经历题与文档，并过滤本机路径与个人面经原文）",
+                        "Sanitized export (omit resumes, strict experiences, local paths & personal raw files)"
                     ))
                     .font(.system(size: 12))
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 .toggleStyle(.checkbox)
-                .disabled(!options.isSensitiveOptionApplicable)
-                .opacity(options.isSensitiveOptionApplicable ? 1 : 0.5)
+                .disabled(options.shareMode || !options.isSensitiveOptionApplicable)
+                .opacity((options.shareMode || options.isSensitiveOptionApplicable) ? 1 : 0.5)
+
+                if strippedLinkageCount > 0 {
+                    Divider().overlay(DQStyle.line)
+                    Text(store.text(
+                        "未勾选对应项目/经历：默认自动剥离 \(strippedLinkageCount) 道八股中的实战联动与口述项目收口，避免接收方看到无效上下文。",
+                        "Unexported projects/experiences: stripping practice links from \(strippedLinkageCount) fundamentals questions."
+                    ))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(DQStyle.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    Toggle(isOn: $options.includeUnexportedPracticeLinks) {
+                        Text(store.text(
+                            "仍保留未导出项目/经历的实战联动作为参考案例",
+                            "Keep unexported practice links as reference examples"
+                        ))
+                        .font(.system(size: 11.5))
+                    }
+                    .toggleStyle(.checkbox)
+                }
+
+                if !dependencyHints.isEmpty {
+                    Divider().overlay(DQStyle.line)
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(dependencyHints, id: \.self) { hint in
+                            Text("• \(hint)")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(DQStyle.warning)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -100,7 +208,7 @@ struct UnifiedBackupExportSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 600)
+        .frame(width: 620)
         .background(DQStyle.canvas)
         .onAppear {
             if let root = interview.root {
@@ -118,8 +226,8 @@ struct UnifiedBackupExportSheet: View {
         }
         panel.canCreateDirectories = true
         let partialSuffix = options.isPartialExport ? "-partial" : ""
-        let sanitizedSuffix = (options.excludeSensitive && options.isSensitiveOptionApplicable) ? "-sanitized" : ""
-        panel.nameFieldStringValue = "Way2Offer-backup-\(QuotaStore.dayKey(Date()))\(partialSuffix)\(sanitizedSuffix).\(UnifiedBackupArchive.fileExtension)"
+        let modeSuffix = options.shareMode ? "-share" : ((options.excludeSensitive && options.isSensitiveOptionApplicable) ? "-sanitized" : "")
+        panel.nameFieldStringValue = "Way2Offer-backup-\(QuotaStore.dayKey(Date()))\(partialSuffix)\(modeSuffix).\(UnifiedBackupArchive.fileExtension)"
         panel.message = store.text("导出统一格式备份包（.w2obackup）", "Export unified Way2Offer backup (.w2obackup)")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
@@ -127,7 +235,7 @@ struct UnifiedBackupExportSheet: View {
             let notesData = effective.contains(.quickNotes) ? try noteStore.exportJSONData() : nil
             let prefs = effective.contains(.preferences) ? interview.exportBackupPreferences() : nil
             var exportOpts = options
-            if !exportOpts.isSensitiveOptionApplicable { exportOpts.excludeSensitive = false }
+            if !exportOpts.shareMode && !exportOpts.isSensitiveOptionApplicable { exportOpts.excludeSensitive = false }
             let manifest = try UnifiedBackupArchive.exportBundle(
                 to: url,
                 workspace: effective.contains(.workspace) ? store.data : nil,

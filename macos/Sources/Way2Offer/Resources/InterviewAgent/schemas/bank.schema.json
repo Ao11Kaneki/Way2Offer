@@ -59,6 +59,11 @@
         "items": { "type": "string", "minLength": 1 }
       }
     },
+    "personal_interview_categories": {
+      "type": "array",
+      "description": "User-maintained category list for personal interviews (e.g. 日常实习, 暑期实习, 秋招).",
+      "items": { "type": "string", "minLength": 1 }
+    },
     "memorization_bank_ids": {
       "type": "array",
       "uniqueItems": true,
@@ -114,6 +119,21 @@
           "deprecated_reason": { "type": "string" },
           "linked_project_ids": { "type": "array", "items": { "type": "string", "minLength": 1 } },
           "linked_experience_ids": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "practice_links": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["kind", "content"],
+              "properties": {
+                "kind": { "type": "string", "enum": ["project", "experience"] },
+                "entity_id": { "type": "string" },
+                "entity_name": { "type": "string" },
+                "content": { "type": "string", "minLength": 1 },
+                "oral_hook": { "type": "string" },
+                "question_ids": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+              }
+            }
+          },
           "user_edited": { "type": "boolean" },
           "algorithm_set": { "type": "string", "minLength": 1, "maxLength": 80 },
           "codetop_rank": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
@@ -182,6 +202,7 @@
           "round": { "type": "string" },
           "date": { "type": "string" },
           "interview_date": { "type": "string" },
+          "category": { "type": "string" },
           "result": { "type": "string" },
           "jd_id": { "type": "string" },
           "previous_interview_id": { "type": "string" },
@@ -230,6 +251,8 @@
                 },
                 "project_ids": { "type": "array", "items": { "type": "string" } },
                 "experience_ids": { "type": "array", "items": { "type": "string" } },
+                "covered_points": { "type": "array", "items": { "type": "string" } },
+                "missed": { "type": "array", "items": { "type": "string" } },
                 "note": { "type": "string" }
               }
             }

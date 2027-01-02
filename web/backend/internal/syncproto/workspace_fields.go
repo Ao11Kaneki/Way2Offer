@@ -118,6 +118,22 @@ func canonicalizeTask(m FieldManifest, obj map[string]any, path string) error {
 			obj["phaseIDs"] = out
 		}
 	}
+	if dqRaw, exists := obj["dailyQuiz"]; exists && dqRaw != nil {
+		dqMap, ok := dqRaw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("%s.dailyQuiz: expected object", path)
+		}
+		dqBiz, err := m.ValidateAndFilterObject("DailyQuizSpec", path+".dailyQuiz", dqMap)
+		if err != nil {
+			return err
+		}
+		for _, k := range []string{"projectIDs", "experienceIDs"} {
+			if v, has := dqBiz[k]; has && v != nil {
+				dqBiz[k] = sortStringList(v, false)
+			}
+		}
+		obj["dailyQuiz"] = dqBiz
+	}
 	return canonicalizeList(m, obj, "options", "TaskOption", path, func(o map[string]any, _ string) error {
 		if s, ok := o["id"].(string); ok {
 			o["id"] = normUUID(s)

@@ -375,3 +375,35 @@ func TestM4_FollowupFrequencyConcurrentMerge(t *testing.T) {
 		}
 	}
 }
+
+func TestM4_PracticeLinksConcurrentMerge(t *testing.T) {
+	rem := syncengine.NewMemoryRemote()
+	a := newPeerWithRemote(t, rem, "devA", "zh", testGoal1, 3)
+	b := newPeerWithRemote(t, rem, "devB", "zh", testGoal1, 3)
+
+	baseBank := `{"schema_version":1,"questions":[{"id":"BG-001","section":"八股","topic":"Redis","title":"缓存穿透","practice_links":[{"kind":"project","entity_id":"p1","entity_name":"P1","content":"项目一落点"}]}]}`
+	writeLibFile(t, a.eng.LibraryDir(), "data/bank.json", []byte(baseBank))
+	if _, ok, err := a.eng.CommitLibraryScan(false); err != nil || !ok {
+		t.Fatalf("A seed commit failed: %v", err)
+	}
+	syncAll(t, a, b)
+
+	writeLibFile(t, a.eng.LibraryDir(), "data/bank.json", []byte(`{"schema_version":1,"questions":[{"id":"BG-001","section":"八股","topic":"Redis","title":"缓存穿透","practice_links":[{"kind":"project","entity_id":"p1","entity_name":"P1","content":"项目一落点"},{"kind":"project","entity_id":"p2","entity_name":"P2","content":"项目二落点"}]}]}`))
+	writeLibFile(t, b.eng.LibraryDir(), "data/bank.json", []byte(`{"schema_version":1,"questions":[{"id":"BG-001","section":"八股","topic":"Redis","title":"缓存穿透","practice_links":[{"kind":"project","entity_id":"p1","entity_name":"P1","content":"项目一落点"},{"kind":"experience","entity_id":"e1","entity_name":"E1","content":"实习落点"}]}]}`))
+	if _, ok, err := a.eng.CommitLibraryScan(false); err != nil || !ok {
+		t.Fatalf("A update failed: %v", err)
+	}
+	if _, ok, err := b.eng.CommitLibraryScan(false); err != nil || !ok {
+		t.Fatalf("B update failed: %v", err)
+	}
+	syncAll(t, a, b)
+
+	for name, dir := range map[string]string{"A": a.eng.LibraryDir(), "B": b.eng.LibraryDir()} {
+		bank := readBankDoc(t, dir)
+		q := bank["questions"].([]any)[0].(map[string]any)
+		pls := q["practice_links"].([]any)
+		if len(pls) != 3 {
+			t.Fatalf("peer %s expected 3 merged practice_links, got %d: %+v", name, len(pls), pls)
+		}
+	}
+}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { MinusCircle, Plus, X } from 'lucide-react'
+import { MinusCircle, Plus, Sparkles, X } from 'lucide-react'
 import {
   DQButton,
   DQDialog,
@@ -22,6 +22,7 @@ import {
   type TaskWorkUnitTotal,
 } from '@/lib/quotaTypes'
 import { useAppStore, useT } from '@/stores/useAppStore'
+import { useDailyQuizStore } from '@/stores/useDailyQuizStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
 
 function toDateInputValue(d: Date): string {
@@ -265,22 +266,42 @@ export function TaskEditorModal() {
       footer={
         <div className="flex w-full flex-col gap-2">
           {error && <FieldError message={error} />}
-          <div className="flex items-center justify-end gap-2">
-            {pendingConversions ? (
-              <>
-                <DQButton disabled={submitting} onClick={() => setPendingConversions(null)}>{t('返回修改', 'Back')}</DQButton>
-                <DQButton prominent disabled={submitting} onClick={() => void handleSave()}>
-                  {t('确认换算并保存', 'Confirm & Save')}
-                </DQButton>
-              </>
-            ) : (
-              <>
-                <DQButton disabled={submitting} onClick={() => setSheet(null)}>{t('取消', 'Cancel')}</DQButton>
-                <DQButton prominent disabled={submitting} onClick={() => void handleSave()}>
-                  {editingTask ? t('保存', 'Save') : t('创建', 'Create')}
-                </DQButton>
-              </>
-            )}
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              {!pendingConversions &&
+                !editingTask &&
+                !workspace?.tasks.some((x) => x.dailyQuiz != null) && (
+                  <DQButton
+                    disabled={submitting}
+                    icon={<Sparkles className="h-3.5 w-3.5 text-dq-accent" />}
+                    onClick={() => {
+                      setSheet(null)
+                      useDailyQuizStore.getState().setModal('config')
+                    }}
+                  >
+                    {workspace?.archivedTasks.some((x) => x.dailyQuiz != null)
+                      ? t('配置每日小测', 'Configure Daily Quiz')
+                      : t('开启每日小测', 'Enable Daily Quiz')}
+                  </DQButton>
+                )}
+            </div>
+            <div className="flex items-center gap-2">
+              {pendingConversions ? (
+                <>
+                  <DQButton disabled={submitting} onClick={() => setPendingConversions(null)}>{t('返回修改', 'Back')}</DQButton>
+                  <DQButton prominent disabled={submitting} onClick={() => void handleSave()}>
+                    {t('确认换算并保存', 'Confirm & Save')}
+                  </DQButton>
+                </>
+              ) : (
+                <>
+                  <DQButton disabled={submitting} onClick={() => setSheet(null)}>{t('取消', 'Cancel')}</DQButton>
+                  <DQButton prominent disabled={submitting} onClick={() => void handleSave()}>
+                    {editingTask ? t('保存', 'Save') : t('创建', 'Create')}
+                  </DQButton>
+                </>
+              )}
+            </div>
           </div>
         </div>
       }

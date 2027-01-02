@@ -82,7 +82,7 @@ export function promptFor(
   const verify =
     '写入前备份到 data/backups/，不手写 .export-pending.json。完成后运行 python3 tools/library.py validate，汇报变更和校验结果，提醒我刷新题库。'
   const linkage =
-    '仅在源码或脱敏材料证实技术落点时，按 AGENT.md 在八股答案末尾补充项目或实习/正职实战联动，维护 linked_project_ids 和 linked_experience_ids，不改八股分类。'
+    '保持通用 answer 与 memorization_answer 纯净；仅在源码或脱敏材料证实技术落点时，按 AGENT.md 将实战片段写入结构化 practice_links（含 kind、entity_id、entity_name、content、oral_hook、question_ids）并同步 linked_project_ids / linked_experience_ids，不改八股分类。'
   const lines = [header]
   if (scenario === 'interview') {
     if (personal) {
@@ -162,7 +162,7 @@ export function promptFor(
       '依据真实材料生成全景文档。' +
       (exp
         ? '参考 templates/实习正职复盘文档模板.md 的细节深度与排版规范，但严格按输入素材的真实业务与技术脉络自由定制章节架构（严禁复刻项目文档“置身事内/置身事外”结构，不强凑不存在的章节）。对齐项目文档的可视化与细节标准：配脱敏 Mermaid 架构/链路/时序图、核心机制反问与 Trade-off、素材含脱敏代码或配置时摘录 3-8 行配单行注释、每块末尾附指标/状态速查小表、严守五级标题与空行规范，并以标准 > 📌 **面试呼应** 卡片 100% 覆盖全部活跃题号。'
-        : '按 templates/项目学习文档模板.md，用同一个业务案例贯穿主链路，标注真实代码位置，附关键代码与状态速查表。第二部分含模块边界、核心机制对比、排障速查和项目通用问题。') +
+        : '按 templates/项目学习文档模板.md，用同一个业务案例贯穿主链路，标注真实代码位置，附关键代码与状态速查表。第二部分含模块边界、核心机制对比、排障速查、宏观视角与业务 Leader 面复盘（立项需求分析、调研选型、踩坑防线、量化口径、复盘方法论）和项目通用与高阶问题。') +
       '按 schemas/' +
       kind +
       '-docs.schema.json 登记至 data/' +
@@ -176,7 +176,7 @@ export function promptFor(
         ' 道「实习/正职」题，同步写齐 memorization_answer（口述速答：约 220-320 字口语当量第一人称自然口语短段，约 1 分钟说完、忌大纲体）、answer（详细解析：300-900 字，末尾附 **注意** 或 **复盘**）与至少 2 条深挖追问 followups，逐题核验写入 data/bank.json，已有文档按 > 📌 **面试呼应** 格式覆盖全部活跃题号。'
       : '按双层答案规范生成 ' +
         b.count +
-        ' 道题，逐题核验，写入 data/bank.json，已有文档按 > 📌 **面试呼应** 格式覆盖全部活跃题号。'
+        ' 道题（兼顾微观主链路与业务 Leader 面宏观题型：立项需求、调研选型、踩坑防线、量化结果、项目复盘），逐题核验，写入 data/bank.json，已有文档按 > 📌 **面试呼应** 格式覆盖全部活跃题号。'
     lines.push(
       '使用 .agents/skills/way2offer-' +
         kind +
@@ -196,7 +196,7 @@ export function promptFor(
           ' 个考点及待确认事实清单，保存至 ' +
           folder +
           '/<名称>-测绘大纲.md，不改题库，等待确认。'
-        : '仅测绘主链路，规划 ' + b.count + ' 个考点，保存至 ' + folder + '/<名称>-测绘大纲.md，不改题库，等待确认。',
+        : '仅测绘主链路与宏观资料，一次性规划 ' + b.count + ' 个考点（兼顾微观主链路与业务 Leader 面宏观题型），保存至 ' + folder + '/<名称>-测绘大纲.md，不改题库，等待确认。',
       docs + '只生成文档，不改题库。',
       write,
       '先测绘，再执行「' +

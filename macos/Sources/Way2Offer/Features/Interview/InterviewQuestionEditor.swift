@@ -28,7 +28,25 @@ struct InterviewQuestionDraft {
             InterviewFollowup(question: trimmedQuestion, answer: trimmedAnswer, seenIn: seenIn, personalSeenIn: personalSeenIn).rawValue
         }
     }
+    struct PracticeLinkDraft: Identifiable, Equatable {
+        var id = UUID()
+        var kind: String = "project"
+        var entityID: String = ""
+        var entityName: String = ""
+        var content: String = ""
+        var oralHook: String = ""
+        var questionIDsText: String = ""
+
+        var toModel: InterviewPracticeLink? {
+            let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            let sep = CharacterSet(charactersIn: " ,，、;；\n\t")
+            let qids = questionIDsText.components(separatedBy: sep).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            return InterviewPracticeLink(kind: kind, entityID: entityID, entityName: entityName, content: trimmed, oralHook: oralHook, questionIDs: qids)
+        }
+    }
     var followups: [FollowupDraft]
+    var practiceLinks: [PracticeLinkDraft] = []
     var answerStatus: String = ""
     var followup1: String {
         get { followups.indices.contains(0) ? followups[0].question : "" }
@@ -59,12 +77,16 @@ struct InterviewQuestionDraft {
             while loaded.count < 2 { loaded.append(FollowupDraft()) }
         }
         followups = loaded
+        practiceLinks = q.practiceLinks.map {
+            PracticeLinkDraft(kind: $0.kind, entityID: $0.entityID, entityName: $0.entityName, content: $0.content, oralHook: $0.oralHook, questionIDsText: $0.questionIDs.joined(separator: ", "))
+        }
     }
     init(section: String = "八股", project: String = "", experience: String = "", topic: String = "", title: String = "", answer: String = "") {
         self.title = title; self.section = section; self.project = project; self.experience = experience; self.topic = topic
         self.algorithmSet = ""; self.answer = answer; self.summary = ""
         self.points = ""; self.boundaries = ""; self.aliases = ""
         self.followups = (section == "项目" || section == "实习/正职") ? [FollowupDraft(), FollowupDraft()] : []
+        self.practiceLinks = []
     }
     func newRecord(projects: [InterviewRecord], experiences: [InterviewRecord] = [], catalog: [String: [String]] = InterviewBankCatalog.topics) throws -> InterviewRecord {
         let cleanedTitle = title.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -134,6 +156,14 @@ struct InterviewQuestionDraft {
             raw["followups"] = .array(nonEmptyFollowups.map { $0.0.rawValue(trimmedQuestion: $0.1, trimmedAnswer: $0.2) })
         } else if !nonEmptyFollowups.isEmpty {
             raw["followups"] = .array(nonEmptyFollowups.map { $0.0.rawValue(trimmedQuestion: $0.1, trimmedAnswer: $0.2) })
+        }
+        let cleanedLinks = practiceLinks.compactMap(\.toModel)
+        if !cleanedLinks.isEmpty {
+            raw["practice_links"] = .array(cleanedLinks.map(\.rawValue))
+            let linkedProj = Array(Set(cleanedLinks.filter { !$0.isExperience && !$0.entityID.isEmpty }.map(\.entityID))).sorted()
+            let linkedExp = Array(Set(cleanedLinks.filter { $0.isExperience && !$0.entityID.isEmpty }.map(\.entityID))).sorted()
+            if !linkedProj.isEmpty { raw["linked_project_ids"] = .strings(linkedProj) }
+            if !linkedExp.isEmpty { raw["linked_experience_ids"] = .strings(linkedExp) }
         }
         return raw
     }
@@ -211,6 +241,20 @@ struct InterviewQuestionDraft {
         }
         if followupsChanged || (isScoped && !q.isScopedEntity) {
             raw["followups"] = .array(nonEmptyItems.map { $0.0.rawValue(trimmedQuestion: $0.1, trimmedAnswer: $0.2) })
+        }
+        let cleanedLinks = practiceLinks.compactMap(\.toModel)
+        if cleanedLinks != q.practiceLinks {
+            if cleanedLinks.isEmpty {
+                raw.removeValue(forKey: "practice_links")
+                raw.removeValue(forKey: "linked_project_ids")
+                raw.removeValue(forKey: "linked_experience_ids")
+            } else {
+                raw["practice_links"] = .array(cleanedLinks.map(\.rawValue))
+                let linkedProj = Array(Set(cleanedLinks.filter { !$0.isExperience && !$0.entityID.isEmpty }.map(\.entityID))).sorted()
+                let linkedExp = Array(Set(cleanedLinks.filter { $0.isExperience && !$0.entityID.isEmpty }.map(\.entityID))).sorted()
+                if linkedProj.isEmpty { raw.removeValue(forKey: "linked_project_ids") } else { raw["linked_project_ids"] = .strings(linkedProj) }
+                if linkedExp.isEmpty { raw.removeValue(forKey: "linked_experience_ids") } else { raw["linked_experience_ids"] = .strings(linkedExp) }
+            }
         }
         return raw
     }
@@ -357,14 +401,15 @@ struct InterviewQuestionEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text(isCreating ? "新建题目" : "编辑题目").font(.system(size: 20, weight: .semibold))
+            HStack(alignment: .center, spacing: 10) {
+                FormHeading(title: isCreating ? "新建题目" : "编辑题目")
                 Spacer()
                 if let question {
                     Text(question.displayID).foregroundStyle(DQStyle.secondary)
                 } else {
                     Text("自动分配题号").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
                 }
+                DQSheetCloseButton(action: { dismiss() })
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -552,6 +597,9 @@ struct InterviewQuestionEditor: View {
                         }
                     }
                     textArea("别名", text: $draft.aliases, height: 65)
+                    if draft.section != "算法" && (draft.section == "八股" || !draft.practiceLinks.isEmpty) {
+                        practiceLinksSection
+                    }
                     if draft.section != "算法" {
                         let isScoped = draft.section == "项目" || draft.section == "实习/正职"
                         let followupIDs = draft.followups.map { $0.id.uuidString }
@@ -643,12 +691,10 @@ struct InterviewQuestionEditor: View {
             }
             if let error { FieldError(message: error) }
             HStack {
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
                 if isCreating {
                     Toggle("同时加入背诵题库", isOn: $addToMemorization)
                         .toggleStyle(.checkbox)
                         .font(.system(size: 12))
-                        .padding(.leading, 8)
                 }
                 Spacer()
                 Button(isCreating ? "创建题目" : "保存修改") {
@@ -772,6 +818,25 @@ struct InterviewQuestionEditor: View {
                         if let q2 = generated.followup2, !q2.isEmpty { draft.followup2 = q2 }
                         if let a2 = generated.followupAnswer2, !a2.isEmpty { draft.followupAnswer2 = a2 }
                     }
+                    if draft.practiceLinks.isEmpty, let genLinks = generated.practiceLinks, !genLinks.isEmpty {
+                        draft.practiceLinks = genLinks.compactMap { gl in
+                            let content = gl.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !content.isEmpty else { return nil }
+                            let kind = gl.kind == "experience" ? "experience" : "project"
+                            let name = gl.entityName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                            let pool = kind == "experience" ? experiences : projects
+                            let rawID = gl.entityID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                            let matchedID = !rawID.isEmpty ? rawID : (pool.first(where: { $0.text("name") == name })?.text("id") ?? "")
+                            return InterviewQuestionDraft.PracticeLinkDraft(
+                                kind: kind,
+                                entityID: matchedID,
+                                entityName: name,
+                                content: content,
+                                oralHook: gl.oralHook ?? "",
+                                questionIDsText: (gl.questionIDs ?? []).joined(separator: ", ")
+                            )
+                        }
+                    }
                     aiNotice = "已按内置 Skill 生成答案，请核对后保存。"
                     generatingAI = false
                 }
@@ -785,6 +850,84 @@ struct InterviewQuestionEditor: View {
     }
     private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) { Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.secondary); content() }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    @ViewBuilder
+    private var practiceLinksSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("实战联动（可选，按需随项目/经历导出）")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(DQStyle.secondary)
+                Spacer()
+                Button {
+                    let defaultKind = !store.projects.isEmpty ? "project" : (!store.experiences.isEmpty ? "experience" : "project")
+                    let firstEnt = defaultKind == "experience" ? store.experiences.first : store.projects.first
+                    draft.practiceLinks.append(InterviewQuestionDraft.PracticeLinkDraft(
+                        kind: defaultKind,
+                        entityID: firstEnt?.text("id") ?? "",
+                        entityName: firstEnt?.text("name") ?? ""
+                    ))
+                } label: {
+                    Label("添加实战联动", systemImage: "plus")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .buttonStyle(DQButtonStyle())
+            }
+            ForEach(Array(draft.practiceLinks.enumerated()), id: \.element.id) { idx, _ in
+                practiceLinkRow(index: idx)
+            }
+        }
+    }
+    @ViewBuilder
+    private func practiceLinkRow(index idx: Int) -> some View {
+        let isExp = draft.practiceLinks[idx].kind == "experience"
+        let pool: [(id: String, name: String)] = (isExp ? store.experiences : store.projects).map { ($0.text("id"), $0.text("name")) }
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Picker("", selection: Binding(
+                    get: { draft.practiceLinks[idx].kind },
+                    set: { nextKind in
+                        draft.practiceLinks[idx].kind = nextKind
+                        let first = (nextKind == "experience" ? store.experiences : store.projects).first
+                        draft.practiceLinks[idx].entityID = first?.text("id") ?? ""
+                        draft.practiceLinks[idx].entityName = first?.text("name") ?? ""
+                    }
+                )) {
+                    Text("项目").tag("project")
+                    Text("实习/正职").tag("experience")
+                }
+                .labelsHidden().frame(width: 92)
+                if !pool.isEmpty {
+                    Picker("", selection: Binding(
+                        get: { draft.practiceLinks[idx].entityID },
+                        set: { eid in
+                            draft.practiceLinks[idx].entityID = eid
+                            if let hit = pool.first(where: { $0.id == eid })?.name, !hit.isEmpty {
+                                draft.practiceLinks[idx].entityName = hit
+                            }
+                        }
+                    )) {
+                        Text("自定义").tag("")
+                        ForEach(pool, id: \.id) { ent in
+                            Text(ent.name).tag(ent.id)
+                        }
+                    }
+                    .labelsHidden().frame(maxWidth: 160)
+                }
+                TextField("展示名称", text: $draft.practiceLinks[idx].entityName)
+                Button("移除") { draft.practiceLinks.remove(at: idx) }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11)).foregroundStyle(DQStyle.danger)
+            }
+            textArea("详细实战联动（2–4 句：业务场景 + 配置/参数 + 兜底）", text: $draft.practiceLinks[idx].content, height: 78, supportsImages: true)
+            HStack(spacing: 8) {
+                TextField("口述实战收口（可选，1 句口语衔接）", text: $draft.practiceLinks[idx].oralHook)
+                TextField("关联题号（如 OF-003）", text: $draft.practiceLinks[idx].questionIDsText)
+                    .frame(width: 170)
+            }
+        }
+        .padding(10)
+        .background(DQStyle.surface.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(DQStyle.line.opacity(0.7)))
     }
     private func textArea(_ title: String, text: Binding<String>, height: CGFloat, supportsImages: Bool = false) -> some View {
         field(title) {
@@ -826,7 +969,11 @@ struct InterviewTopicManager: View {
     private var locked: Bool { store.busy || store.syncing }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("管理八股分类").font(.system(size: 20, weight: .semibold))
+            HStack(alignment: .center, spacing: 10) {
+                FormHeading(title: "管理八股分类")
+                Spacer()
+                DQSheetCloseButton(action: { dismiss() })
+            }
             HStack(alignment: .top, spacing: 20) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("八股大类").font(.headline)
@@ -880,7 +1027,12 @@ struct InterviewTopicManager: View {
             }.textFieldStyle(.roundedBorder)
             if let error { FieldError(message: error) }
             else if let saved { Text(saved).font(.system(size: 12)).foregroundStyle(DQStyle.accent) }
-            HStack { if locked { ProgressView().controlSize(.small); Text("正在更新同步…").font(.system(size: 12)) }; Spacer(); Button("完成") { dismiss() }.buttonStyle(DQButtonStyle(prominent: true)).keyboardShortcut(.cancelAction) }
+            if locked {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("正在更新同步…").font(.system(size: 12)).foregroundStyle(DQStyle.secondary)
+                }
+            }
         }.padding(24).frame(width: 800, height: 660)
             .onAppear { family = families.first }
             .onChange(of: family) { _, value in familyName = value ?? ""; selectedTopic = nil; destination = value ?? ""; newTopic = "" }

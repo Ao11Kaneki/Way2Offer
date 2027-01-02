@@ -87,15 +87,19 @@ struct SyncM0LibraryFieldAuditTests {
             #expect(memAllowed[key] != nil, "Unclassified InterviewMemorization.\(key) — add to field_manifest.json")
         }
         let piAllowed = try #require(rules["PersonalInterview"], "Missing entity PersonalInterview")
-        for key in ["id", "source_name", "company", "role", "round", "date", "result", "jd_id", "previous_interview_id", "project_ids", "experience_ids", "project_review_status", "notes", "raw_text", "created_at", "items"] {
+        for key in ["id", "source_name", "company", "role", "round", "date", "category", "result", "jd_id", "previous_interview_id", "project_ids", "experience_ids", "project_review_status", "notes", "raw_text", "created_at", "items"] {
             #expect(piAllowed[key] != nil, "Unclassified PersonalInterview.\(key) — add to field_manifest.json")
         }
         let fupAllowed = try #require(rules["BankFollowup"], "Missing entity BankFollowup")
         for key in ["q", "a", "seen_in", "personal_seen_in"] {
             #expect(fupAllowed[key] != nil, "Unclassified BankFollowup.\(key) — add to field_manifest.json")
         }
+        let plAllowed = try #require(rules["BankPracticeLink"], "Missing entity BankPracticeLink")
+        for key in ["kind", "entity_id", "entity_name", "content", "oral_hook", "question_ids"] {
+            #expect(plAllowed[key] != nil, "Unclassified BankPracticeLink.\(key) — add to field_manifest.json")
+        }
         let piItemAllowed = try #require(rules["PersonalInterviewItem"], "Missing entity PersonalInterviewItem")
-        for key in ["id", "raw_question", "followups", "question_id", "linked_question_ids", "linked_followups", "project_ids", "experience_ids", "note"] {
+        for key in ["id", "raw_question", "followups", "question_id", "linked_question_ids", "linked_followups", "project_ids", "experience_ids", "covered_points", "missed", "note"] {
             #expect(piItemAllowed[key] != nil, "Unclassified PersonalInterviewItem.\(key) — add to field_manifest.json")
         }
         let piFupAllowed = try #require(rules["PersonalInterviewFollowup"], "Missing entity PersonalInterviewFollowup")

@@ -126,13 +126,26 @@ struct UnifiedBackupOptions: Sendable, Equatable {
     var parts: Set<UnifiedBackupPart> = Set(UnifiedBackupPart.allCases)
     /// When true, omits personal resumes and redacts strict-confidentiality experiences.
     var excludeSensitive: Bool = false
+    /// Share-friendly preset: omits personal learning states, personal interview origins, and local paths.
+    var shareMode: Bool = false
+    /// When false (default), strips practice_links / legacy linkage paragraphs for unexported projects or experiences.
+    var includeUnexportedPracticeLinks: Bool = false
 
     static let full = UnifiedBackupOptions()
 
-    init(parts: Set<UnifiedBackupPart> = Set(UnifiedBackupPart.allCases), excludeSensitive: Bool = false) {
+    init(
+        parts: Set<UnifiedBackupPart> = Set(UnifiedBackupPart.allCases),
+        excludeSensitive: Bool = false,
+        shareMode: Bool = false,
+        includeUnexportedPracticeLinks: Bool = false
+    ) {
         self.parts = parts
         self.excludeSensitive = excludeSensitive
+        self.shareMode = shareMode
+        self.includeUnexportedPracticeLinks = includeUnexportedPracticeLinks
     }
+
+    var isSanitized: Bool { excludeSensitive || shareMode }
 
     var includeWorkspace: Bool {
         get { parts.contains(.workspace) }
@@ -160,7 +173,7 @@ struct UnifiedBackupOptions: Sendable, Equatable {
 
     var effectiveParts: Set<UnifiedBackupPart> {
         var result = parts
-        if excludeSensitive { result.remove(.resumes) }
+        if isSanitized { result.remove(.resumes) }
         return result
     }
 
@@ -173,7 +186,7 @@ struct UnifiedBackupOptions: Sendable, Equatable {
     }
 
     var isSensitiveOptionApplicable: Bool {
-        parts.contains(.resumes) || parts.contains(.experienceBank) || parts.contains(.experienceDocs)
+        parts.contains(.resumes) || parts.contains(.experienceBank) || parts.contains(.experienceDocs) || parts.contains(.externalInterviews) || parts.contains(.freeSessions)
     }
 
     mutating func setPart(_ part: UnifiedBackupPart, enabled: Bool) {
@@ -270,7 +283,7 @@ enum UnifiedBackupArchive {
         interviewRoot: URL?,
         preferences: UnifiedBackupPreferences?,
         options: UnifiedBackupOptions = .full,
-        appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.1"
+        appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.2"
     ) throws -> UnifiedBackupManifest {
         let effectiveParts = options.effectiveParts
         guard !effectiveParts.isEmpty else {
@@ -306,7 +319,7 @@ enum UnifiedBackupArchive {
                 from: interviewRoot,
                 into: staging.appendingPathComponent("interview", isDirectory: true),
                 parts: effectiveInterviewParts,
-                excludeSensitive: options.excludeSensitive
+                options: options
             )
             scopes.append("interview")
             for part in effectiveInterviewParts {
@@ -336,7 +349,7 @@ enum UnifiedBackupArchive {
             includedScopes: scopes,
             includedParts: orderedParts,
             partCounts: partCounts,
-            sanitizedExport: options.excludeSensitive,
+            sanitizedExport: options.isSanitized,
             checksums: checksums
         )
         let encoder = JSONEncoder()
@@ -488,9 +501,10 @@ enum UnifiedBackupArchive {
         from root: URL,
         into destination: URL,
         parts: Set<UnifiedBackupPart>,
-        excludeSensitive: Bool
+        options: UnifiedBackupOptions
     ) throws -> [UnifiedBackupPart: Int] {
         let fm = FileManager.default
+        let sanitized = options.isSanitized
         try fm.createDirectory(at: destination, withIntermediateDirectories: true)
 
         var strictExperienceIDs = Set<String>()
@@ -498,32 +512,45 @@ enum UnifiedBackupArchive {
         var sourceBank: InterviewRecord?
         if fm.fileExists(atPath: bankSource.path) {
             let repo = InterviewRepository(root: root)
-            var loaded = try repo.read("data/bank.json")
-            if excludeSensitive {
-                var exps = loaded.records("experiences")
-                for i in exps.indices where exps[i].text("confidentiality") == InterviewExperienceConfidentiality.strict.rawValue {
-                    strictExperienceIDs.insert(exps[i].text("id"))
-                    exps[i]["company"] = .string("")
-                    exps[i]["team"] = .string("")
-                }
-                if !strictExperienceIDs.isEmpty {
-                    loaded["experiences"] = .array(exps.map(InterviewValue.object))
-                }
+            let loaded = try repo.read("data/bank.json")
+            for exp in loaded.records("experiences") where exp.text("confidentiality") == InterviewExperienceConfidentiality.strict.rawValue {
+                strictExperienceIDs.insert(exp.text("id"))
             }
             sourceBank = loaded
         }
 
-        // Handle project docs & experience docs first so we know referenced entity IDs when exporting docs without banks.
+        // Project docs: copy local docs and materialize mode == .linked files into archive copies.
         var referencedProjectIDs = Set<String>()
         if parts.contains(.projectDocs) {
+            try copySafeDirectory(from: root.appendingPathComponent("项目文档", isDirectory: true), to: destination.appendingPathComponent("项目文档", isDirectory: true))
             let projDocsSrc = root.appendingPathComponent("data/project-docs.json")
             if fm.fileExists(atPath: projDocsSrc.path) {
-                if let reg = try? InterviewProjectDocs.load(from: root) {
-                    referencedProjectIDs = Set(reg.documents.map(\.projectID))
+                if var reg = try? InterviewProjectDocs.load(from: root) {
+                    var usedNames = Set(reg.documents.compactMap(\.storedFile).map { URL(fileURLWithPath: $0).lastPathComponent.lowercased() })
+                    var modified = false
+                    for i in reg.documents.indices {
+                        referencedProjectIDs.insert(reg.documents[i].projectID)
+                        if reg.documents[i].mode == .linked, let sp = reg.documents[i].sourcePath, !sp.isEmpty {
+                            if let sf = materializeLinkedDoc(sourcePath: sp, title: reg.documents[i].title, id: reg.documents[i].id, usedNames: &usedNames, destDir: destination.appendingPathComponent("项目文档", isDirectory: true)) {
+                                reg.documents[i].mode = .copied
+                                reg.documents[i].storedFile = sf
+                                reg.documents[i].sourcePath = nil
+                                modified = true
+                            } else if sanitized {
+                                reg.documents[i].sourcePath = nil
+                                modified = true
+                            }
+                        }
+                    }
+                    if modified {
+                        try InterviewProjectDocs.save(reg, to: destination)
+                    } else {
+                        try copyRegularFile(from: projDocsSrc, to: destination.appendingPathComponent("data/project-docs.json"))
+                    }
+                } else {
+                    try copyRegularFile(from: projDocsSrc, to: destination.appendingPathComponent("data/project-docs.json"))
                 }
-                try copyRegularFile(from: projDocsSrc, to: destination.appendingPathComponent("data/project-docs.json"))
             }
-            try copySafeDirectory(from: root.appendingPathComponent("项目文档", isDirectory: true), to: destination.appendingPathComponent("项目文档", isDirectory: true))
         }
 
         var referencedExperienceIDs = Set<String>()
@@ -533,23 +560,41 @@ enum UnifiedBackupArchive {
             let expDocsSource = root.appendingPathComponent("data/experience-docs.json")
             if fm.fileExists(atPath: expDocsSource.path) {
                 var registry = (try? InterviewExperienceDocs.load(from: root)) ?? InterviewExperienceDocsRegistry()
-                if excludeSensitive && !strictExperienceIDs.isEmpty {
+                var modified = false
+                if sanitized && !strictExperienceIDs.isEmpty {
                     for doc in registry.documents where strictExperienceIDs.contains(doc.experienceID) {
                         excludedExperienceDocIDs.insert(doc.id)
                         if let sf = doc.storedFile, !sf.isEmpty { excludedExperienceDocFiles.insert(sf) }
                     }
                     registry.documents.removeAll { strictExperienceIDs.contains($0.experienceID) }
+                    modified = true
+                }
+                var usedNames = Set(registry.documents.compactMap(\.storedFile).map { URL(fileURLWithPath: $0).lastPathComponent.lowercased() })
+                for i in registry.documents.indices {
+                    referencedExperienceIDs.insert(registry.documents[i].experienceID)
+                    if registry.documents[i].mode == .linked, let sp = registry.documents[i].sourcePath, !sp.isEmpty {
+                        if let sf = materializeLinkedDoc(sourcePath: sp, title: registry.documents[i].title, id: registry.documents[i].id, usedNames: &usedNames, destDir: destination.appendingPathComponent("实习正职文档", isDirectory: true)) {
+                            registry.documents[i].mode = .copied
+                            registry.documents[i].storedFile = sf
+                            registry.documents[i].sourcePath = nil
+                            modified = true
+                        } else if sanitized {
+                            registry.documents[i].sourcePath = nil
+                            modified = true
+                        }
+                    }
+                }
+                if modified {
                     try InterviewExperienceDocs.save(registry, to: destination)
                 } else {
                     try copyRegularFile(from: expDocsSource, to: destination.appendingPathComponent("data/experience-docs.json"))
                 }
-                referencedExperienceIDs = Set(registry.documents.map(\.experienceID))
             }
             try copySafeDirectory(
                 from: root.appendingPathComponent("实习正职文档", isDirectory: true),
                 to: destination.appendingPathComponent("实习正职文档", isDirectory: true),
                 skipSubpath: { subRel in
-                    guard excludeSensitive else { return false }
+                    guard sanitized else { return false }
                     if excludedExperienceDocFiles.contains(subRel) { return true }
                     return excludedExperienceDocIDs.contains(where: { subRel.hasPrefix("_assets/\($0)/") })
                 }
@@ -562,23 +607,20 @@ enum UnifiedBackupArchive {
         if needsBankJSON, let sourceBank {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            let stagedBank: InterviewRecord
-            if parts.isSuperset(of: UnifiedBackupPart.bankJSONParts) {
-                stagedBank = sourceBank
-            } else {
-                stagedBank = filterBankForExport(
-                    sourceBank,
-                    parts: parts,
-                    referencedProjectIDs: referencedProjectIDs,
-                    referencedExperienceIDs: referencedExperienceIDs
-                )
-            }
+            let stagedBank = filterBankForExport(
+                sourceBank,
+                parts: parts,
+                options: options,
+                referencedProjectIDs: referencedProjectIDs,
+                referencedExperienceIDs: referencedExperienceIDs,
+                strictExperienceIDs: strictExperienceIDs
+            )
             let bytes = try encoder.encode(stagedBank)
             exportedBankData = bytes
             try writeFile(bytes, relativePath: "data/bank.json", under: destination)
         }
 
-        try stageSecondaryInterviewParts(from: root, into: destination, parts: parts, excludeSensitive: excludeSensitive, exportedBankData: exportedBankData)
+        try stageSecondaryInterviewParts(from: root, into: destination, parts: parts, options: options, sourceBank: sourceBank, exportedBankData: exportedBankData)
         return computeInterviewCounts(in: destination)
     }
 
@@ -586,10 +628,12 @@ enum UnifiedBackupArchive {
         from root: URL,
         into destination: URL,
         parts: Set<UnifiedBackupPart>,
-        excludeSensitive: Bool,
+        options: UnifiedBackupOptions,
+        sourceBank: InterviewRecord?,
         exportedBankData: Data?
     ) throws {
         let fm = FileManager.default
+        let sanitized = options.isSanitized
         let filePairs: [(UnifiedBackupPart, String)] = [
             (.resumes, "data/resumes.json"),
             (.jobDescriptions, "data/job_descriptions.json"),
@@ -598,14 +642,23 @@ enum UnifiedBackupArchive {
         ]
         for (part, rel) in filePairs {
             guard parts.contains(part) else { continue }
-            if excludeSensitive && part == .resumes { continue }
+            if sanitized && part == .resumes { continue }
             let src = root.appendingPathComponent(rel)
             if fm.fileExists(atPath: src.path) {
                 try copyRegularFile(from: src, to: destination.appendingPathComponent(rel))
             }
         }
+        if parts.contains(.externalInterviews) {
+            let personalNames = sourceBank.map { collectPersonalEntityRefs($0).sourceNames } ?? []
+            try stageExternalInterviewFiles(
+                from: root,
+                into: destination,
+                excludePersonalRaw: !parts.contains(.personalInterviews) || sanitized,
+                stripEvidencePaths: sanitized,
+                personalSourceNames: personalNames
+            )
+        }
         let dirPairs: [(UnifiedBackupPart, [String])] = [
-            (.externalInterviews, ["面经/原文", "面经/导入记录"]),
             (.interviewSessions, ["练习记录/sessions"]),
             (.freeSessions, ["练习记录/free_sessions"]),
             (.memorizationLists, ["练习记录/memorization"]),
@@ -614,7 +667,7 @@ enum UnifiedBackupArchive {
         ]
         for (part, dirs) in dirPairs {
             guard parts.contains(part) else { continue }
-            if excludeSensitive && part == .resumes { continue }
+            if sanitized && part == .resumes { continue }
             for dirRel in dirs {
                 try copySafeDirectory(
                     from: root.appendingPathComponent(dirRel, isDirectory: true),
@@ -622,10 +675,10 @@ enum UnifiedBackupArchive {
                 )
             }
         }
-        // Question images: copy all if all 4 question banks are selected; otherwise copy referenced ones.
+        // Question images: copy all if all 4 question banks are selected (non-sanitized); otherwise copy referenced ones.
         let imagesSrc = root.appendingPathComponent("题目图片", isDirectory: true)
         if fm.fileExists(atPath: imagesSrc.path) {
-            if parts.isSuperset(of: UnifiedBackupPart.questionBankParts) {
+            if parts.isSuperset(of: UnifiedBackupPart.questionBankParts) && !sanitized {
                 try copySafeDirectory(from: imagesSrc, to: destination.appendingPathComponent("题目图片", isDirectory: true))
             } else if let bankData = exportedBankData,
                       !parts.intersection(UnifiedBackupPart.questionBankParts).isEmpty || parts.contains(.personalInterviews) {
@@ -641,46 +694,223 @@ enum UnifiedBackupArchive {
         }
     }
 
+    private static func sanitizeDocFilename(_ title: String, fallback: String) -> String {
+        let invalid = CharacterSet(charactersIn: "\\/:*?\"<>|\r\n")
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            .unicodeScalars.map { invalid.contains($0) ? "-" : String($0) }.joined()
+        return cleaned.isEmpty ? fallback : cleaned
+    }
+
+    private static func materializeLinkedDoc(
+        sourcePath: String,
+        title: String,
+        id: String,
+        usedNames: inout Set<String>,
+        destDir: URL
+    ) -> String? {
+        let expanded = (sourcePath as NSString).expandingTildeInPath
+        let srcURL = URL(fileURLWithPath: expanded)
+        guard let data = try? Data(contentsOf: srcURL) else { return nil }
+        var base = srcURL.lastPathComponent
+        if base.isEmpty || !base.lowercased().hasSuffix(".md") {
+            base = sanitizeDocFilename(title, fallback: id) + ".md"
+        }
+        var candidate = base
+        let stem = (base as NSString).deletingPathExtension
+        var idx = 2
+        while usedNames.contains(candidate.lowercased()) {
+            candidate = "\(stem)-\(String(id.prefix(6)))-\(idx).md"
+            idx += 1
+        }
+        usedNames.insert(candidate.lowercased())
+        let target = destDir.appendingPathComponent(candidate)
+        do {
+            try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+            try data.write(to: target, options: .atomic)
+            return candidate
+        } catch {
+            return nil
+        }
+    }
+
+    private static func stageExternalInterviewFiles(
+        from root: URL,
+        into destination: URL,
+        excludePersonalRaw: Bool,
+        stripEvidencePaths: Bool,
+        personalSourceNames: Set<String>
+    ) throws {
+        let fm = FileManager.default
+        var excludedRawFiles = Set<String>()
+        if excludePersonalRaw {
+            for name in personalSourceNames {
+                excludedRawFiles.insert((sanitizeDocFilename(name, fallback: "") + ".md").lowercased())
+                excludedRawFiles.insert((name.trimmingCharacters(in: .whitespacesAndNewlines) + ".md").lowercased())
+            }
+        }
+        let recSrcDir = root.appendingPathComponent("面经/导入记录", isDirectory: true)
+        let recDstDir = destination.appendingPathComponent("面经/导入记录", isDirectory: true)
+        if let items = try? fm.contentsOfDirectory(at: recSrcDir, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) {
+            for file in items where file.pathExtension.lowercased() == "json" {
+                guard let raw = try? Data(contentsOf: file) else { continue }
+                var outData = raw
+                if var obj = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] {
+                    let src = obj["source"] as? [String: Any]
+                    let isPersonal = (src?["is_personal"] as? Bool) == true
+                    if excludePersonalRaw && isPersonal {
+                        if let rf = src?["raw_file"] as? String, !rf.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            excludedRawFiles.insert(URL(fileURLWithPath: rf).lastPathComponent.lowercased())
+                        }
+                        if let sname = src?["name"] as? String, !sname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            excludedRawFiles.insert((sanitizeDocFilename(sname, fallback: "") + ".md").lowercased())
+                        }
+                        excludedRawFiles.insert((file.deletingPathExtension().lastPathComponent + ".md").lowercased())
+                        continue
+                    }
+                    if stripEvidencePaths, stripImportEvidencePaths(&obj),
+                       let encoded = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) {
+                        outData = encoded
+                    }
+                }
+                try fm.createDirectory(at: recDstDir, withIntermediateDirectories: true)
+                try outData.write(to: recDstDir.appendingPathComponent(file.lastPathComponent), options: .atomic)
+            }
+        }
+        try copySafeDirectory(
+            from: root.appendingPathComponent("面经/原文", isDirectory: true),
+            to: destination.appendingPathComponent("面经/原文", isDirectory: true),
+            skipSubpath: { subRel in
+                guard excludePersonalRaw else { return false }
+                let base = URL(fileURLWithPath: subRel).lastPathComponent.lowercased()
+                return excludedRawFiles.contains(base)
+            }
+        )
+    }
+
+    private static func stripImportEvidencePaths(_ obj: inout [String: Any]) -> Bool {
+        guard var reviews = obj["reviews"] as? [[String: Any]] else { return false }
+        var changed = false
+        func stripEv(_ list: [[String: Any]]) -> [[String: Any]] {
+            list.map { item in
+                var cp = item
+                if cp.removeValue(forKey: "path") != nil { changed = true }
+                return cp
+            }
+        }
+        for i in reviews.indices {
+            if let ev = reviews[i]["evidence"] as? [[String: Any]] { reviews[i]["evidence"] = stripEv(ev) }
+            if var inner = reviews[i]["review"] as? [String: Any], let ev = inner["evidence"] as? [[String: Any]] {
+                inner["evidence"] = stripEv(ev)
+                reviews[i]["review"] = inner
+            }
+        }
+        if changed { obj["reviews"] = reviews }
+        return changed
+    }
+
     private static func filterBankForExport(
         _ bank: InterviewRecord,
         parts: Set<UnifiedBackupPart>,
+        options: UnifiedBackupOptions,
         referencedProjectIDs: Set<String>,
-        referencedExperienceIDs: Set<String>
+        referencedExperienceIDs: Set<String>,
+        strictExperienceIDs: Set<String>
     ) -> InterviewRecord {
+        let sanitized = options.isSanitized
+        let piRefs = collectPersonalEntityRefs(bank)
         var out: InterviewRecord = [
             "schema_version": bank["schema_version"] ?? .number(1)
         ]
-        let filteredQuestions = bank.records("questions").filter { q in
-            guard let part = UnifiedBackupPart.part(forQuestionSection: q.text("section")) else { return false }
-            return parts.contains(part)
+        let rawKeptQuestions = bank.records("questions").filter { q in
+            guard let part = UnifiedBackupPart.part(forQuestionSection: q.text("section")),
+                  parts.contains(part) else { return false }
+            if sanitized && part == .experienceBank && strictExperienceIDs.contains(q.text("experience_id")) {
+                return false
+            }
+            return true
         }
-        let exportedQIDs = Set(filteredQuestions.map { $0.text("id") })
-        out["questions"] = .array(filteredQuestions.map(InterviewValue.object))
+        let exportedQIDs = Set(rawKeptQuestions.map { $0.text("id") })
 
-        let allProjects = bank.records("projects")
-        let keptProjects: [InterviewRecord] = if parts.contains(.projectBank) {
-            allProjects
-        } else if parts.contains(.projectDocs) {
-            allProjects.filter { referencedProjectIDs.contains($0.text("id")) }
-        } else {
-            []
+        let hasProjectContent = parts.contains(.projectBank) || parts.contains(.projectDocs)
+        let hasExpContent = parts.contains(.experienceBank) || parts.contains(.experienceDocs)
+        var includedProjIDs = Set<String>()
+        var excludedProjNames = Set<String>()
+        var keptProjects: [InterviewRecord] = []
+        for proj in bank.records("projects") {
+            let pid = proj.text("id")
+            let inContent = parts.contains(.projectBank) || (parts.contains(.projectDocs) && referencedProjectIDs.contains(pid))
+            let inPersonal = parts.contains(.personalInterviews) && piRefs.projIDs.contains(pid)
+            if inContent {
+                includedProjIDs.insert(pid)
+            } else {
+                let n = proj.text("name").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !n.isEmpty { excludedProjNames.insert(n) }
+            }
+            if inContent || inPersonal {
+                var cp = proj
+                if options.shareMode || !parts.contains(.projectBank) { cp.removeValue(forKey: "source_root") }
+                keptProjects.append(cp)
+            }
         }
         out["projects"] = .array(keptProjects.map(InterviewValue.object))
 
-        let allExperiences = bank.records("experiences")
-        let keptExperiences: [InterviewRecord] = if parts.contains(.experienceBank) {
-            allExperiences
-        } else if parts.contains(.experienceDocs) {
-            allExperiences.filter { referencedExperienceIDs.contains($0.text("id")) }
-        } else {
-            []
+        var includedExpIDs = Set<String>()
+        var excludedExpNames = Set<String>()
+        var strictExpNames = Set<String>()
+        var keptExperiences: [InterviewRecord] = []
+        for exp in bank.records("experiences") {
+            let eid = exp.text("id")
+            let isStrict = strictExperienceIDs.contains(eid)
+            let name = exp.text("name").trimmingCharacters(in: .whitespacesAndNewlines)
+            if isStrict && !name.isEmpty { strictExpNames.insert(name) }
+            let inContent = (parts.contains(.experienceBank) || (parts.contains(.experienceDocs) && referencedExperienceIDs.contains(eid))) && !(sanitized && isStrict)
+            let inPersonal = parts.contains(.personalInterviews) && piRefs.expIDs.contains(eid) && !(sanitized && isStrict)
+            if inContent {
+                includedExpIDs.insert(eid)
+            } else if !name.isEmpty {
+                excludedExpNames.insert(name)
+            }
+            if inContent || inPersonal || (parts.contains(.experienceBank) && isStrict) {
+                var cp = exp
+                if sanitized && isStrict {
+                    cp["company"] = .string("")
+                    cp["team"] = .string("")
+                }
+                if options.shareMode || !parts.contains(.experienceBank) || (sanitized && isStrict) { cp.removeValue(forKey: "workspace_root") }
+                keptExperiences.append(cp)
+            }
         }
         if !keptExperiences.isEmpty || parts.contains(.experienceBank) {
             out["experiences"] = .array(keptExperiences.map(InterviewValue.object))
         }
 
+        let pruneRelatedIDs = !parts.isSuperset(of: UnifiedBackupPart.questionBankParts) || (sanitized && !strictExperienceIDs.isEmpty)
+        let stripPersonalSeen = !parts.contains(.personalInterviews) || options.shareMode
+        let sanitizedQuestions = rawKeptQuestions.map { q in
+            sanitizeExportQuestion(
+                q,
+                exportedQIDs: exportedQIDs,
+                pruneRelatedIDs: pruneRelatedIDs,
+                stripPersonalSeen: stripPersonalSeen,
+                options: options,
+                hasProjectContent: hasProjectContent,
+                hasExpContent: hasExpContent,
+                includedProjIDs: includedProjIDs,
+                includedExpIDs: includedExpIDs,
+                strictExpIDs: strictExperienceIDs,
+                excludedProjNames: excludedProjNames,
+                excludedExpNames: excludedExpNames,
+                strictExpNames: strictExpNames,
+                personalSourceNames: piRefs.sourceNames
+            )
+        }
+        out["questions"] = .array(sanitizedQuestions.map(InterviewValue.object))
+
         if parts.contains(.personalInterviews), let personal = bank["personal_interviews"] {
             out["personal_interviews"] = personal
+        }
+        if parts.contains(.personalInterviews), let cats = bank["personal_interview_categories"] {
+            out["personal_interview_categories"] = cats
         }
         out["interviews"] = parts.contains(.externalInterviews) ? (bank["interviews"] ?? .array([])) : .array([])
 
@@ -708,13 +938,144 @@ enum UnifiedBackupArchive {
             }
             if !keptOrder.isEmpty { out["question_order"] = .object(keptOrder) }
         }
-        for key in ["memorization_bank_ids", "pinned_question_ids", "starred_question_ids"] {
-            if case .array(let ids) = bank[key] {
-                let filtered = ids.filter { exportedQIDs.contains($0.text) }
-                if !filtered.isEmpty { out[key] = .array(filtered) }
+        if !options.shareMode {
+            for key in ["memorization_bank_ids", "pinned_question_ids", "starred_question_ids"] {
+                if case .array(let ids) = bank[key] {
+                    let filtered = ids.filter { exportedQIDs.contains($0.text) }
+                    if !filtered.isEmpty { out[key] = .array(filtered) }
+                }
             }
         }
         return out
+    }
+
+    private static func collectPersonalEntityRefs(_ bank: InterviewRecord) -> (projIDs: Set<String>, expIDs: Set<String>, sourceNames: Set<String>) {
+        var projIDs = Set<String>()
+        var expIDs = Set<String>()
+        var sourceNames = Set<String>()
+        for pi in bank.records("personal_interviews") {
+            let s = pi.text("source_name").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !s.isEmpty { sourceNames.insert(s) }
+            let n = pi.text("name").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !n.isEmpty { sourceNames.insert(n) }
+            projIDs.formUnion(pi.strings("project_ids").filter { !$0.isEmpty })
+            expIDs.formUnion(pi.strings("experience_ids").filter { !$0.isEmpty })
+            for it in pi.records("items") {
+                projIDs.formUnion(it.strings("project_ids").filter { !$0.isEmpty })
+                expIDs.formUnion(it.strings("experience_ids").filter { !$0.isEmpty })
+            }
+        }
+        return (projIDs, expIDs, sourceNames)
+    }
+
+    private static func sanitizeExportQuestion(
+        _ q: InterviewRecord,
+        exportedQIDs: Set<String>,
+        pruneRelatedIDs: Bool,
+        stripPersonalSeen: Bool,
+        options: UnifiedBackupOptions,
+        hasProjectContent: Bool,
+        hasExpContent: Bool,
+        includedProjIDs: Set<String>,
+        includedExpIDs: Set<String>,
+        strictExpIDs: Set<String>,
+        excludedProjNames: Set<String>,
+        excludedExpNames: Set<String>,
+        strictExpNames: Set<String>,
+        personalSourceNames: Set<String>
+    ) -> InterviewRecord {
+        var cp = q
+        let sanitized = options.isSanitized
+
+        if pruneRelatedIDs, case .array(let rids) = cp["related_ids"] {
+            let filtered = rids.filter { exportedQIDs.contains($0.text) }
+            if filtered.isEmpty { cp.removeValue(forKey: "related_ids") } else { cp["related_ids"] = .array(filtered) }
+        }
+
+        if stripPersonalSeen {
+            var localDrop = personalSourceNames
+            localDrop.formUnion(cp.strings("personal_seen_in"))
+            cp.removeValue(forKey: "personal_seen_in")
+            if !localDrop.isEmpty, case .array(let seen) = cp["seen_in"] {
+                cp["seen_in"] = .array(seen.filter { !localDrop.contains($0.text) })
+            }
+            if case .array(let fups) = cp["followups"] {
+                let cleanedFups: [InterviewValue] = fups.map { entry in
+                    guard case .object(var fm) = entry else { return entry }
+                    localDrop.formUnion(fm.strings("personal_seen_in"))
+                    fm.removeValue(forKey: "personal_seen_in")
+                    if !localDrop.isEmpty, case .array(let fseen) = fm["seen_in"] {
+                        let kept = fseen.filter { !localDrop.contains($0.text) }
+                        if kept.isEmpty { fm.removeValue(forKey: "seen_in") } else { fm["seen_in"] = .array(kept) }
+                    }
+                    return .object(fm)
+                }
+                cp["followups"] = .array(cleanedFups)
+            }
+        }
+        if options.shareMode { cp.removeValue(forKey: "archived_seen_in") }
+
+        var hasStructuredPL = false
+        if case .array(let rawPLs) = cp["practice_links"], !rawPLs.isEmpty {
+            hasStructuredPL = true
+            var kept: [InterviewValue] = []
+            for entry in rawPLs {
+                guard case .object(var pl) = entry else { continue }
+                let rawKind = pl.text("kind").trimmingCharacters(in: .whitespacesAndNewlines)
+                let kind = rawKind.isEmpty ? "project" : rawKind
+                let eid = pl.text("entity_id").trimmingCharacters(in: .whitespacesAndNewlines)
+                if sanitized && kind == "experience" && strictExpIDs.contains(eid) { continue }
+                if !options.includeUnexportedPracticeLinks {
+                    if kind == "project" && (!hasProjectContent || (!eid.isEmpty && !includedProjIDs.contains(eid))) { continue }
+                    if kind == "experience" && (!hasExpContent || (!eid.isEmpty && !includedExpIDs.contains(eid))) { continue }
+                }
+                if pruneRelatedIDs, case .array(let qids) = pl["question_ids"] {
+                    let filtered = qids.filter { exportedQIDs.contains($0.text) }
+                    if filtered.isEmpty { pl.removeValue(forKey: "question_ids") } else { pl["question_ids"] = .array(filtered) }
+                }
+                kept.append(.object(pl))
+            }
+            if kept.isEmpty { cp.removeValue(forKey: "practice_links") } else { cp["practice_links"] = .array(kept) }
+        }
+
+        if !options.includeUnexportedPracticeLinks {
+            for (key, keep) in [("linked_project_ids", includedProjIDs), ("linked_experience_ids", includedExpIDs)] {
+                if case .array(let ids) = cp[key] {
+                    let filtered = ids.filter { keep.contains($0.text) }
+                    if filtered.isEmpty { cp.removeValue(forKey: key) } else { cp[key] = .array(filtered) }
+                }
+            }
+        } else if sanitized && !strictExpIDs.isEmpty, case .array(let ids) = cp["linked_experience_ids"] {
+            let filtered = ids.filter { !strictExpIDs.contains($0.text) }
+            if filtered.isEmpty { cp.removeValue(forKey: "linked_experience_ids") } else { cp["linked_experience_ids"] = .array(filtered) }
+        }
+
+        let sec = cp.text("section")
+        if !hasStructuredPL && (sec == "八股" || sec == "业务") {
+            var ans = cp.text("answer")
+            let stripProj = !options.includeUnexportedPracticeLinks && !hasProjectContent
+            let stripExp = !options.includeUnexportedPracticeLinks && !hasExpContent
+            if stripProj || stripExp {
+                ans = InterviewPracticeLink.stripLegacyLinkageParagraphs(in: ans, stripProjects: stripProj, stripExperiences: stripExp)
+            }
+            if sanitized && !strictExpNames.isEmpty {
+                ans = InterviewPracticeLink.stripLegacyLinkageParagraphs(in: ans, stripProjects: false, stripExperiences: true, onlyMatchingNames: strictExpNames)
+            }
+            if ans != cp.text("answer") { cp["answer"] = .string(ans) }
+
+            var oralExcluded = Set<String>()
+            if stripProj { oralExcluded.formUnion(excludedProjNames) }
+            if stripExp { oralExcluded.formUnion(excludedExpNames) }
+            if sanitized { oralExcluded.formUnion(strictExpNames) }
+            if !oralExcluded.isEmpty {
+                let mem = cp.text("memorization_answer")
+                if !mem.isEmpty {
+                    let cleaned = InterviewPracticeLink.stripLegacyOralTrailingMention(in: mem, excludedNames: oralExcluded)
+                    if cleaned != mem { cp["memorization_answer"] = .string(cleaned) }
+                }
+            }
+        }
+        return cp
     }
 
     private static func applyStagedInterview(
@@ -812,7 +1173,7 @@ enum UnifiedBackupArchive {
 
         if parts.contains(.projectBank) {
             out["projects"] = .array(incoming.records("projects").map(InterviewValue.object))
-        } else if parts.contains(.projectDocs) {
+        } else if parts.contains(.projectDocs) || parts.contains(.personalInterviews) {
             var merged = target.records("projects")
             let existingIDs = Set(merged.map { $0.text("id") })
             for proj in incoming.records("projects") where !existingIDs.contains(proj.text("id")) {
@@ -823,7 +1184,7 @@ enum UnifiedBackupArchive {
 
         if parts.contains(.experienceBank) {
             out["experiences"] = .array(incoming.records("experiences").map(InterviewValue.object))
-        } else if parts.contains(.experienceDocs) {
+        } else if parts.contains(.experienceDocs) || parts.contains(.personalInterviews) {
             var merged = target.records("experiences")
             let existingIDs = Set(merged.map { $0.text("id") })
             for exp in incoming.records("experiences") where !existingIDs.contains(exp.text("id")) {
@@ -897,6 +1258,9 @@ enum UnifiedBackupArchive {
         }
         if parts.contains(.personalInterviews) {
             out["personal_interviews"] = incoming["personal_interviews"] ?? .array([])
+            if let cats = incoming["personal_interview_categories"] {
+                out["personal_interview_categories"] = cats
+            }
         }
         if parts.contains(.externalInterviews) {
             out["interviews"] = incoming["interviews"] ?? .array([])

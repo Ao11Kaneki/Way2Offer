@@ -15,6 +15,7 @@ import {
   nextPersonalRoundLabel,
   personalInterviewDate,
   personalInterviewTitle,
+  resolvedPersonalCategories,
   personalItemFollowupsEditable,
   personalItemLinkedIds,
   questionDisplayID,
@@ -147,6 +148,32 @@ function QuestionEditorModal({
     }
     return existing
   })
+  const plSeqRef = useRef(0)
+  const makePracticeLink = (pl?: {
+    kind?: 'project' | 'experience'
+    entity_id?: string
+    entity_name?: string
+    content?: string
+    oral_hook?: string
+    question_ids?: string[]
+  }) => {
+    const defaultKind: 'project' | 'experience' =
+      pl?.kind ?? (projects.length > 0 ? 'project' : experiences.length > 0 ? 'experience' : 'project')
+    const defaultEnt =
+      defaultKind === 'experience' ? experiences[0] : projects[0]
+    return {
+      uid: `pl-${++plSeqRef.current}`,
+      kind: defaultKind,
+      entity_id: pl?.entity_id ?? defaultEnt?.id ?? '',
+      entity_name: pl?.entity_name ?? defaultEnt?.name ?? '',
+      content: pl?.content ?? '',
+      oral_hook: pl?.oral_hook ?? '',
+      question_ids_text: (pl?.question_ids ?? []).join(', '),
+    }
+  }
+  const [practiceLinks, setPracticeLinks] = useState(() =>
+    (editingQuestion?.practice_links ?? []).map((pl) => makePracticeLink(pl)),
+  )
   const [addToMemo, setAddToMemo] = useState(false)
   const [dups, setDups] = useState<DuplicateMatch[]>([])
   const [err, setErr] = useState<string | null>(null)
@@ -304,6 +331,35 @@ function QuestionEditorModal({
       .map((s) => s.trim())
       .filter(Boolean)
 
+    const cleanPracticeLinks = practiceLinks
+      .map((pl) => {
+        const content = pl.content.trim()
+        const oral_hook = pl.oral_hook.trim()
+        const question_ids = Array.from(
+          new Set(
+            pl.question_ids_text
+              .split(/[\s,，、;；]+/)
+              .map((s) => s.trim())
+              .filter(Boolean),
+          ),
+        )
+        return {
+          kind: pl.kind,
+          ...(pl.entity_id.trim() ? { entity_id: pl.entity_id.trim() } : {}),
+          ...(pl.entity_name.trim() ? { entity_name: pl.entity_name.trim() } : {}),
+          content,
+          ...(oral_hook ? { oral_hook } : {}),
+          ...(question_ids.length ? { question_ids } : {}),
+        }
+      })
+      .filter((pl) => pl.content.length > 0)
+    const linkedProjIDs = Array.from(
+      new Set(cleanPracticeLinks.filter((pl) => pl.kind === 'project' && pl.entity_id).map((pl) => pl.entity_id!)),
+    )
+    const linkedExpIDs = Array.from(
+      new Set(cleanPracticeLinks.filter((pl) => pl.kind === 'experience' && pl.entity_id).map((pl) => pl.entity_id!)),
+    )
+
     const payload: Partial<BankQuestion> = {
       section,
       title: title.trim(),
@@ -325,6 +381,9 @@ function QuestionEditorModal({
               : editingQuestion?.memorization_answer
                 ? { memorization_answer: '' }
                 : {}),
+            practice_links: cleanPracticeLinks.length > 0 ? cleanPracticeLinks : null,
+            linked_project_ids: linkedProjIDs.length > 0 ? linkedProjIDs : null,
+            linked_experience_ids: linkedExpIDs.length > 0 ? linkedExpIDs : null,
             followups: cleanFollowups,
           }),
     }
@@ -651,6 +710,114 @@ function QuestionEditorModal({
                 placeholder="换个问法也能搜索命中…"
               />
             </div>
+
+            {!isAlgo && (section === '八股' || practiceLinks.length > 0) && (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <FieldLabel>实战联动（可选，按需随项目/经历导出）</FieldLabel>
+                  </div>
+                  <DQIconButton onClick={() => setPracticeLinks((list) => [...list, makePracticeLink()])}>
+                    <Plus className="h-3 w-3" />
+                    <span>添加实战联动</span>
+                  </DQIconButton>
+                </div>
+                {practiceLinks.map((pl) => (
+                  <div key={pl.uid} className="space-y-2 rounded-[10px] border border-dq-line bg-dq-surface p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={pl.kind}
+                        onChange={(e) => {
+                          const nextKind = e.target.value === 'experience' ? 'experience' : 'project'
+                          const firstEnt = nextKind === 'experience' ? experiences[0] : projects[0]
+                          setPracticeLinks((list) =>
+                            list.map((it) =>
+                              it.uid === pl.uid
+                                ? { ...it, kind: nextKind, entity_id: firstEnt?.id ?? '', entity_name: firstEnt?.name ?? '' }
+                                : it,
+                            ),
+                          )
+                        }}
+                        className="rounded-[7px] border border-dq-line bg-dq-canvas px-2 py-1 text-[12px] text-dq-ink"
+                      >
+                        <option value="project">项目</option>
+                        <option value="experience">实习/正职</option>
+                      </select>
+                      {(pl.kind === 'experience' ? experiences : projects).length > 0 && (
+                        <select
+                          value={pl.entity_id}
+                          onChange={(e) => {
+                            const eid = e.target.value
+                            const pool = pl.kind === 'experience' ? experiences : projects
+                            const hit = pool.find((x) => x.id === eid)
+                            setPracticeLinks((list) =>
+                              list.map((it) =>
+                                it.uid === pl.uid
+                                  ? { ...it, entity_id: eid, entity_name: hit?.name ?? it.entity_name }
+                                  : it,
+                              ),
+                            )
+                          }}
+                          className="min-w-[140px] flex-1 rounded-[7px] border border-dq-line bg-dq-canvas px-2 py-1 text-[12px] text-dq-ink"
+                        >
+                          <option value="">自定义名称</option>
+                          {(pl.kind === 'experience' ? experiences : projects).map((ent) => (
+                            <option key={ent.id} value={ent.id}>
+                              {ent.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <DQInput
+                        value={pl.entity_name}
+                        onChange={(e) =>
+                          setPracticeLinks((list) =>
+                            list.map((it) => (it.uid === pl.uid ? { ...it, entity_name: e.target.value } : it)),
+                          )
+                        }
+                        placeholder="展示名称（如项目名）"
+                        className="min-w-[120px] flex-1 !py-1 text-[12px]"
+                      />
+                      <DQIconButton onClick={() => setPracticeLinks((list) => list.filter((it) => it.uid !== pl.uid))}>
+                        <Trash2 className="h-3.5 w-3.5 text-dq-danger" />
+                      </DQIconButton>
+                    </div>
+                    <DQTextarea
+                      rows={3}
+                      value={pl.content}
+                      onChange={(e) =>
+                        setPracticeLinks((list) =>
+                          list.map((it) => (it.uid === pl.uid ? { ...it, content: e.target.value } : it)),
+                        )
+                      }
+                      placeholder="详细实战联动（2–4 句：业务场景 + 真实配置/参数 + 兜底方案）"
+                    />
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <DQInput
+                        value={pl.oral_hook}
+                        onChange={(e) =>
+                          setPracticeLinks((list) =>
+                            list.map((it) => (it.uid === pl.uid ? { ...it, oral_hook: e.target.value } : it)),
+                          )
+                        }
+                        placeholder="口述实战收口（可选，1 句口语衔接）"
+                        className="!py-1.5 text-[12px]"
+                      />
+                      <DQInput
+                        value={pl.question_ids_text}
+                        onChange={(e) =>
+                          setPracticeLinks((list) =>
+                            list.map((it) => (it.uid === pl.uid ? { ...it, question_ids_text: e.target.value } : it)),
+                          )
+                        }
+                        placeholder="关联项目/经历题号（如 OF-003, OF-008）"
+                        className="!py-1.5 font-mono text-[12px]"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {!isAlgo && (
               <div className="space-y-2.5">
@@ -1173,11 +1340,13 @@ function NewPersonalInterviewModal({
     }
   }, [interviewOverview, interviewLoading, loadInterview])
 
+  const categories = resolvedPersonalCategories(snapshot.bank)
   const [step, setStep] = useState<1 | 2>(1)
   const [company, setCompany] = useState(initialPrev?.company ?? '')
   const [role, setRole] = useState(initialPrev?.role || '后端研发')
   const [round, setRound] = useState(initialPrev ? nextPersonalRoundLabel(initialPrev.round) : '一面')
   const [date, setDate] = useState(() => formatLocalDayKey(new Date()))
+  const [category, setCategory] = useState(initialPrev?.category || categories[0] || '日常实习')
   const [result, setResult] = useState('待结果')
   const [jdId, setJdId] = useState(initialPrev?.jd_id ?? '')
   const [previousInterviewId, setPreviousInterviewId] = useState(initialPrev?.id ?? '')
@@ -1241,6 +1410,7 @@ function NewPersonalInterviewModal({
           role,
           round,
           date,
+          category,
           result,
           jdId,
           previousInterviewId,
@@ -1355,10 +1525,25 @@ function NewPersonalInterviewModal({
                   <DQInput value={round} onChange={(e) => setRound(e.target.value)} placeholder="一面/二面/HR" />
                 </div>
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <div>
                   <FieldLabel>面试日期</FieldLabel>
                   <DQInput type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+                </div>
+                <div>
+                  <FieldLabel>分类</FieldLabel>
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="w-full rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2 text-[13px] text-dq-ink outline-none"
+                  >
+                    <option value="">未分类</option>
+                    {categories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <FieldLabel>面试结果</FieldLabel>
@@ -1411,6 +1596,7 @@ function NewPersonalInterviewModal({
                         if ((!role.trim() || role === '后端研发') && prev.role) setRole(prev.role)
                         if (!round.trim() || round === '一面') setRound(nextPersonalRoundLabel(prev.round))
                         if (!jdId && prev.jd_id) setJdId(prev.jd_id)
+                        if (prev.category) setCategory(prev.category)
                       }
                     }}
                     className="w-full rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2 text-[13px] text-dq-ink outline-none"

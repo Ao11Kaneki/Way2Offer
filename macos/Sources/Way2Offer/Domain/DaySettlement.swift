@@ -45,7 +45,9 @@ extension WorkspaceData {
                 let task = tasks[index]
                 tasks[index].advanceSent = nil
                 guard task.isLearningActive, recordedTaskIDs.contains(task.id) else { continue }
-                if task.isActionable(on: day) {
+                if task.isDailyQuiz {
+                    tasks[index].carryOver = 0
+                } else if task.isActionable(on: day) {
                     // Optional tasks and off-phase tasks skip fresh debt while preserving older carryover.
                     tasks[index].carryOver = DayTaskRecord(task: task, requiredOverride: isTaskRequiredInCurrentPhase(task))
                         .outgoingCarry(skipFreshQuota: leave?.carryForward == false || rest)

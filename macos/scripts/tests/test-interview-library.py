@@ -326,12 +326,12 @@ class LibraryToolTests(unittest.TestCase):
             'workflow_version': 2,
             'source': {
                 'name': '2026-12-01 字节跳动 一面', 'company': '字节跳动', 'role': '后端开发',
-                'round': '一面', 'interview_date': '2026-12-01', 'result': '通过',
+                'round': '一面', 'interview_date': '2026-12-01', 'category': '日常实习', 'result': '通过',
                 'notes': '整体顺畅', 'is_personal': True, 'project_review_status': 'confirmed',
                 'raw_text': '1. 讲一下缓存穿透\n2. 聊一下你印象最深的线上故障'
             },
             'items': [
-                {'id': 'item-1', 'raw_question': '讲一下缓存穿透', 'followups': [{'q': '布隆过滤器误判怎么办？', 'a': '配合空值缓存兜底'}, {'q': '空值缓存 TTL 怎么设？', 'a': '一般设 30-60 秒短 TTL'}], 'linked_question_ids': [existing_id], 'note': '缓存穿透主回答'},
+                {'id': 'item-1', 'raw_question': '讲一下缓存穿透', 'followups': [{'q': '布隆过滤器误判怎么办？', 'a': '配合空值缓存兜底'}, {'q': '空值缓存 TTL 怎么设？', 'a': '一般设 30-60 秒短 TTL'}], 'covered_points': ['准确答出空值缓存与布隆过滤器'], 'missed': ['遗漏布隆过滤器误判放行边界'], 'linked_question_ids': [existing_id], 'note': '缓存穿透主回答'},
                 {'id': 'item-2', 'raw_question': '聊一下你印象最深的线上故障', 'linked_question_ids': []}
             ]
         }
@@ -346,11 +346,15 @@ class LibraryToolTests(unittest.TestCase):
         self.assertEqual(len(bank['personal_interviews']), 1)
         iv = bank['personal_interviews'][0]
         self.assertEqual(iv['company'], '字节跳动')
+        self.assertEqual(iv['category'], '日常实习')
         self.assertEqual(iv['role'], '后端开发')
         self.assertEqual(len(iv['items']), 2)
         self.assertEqual(iv['items'][0]['question_id'], existing_id)
         self.assertEqual(iv['items'][0]['followups'], [{'q': '布隆过滤器误判怎么办？', 'a': '配合空值缓存兜底'}, {'q': '空值缓存 TTL 怎么设？', 'a': '一般设 30-60 秒短 TTL'}])
+        self.assertEqual(iv['items'][0]['covered_points'], ['准确答出空值缓存与布隆过滤器'])
+        self.assertEqual(iv['items'][0]['missed'], ['遗漏布隆过滤器误判放行边界'])
         self.assertNotIn('followups', iv['items'][1])
+        self.assertNotIn('covered_points', iv['items'][1])
         self.assertEqual(iv['items'][1]['question_id'], '')
         self.assertEqual(iv['items'][1]['raw_question'], '聊一下你印象最深的线上故障')
 

@@ -208,6 +208,19 @@ struct TaskEditorSheet: View {
 
     private var actions: some View {
         HStack(spacing: 8) {
+            if task == nil && store.dailyQuizTask == nil {
+                Button {
+                    dismiss()
+                    store.showDailyQuizConfigRequest = true
+                } label: {
+                    Label(
+                        store.text(store.pausedDailyQuizTask == nil ? "开启每日小测" : "配置每日小测",
+                                   store.pausedDailyQuizTask == nil ? "Enable Daily Quiz" : "Configure Daily Quiz"),
+                        systemImage: "sparkles"
+                    )
+                }
+                .buttonStyle(DQButtonStyle())
+            }
             Spacer()
             Button(store.text("取消", "Cancel")) { attemptClose() }.buttonStyle(DQButtonStyle()).keyboardShortcut(.cancelAction)
             Button(task == nil ? store.text("创建", "Create") : store.text("保存", "Save")) {

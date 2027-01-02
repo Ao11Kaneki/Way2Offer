@@ -52,14 +52,24 @@ export function studyText(
       const matchLine = m
         ? `> 相关性 ${m.score} · ${m.requirement ? `命中「${m.requirement}」 · ` : ''}${m.reason}`
         : ''
-      const oral = q.memorization_answer?.trim()
-      const detail = q.answer?.trim()
+      const oralBase = q.memorization_answer?.trim() || ''
+      const links = (q.practice_links ?? []).filter((pl) => pl.content?.trim())
+      const hooks = links.map((pl) => pl.oral_hook?.trim()).filter(Boolean)
+      const oral = oralBase && hooks.length ? `${oralBase}\n\n${hooks.join('\n\n')}` : oralBase
+      const detail = q.answer?.trim() || ''
       const answerBlock = oral && detail ? `**口述速答**\n\n${oral}\n\n**详细解析**\n\n${detail}` : oral || detail
+      const practiceBlocks = links.map((pl) => {
+        const label = pl.kind === 'experience' ? '实习/正职实战联动' : '项目实战联动'
+        const name = pl.entity_name?.trim() || pl.entity_id?.trim() || ''
+        const title = name ? `${label}（${name}）` : label
+        return `**${title}**：${pl.content.trim()}`
+      })
       return [
         '## ' + (i + 1) + '. ' + q.title,
         [q.id, q.section, q.topic, reviews?.includes(q.id) ? '到期复述' : ''].filter(Boolean).join(' · '),
         matchLine,
         answerBlock,
+        ...practiceBlocks,
         ...(q.solutions ?? []).map((solution) =>
           ['### ' + solution.name, solution.note, solution.code && '```\n' + solution.code + '\n```']
             .filter(Boolean)

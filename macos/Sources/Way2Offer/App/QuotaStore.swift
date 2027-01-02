@@ -32,6 +32,7 @@ final class QuotaStore: ObservableObject {
     @Published var route: Route = .workspace
     @Published private(set) var interviewWidgetRequest: InterviewWidgetRequest?
     @Published private(set) var interviewEntryRequest: InterviewEntryRequest?
+    @Published var showDailyQuizConfigRequest = false
     let sheetState = PresentedSheetState()
     var sheet: PresentedSheet? {
         get { sheetState.sheet }
@@ -690,7 +691,7 @@ final class QuotaStore: ObservableObject {
         // Same-day resume keeps today's quota and progress. Later resumption
         // carries only the frozen remainder and adds one fresh daily quota.
         if task.stateChangedAt.map({ !Calendar.current.isDate($0, inSameDayAs: now) }) ?? true {
-            data.tasks[index].carryOver = DayTaskRecord(task: task).outgoingCarry(skipFreshQuota: false)
+            data.tasks[index].carryOver = task.isDailyQuiz ? 0 : DayTaskRecord(task: task).outgoingCarry(skipFreshQuota: false)
             data.tasks[index].completed = 0
             data.tasks[index].optionCompleted = nil
             data.tasks[index].activeTarget = task.target

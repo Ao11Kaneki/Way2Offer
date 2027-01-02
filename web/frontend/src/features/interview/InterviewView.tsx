@@ -15,7 +15,15 @@ import {
 } from 'lucide-react'
 import { DQButton, DQCard, DQIconButton, DQSegmented, ProgressBar } from '@/components/dq'
 import { QuickNoteEntryButton } from '@/features/notes/QuickNoteEntryButton'
-import { bankSessionAverage, interviewAttentionCount, jdDisplayTitle } from '@/lib/interviewTypes'
+import {
+  bankSessionAverage,
+  dailyQuizDisplayTitle,
+  dailyQuizMasterySummary,
+  interviewAttentionCount,
+  isDailyQuizCompleted,
+  isDailyQuizSession,
+  jdDisplayTitle,
+} from '@/lib/interviewTypes'
 import { useAppStore } from '@/stores/useAppStore'
 import { useInterviewStore } from '@/stores/useInterviewStore'
 import { useLibraryStore } from '@/stores/useLibraryStore'
@@ -60,7 +68,7 @@ export function InterviewView() {
     [overview?.freeSessions, activeFreeSessionId],
   )
 
-  const resumableBank = overview?.sessions.find((s) => s.status === 'active') ?? null
+  const resumableBank = overview?.sessions.find((s) => s.status === 'active' && !isDailyQuizSession(s)) ?? null
   const resumableFree = overview?.freeSessions.find((s) => s.active) ?? null
 
   const recentRecords = useMemo(() => {
@@ -75,13 +83,15 @@ export function InterviewView() {
     }> = []
     for (const s of overview.sessions) {
       if (s.status !== 'finished') continue
-      const avg = bankSessionAverage(s)
+      const isQuiz = isDailyQuizSession(s)
+      if (isQuiz && !isDailyQuizCompleted(s)) continue
+      const avg = isQuiz ? null : bankSessionAverage(s)
       const ts = s.finished_at || s.created_at
       items.push({
         key: `bank:${s.session_id}`,
         badge: '知识库',
-        title: s.role,
-        meta: `${(s.events ?? []).length} 题${avg !== null ? ` · ${avg} 分` : ''}`,
+        title: isQuiz ? dailyQuizDisplayTitle(s) : s.role,
+        meta: isQuiz ? dailyQuizMasterySummary(s) : `${(s.events ?? []).length} 题${avg !== null ? ` · ${avg} 分` : ''}`,
         date: ts.slice(5, 10),
         sortKey: ts,
       })
@@ -142,7 +152,7 @@ export function InterviewView() {
     if (!overview) return [] as number[]
     const rows: Array<{ sortKey: string; score: number }> = []
     for (const s of overview.sessions) {
-      if (s.status !== 'finished') continue
+      if (s.status !== 'finished' || isDailyQuizSession(s)) continue
       const avg = bankSessionAverage(s)
       if (avg !== null) rows.push({ sortKey: s.finished_at || s.created_at, score: Math.min(Math.max(avg, 0), 100) })
     }

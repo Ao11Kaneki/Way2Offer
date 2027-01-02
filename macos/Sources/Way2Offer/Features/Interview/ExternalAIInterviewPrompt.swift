@@ -86,7 +86,7 @@ enum ExternalInterviewTopic: String, CaseIterable, Identifiable, Sendable {
     var strategyLine: String {
         switch self {
         case .project:
-            "- 项目深挖：必须从简历真实项目切入，优先追问「核心链路/架构 → 关键技术选型与为什么不用备选方案 → 性能/一致性/容错边界 → 线上问题与量化收益」。"
+            "- 项目深挖：必须从简历真实项目切入，既考察微观实现（核心链路/架构 → 性能/一致性/容错边界），也考察宏观视角（立项需求分析 → 竞品与技术方案选型调研 → 真实踩坑与长效防线 → 量化结果口径 → 项目复盘与方法论）。"
         case .fundamentals:
             "- 八股基础：优先结合简历出现的技术栈发问，从「核心结论 → 底层机制/数据结构 → 常见坑与线上排障」递进，避免孤立背概念。"
         case .systemDesign:

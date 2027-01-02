@@ -60,7 +60,9 @@ func (w *WorkspaceData) AdvanceDay(now time.Time, recordDetails bool, loc *time.
 			if !task.IsLearningActive() || !recordedIDs[task.ID] {
 				continue
 			}
-			if task.IsActionable(day, loc) {
+			if task.IsDailyQuiz() {
+				w.Tasks[i].CarryOver = 0
+			} else if task.IsActionable(day, loc) {
 				req := w.IsTaskRequiredInCurrentPhase(task)
 				w.Tasks[i].CarryOver = NewDayTaskRecord(task, &req).OutgoingCarry(skipFresh)
 			}

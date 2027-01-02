@@ -124,6 +124,17 @@ export interface GoalSummary {
   phaseStats: Record<string, PhaseStats>
 }
 
+export interface DailyQuizSpec {
+  projectQuota: number
+  knowledgeQuota: number
+  algorithmQuota: number
+  experienceQuota: number
+  reviewRatioCap: number
+  onlyMemorizationBank: boolean
+  projectIDs?: string[]
+  experienceIDs?: string[]
+}
+
 export interface LearningTask {
   id: string
   title: string
@@ -149,6 +160,7 @@ export interface LearningTask {
   optionCompleted?: Record<string, number>
   completionRequired?: boolean | null
   phaseIDs?: string[]
+  dailyQuiz?: DailyQuizSpec | null
 }
 
 export interface TaskView extends LearningTask {

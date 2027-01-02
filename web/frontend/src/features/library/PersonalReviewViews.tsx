@@ -21,6 +21,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
+import { AnswerEvaluationBlock } from '@/components/AnswerEvaluationBlock'
 import { DQButton, DQCard, DQIconButton, DQInput, DQTextarea } from '@/components/dq'
 import { copyText } from '@/features/interview/interviewExport'
 import { libraryApi } from '@/lib/libraryApi'
@@ -33,9 +34,11 @@ import {
   eligiblePreviousPersonalInterviews,
   followupFrequencyLabel,
   followupPersonalSeenCount,
+  isNonTechnicalPersonalItem,
   personalInterviewChain,
   personalInterviewDate,
   personalInterviewTitle,
+  resolvedPersonalCategories,
   personalItemFollowups,
   personalItemFollowupsEditable,
   personalItemLinkedIds,
@@ -68,28 +71,62 @@ export function PersonalInterviewListColumn({ onCollapse }: { onCollapse: () => 
   const activeTabKey = useLibraryStore((s) => s.activeTabKey)
   const openTab = useLibraryStore((s) => s.openTab)
   const setModal = useLibraryStore((s) => s.setModal)
+  const run = useLibraryStore((s) => s.run)
 
+  const [categoryFilter, setCategoryFilter] = useState('')
   const [companyFilter, setCompanyFilter] = useState('')
   const [resultFilter, setResultFilter] = useState('')
+  const [addingCat, setAddingCat] = useState(false)
+  const [newCatDraft, setNewCatDraft] = useState('')
+  const [catMenu, setCatMenu] = useState<string | null>(null)
 
+  const UNCAT = '__uncategorized__'
   const rawInterviews = snapshot?.bank.personal_interviews ?? []
+  const categories = useMemo(() => resolvedPersonalCategories(snapshot?.bank), [snapshot?.bank])
+  const uncategorizedCount = useMemo(
+    () => rawInterviews.filter((pi) => !(pi.category ?? '').trim()).length,
+    [rawInterviews],
+  )
+  const matchesCat = (pi: PersonalInterview) => {
+    if (!categoryFilter) return true
+    const cat = (pi.category ?? '').trim()
+    return categoryFilter === UNCAT ? !cat : cat === categoryFilter
+  }
   const companies = useMemo(() => {
     const s = new Set<string>()
     for (const pi of rawInterviews) {
+      if (!matchesCat(pi)) continue
       if (pi.company?.trim()) s.add(pi.company.trim())
     }
     return Array.from(s).sort()
-  }, [rawInterviews])
+  }, [rawInterviews, categoryFilter])
+
+  const commitAddCat = async () => {
+    const clean = newCatDraft.trim()
+    if (!clean) return
+    const next = categories.includes(clean) ? categories : [...categories, clean]
+    const ok = await run(
+      () => libraryApi.updatePersonalInterviewCategories({ categories: next }),
+      `已新建分类「${clean}」`,
+    )
+    if (ok) {
+      setCategoryFilter(clean)
+      setNewCatDraft('')
+      setAddingCat(false)
+    }
+  }
 
   const list = useMemo(() => {
     const qMap = new Map((snapshot?.bank.questions ?? []).map((q) => [q.id, q]))
     const needle = search.trim().toLowerCase()
     const filtered = rawInterviews.filter((pi) => {
+      if (!matchesCat(pi)) return false
       if (companyFilter && (pi.company?.trim() ?? '') !== companyFilter) return false
       if (resultFilter && (pi.result?.trim() || '待结果') !== resultFilter) return false
       if (!needle) return true
       const fields = [
         pi.company ?? '',
+        pi.category ?? '',
         pi.role ?? '',
         pi.round ?? '',
         personalInterviewDate(pi),
@@ -116,7 +153,7 @@ export function PersonalInterviewListColumn({ onCollapse }: { onCollapse: () => 
       const kb = `${personalInterviewDate(b) || '0000-00-00'}|${b.created_at ?? ''}|${b.id}`
       return kb.localeCompare(ka)
     })
-  }, [rawInterviews, snapshot?.bank.questions, search, companyFilter, resultFilter])
+  }, [rawInterviews, snapshot?.bank.questions, search, categoryFilter, companyFilter, resultFilter])
 
   return (
     <div className="flex h-full flex-col bg-dq-canvas/60">
@@ -138,6 +175,139 @@ export function PersonalInterviewListColumn({ onCollapse }: { onCollapse: () => 
               <CollapseIcon className="size-3" />
             </DQIconButton>
           </div>
+        </div>
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none]">
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('')}
+              className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                !categoryFilter
+                  ? 'border-dq-accent/45 bg-dq-soft text-dq-accent font-semibold'
+                  : 'border-dq-line bg-dq-surface text-dq-ink hover:bg-dq-hover'
+              }`}
+            >
+              <span>全部</span>
+              <span className="dq-tabular text-[10px] opacity-80">{rawInterviews.length}</span>
+            </button>
+            {categories.map((cat) => {
+              const cnt = rawInterviews.filter((p) => (p.category ?? '').trim() === cat).length
+              const active = categoryFilter === cat
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategoryFilter(active ? '' : cat)}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    setCatMenu(catMenu === cat ? null : cat)
+                  }}
+                  title="点击筛选 · 右键可重命名或删除该分类"
+                  className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                    active
+                      ? 'border-dq-accent/45 bg-dq-soft text-dq-accent font-semibold'
+                      : 'border-dq-line bg-dq-surface text-dq-ink hover:bg-dq-hover'
+                  }`}
+                >
+                  <span>{cat}</span>
+                  {cnt > 0 && <span className="dq-tabular text-[10px] opacity-80">{cnt}</span>}
+                </button>
+              )
+            })}
+            {uncategorizedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setCategoryFilter(categoryFilter === UNCAT ? '' : UNCAT)}
+                className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                  categoryFilter === UNCAT
+                    ? 'border-dq-accent/45 bg-dq-soft text-dq-accent font-semibold'
+                    : 'border-dq-line bg-dq-surface text-dq-secondary hover:bg-dq-hover'
+                }`}
+              >
+                <span>未分类</span>
+                <span className="dq-tabular text-[10px] opacity-80">{uncategorizedCount}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              title="新建分类（如：日常实习、暑期实习、秋招；右键分类胶囊可重命名或删除）"
+              onClick={() => {
+                setAddingCat((v) => !v)
+                setCatMenu(null)
+              }}
+              className="shrink-0 inline-flex h-[22px] w-[22px] items-center justify-center rounded-full border border-dq-line bg-dq-surface text-dq-secondary hover:border-dq-accent/40 hover:text-dq-accent cursor-pointer"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+          </div>
+          {addingCat && (
+            <div className="flex items-center gap-1.5">
+              <DQInput
+                value={newCatDraft}
+                onChange={(e) => setNewCatDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void commitAddCat()
+                  if (e.key === 'Escape') {
+                    setAddingCat(false)
+                    setNewCatDraft('')
+                  }
+                }}
+                placeholder="新分类名，如：秋招提前批"
+                className="!py-1 text-[11.5px]"
+                autoFocus
+              />
+              <DQButton prominent className="!px-2 !py-1 !text-[11px] shrink-0" onClick={() => void commitAddCat()}>
+                创建
+              </DQButton>
+            </div>
+          )}
+          {catMenu && (
+            <div className="flex items-center justify-between gap-2 rounded-[8px] border border-dq-line bg-dq-surface px-2.5 py-1.5 text-[11.5px]">
+              <span className="truncate font-medium text-dq-ink">分类「{catMenu}」</span>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = catMenu
+                    const nextName = window.prompt(`重命名分类「${target}」：`, target)?.trim()
+                    setCatMenu(null)
+                    if (!nextName || nextName === target) return
+                    if (categoryFilter === target) setCategoryFilter(nextName)
+                    void run(
+                      () => libraryApi.updatePersonalInterviewCategories({ rename: { from: target, to: nextName } }),
+                      `已重命名为「${nextName}」`,
+                    )
+                  }}
+                  className="text-dq-accent hover:underline cursor-pointer"
+                >
+                  重命名
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = catMenu
+                    setCatMenu(null)
+                    if (!window.confirm(`确定删除分类「${target}」？原分类下的面经将保留为未分类。`)) return
+                    if (categoryFilter === target) setCategoryFilter('')
+                    void run(
+                      () => libraryApi.updatePersonalInterviewCategories({ delete: target }),
+                      `已删除分类「${target}」`,
+                    )
+                  }}
+                  className="text-dq-danger hover:underline cursor-pointer"
+                >
+                  删除
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCatMenu(null)}
+                  className="text-dq-secondary hover:text-dq-ink cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
         {rawInterviews.length > 0 && (
           <div className="flex items-center gap-1.5">
@@ -188,7 +358,8 @@ export function PersonalInterviewListColumn({ onCollapse }: { onCollapse: () => 
           list.map((pi) => {
             const selected = activeTabKey === detailTabKey({ kind: 'personalInterview', id: pi.id })
             const rs = resultBadgeStyle(pi.result)
-            const sub = [pi.role, personalInterviewDate(pi)].filter(Boolean).join(' · ')
+            const catPrefix = !categoryFilter && pi.category?.trim() ? pi.category.trim() : ''
+            const sub = [catPrefix, pi.role, personalInterviewDate(pi)].filter(Boolean).join(' · ')
             return (
               <div
                 key={pi.id}
@@ -305,6 +476,8 @@ export function PersonalInterviewDetailColumn({
   const [openMenuIdx, setOpenMenuIdx] = useState<number | null>(null)
   const [editingNoteIdx, setEditingNoteIdx] = useState<number | null>(null)
   const [noteDraft, setNoteDraft] = useState('')
+  const [coveredDraft, setCoveredDraft] = useState('')
+  const [missedDraft, setMissedDraft] = useState('')
   const [editingFollowupKey, setEditingFollowupKey] = useState<string | null>(null)
   const [followupAnswerDraft, setFollowupAnswerDraft] = useState('')
   const [generatingNoteAI, setGeneratingNoteAI] = useState(false)
@@ -315,6 +488,7 @@ export function PersonalInterviewDetailColumn({
   const [role, setRole] = useState('')
   const [round, setRound] = useState('')
   const [date, setDate] = useState('')
+  const [category, setCategory] = useState('')
   const [result, setResult] = useState('待结果')
   const [jdId, setJdId] = useState('')
   const [previousInterviewId, setPreviousInterviewId] = useState('')
@@ -332,6 +506,8 @@ export function PersonalInterviewDetailColumn({
     setOpenMenuIdx(null)
     setEditingNoteIdx(null)
     setNoteDraft('')
+    setCoveredDraft('')
+    setMissedDraft('')
     setEditingFollowupKey(null)
     setFollowupAnswerDraft('')
     setGeneratingNoteAI(false)
@@ -344,6 +520,7 @@ export function PersonalInterviewDetailColumn({
     setRole(pi.role ?? '')
     setRound(pi.round ?? '')
     setDate(personalInterviewDate(pi))
+    setCategory(pi.category ?? '')
     setResult(pi.result ?? '待结果')
     setJdId(pi.jd_id ?? '')
     setPreviousInterviewId(pi.previous_interview_id ?? '')
@@ -388,6 +565,7 @@ export function PersonalInterviewDetailColumn({
   const allBatchMemo = nonAlgoIds.length > 0 && nonAlgoIds.every((id) => memoSet.has(id))
   const rs = resultBadgeStyle(pi.result)
 
+  const categories = resolvedPersonalCategories(snapshot.bank)
   const linkedJD = jobDescriptions.find((j) => j.id === pi.jd_id) ?? null
   const prevCandidates = eligiblePreviousPersonalInterviews(allPersonalInterviews, pi)
   const linkedPrev = allPersonalInterviews.find((p) => p.id === pi.previous_interview_id) ?? null
@@ -401,6 +579,7 @@ export function PersonalInterviewDetailColumn({
           role,
           round,
           date,
+          category,
           result,
           jdId,
           previousInterviewId,
@@ -410,6 +589,24 @@ export function PersonalInterviewDetailColumn({
       '已更新面经复盘',
     )
     if (ok) setEditing(false)
+  }
+
+  const updateCategory = async (nextCategory: string) => {
+    if (nextCategory === '__new__') {
+      const created = window.prompt('输入新分类名称（如：日常实习、暑期实习、秋招）：')?.trim()
+      if (!created) return
+      setCategory(created)
+      await run(
+        () => libraryApi.updatePersonalInterview(pi.id, { category: created }),
+        `已新建并归入分类「${created}」`,
+      )
+      return
+    }
+    setCategory(nextCategory)
+    await run(
+      () => libraryApi.updatePersonalInterview(pi.id, { category: nextCategory }),
+      nextCategory ? `已归入分类「${nextCategory}」` : '已移出分类',
+    )
   }
 
   const updateLinkedJD = async (nextJdId: string) => {
@@ -598,30 +795,59 @@ export function PersonalInterviewDetailColumn({
                 </div>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
-              {pi.company && <span className="rounded-full bg-dq-canvas px-2.5 py-0.5 text-dq-secondary">{pi.company}</span>}
-              {pi.role && <span className="rounded-full bg-dq-canvas px-2.5 py-0.5 text-dq-secondary">{pi.role}</span>}
-              {pi.round && <span className="rounded-full bg-dq-canvas px-2.5 py-0.5 text-dq-secondary">{pi.round}</span>}
-              {personalInterviewDate(pi) && (
-                <span className="dq-tabular rounded-full bg-dq-canvas px-2.5 py-0.5 text-dq-secondary">
-                  {personalInterviewDate(pi)}
-                </span>
-              )}
+            {/* Row 1: status pill + quiet inline metadata */}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-dq-secondary">
               <span
-                className="rounded-full px-2.5 py-0.5 font-semibold"
+                className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
                 style={{ backgroundColor: rs.bg, color: rs.color }}
               >
                 {pi.result || '待结果'}
               </span>
+              <span className="dq-tabular">
+                {[
+                  pi.role,
+                  personalInterviewDate(pi),
+                  (pi.items ?? []).length > 0 ? `共 ${(pi.items ?? []).length} 题` : '',
+                  nonAlgoIds.length > 0
+                    ? allBatchMemo
+                      ? `已全在背诵库（${nonAlgoIds.length} 题）`
+                      : `关联 ${nonAlgoIds.length} 道题库卡`
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            </div>
+            {/* Row 2: uniform interactive dropdown controls */}
+            <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+              <select
+                aria-label="个人面经分类"
+                value={pi.category?.trim() ?? ''}
+                onChange={(e) => void updateCategory(e.target.value)}
+                className={`max-w-[160px] truncate rounded-[7px] border px-2.5 py-1 text-[11.5px] font-medium outline-none cursor-pointer ${
+                  pi.category?.trim()
+                    ? 'border-dq-accent/30 bg-dq-soft text-dq-accent'
+                    : 'border-dq-line bg-dq-surface text-dq-secondary'
+                }`}
+                title={pi.category?.trim() ? `当前分类：${pi.category}（点击切换或新建）` : '设置个人面经分类'}
+              >
+                <option value="">{pi.category?.trim() ? '移出分类（未分类）' : '设置分类'}</option>
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    分类 · {cat}
+                  </option>
+                ))}
+                <option value="__new__">+ 新建分类…</option>
+              </select>
               {jobDescriptions.length > 0 && (
                 <select
                   aria-label="关联岗位 JD"
                   value={linkedJD?.id ?? ''}
                   onChange={(e) => void updateLinkedJD(e.target.value)}
-                  className={`max-w-[240px] truncate rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium outline-none cursor-pointer ${
+                  className={`max-w-[230px] truncate rounded-[7px] border px-2.5 py-1 text-[11.5px] font-medium outline-none cursor-pointer ${
                     linkedJD
                       ? 'border-dq-accent/30 bg-dq-soft text-dq-accent'
-                      : 'border-dq-line bg-dq-canvas text-dq-secondary'
+                      : 'border-dq-line bg-dq-surface text-dq-secondary'
                   }`}
                   title={linkedJD ? `已关联岗位 JD：${jdDisplayTitle(linkedJD)}` : '关联已有的岗位 JD'}
                 >
@@ -638,10 +864,10 @@ export function PersonalInterviewDetailColumn({
                   aria-label="串联上一轮面试"
                   value={linkedPrev?.id ?? ''}
                   onChange={(e) => void updateLinkedPrev(e.target.value)}
-                  className={`max-w-[240px] truncate rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium outline-none cursor-pointer ${
+                  className={`max-w-[200px] truncate rounded-[7px] border px-2.5 py-1 text-[11.5px] font-medium outline-none cursor-pointer ${
                     linkedPrev
                       ? 'border-dq-accent/30 bg-dq-soft text-dq-accent'
-                      : 'border-dq-line bg-dq-canvas text-dq-secondary'
+                      : 'border-dq-line bg-dq-surface text-dq-secondary'
                   }`}
                   title={linkedPrev ? `已串联上一轮：${personalInterviewTitle(linkedPrev)}` : '关联上一轮面试，串联 1→2→3 面流程'}
                 >
@@ -658,16 +884,13 @@ export function PersonalInterviewDetailColumn({
                 <button
                   type="button"
                   onClick={() => setModal({ kind: 'newPersonalInterview', previousInterviewId: pi.id })}
-                  className="inline-flex items-center gap-1 rounded-full bg-dq-soft/75 px-2.5 py-0.5 text-[11.5px] font-medium text-dq-accent hover:bg-dq-soft cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-[7px] border border-dq-line bg-dq-surface px-2.5 py-1 text-[11.5px] font-medium text-dq-secondary hover:bg-dq-hover hover:text-dq-ink cursor-pointer"
                   title="以本场为上一轮导入下一轮个人面经"
                 >
                   <Plus className="h-3 w-3" />
                   <span>续录下一轮</span>
                 </button>
               )}
-              <span className="dq-tabular rounded-full bg-dq-soft px-2.5 py-0.5 font-medium text-dq-accent">
-                共 {(pi.items ?? []).length} 题
-              </span>
             </div>
           </div>
 
@@ -743,6 +966,18 @@ export function PersonalInterviewDetailColumn({
                   placeholder="面试时间 (YYYY-MM-DD)"
                   className="dq-tabular !w-[180px]"
                 />
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  className="rounded-[9px] border border-dq-line bg-dq-surface px-3 py-2 text-[13px] text-dq-ink outline-none"
+                >
+                  <option value="">未分类</option>
+                  {categories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
                 <select
                   value={result}
                   onChange={(e) => setResult(e.target.value)}
@@ -947,6 +1182,8 @@ export function PersonalInterviewDetailColumn({
                                   } else {
                                     setEditingNoteIdx(idx)
                                     setNoteDraft(item.note ?? '')
+                                    setCoveredDraft((item.covered_points ?? []).join('\n'))
+                                    setMissedDraft((item.missed ?? []).join('\n'))
                                     setNoteNotice(null)
                                     setNoteErr(null)
                                   }
@@ -964,6 +1201,8 @@ export function PersonalInterviewDetailColumn({
                                   setEditingNoteIdx(idx)
                                   const existing = item.note ?? ''
                                   setNoteDraft(existing)
+                                  setCoveredDraft((item.covered_points ?? []).join('\n'))
+                                  setMissedDraft((item.missed ?? []).join('\n'))
                                   setGeneratingNoteAI(true)
                                   setNoteNotice(null)
                                   setNoteErr(null)
@@ -1313,11 +1552,42 @@ export function PersonalInterviewDetailColumn({
                           }}
                           placeholder="写下你的口述回答或复盘要点…"
                         />
+                        <div className="space-y-1.5">
+                          <div className="text-[11px] font-medium text-dq-secondary">
+                            原回答解析（可选，每行一条；均留空时显示“无原文”）
+                          </div>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <div className="space-y-1">
+                              <div className="text-[11px] font-semibold text-dq-success">答到的点</div>
+                              <DQTextarea
+                                rows={3}
+                                value={coveredDraft}
+                                onChange={(e) => setCoveredDraft(e.target.value)}
+                                placeholder="每行一条答到的亮点…"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <div className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                                答错与遗漏
+                              </div>
+                              <DQTextarea
+                                rows={3}
+                                value={missedDraft}
+                                onChange={(e) => setMissedDraft(e.target.value)}
+                                placeholder="每行一条答错或遗漏点…"
+                              />
+                            </div>
+                          </div>
+                        </div>
                         <div className="flex items-center justify-between gap-2">
-                          {noteDraft.trim() ? (
+                          {noteDraft.trim() || coveredDraft.trim() || missedDraft.trim() ? (
                             <button
                               type="button"
-                              onClick={() => setNoteDraft('')}
+                              onClick={() => {
+                                setNoteDraft('')
+                                setCoveredDraft('')
+                                setMissedDraft('')
+                              }}
                               className="text-[11.5px] text-dq-danger hover:underline cursor-pointer"
                             >
                               清空
@@ -1341,7 +1611,23 @@ export function PersonalInterviewDetailColumn({
                               disabled={generatingNoteAI}
                               onClick={() => {
                                 const cleaned = noteDraft.trim()
-                                const next = activeItems.map((it, i) => (i === idx ? { ...it, note: cleaned } : it))
+                                const cleanLines = (raw: string) =>
+                                  raw
+                                    .split(/\r?\n/)
+                                    .map((s) => s.trim())
+                                    .filter(Boolean)
+                                const coveredPoints = cleanLines(coveredDraft)
+                                const missedPoints = cleanLines(missedDraft)
+                                const next = activeItems.map((it, i) =>
+                                  i === idx
+                                    ? {
+                                        ...it,
+                                        note: cleaned,
+                                        covered_points: coveredPoints.length > 0 ? coveredPoints : undefined,
+                                        missed: missedPoints.length > 0 ? missedPoints : undefined,
+                                      }
+                                    : it,
+                                )
                                 if (editingItems) {
                                   setDraftItems(next)
                                   setEditingNoteIdx(null)
@@ -1360,11 +1646,25 @@ export function PersonalInterviewDetailColumn({
                         </div>
                       </div>
                     ) : (
-                      item.note?.trim() && (
-                        <div className="border-t border-dq-line/70 pt-3">
-                          <MarkdownRenderer markdown={item.note} />
-                        </div>
-                      )
+                      <>
+                        {!editingItems &&
+                          ((item.covered_points?.length ?? 0) > 0 ||
+                            (item.missed?.length ?? 0) > 0 ||
+                            !isNonTechnicalPersonalItem(item)) && (
+                            <div className="border-t border-dq-line/70 pt-3">
+                              <AnswerEvaluationBlock
+                                coveredPoints={item.covered_points}
+                                missed={item.missed}
+                                emptyPlaceholder={isNonTechnicalPersonalItem(item) ? undefined : '无原文'}
+                              />
+                            </div>
+                          )}
+                        {item.note?.trim() && (
+                          <div className="border-t border-dq-line/70 pt-3">
+                            <MarkdownRenderer markdown={item.note} />
+                          </div>
+                        )}
+                      </>
                     )}
 
                     {!editingItems &&

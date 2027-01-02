@@ -14,7 +14,7 @@ struct InterviewMemorization: Identifiable, Sendable {
 extension InterviewStore {
     func hasDailyMemorization(on date: Date = Date()) -> Bool {
         let day = InterviewClock.day(date)
-        return memorizationLists.contains { $0.day == day } || sessions.contains { !$0.active && InterviewDocuments.sessionDay($0) == day && !$0.events.isEmpty }
+        return memorizationLists.contains { $0.day == day } || sessions.contains { !$0.active && !$0.isDailyQuiz && InterviewDocuments.sessionDay($0) == day && !$0.events.isEmpty }
     }
 
     /// Background repeat requests reuse the daily selection; setup can explicitly replace it.
@@ -69,7 +69,7 @@ extension InterviewStore {
     func dailyMemorizationURL(on date: Date = Date()) -> URL? {
         let day = InterviewClock.day(date)
         func finishedAt(_ s: InterviewSession) -> String { s.raw.text("finished_at").isEmpty ? s.raw.text("created_at") : s.raw.text("finished_at") }
-        let newestSession = sessions.filter { !$0.active && InterviewDocuments.sessionDay($0) == day }
+        let newestSession = sessions.filter { !$0.active && !$0.isDailyQuiz && InterviewDocuments.sessionDay($0) == day }
             .max { finishedAt($0) < finishedAt($1) }
         let newestList = memorizationLists.filter { $0.day == day }.max { $0.createdAt < $1.createdAt }
         guard let folder = outputFolder ?? localOutputFolder else { return nil }

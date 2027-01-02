@@ -65,7 +65,7 @@ func ComputeHistory(sessions []library.Record) map[string]PracticeHistory {
 			ph.Asked++
 			disp := ev.Str("disposition")
 			countsScore := disp == "answered" || disp == "unknown"
-			if countsScore || disp == "known" {
+			if countsScore || disp == "known" || disp == "vague" {
 				ts := parseISO(ev.Str("assessed_at"))
 				if ts.IsZero() {
 					ts = parseISO(ev.Str("asked_at"))
@@ -87,6 +87,9 @@ func ComputeHistory(sessions []library.Record) map[string]PracticeHistory {
 				if disp == "known" {
 					k := 80
 					revSc = &k
+				} else if disp == "vague" {
+					vg := 60
+					revSc = &vg
 				} else {
 					revSc = sc
 				}
@@ -214,7 +217,7 @@ func WeakQuestions(bank library.Record, sessions []library.Record, freeSessions 
 	var out []WeakItem
 	for _, q := range bank.Records("questions") {
 		id := q.Str("id")
-		if strings.EqualFold(q.Str("status"), "deprecated") || q.Str("section") == "算法" || !questionPrepared(q) {
+		if strings.EqualFold(q.Str("status"), "deprecated") || !questionPrepared(q) {
 			continue
 		}
 		if allowed != nil && !allowed[id] {

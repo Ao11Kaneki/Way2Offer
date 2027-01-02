@@ -147,7 +147,8 @@ enum InterviewExperienceDocs {
         projects: [InterviewRecord],
         experiences: [InterviewRecord],
         catalog: [String: [String]] = InterviewBankCatalog.topics,
-        groupOrder: [String] = []
+        groupOrder: [String] = [],
+        enabledSections: Set<InterviewSyncSection>? = nil
     ) throws -> InterviewProjectDocs.SyncOutcome {
         let fm = FileManager.default
         let oldPaths = try loadManifest(in: destination)
@@ -163,7 +164,7 @@ enum InterviewExperienceDocs {
             let url = URL(fileURLWithPath: (raw as NSString).expandingTildeInPath).resolvingSymlinksInPath().standardizedFileURL
             return (e.text("id"), url)
         })
-        let linkMap = registry.linkQuestions ? InterviewProjectDocs.wikilinkMap(questions: questions, projects: projects, experiences: experiences, catalog: catalog, groupOrder: groupOrder) : [:]
+        let linkMap = registry.linkQuestions ? InterviewProjectDocs.wikilinkMap(questions: questions, projects: projects, experiences: experiences, catalog: catalog, groupOrder: groupOrder, enabledSections: enabledSections) : [:]
         var desiredFiles: [String: String] = [:]
         var desiredAssets: [String: URL] = [:]
         var retainedPaths = Set<String>()

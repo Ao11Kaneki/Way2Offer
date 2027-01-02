@@ -3,26 +3,56 @@ import AppKit
 
 struct PersonalInterviewListColumn: View {
     let interviews: [PersonalInterview]
+    var categories: [String] = PersonalInterview.defaultCategories
     let questionsByID: [String: InterviewQuestion]
     @Binding var selectedID: String?
     @Binding var search: String
     var openImport: () -> Void
     var onOpenInNewTab: ((String) -> Void)? = nil
+    var onAddCategory: ((String) -> Void)? = nil
+    var onRenameCategory: ((String, String) -> Void)? = nil
+    var onDeleteCategory: ((String) -> Void)? = nil
+    var onMoveCategory: ((PersonalInterview, String) -> Void)? = nil
     var onCollapse: (() -> Void)? = nil
 
+    @State private var categoryFilter = ""
     @State private var companyFilter = ""
     @State private var resultFilter = ""
+    @State private var showAddCategory = false
+    @State private var newCategoryDraft = ""
+    @State private var renamingCategory: String?
+    @State private var renameCategoryDraft = ""
+
+    private static let uncategorizedToken = "__uncategorized__"
+
+    private var uncategorizedCount: Int {
+        interviews.filter { $0.category.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+    }
+
+    private func categoryCount(_ name: String) -> Int {
+        interviews.filter { $0.category.trimmingCharacters(in: .whitespacesAndNewlines) == name }.count
+    }
 
     private var companies: [String] {
-        Array(Set(interviews.map { $0.company.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+        let base = interviews.filter { matchesCategory($0) }
+        return Array(Set(base.map { $0.company.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+    }
+
+    private func matchesCategory(_ item: PersonalInterview) -> Bool {
+        if categoryFilter.isEmpty { return true }
+        let cat = item.category.trimmingCharacters(in: .whitespacesAndNewlines)
+        if categoryFilter == Self.uncategorizedToken { return cat.isEmpty }
+        return cat == categoryFilter
     }
 
     private var filtered: [PersonalInterview] {
         interviews.filter { item in
+            if !matchesCategory(item) { return false }
             if !companyFilter.isEmpty && item.company != companyFilter { return false }
             if !resultFilter.isEmpty && item.result != resultFilter { return false }
             guard !search.isEmpty else { return true }
             if item.company.localizedCaseInsensitiveContains(search)
+                || item.category.localizedCaseInsensitiveContains(search)
                 || item.role.localizedCaseInsensitiveContains(search)
                 || item.round.localizedCaseInsensitiveContains(search)
                 || item.date.localizedCaseInsensitiveContains(search)
@@ -67,6 +97,7 @@ struct PersonalInterviewListColumn: View {
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
+            categoryStrip
             if !interviews.isEmpty {
                 HStack(spacing: 6) {
                     Menu {
@@ -110,8 +141,8 @@ struct PersonalInterviewListColumn: View {
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
 
                     Spacer(minLength: 0)
-                    if !companyFilter.isEmpty || !resultFilter.isEmpty {
-                        Button("重置") { companyFilter = ""; resultFilter = "" }
+                    if !categoryFilter.isEmpty || !companyFilter.isEmpty || !resultFilter.isEmpty {
+                        Button("重置") { categoryFilter = ""; companyFilter = ""; resultFilter = "" }
                             .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                     }
                 }
@@ -169,7 +200,13 @@ struct PersonalInterviewListColumn: View {
                 }
             }
             HStack(spacing: 6) {
-                Text(item.subtitle)
+                let rowSub: String = {
+                    if categoryFilter.isEmpty && !item.category.isEmpty {
+                        return item.subtitle.isEmpty ? item.category : "\(item.category) · \(item.subtitle)"
+                    }
+                    return item.subtitle
+                }()
+                Text(rowSub)
                     .font(.system(size: 11))
                     .foregroundStyle(DQStyle.secondary)
                     .lineLimit(1)
@@ -203,7 +240,137 @@ struct PersonalInterviewListColumn: View {
             if let onOpenInNewTab {
                 Button("在新标签页打开") { onOpenInNewTab(item.id) }
             }
+            if let onMoveCategory {
+                Menu("移动到分类") {
+                    ForEach(categories, id: \.self) { cat in
+                        Button {
+                            onMoveCategory(item, cat)
+                        } label: {
+                            if item.category == cat {
+                                Label(cat, systemImage: "checkmark")
+                            } else {
+                                Text(cat)
+                            }
+                        }
+                    }
+                    if !item.category.isEmpty {
+                        Divider()
+                        Button("移出分类（未分类）") { onMoveCategory(item, "") }
+                    }
+                }
+            }
         }
+    }
+
+    private var categoryStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                categoryChip(title: "全部", count: interviews.count, active: categoryFilter.isEmpty) {
+                    categoryFilter = ""
+                }
+                ForEach(categories, id: \.self) { cat in
+                    let count = categoryCount(cat)
+                    categoryChip(title: cat, count: count > 0 ? count : nil, active: categoryFilter == cat) {
+                        categoryFilter = (categoryFilter == cat) ? "" : cat
+                    }
+                    .contextMenu {
+                        if onRenameCategory != nil {
+                            Button("重命名分类…") {
+                                renamingCategory = cat
+                                renameCategoryDraft = cat
+                            }
+                        }
+                        if let onDeleteCategory {
+                            Button("删除分类", role: .destructive) {
+                                if categoryFilter == cat { categoryFilter = "" }
+                                onDeleteCategory(cat)
+                            }
+                        }
+                    }
+                }
+                if uncategorizedCount > 0 {
+                    categoryChip(title: "未分类", count: uncategorizedCount, active: categoryFilter == Self.uncategorizedToken) {
+                        categoryFilter = (categoryFilter == Self.uncategorizedToken) ? "" : Self.uncategorizedToken
+                    }
+                }
+                if let onAddCategory {
+                    Button {
+                        newCategoryDraft = ""
+                        showAddCategory = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(DQStyle.secondary)
+                            .frame(width: 24, height: 22)
+                            .background(DQStyle.surface, in: Capsule())
+                            .overlay(Capsule().strokeBorder(DQStyle.line, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .help("新建分类（如：日常实习、暑期实习、秋招；右键分类可重命名或删除）")
+                    .popover(isPresented: $showAddCategory, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("新建个人面经分类")
+                                .font(.system(size: 12, weight: .semibold))
+                            TextField("如：秋招提前批、大厂专项", text: $newCategoryDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 200)
+                                .onSubmit { commitAddCategory(onAddCategory) }
+                            HStack {
+                                Spacer()
+                                Button("取消") { showAddCategory = false }.buttonStyle(DQButtonStyle())
+                                Button("创建") { commitAddCategory(onAddCategory) }
+                                    .buttonStyle(DQButtonStyle(prominent: true))
+                                    .disabled(newCategoryDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                        }
+                        .padding(12)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+        }
+        .alert("重命名分类", isPresented: Binding(get: { renamingCategory != nil }, set: { if !$0 { renamingCategory = nil } })) {
+            TextField("新分类名称", text: $renameCategoryDraft)
+            Button("取消", role: .cancel) { renamingCategory = nil }
+            Button("保存") {
+                if let oldName = renamingCategory {
+                    let clean = renameCategoryDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !clean.isEmpty {
+                        if categoryFilter == oldName { categoryFilter = clean }
+                        onRenameCategory?(oldName, clean)
+                    }
+                }
+                renamingCategory = nil
+            }
+        }
+    }
+
+    private func commitAddCategory(_ handler: (String) -> Void) {
+        let clean = newCategoryDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        handler(clean)
+        categoryFilter = clean
+        newCategoryDraft = ""
+        showAddCategory = false
+    }
+
+    private func categoryChip(title: String, count: Int?, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(title).font(.system(size: 11, weight: active ? .semibold : .medium)).lineLimit(1)
+                if let count {
+                    Text("\(count)")
+                        .font(.system(size: 10, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(active ? DQStyle.accent : DQStyle.secondary)
+                }
+            }
+            .foregroundStyle(active ? DQStyle.accent : DQStyle.ink.opacity(0.85))
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(active ? DQStyle.soft : DQStyle.surface, in: Capsule())
+            .overlay(Capsule().strokeBorder(active ? DQStyle.accent.opacity(0.42) : DQStyle.line, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     private func resultPill(_ value: String) -> some View {
@@ -237,7 +404,10 @@ struct PersonalInterviewDetailColumn: View {
     @State private var role = ""
     @State private var round = ""
     @State private var date = ""
+    @State private var category = ""
     @State private var result = "待结果"
+    @State private var showQuickNewCategory = false
+    @State private var quickNewCategoryDraft = ""
     @State private var jdID = ""
     @State private var previousInterviewID = ""
     @State private var notes = ""
@@ -250,6 +420,8 @@ struct PersonalInterviewDetailColumn: View {
     @State private var draftItems: [PersonalInterviewItem] = []
     @State private var editingNoteIndex: Int?
     @State private var noteDraft = ""
+    @State private var coveredDraft = ""
+    @State private var missedDraft = ""
     @State private var editingFollowupKey: String?
     @State private var followupAnswerDraft = ""
     @State private var generatingNoteAI = false
@@ -551,6 +723,7 @@ struct PersonalInterviewDetailColumn: View {
                             role = item.role
                             round = item.round
                             date = item.date
+                            category = item.category
                             result = item.result.isEmpty ? "待结果" : item.result
                             jdID = store.jobDescriptions.contains(where: { $0.id == item.jdID }) ? item.jdID : ""
                             previousInterviewID = store.personalInterviews.contains(where: { $0.id == item.previousInterviewID }) ? item.previousInterviewID : ""
@@ -598,24 +771,80 @@ struct PersonalInterviewDetailColumn: View {
                     .overlay(RoundedRectangle(cornerRadius: 7).stroke(DQStyle.line, lineWidth: 1))
                     .contentShape(RoundedRectangle(cornerRadius: 7))
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .disabled(store.busy || store.syncing)
                 .help("更多操作：整场背诵库、标记项目与关联、编辑复盘、外部 Agent 写口述回答、删除")
             }
 
-            DQFlowLayout(spacing: 6, lineSpacing: 6) {
-                if !item.company.isEmpty { metaChip(item.company) }
-                if !item.role.isEmpty { metaChip(item.role) }
-                if !item.round.isEmpty { metaChip(item.round) }
-                if !item.date.isEmpty { metaChip(item.date) }
-                if !item.result.isEmpty { resultStatusChip(item.result) }
-                if !item.items.isEmpty {
-                    metaChip("共 \(item.items.count) 题")
+            // Row 1: compact status badge + quiet inline metadata (no duplicate gray pill soup)
+            let metaSegments: [String] = [
+                item.role.isEmpty ? nil : item.role,
+                item.date.isEmpty ? nil : item.date,
+                item.items.isEmpty ? nil : "共 \(item.items.count) 题",
+                nonAlgIDs.isEmpty ? nil : (allInMem ? "已全在背诵库（\(nonAlgIDs.count) 题）" : "关联 \(nonAlgIDs.count) 道题库卡")
+            ].compactMap { $0 }
+            if !item.result.isEmpty || !metaSegments.isEmpty {
+                HStack(spacing: 8) {
+                    if !item.result.isEmpty { resultStatusChip(item.result) }
+                    if !metaSegments.isEmpty {
+                        Text(metaSegments.joined(separator: " · "))
+                            .font(.system(size: 12))
+                            .foregroundStyle(DQStyle.secondary)
+                            .monospacedDigit()
+                            .lineLimit(2)
+                    }
                 }
-                if !nonAlgIDs.isEmpty {
-                    metaChip(allInMem ? "已全在背诵库（\(nonAlgIDs.count) 题）" : "关联 \(nonAlgIDs.count) 道题库卡", accent: allInMem)
+            }
+
+            // Row 2: uniform interactive dropdown pills (using .menuStyle(.button) + .buttonStyle(.plain) so macOS preserves pill styling)
+            DQFlowLayout(spacing: 6, lineSpacing: 6) {
+                Menu {
+                    Button {
+                        store.perform { try store.updatePersonalInterviewCategory(item, category: "") }
+                    } label: {
+                        if item.category.isEmpty { Label("不分类（未分类）", systemImage: "checkmark") }
+                        else { Text("不分类（未分类）") }
+                    }
+                    Divider()
+                    ForEach(store.personalInterviewCategories, id: \.self) { cat in
+                        Button {
+                            store.perform { try store.updatePersonalInterviewCategory(item, category: cat) }
+                        } label: {
+                            if item.category == cat { Label(cat, systemImage: "checkmark") }
+                            else { Text(cat) }
+                        }
+                    }
+                    Divider()
+                    Button {
+                        quickNewCategoryDraft = ""
+                        showQuickNewCategory = true
+                    } label: {
+                        Label("新建分类并归入…", systemImage: "plus")
+                    }
+                } label: {
+                    interactiveMetaPill(
+                        icon: "folder",
+                        text: item.category.isEmpty ? "设置分类" : item.category,
+                        active: !item.category.isEmpty
+                    )
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(store.busy || store.syncing)
+                .help(item.category.isEmpty ? "点击设置个人面经分类" : "当前分类：\(item.category)（点击切换或新建）")
+                .alert("新建分类并归入当前面经", isPresented: $showQuickNewCategory) {
+                    TextField("如：日常实习、暑期实习、秋招", text: $quickNewCategoryDraft)
+                    Button("取消", role: .cancel) {}
+                    Button("确定") {
+                        let clean = quickNewCategoryDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !clean.isEmpty else { return }
+                        store.perform { try store.updatePersonalInterviewCategory(item, category: clean) }
+                    }
                 }
                 if !store.jobDescriptions.isEmpty {
                     let linkedJD = store.jobDescriptions.first { $0.id == item.jdID }
@@ -636,19 +865,15 @@ struct PersonalInterviewDetailColumn: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "briefcase").font(.system(size: 10))
-                            Text(linkedJD.map { "JD · \($0.displayTitle)" } ?? "关联 JD")
-                                .lineLimit(1)
-                            Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .semibold))
-                        }
-                        .font(.system(size: 11, weight: .medium))
-                        .fixedSize()
-                        .foregroundStyle(linkedJD != nil ? DQStyle.accent : DQStyle.secondary)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(linkedJD != nil ? DQStyle.soft : DQStyle.track, in: Capsule())
+                        interactiveMetaPill(
+                            icon: "briefcase",
+                            text: linkedJD.map { "JD · \($0.displayTitle)" } ?? "关联 JD",
+                            active: linkedJD != nil,
+                            maxWidth: 230
+                        )
                     }
-                    .menuStyle(.borderlessButton)
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .disabled(store.busy || store.syncing)
@@ -675,19 +900,15 @@ struct PersonalInterviewDetailColumn: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "link").font(.system(size: 10))
-                            Text(linkedPrev.map { "上一轮 · \($0.round.isEmpty ? $0.displayTitle : $0.round)" } ?? "串联上一轮")
-                                .lineLimit(1)
-                            Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .semibold))
-                        }
-                        .font(.system(size: 11, weight: .medium))
-                        .fixedSize()
-                        .foregroundStyle(linkedPrev != nil ? DQStyle.accent : DQStyle.secondary)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(linkedPrev != nil ? DQStyle.soft : DQStyle.track, in: Capsule())
+                        interactiveMetaPill(
+                            icon: "link",
+                            text: linkedPrev.map { "上一轮 · \($0.round.isEmpty ? $0.displayTitle : $0.round)" } ?? "串联上一轮",
+                            active: linkedPrev != nil,
+                            maxWidth: 190
+                        )
                     }
-                    .menuStyle(.borderlessButton)
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .disabled(store.busy || store.syncing)
@@ -709,6 +930,26 @@ struct PersonalInterviewDetailColumn: View {
                 .overlay(RoundedRectangle(cornerRadius: 7).stroke(DQStyle.line.opacity(0.8)))
             }
         }
+    }
+
+    private func interactiveMetaPill(icon: String, text: String, active: Bool, maxWidth: CGFloat? = nil) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: 10))
+            Text(text)
+                .font(.system(size: 11, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: maxWidth, alignment: .leading)
+            Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+        }
+        .foregroundStyle(active ? DQStyle.accent : DQStyle.secondary)
+        .padding(.horizontal, 9).padding(.vertical, 4)
+        .background(active ? DQStyle.soft : DQStyle.surface, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(active ? DQStyle.accent.opacity(0.32) : DQStyle.line, lineWidth: 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 7))
     }
 
     private func resultStatusChip(_ value: String) -> some View {
@@ -734,6 +975,16 @@ struct PersonalInterviewDetailColumn: View {
             }
             HStack(spacing: 10) {
                 labeledField("面试时间 (YYYY-MM-DD)", text: $date)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("分类").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
+                    Picker("", selection: $category) {
+                        Text("未分类").tag("")
+                        ForEach(store.personalInterviewCategories, id: \.self) { Text($0).tag($0) }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 116)
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("面试结果").font(.system(size: 11)).foregroundStyle(DQStyle.secondary)
                     Picker("", selection: $result) {
@@ -798,7 +1049,8 @@ struct PersonalInterviewDetailColumn: View {
                             notes: notes,
                             rawText: rawTextDraft,
                             jdID: jdID,
-                            previousInterviewID: previousInterviewID
+                            previousInterviewID: previousInterviewID,
+                            category: category
                         )
                         editing = false
                     }
@@ -972,6 +1224,8 @@ struct PersonalInterviewDetailColumn: View {
                         } else {
                             editingNoteIndex = idx
                             noteDraft = entry.note
+                            coveredDraft = entry.coveredPoints.joined(separator: "\n")
+                            missedDraft = entry.missed.joined(separator: "\n")
                             noteAINotice = nil
                             noteAIError = nil
                         }
@@ -982,6 +1236,8 @@ struct PersonalInterviewDetailColumn: View {
                     Button {
                         editingNoteIndex = idx
                         noteDraft = entry.note
+                        coveredDraft = entry.coveredPoints.joined(separator: "\n")
+                        missedDraft = entry.missed.joined(separator: "\n")
                         generatePersonalNoteWithAI(interview: interview, entry: entry, existingDraft: entry.note)
                     } label: {
                         Label("AI 帮写口述回答", systemImage: "sparkles")
@@ -1071,9 +1327,19 @@ struct PersonalInterviewDetailColumn: View {
             if editingNoteIndex == idx {
                 Divider().overlay(DQStyle.line.opacity(0.7))
                 personalNoteEditorCard(interview: interview, idx: idx, entry: entry, projNames: projNames, expNames: expNames, linkedQuestions: linkedQuestions)
-            } else if !entry.note.isEmpty {
-                Divider().overlay(DQStyle.line.opacity(0.7))
-                InterviewMarkdownView(text: entry.note, fontSize: 14)
+            } else {
+                if !editingItems && (!entry.coveredPoints.isEmpty || !entry.missed.isEmpty || !entry.isNonTechnicalQuestion) {
+                    Divider().overlay(DQStyle.line.opacity(0.7))
+                    InterviewAnswerEvaluationBlock(
+                        coveredPoints: entry.coveredPoints,
+                        missed: entry.missed,
+                        emptyPlaceholder: entry.isNonTechnicalQuestion ? nil : "无原文"
+                    )
+                }
+                if !entry.note.isEmpty {
+                    Divider().overlay(DQStyle.line.opacity(0.7))
+                    InterviewMarkdownView(text: entry.note, fontSize: 14)
+                }
             }
 
             if !editingItems && !entry.followups.isEmpty {
@@ -1293,9 +1559,39 @@ struct PersonalInterviewDetailColumn: View {
             .padding(6)
             .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line))
+            VStack(alignment: .leading, spacing: 6) {
+                Text("原回答解析（可选，每行一条；均留空时显示“无原文”）")
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(DQStyle.secondary)
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("答到的点").font(.system(size: 11, weight: .semibold)).foregroundStyle(DQStyle.success)
+                        TextEditor(text: $coveredDraft)
+                            .font(.system(size: 12))
+                            .scrollContentBackground(.hidden)
+                            .frame(minHeight: 54, maxHeight: 110)
+                            .padding(5)
+                            .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line))
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("答错与遗漏").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.orange)
+                        TextEditor(text: $missedDraft)
+                            .font(.system(size: 12))
+                            .scrollContentBackground(.hidden)
+                            .frame(minHeight: 54, maxHeight: 110)
+                            .padding(5)
+                            .background(DQStyle.surface, in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(DQStyle.line))
+                    }
+                }
+            }
             HStack {
-                if !noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button("清空") { noteDraft = "" }
+                if !noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !coveredDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !missedDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button("清空") {
+                        noteDraft = ""
+                        coveredDraft = ""
+                        missedDraft = ""
+                    }
                         .buttonStyle(.plain)
                         .font(.system(size: 11.5)).foregroundStyle(DQStyle.danger)
                 }
@@ -1311,6 +1607,14 @@ struct PersonalInterviewDetailColumn: View {
                     var items = activeItems(for: interview)
                     guard idx < items.count else { return }
                     items[idx].note = noteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    items[idx].coveredPoints = coveredDraft
+                        .components(separatedBy: .newlines)
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                    items[idx].missed = missedDraft
+                        .components(separatedBy: .newlines)
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
                     if editingItems {
                         draftItems = items
                         editingNoteIndex = nil
@@ -1777,6 +2081,7 @@ struct PersonalInterviewImportSheet: View {
     @State private var role = ""
     @State private var round = "一面"
     @State private var date = InterviewClock.day()
+    @State private var category = ""
     @State private var result = "待结果"
     @State private var jdID = ""
     @State private var previousInterviewID = ""
@@ -1831,8 +2136,12 @@ struct PersonalInterviewImportSheet: View {
                 if jdID.isEmpty, store.jobDescriptions.contains(where: { $0.id == prev.jdID }) {
                     jdID = prev.jdID
                 }
-            } else if role.isEmpty {
-                role = store.role
+                if category.isEmpty {
+                    category = prev.category.isEmpty ? (store.personalInterviewCategories.first ?? "日常实习") : prev.category
+                }
+            } else {
+                if role.isEmpty { role = store.role }
+                if category.isEmpty { category = store.personalInterviewCategories.first ?? "日常实习" }
             }
         }
         .sheet(isPresented: Binding(get: { linkingIndex != nil }, set: { if !$0 { linkingIndex = nil } })) {
@@ -1886,6 +2195,13 @@ struct PersonalInterviewImportSheet: View {
                     VStack(alignment: .leading, spacing: 4) {
                         FieldLabel(title: "面试日期")
                         TextField("YYYY-MM-DD", text: $date).dqInput()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        FieldLabel(title: "分类")
+                        Picker("分类", selection: $category) {
+                            Text("未分类").tag("")
+                            ForEach(store.personalInterviewCategories, id: \.self) { Text($0).tag($0) }
+                        }.labelsHidden().pickerStyle(.menu).frame(width: 118)
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         FieldLabel(title: "面试结果")
@@ -2236,7 +2552,8 @@ struct PersonalInterviewImportSheet: View {
                 items: overrideItems ?? items,
                 projectReviewStatus: "confirmed",
                 jdID: jdID,
-                previousInterviewID: previousInterviewID
+                previousInterviewID: previousInterviewID,
+                category: category
             )
             onCreated(created)
             dismiss()

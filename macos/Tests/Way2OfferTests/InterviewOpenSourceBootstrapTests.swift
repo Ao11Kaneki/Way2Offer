@@ -38,6 +38,12 @@ struct InterviewOpenSourceBootstrapTests {
         #expect(prompt.contains("OrderFlow"))
         #expect(prompt.contains("/tmp/orderflow"))
         #expect(prompt.contains("阶段 1 · 源码测绘与考点大纲"))
+        #expect(prompt.contains("业务 Leader 面"))
+
+        let docsPrompt = try #require(store.projectBootstrapPrompt(
+            options: InterviewBootstrapOptions(domain: .backend, stage: .docs, includeSVG: false)
+        ))
+        #expect(docsPrompt.contains("宏观视角与业务 Leader 面复盘"))
 
         let aiPrompt = try #require(store.projectBootstrapPrompt(
             options: InterviewBootstrapOptions(

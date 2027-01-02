@@ -125,7 +125,7 @@ func TestRenderQuestionMarkdownOralAndDetail(t *testing.T) {
 		"memorization_answer": "核心就是降树高少磁盘 IO，叶子链表适合范围查询。",
 		"answer":              "详细对比红黑树、B 树与 Hash 索引。",
 	}
-	md := renderQuestionMarkdown(q, "数据库与事务")
+	md := renderQuestionMarkdown(q, "数据库与事务", questionRenderOptions{includeProjectLinks: true, includeExperienceLinks: true})
 	oralIdx := strings.Index(md, "**口述速答**")
 	detailIdx := strings.Index(md, "**详细解析**")
 	if oralIdx < 0 || detailIdx < 0 || oralIdx >= detailIdx {

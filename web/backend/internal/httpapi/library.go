@@ -696,6 +696,33 @@ func (s *Server) handleCreateExperience(w http.ResponseWriter, r *http.Request) 
 	s.respondLibraryWithExtra(w, map[string]any{"createdId": id})
 }
 
+var defaultPersonalInterviewCategories = []string{"日常实习", "暑期实习", "秋招", "春招", "社招"}
+
+func resolvedPersonalCategories(bank library.Record) []string {
+	if _, has := bank["personal_interview_categories"]; has {
+		return dedupNonEmpty(bank.Strings("personal_interview_categories"))
+	}
+	cats := append([]string{}, defaultPersonalInterviewCategories...)
+	for _, iv := range bank.Records("personal_interviews") {
+		if c := strings.TrimSpace(iv.Str("category")); c != "" && !slices.Contains(cats, c) {
+			cats = append(cats, c)
+		}
+	}
+	return cats
+}
+
+func ensurePersonalCategoryRegistered(bank library.Record, category string) {
+	c := strings.TrimSpace(category)
+	if c == "" {
+		return
+	}
+	cats := resolvedPersonalCategories(bank)
+	if !slices.Contains(cats, c) {
+		cats = append(cats, c)
+		bank["personal_interview_categories"] = toStrAnySlice(cats)
+	}
+}
+
 // Personal Interviews CRUD inside data/bank.json ("personal_interviews")
 func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Request) {
 	pathID := r.PathValue("id")
@@ -704,6 +731,7 @@ func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Re
 		Role                *string          `json:"role"`
 		Round               *string          `json:"round"`
 		Date                *string          `json:"date"`
+		Category            *string          `json:"category"`
 		Result              *string          `json:"result"`
 		JDID                *string          `json:"jdId"`
 		PreviousInterviewID *string          `json:"previousInterviewId"`
@@ -760,6 +788,11 @@ func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Re
 					if req.Date != nil {
 						rec["date"] = strings.TrimSpace(*req.Date)
 					}
+					if req.Category != nil {
+						catVal := strings.TrimSpace(*req.Category)
+						rec["category"] = catVal
+						ensurePersonalCategoryRegistered(bank, catVal)
+					}
 					if req.Result != nil {
 						rVal := strings.TrimSpace(*req.Result)
 						if rVal == "" {
@@ -785,6 +818,9 @@ func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Re
 							}
 							if req.JDID == nil && strings.TrimSpace(rec.Str("jd_id")) == "" && strings.TrimSpace(parent.Str("jd_id")) != "" {
 								rec["jd_id"] = strings.TrimSpace(parent.Str("jd_id"))
+							}
+							if req.Category == nil && strings.TrimSpace(rec.Str("category")) == "" && strings.TrimSpace(parent.Str("category")) != "" {
+								rec["category"] = strings.TrimSpace(parent.Str("category"))
 							}
 						}
 						rec["previous_interview_id"] = prevID
@@ -828,6 +864,7 @@ func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Re
 			reviewStatus = "pending"
 		}
 		jdID := strVal(req.JDID)
+		categoryVal := strVal(req.Category)
 		prevID := strVal(req.PreviousInterviewID)
 		if prevID != "" {
 			parent := findPersonalInterviewByID(list, prevID)
@@ -837,7 +874,11 @@ func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Re
 			if jdID == "" && strings.TrimSpace(parent.Str("jd_id")) != "" {
 				jdID = strings.TrimSpace(parent.Str("jd_id"))
 			}
+			if categoryVal == "" && strings.TrimSpace(parent.Str("category")) != "" {
+				categoryVal = strings.TrimSpace(parent.Str("category"))
+			}
 		}
+		ensurePersonalCategoryRegistered(bank, categoryVal)
 		notesVal := ""
 		if req.Notes != nil {
 			notesVal = *req.Notes
@@ -854,6 +895,7 @@ func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Re
 			"role":                  strVal(req.Role),
 			"round":                 round,
 			"date":                  dateVal,
+			"category":              categoryVal,
 			"result":                result,
 			"jd_id":                 jdID,
 			"previous_interview_id": prevID,
@@ -875,6 +917,79 @@ func (s *Server) handleUpsertPersonalInterview(w http.ResponseWriter, r *http.Re
 		return
 	}
 	s.respondLibraryWithExtra(w, map[string]any{"savedId": savedID})
+}
+
+func (s *Server) handleUpdatePersonalInterviewCategories(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Categories []string `json:"categories"`
+		Rename     *struct {
+			From string `json:"from"`
+			To   string `json:"to"`
+		} `json:"rename"`
+		Delete string `json:"delete"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	_, err := s.store.MutateBank(func(bank library.Record) error {
+		cats := resolvedPersonalCategories(bank)
+		if req.Rename != nil {
+			from := strings.TrimSpace(req.Rename.From)
+			to := strings.TrimSpace(req.Rename.To)
+			if from == "" || to == "" {
+				return errMsg("分类名称不能为空")
+			}
+			if from != to {
+				next := make([]string, 0, len(cats))
+				for _, c := range cats {
+					if c == from {
+						if !slices.Contains(next, to) {
+							next = append(next, to)
+						}
+					} else if !slices.Contains(next, c) {
+						next = append(next, c)
+					}
+				}
+				if !slices.Contains(next, to) {
+					next = append(next, to)
+				}
+				cats = next
+				list := bank.Records("personal_interviews")
+				for i, rec := range list {
+					if strings.TrimSpace(rec.Str("category")) == from {
+						rec["category"] = to
+						list[i] = rec
+					}
+				}
+				bank["personal_interviews"] = toAnySlice(list)
+			}
+		} else if del := strings.TrimSpace(req.Delete); del != "" {
+			next := make([]string, 0, len(cats))
+			for _, c := range cats {
+				if c != del {
+					next = append(next, c)
+				}
+			}
+			cats = next
+			list := bank.Records("personal_interviews")
+			for i, rec := range list {
+				if strings.TrimSpace(rec.Str("category")) == del {
+					rec["category"] = ""
+					list[i] = rec
+				}
+			}
+			bank["personal_interviews"] = toAnySlice(list)
+		} else if req.Categories != nil {
+			cats = dedupNonEmpty(req.Categories)
+		}
+		bank["personal_interview_categories"] = toStrAnySlice(cats)
+		return nil
+	})
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	s.respondLibrary(w)
 }
 
 func (s *Server) handleDeletePersonalInterview(w http.ResponseWriter, r *http.Request) {

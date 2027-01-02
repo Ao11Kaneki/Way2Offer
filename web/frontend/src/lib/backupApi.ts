@@ -119,7 +119,15 @@ export interface BackupOptions {
   includeInterviewLibrary?: boolean
   includePreferences?: boolean
   excludeSensitive: boolean
+  shareMode?: boolean
+  includeUnexportedPracticeLinks?: boolean
   parts?: BackupPartId[]
+}
+
+export interface BackupLinkageStats {
+  projectLinkedQuestions: number
+  experienceLinkedQuestions: number
+  personalSeenQuestions: number
 }
 
 export interface BackupManifest {
@@ -210,12 +218,15 @@ export interface ImportMarkdownResponse {
 }
 
 export const backupApi = {
-  content: () => req<{ counts: Record<string, number> }>('/api/backup/content'),
+  content: () =>
+    req<{ counts: Record<string, number>; linkageStats?: BackupLinkageStats }>('/api/backup/content'),
 
   exportURL(opts: BackupOptions): string {
     const q = new URLSearchParams({
       excludeSensitive: opts.excludeSensitive ? '1' : '0',
     })
+    if (opts.shareMode) q.set('shareMode', '1')
+    if (opts.includeUnexportedPracticeLinks) q.set('includeUnexportedPracticeLinks', '1')
     if (opts.parts && opts.parts.length > 0) {
       q.set('parts', opts.parts.join(','))
     } else {

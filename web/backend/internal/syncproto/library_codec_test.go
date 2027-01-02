@@ -215,8 +215,10 @@ func TestQuickNotesAndLibraryCanonicalInvariance(t *testing.T) {
 		})
 	})
 	mutateJSONFile(t, filepath.Join(libD1, "data", "bank.json"), func(m map[string]any) {
+		m["personal_interview_categories"] = []any{"日常实习", "暑期实习", "秋招", "日常实习"}
 		if pis, ok := m["personal_interviews"].([]any); ok && len(pis) > 0 {
 			pi := pis[0].(map[string]any)
+			pi["category"] = "日常实习"
 			pi["jd_id"] = "jd-20261215-001"
 			pi["previous_interview_id"] = "pi-20261214-001"
 			if items, ok := pi["items"].([]any); ok && len(items) > 0 {
@@ -224,6 +226,8 @@ func TestQuickNotesAndLibraryCanonicalInvariance(t *testing.T) {
 					map[string]any{"q": "追问 1：为什么这样设计？", "a": "因为可以降低锁竞争。"},
 					map[string]any{"q": "追问 2：有哪些边界情况？", "a": "容量小于等于 0 直接返回。"},
 				}
+				items[0].(map[string]any)["covered_points"] = []any{"讲清核心缓存策略"}
+				items[0].(map[string]any)["missed"] = []any{"漏答布隆过滤器误判边界"}
 			}
 		}
 	})
@@ -232,15 +236,49 @@ func TestQuickNotesAndLibraryCanonicalInvariance(t *testing.T) {
 		t.Fatalf("CanonicalizeLibraryDir failed on skipped coverage / post_time / personal jd_id: %v", err)
 	}
 	bankD1 := canonD1["documents"].(map[string]any)["data/bank.json"].(map[string]any)
+	if cats, ok := bankD1["personal_interview_categories"].([]any); !ok || len(cats) != 3 || cats[0] != "日常实习" || cats[2] != "秋招" {
+		t.Fatalf("expected personal_interview_categories deduped preserving order, got %v", bankD1["personal_interview_categories"])
+	}
 	if pis, ok := bankD1["personal_interviews"].([]any); !ok || len(pis) == 0 ||
+		pis[0].(map[string]any)["category"] != "日常实习" ||
 		pis[0].(map[string]any)["jd_id"] != "jd-20261215-001" ||
 		pis[0].(map[string]any)["previous_interview_id"] != "pi-20261214-001" {
-		t.Fatalf("expected PersonalInterview jd_id & previous_interview_id preserved in canonical bank, got %v", bankD1["personal_interviews"])
+		t.Fatalf("expected PersonalInterview category, jd_id & previous_interview_id preserved in canonical bank, got %v", bankD1["personal_interviews"])
 	}
 	if piItems, ok := bankD1["personal_interviews"].([]any)[0].(map[string]any)["items"].([]any); ok && len(piItems) > 0 {
-		if fups, ok := piItems[0].(map[string]any)["followups"].([]any); !ok || len(fups) != 2 || fups[0].(map[string]any)["a"] != "因为可以降低锁竞争。" {
-			t.Fatalf("expected PersonalInterviewItem.followups {q,a} preserved in canonical bank, got %v", piItems[0])
+		item0 := piItems[0].(map[string]any)
+		if fups, ok := item0["followups"].([]any); !ok || len(fups) != 2 || fups[0].(map[string]any)["a"] != "因为可以降低锁竞争。" {
+			t.Fatalf("expected PersonalInterviewItem.followups {q,a} preserved in canonical bank, got %v", item0)
 		}
+		if cp, ok := item0["covered_points"].([]any); !ok || len(cp) != 1 || cp[0] != "讲清核心缓存策略" {
+			t.Fatalf("expected PersonalInterviewItem.covered_points preserved in canonical bank, got %v", item0)
+		}
+		if ms, ok := item0["missed"].([]any); !ok || len(ms) != 1 || ms[0] != "漏答布隆过滤器误判边界" {
+			t.Fatalf("expected PersonalInterviewItem.missed preserved in canonical bank, got %v", item0)
+		}
+	}
+
+	// Structured practice_links must canonicalize cleanly (including question_ids dedupe).
+	mutateJSONFile(t, filepath.Join(libD1, "data", "bank.json"), func(m map[string]any) {
+		q := m["questions"].([]any)[0].(map[string]any)
+		q["practice_links"] = []any{
+			map[string]any{
+				"kind":         "project",
+				"entity_id":    "demo-orderflow",
+				"entity_name":  "OrderFlow",
+				"content":      "订单系统通过布隆过滤器拦截非法 ID。",
+				"oral_hook":    "在我的 OrderFlow 项目里就用布隆过滤器兜底。",
+				"question_ids": []any{"OF-001", "OF-001"},
+			},
+		}
+	})
+	canonPL, _, _, err := syncproto.CanonicalizeLibraryDir(libD1)
+	if err != nil {
+		t.Fatalf("CanonicalizeLibraryDir failed on practice_links: %v", err)
+	}
+	qPL := canonPL["documents"].(map[string]any)["data/bank.json"].(map[string]any)["questions"].([]any)[0].(map[string]any)
+	if pls, ok := qPL["practice_links"].([]any); !ok || len(pls) != 1 || len(pls[0].(map[string]any)["question_ids"].([]any)) != 1 {
+		t.Fatalf("expected practice_links preserved & deduped, got %v", qPL["practice_links"])
 	}
 
 	// Inject unknown field into bank.json -> must block with UnknownFieldError

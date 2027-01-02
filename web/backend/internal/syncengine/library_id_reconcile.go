@@ -73,6 +73,13 @@ func reconcileBankQuestionIDs(
 	for uid, fields := range qFieldsByUID {
 		if rw := devRewrite[qCreatorByUID[uid]]; len(rw) > 0 {
 			rewriteStringSliceField(fields, "related_ids", rw)
+			if pls, ok := fields["practice_links"].([]any); ok {
+				for _, item := range pls {
+					if pl, ok := item.(map[string]any); ok {
+						rewriteStringSliceField(pl, "question_ids", rw)
+					}
+				}
+			}
 		}
 	}
 	if pis, ok := bank["personal_interviews"].([]any); ok {

@@ -4,6 +4,7 @@ import { quickNotesApi } from '@/lib/quickNotesApi'
 import { quotaApi } from '@/lib/quotaApi'
 import { syncApi } from '@/lib/syncApi'
 import { useInterviewStore } from '@/stores/useInterviewStore'
+import { useDailyQuizStore } from '@/stores/useDailyQuizStore'
 import { useLibraryStore } from '@/stores/useLibraryStore'
 import { useQuickNotesStore } from '@/stores/useQuickNotesStore'
 import { useQuotaStore } from '@/stores/useQuotaStore'
@@ -37,6 +38,9 @@ async function refreshWorkspaceIfStale(): Promise<boolean> {
   try {
     const ws = await quotaApi.getWorkspace()
     useQuotaStore.getState().applyWorkspace(ws)
+    if (useDailyQuizStore.getState().overview !== null) {
+      void useDailyQuizStore.getState().load(true)
+    }
     return true
   } catch {
     return false
@@ -71,6 +75,9 @@ async function refreshInterviewIfStale(): Promise<boolean> {
     if (useInterviewStore.getState().overview !== null) {
       const ov = await interviewApi.getOverview()
       useInterviewStore.getState().applyOverview(ov)
+    }
+    if (useDailyQuizStore.getState().overview !== null) {
+      await useDailyQuizStore.getState().load(true)
     }
     return true
   } catch {

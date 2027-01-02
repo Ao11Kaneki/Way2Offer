@@ -197,6 +197,7 @@ export const libraryApi = {
     role?: string
     round?: string
     date?: string
+    category?: string
     result?: string
     jdId?: string
     previousInterviewId?: string
@@ -212,6 +213,7 @@ export const libraryApi = {
       role?: string
       round?: string
       date?: string
+      category?: string
       result?: string
       jdId?: string
       previousInterviewId?: string
@@ -221,6 +223,11 @@ export const libraryApi = {
       items?: PersonalInterviewItem[]
     },
   ) => req<LibrarySnapshot>(`/api/library/personal-interviews/${encodeURIComponent(id)}`, 'PUT', payload),
+  updatePersonalInterviewCategories: (payload: {
+    categories?: string[]
+    rename?: { from: string; to: string }
+    delete?: string
+  }) => req<LibrarySnapshot>('/api/library/personal-interview-categories', 'PUT', payload),
   deletePersonalInterview: (id: string) =>
     req<LibrarySnapshot>(`/api/library/personal-interviews/${encodeURIComponent(id)}`, 'DELETE'),
   listExternalInterviews: () =>

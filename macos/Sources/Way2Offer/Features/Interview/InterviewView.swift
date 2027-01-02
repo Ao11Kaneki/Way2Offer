@@ -57,7 +57,7 @@ struct InterviewView: View {
     }
     private var recentScorePoints: [InterviewScorePoint] {
         var rows: [(sortKey: String, score: Double)] = []
-        for s in interview.sessions where !s.active {
+        for s in interview.sessions where !s.active && !s.isDailyQuiz {
             if let avg = s.average {
                 let ts = s.raw.text("finished_at", s.raw.text("created_at"))
                 rows.append((ts, min(max(avg, 0), 100)))
@@ -774,15 +774,15 @@ private struct InterviewOverviewPanel: View {
 
     private var recentItems: [RecentItem] {
         var items: [RecentItem] = []
-        for s in interview.sessions where !s.active && !s.events.isEmpty {
+        for s in interview.sessions where !s.active && !s.events.isEmpty && (!s.isDailyQuiz || s.isDailyQuizCompleted) {
             let created = s.raw.text("finished_at", s.raw.text("created_at"))
             let count = s.events.filter { !$0.isFollowup }.count
             let scorePart = s.average.map { " · \(Int($0.rounded()))分" } ?? ""
             items.append(RecentItem(
                 id: "s-\(s.id)",
                 tag: "知识库",
-                title: s.role,
-                detail: "\(count) 题\(scorePart)",
+                title: s.displayTitle,
+                detail: s.isDailyQuiz ? s.dailyQuizMasterySummary : "\(count) 题\(scorePart)",
                 dateText: shortDate(created),
                 sortKey: created,
                 kind: .session(s.id)
@@ -1369,7 +1369,11 @@ private struct BankInterviewSetupSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            FormHeading(title: "知识库面试")
+            HStack(alignment: .center, spacing: 10) {
+                FormHeading(title: "知识库面试")
+                Spacer()
+                DQSheetCloseButton(action: { dismiss() })
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 8) {
@@ -1406,7 +1410,6 @@ private struct BankInterviewSetupSheet: View {
             }
             if let error = localError { FieldError(message: error).textSelection(.enabled) }
             HStack {
-                Button("取消") { dismiss() }.buttonStyle(DQButtonStyle()).keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("开始面试") {
                     do {
@@ -1517,7 +1520,11 @@ private struct MemorizationSetupSheet: View {
         let skipCatalog = generationMode == .aiGenerate && customPool == .none
         let eligibleCount = isTargetedMode ? targetedEligibleCount : 0
         VStack(alignment: .leading, spacing: 14) {
-            FormHeading(title: "直接背诵")
+            HStack(alignment: .center, spacing: 10) {
+                FormHeading(title: "直接背诵")
+                Spacer()
+                DQSheetCloseButton(action: { dismiss() }).disabled(generatingJD)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 8) {
@@ -1573,7 +1580,6 @@ private struct MemorizationSetupSheet: View {
             }
             if let error = localError { FieldError(message: error).textSelection(.enabled) }
             HStack {
-                Button("取消") { dismiss() }.buttonStyle(DQButtonStyle()).keyboardShortcut(.cancelAction).disabled(generatingJD)
                 Spacer()
                 if generatingJD {
                     HStack(spacing: 6) {

@@ -500,7 +500,11 @@ func (w *WorkspaceData) ResumeLearning(id string, now time.Time, loc *time.Locat
 				TotalTarget: task.TotalTarget(), CarryOver: task.CarryOver,
 			})
 			if task.StateChangedAt == nil || !SameDay(task.StateChangedAt.Time, now, loc) {
-				w.Tasks[i].CarryOver = NewDayTaskRecord(task, nil).OutgoingCarry(false)
+				if task.IsDailyQuiz() {
+					w.Tasks[i].CarryOver = 0
+				} else {
+					w.Tasks[i].CarryOver = NewDayTaskRecord(task, nil).OutgoingCarry(false)
+				}
 				w.Tasks[i].Completed = 0
 				w.Tasks[i].OptionCompleted = nil
 				w.Tasks[i].ActiveTarget = ptrInt(task.Target)

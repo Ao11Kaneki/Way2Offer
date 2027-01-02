@@ -13,6 +13,15 @@ export interface QuestionFollowup {
   personal_seen_in?: string[]
 }
 
+export interface PracticeLink {
+  kind: 'project' | 'experience'
+  entity_id?: string
+  entity_name?: string
+  content: string
+  oral_hook?: string
+  question_ids?: string[]
+}
+
 export interface BankQuestion {
   id: string
   title: string
@@ -25,6 +34,9 @@ export interface BankQuestion {
   answer_optimized?: boolean
   answer_optimized_at?: string
   status?: string
+  linked_project_ids?: string[] | null
+  linked_experience_ids?: string[] | null
+  practice_links?: PracticeLink[] | null
   algorithm_set?: string
   codetop_rank?: number
   hot100_rank?: number
@@ -84,7 +96,24 @@ export interface PersonalInterviewItem {
   linked_followups?: Array<{ question_id: string; q: string }>
   project_ids?: string[]
   experience_ids?: string[]
+  covered_points?: string[]
+  missed?: string[]
   note?: string
+}
+
+const NON_TECH_PERSONAL_MARKERS = [
+  '自我介绍', '自我的介绍', '基本情况', '实习安排', '实习时长', '实习时间',
+  '到岗时间', '到岗情况', '开始实习', '过往实习', '实习经历', '毕业时间',
+  '专业课', '基础课程', '职业规划', '求职意向', '期望薪资', '反问',
+  '优缺点', '有什么优点', '有什么缺点', '需求来源', '真实客户需求',
+  '出于什么目的', '自己做的吗', '别的项目', '兴趣驱动', '实验室项目还是自己开发',
+  '往计算机', '更加擅长',
+]
+
+export function isNonTechnicalPersonalItem(item: PersonalInterviewItem): boolean {
+  const text = (item.raw_question ?? '').trim()
+  if (!text) return false
+  return NON_TECH_PERSONAL_MARKERS.some((m) => text.includes(m))
 }
 
 export function personalItemFollowups(item: PersonalInterviewItem): PersonalInterviewFollowup[] {
@@ -119,6 +148,25 @@ export function personalItemLinkedIds(item: PersonalInterviewItem): string[] {
   return out
 }
 
+export const DEFAULT_PERSONAL_CATEGORIES = ['日常实习', '暑期实习', '秋招', '春招', '社招']
+
+export function resolvedPersonalCategories(bank?: BankData): string[] {
+  const out: string[] = []
+  const base =
+    bank && Array.isArray(bank.personal_interview_categories)
+      ? bank.personal_interview_categories
+      : DEFAULT_PERSONAL_CATEGORIES
+  for (const raw of base) {
+    const clean = (raw ?? '').trim()
+    if (clean && !out.includes(clean)) out.push(clean)
+  }
+  for (const iv of bank?.personal_interviews ?? []) {
+    const clean = (iv.category ?? '').trim()
+    if (clean && !out.includes(clean)) out.push(clean)
+  }
+  return out
+}
+
 export interface PersonalInterview {
   id: string
   source_name?: string
@@ -128,6 +176,7 @@ export interface PersonalInterview {
   round?: string
   date?: string
   interview_date?: string
+  category?: string
   result?: string
   jd_id?: string
   previous_interview_id?: string
@@ -172,6 +221,7 @@ export interface BankData {
   question_order: Record<string, string[]>
   questions: BankQuestion[]
   interviews?: unknown[]
+  personal_interview_categories?: string[]
   personal_interviews: PersonalInterview[]
 }
 
@@ -518,6 +568,11 @@ export function matchesQuestionSearch(q: BankQuestion, query: string): boolean {
   }
   for (const s of q.solutions ?? []) {
     if (check(s.name) || check(s.note)) return true
+  }
+  for (const pl of q.practice_links ?? []) {
+    if (check(pl.entity_name) || check(pl.content) || check(pl.oral_hook) || (pl.question_ids ?? []).some(check)) {
+      return true
+    }
   }
   return false
 }

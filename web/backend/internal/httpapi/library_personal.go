@@ -355,6 +355,12 @@ func normalizePersonalInterviewItems(bank library.Record, rawItems []library.Rec
 			rec["experience_ids"] = toStrAnySlice(eids)
 			allExp = append(allExp, eids...)
 		}
+		if covered := dedupNonEmpty(it.Strings("covered_points")); len(covered) > 0 {
+			rec["covered_points"] = toStrAnySlice(covered)
+		}
+		if missed := dedupNonEmpty(it.Strings("missed")); len(missed) > 0 {
+			rec["missed"] = toStrAnySlice(missed)
+		}
 		if note := strings.TrimSpace(it.Str("note")); note != "" {
 			rec["note"] = note
 		}

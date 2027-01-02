@@ -15,7 +15,7 @@ import (
 	"way2offer-web/internal/syncengine"
 )
 
-const AppVersion = "1.5.1"
+const AppVersion = "1.5.2"
 
 // Server exposes REST endpoints and serves the embedded React SPA.
 type Server struct {
@@ -175,6 +175,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/library/personal-interviews", s.requireAuth(s.handleUpsertPersonalInterview))
 	s.mux.HandleFunc("PUT /api/library/personal-interviews/{id}", s.requireAuth(s.handleUpsertPersonalInterview))
 	s.mux.HandleFunc("DELETE /api/library/personal-interviews/{id}", s.requireAuth(s.handleDeletePersonalInterview))
+	s.mux.HandleFunc("PUT /api/library/personal-interview-categories", s.requireAuth(s.handleUpdatePersonalInterviewCategories))
 	s.mux.HandleFunc("POST /api/library/personal-interviews/extract", s.requireAuth(s.handleExtractPersonalInterview))
 	s.mux.HandleFunc("POST /api/library/personal-interviews/rematch", s.requireAuth(s.handleRematchPersonalInterview))
 	s.mux.HandleFunc("POST /api/library/personal-interviews/generate-answer", s.requireAuth(s.handleGeneratePersonalAnswer))
@@ -221,6 +222,12 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/ai/profiles/{id}/models", s.requireAuth(s.handleFetchAIModels))
 	s.mux.HandleFunc("POST /api/ai/profiles/{id}/test", s.requireAuth(s.handleTestAIProfile))
 	s.mux.HandleFunc("POST /api/ai/generate-acm", s.requireAuth(s.handleGenerateACMCode))
+
+	// Daily Quiz (pinned daily task + spaced-repetition active recall)
+	s.mux.HandleFunc("GET /api/daily-quiz/overview", s.requireAuth(s.handleGetDailyQuizOverview))
+	s.mux.HandleFunc("PUT /api/daily-quiz/config", s.requireAuth(s.handleUpdateDailyQuizConfig))
+	s.mux.HandleFunc("POST /api/daily-quiz/start", s.requireAuth(s.handleStartDailyQuiz))
+	s.mux.HandleFunc("POST /api/daily-quiz/sessions/{id}/answer", s.requireAuth(s.handleAnswerDailyQuiz))
 
 	// Mock Interview Center, Direct Memorization, JDs, Free AI SSE & External Receipts
 	s.mux.HandleFunc("GET /api/interview/overview", s.requireAuth(s.handleGetInterviewOverview))

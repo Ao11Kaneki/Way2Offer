@@ -16,6 +16,8 @@ func tryMergeInterviewField(entityKind, field string, base any, writes, maxW []f
 		return mergeStringORSet(base, writes, maxW), true, false
 	case entityKind == "bank_question" && field == "followups":
 		return mergeBankFollowups(base, writes, maxW), true, false
+	case entityKind == "bank_question" && field == "practice_links":
+		return mergeBankPracticeLinks(maxW), true, false
 	case entityKind == "interview_memorization" && field == "questions":
 		return mergeQuestionsByID(base, writes, maxW), true, false
 	case entityKind == "interview_session" && field == "status":
@@ -235,6 +237,64 @@ func mergeBankFollowups(base any, writes, maxW []fieldWrite) []any {
 			}
 		}
 		res = append(res, merged)
+	}
+	return res
+}
+
+func practiceLinkKey(item any) (string, map[string]any) {
+	m, ok := item.(map[string]any)
+	if !ok {
+		return "", nil
+	}
+	kind := strings.TrimSpace(strVal(m["kind"]))
+	if kind == "" {
+		kind = "project"
+	}
+	id := strings.TrimSpace(strVal(m["entity_id"]))
+	if id == "" {
+		id = strings.TrimSpace(strVal(m["entity_name"]))
+	}
+	if id == "" {
+		return "", nil
+	}
+	cp := make(map[string]any, len(m))
+	for k, v := range m {
+		cp[k] = v
+	}
+	return strings.ToLower(kind + ":" + id), cp
+}
+
+func mergeBankPracticeLinks(maxW []fieldWrite) []any {
+	if len(maxW) == 0 {
+		return nil
+	}
+	if len(maxW) == 1 {
+		if arr, ok := maxW[0].Value.([]any); ok {
+			return arr
+		}
+		return nil
+	}
+	order := []string{}
+	byKey := map[string]map[string]any{}
+	for _, w := range maxW {
+		arr, ok := w.Value.([]any)
+		if !ok {
+			continue
+		}
+		for _, item := range arr {
+			k, pm := practiceLinkKey(item)
+			if k == "" || pm == nil {
+				continue
+			}
+			if _, exists := byKey[k]; !exists {
+				order = append(order, k)
+				byKey[k] = pm
+			}
+		}
+	}
+	res := make([]any, 0, len(order))
+	for _, k := range order {
+		res = append(res, byKey[k])
 	}
 	return res
 }

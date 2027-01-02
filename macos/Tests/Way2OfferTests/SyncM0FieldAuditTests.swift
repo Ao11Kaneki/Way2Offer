@@ -47,13 +47,14 @@ struct SyncM0FieldAuditTests {
         let id = UUID()
 
         let opt = TaskOption(id: id, title: "面试", action: .interview)
+        let dq = DailyQuizSpec(projectQuota: 3, knowledgeQuota: 5, algorithmQuota: 2, experienceQuota: 1, reviewRatioCap: 0.4, onlyMemorizationBank: true, projectIDs: ["p1"], experienceIDs: ["e1"])
         let task = LearningTask(
             id: id, title: "T", categoryID: id, unit: .count, target: 5, goalTarget: 8,
             daily: true, scheduledDate: now, createdAt: now, completed: 3, carryOver: 1,
             activeTarget: 5, learningState: .paused, stateChangedAt: now, countUnit: "题",
             advanceCredit: 1, advanceDate: now, activeAdvance: 0, advanceSent: 1,
             options: [opt], selectedOptionID: id, optionCompleted: [id: 3],
-            completionRequired: true, phaseIDs: [id]
+            completionRequired: true, phaseIDs: [id], dailyQuiz: dq
         )
         var dayTask = DayTaskRecord(task: task)
         dayTask.progressRecorded = true
@@ -90,6 +91,7 @@ struct SyncM0FieldAuditTests {
         try assertEncodedKeysClassified(phase.intervals[0], entity: "GoalPhaseInterval", rules: rules)
         try assertEncodedKeysClassified(ws.categories[0], entity: "TaskCategory", rules: rules)
         try assertEncodedKeysClassified(task, entity: "LearningTask", rules: rules)
+        try assertEncodedKeysClassified(dq, entity: "DailyQuizSpec", rules: rules)
         try assertEncodedKeysClassified(opt, entity: "TaskOption", rules: rules)
         try assertEncodedKeysClassified(dayTask.optionProgress![0], entity: "TaskOptionProgress", rules: rules)
         try assertEncodedKeysClassified(ws.taskOptionAllocations![0], entity: "TaskOptionAllocation", rules: rules)

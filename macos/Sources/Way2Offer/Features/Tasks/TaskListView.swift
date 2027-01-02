@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TaskListView: View {
     @EnvironmentObject private var store: QuotaStore
+    @EnvironmentObject private var interview: InterviewStore
     @Environment(\.isPaneVisible) private var isPaneVisible
     @State private var incompleteOnly = false
     @State private var query = ""
@@ -10,6 +11,10 @@ struct TaskListView: View {
     @State private var pendingDateChange: Date?
     @State private var confirmCancelBackfill = false
     @State private var lastTaskScopeKey = ""
+    @State private var showQuizConfig = false
+    @State private var showQuizAnalytics = false
+    @State private var activeQuizSession: InterviewSession?
+    @AppStorage("dailyQuiz.inviteDismissed") private var quizInviteDismissed = false
     @FocusState private var searchFocused: Bool
     private var today: Date { store.data.currentDay }
     private var isViewingToday: Bool { store.route != .workspace || Calendar.current.isDate(viewingDate, inSameDayAs: today) }
@@ -27,13 +32,29 @@ struct TaskListView: View {
                 && (trimmedQuery.isEmpty || task.title.localizedCaseInsensitiveContains(trimmedQuery))
         }
     }
+    private var regularShownTasks: [LearningTask] {
+        guard store.route == .workspace else { return shownTasks }
+        return shownTasks.filter { !$0.isDailyQuiz }
+    }
+    private var pinnedDailyQuizTask: LearningTask? {
+        guard store.route == .workspace else { return nil }
+        return collectionTasks.first(where: \.isDailyQuiz)
+    }
+    private var shouldShowPinnedQuizCard: Bool {
+        guard store.route == .workspace else { return false }
+        if let dq = pinnedDailyQuizTask {
+            return (!incompleteOnly || !dq.isDone)
+                && (trimmedQuery.isEmpty || dq.title.localizedCaseInsensitiveContains(trimmedQuery))
+        }
+        return !quizInviteDismissed && store.pausedDailyQuizTask == nil && !incompleteOnly && trimmedQuery.isEmpty
+    }
     private var primaryShownTasks: [LearningTask] {
-        guard store.route == .workspace, store.activePhase != nil else { return shownTasks }
-        return shownTasks.filter { store.data.isTaskActiveInCurrentPhase($0) }
+        guard store.route == .workspace, store.activePhase != nil else { return regularShownTasks }
+        return regularShownTasks.filter { store.data.isTaskActiveInCurrentPhase($0) }
     }
     private var offPhaseShownTasks: [LearningTask] {
         guard store.route == .workspace, store.activePhase != nil else { return [] }
-        return shownTasks.filter { !store.data.isTaskActiveInCurrentPhase($0) }
+        return regularShownTasks.filter { !store.data.isTaskActiveInCurrentPhase($0) }
     }
     private var historyRows: [DayTaskRecord] { historyDay.record?.tasks ?? [] }
     private var shownHistoryRows: [DayTaskRecord] {
@@ -114,19 +135,44 @@ struct TaskListView: View {
                 if isViewingToday {
                     if collectionTasks.isEmpty {
                         ScrollView {
-                            EmptyState(icon: "square.and.pencil", title: store.text("暂无任务", "No tasks"),
-                                       subtitle: store.text("设定一个每日基本量，坚持完成就能点亮日历。",
-                                                            "Set a daily baseline. Each day you meet it lights up the calendar."),
-                                       button: store.text("新建待办", "New task")) { store.sheet = .newTask }
+                            VStack(spacing: 8) {
+                                if shouldShowPinnedQuizCard {
+                                    DailyQuizTaskCardView(
+                                        task: pinnedDailyQuizTask,
+                                        onOpenConfig: { showQuizConfig = true },
+                                        onOpenAnalytics: { showQuizAnalytics = true },
+                                        onStartQuiz: { extra, reviewSess in
+                                            launchDailyQuiz(extra: extra, reviewSession: reviewSess)
+                                        },
+                                        onDismissInvite: { quizInviteDismissed = true }
+                                    )
+                                    .padding(.horizontal, 6)
+                                }
+                                EmptyState(icon: "square.and.pencil", title: store.text("暂无任务", "No tasks"),
+                                           subtitle: store.text("设定一个每日基本量，坚持完成就能点亮日历。",
+                                                                "Set a daily baseline. Each day you meet it lights up the calendar."),
+                                           button: store.text("新建待办", "New task")) { store.sheet = .newTask }
+                            }
                         }
                         .scrollIndicators(.automatic)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if visibleTasks.isEmpty {
                         ScrollView {
                             VStack(spacing: 6) {
+                                if shouldShowPinnedQuizCard {
+                                    DailyQuizTaskCardView(
+                                        task: pinnedDailyQuizTask,
+                                        onOpenConfig: { showQuizConfig = true },
+                                        onOpenAnalytics: { showQuizAnalytics = true },
+                                        onStartQuiz: { extra, reviewSess in
+                                            launchDailyQuiz(extra: extra, reviewSession: reviewSess)
+                                        },
+                                        onDismissInvite: { quizInviteDismissed = true }
+                                    )
+                                }
                                 filteredEmpty
                                 AddTaskRow()
-                            }.padding(.horizontal, 1).padding(.vertical, 2)
+                            }.padding(.horizontal, 6).padding(.vertical, 2)
                         }
                         .scrollIndicators(.automatic)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -134,6 +180,21 @@ struct TaskListView: View {
                         let primaryIDs = primaryShownTasks.map(\.id)
                         let offPhaseIDs = offPhaseShownTasks.map(\.id)
                         List {
+                            if shouldShowPinnedQuizCard {
+                                DailyQuizTaskCardView(
+                                    task: pinnedDailyQuizTask,
+                                    alignWithReorderHandle: primaryIDs.count > 1,
+                                    onOpenConfig: { showQuizConfig = true },
+                                    onOpenAnalytics: { showQuizAnalytics = true },
+                                    onStartQuiz: { extra, reviewSess in
+                                        launchDailyQuiz(extra: extra, reviewSession: reviewSess)
+                                    },
+                                    onDismissInvite: { quizInviteDismissed = true }
+                                )
+                                .listRowInsets(EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                            }
                             ForEach(primaryShownTasks) { task in
                                 TaskRow(task: task, visibleIDs: primaryIDs)
                                     .listRowInsets(EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6))
@@ -252,6 +313,73 @@ struct TaskListView: View {
                     onToday: { requestDateChange(to: today) }
                 )
             }
+            .sheet(isPresented: $showQuizConfig) {
+                DailyQuizConfigSheet()
+                    .environmentObject(store)
+                    .environmentObject(interview)
+            }
+            .sheet(isPresented: $showQuizAnalytics) {
+                DailyQuizAnalyticsSheet(
+                    onOpenConfig: { showQuizConfig = true },
+                    onDrillTopic: { qids, drillTitle in
+                        launchDailyQuiz(extra: true, reviewSession: nil, questionIDs: qids, customTitle: drillTitle)
+                    }
+                )
+                .environmentObject(store)
+                .environmentObject(interview)
+            }
+            .sheet(item: $activeQuizSession) { sess in
+                DailyQuizSessionSheet(
+                    session: sess,
+                    onStartExtra: {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            launchDailyQuiz(extra: true, reviewSession: nil)
+                        }
+                    }
+                )
+                .environmentObject(store)
+                .environmentObject(interview)
+            }
+            .onChange(of: store.showDailyQuizConfigRequest) { _, requested in
+                guard requested else { return }
+                store.showDailyQuizConfigRequest = false
+                if store.route != .workspace { store.route = .workspace }
+                showQuizConfig = true
+            }
+    }
+
+    private func launchDailyQuiz(
+        extra: Bool,
+        reviewSession: InterviewSession?,
+        questionIDs: [String] = [],
+        customTitle: String? = nil
+    ) {
+        if let reviewSession {
+            activeQuizSession = reviewSession
+            return
+        }
+        if store.dailyQuizTask == nil {
+            if let paused = store.pausedDailyQuizTask {
+                _ = store.resumeLearning(paused.id)
+            } else {
+                _ = store.configureDailyQuiz(spec: DailyQuizSpec(), enabled: true, completionRequired: true)
+            }
+        }
+        let spec = store.dailyQuizTask?.dailyQuiz ?? DailyQuizSpec()
+        let dayKey = WorkspaceData.dayKey(store.data.currentDay)
+        do {
+            let sess = try interview.startOrResumeDailyQuiz(
+                spec: spec,
+                dayKey: dayKey,
+                extra: extra,
+                questionIDs: questionIDs,
+                customTitle: customTitle
+            )
+            store.syncDailyQuizProgress(interview.todayDailyQuizCounts(dayKey: dayKey))
+            activeQuizSession = sess
+        } catch {
+            store.postToast(error.localizedDescription)
+        }
     }
 
     private var taskHeader: some View {
